@@ -1,13 +1,13 @@
 import type { Schema } from '@/api/types'
 import { totalBytes } from './format'
-import { analysisSearch, dimensions, metrics, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
+import { analysisSearch, dimensions, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
 
 export type TrafficFilters = AnalysisSearch & {
  q?: string; node?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
  from?: string; to?: string; scope?: 'inbounds' | 'local' | 'outbounds'; sort?: 'name' | 'bytes' | 'created'; granularity?: 'hour' | 'month'
 }
 export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
- const text = (key: string) => typeof raw[key] === 'string' ? raw[key].slice(0, 100) : undefined
+ const text = (key: string) => searchText(raw[key], 100)
  return {
   ...analysisSearch(raw),
   local_user: text('local_user'),

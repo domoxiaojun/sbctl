@@ -808,3 +808,11 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 - [x] ✅ 3. 改造五合一订阅格式（`surge.conf`、`mihomo.yaml`、`proxies.yaml`、`sing-box.json`、`v2ray.txt`）为纯 Nodelist 输出，附带 `Profile-Update-Interval: 24` 与实时 `Subscription-Userinfo`。
 - [x] ✅ 4. 完成授权用户配额闭环：`user_quota_baselines` 基线表与幂等迁移、`ManagedUsers` 跨节点与替换账本聚合、节流同步（不递增 `publish_revision`）、80% 预警告警、100% 自动禁用与 `USER_QUOTA_EXCEEDED` 重启拦截、`POST /api/v1/users/{id}/quota-reset` 接口与前端控制面板联动（按要求跳过安全加固项）。
 - [x] ✅ 5. 修复 `Compose onboarding` 虚拟网卡源地址（`cdf3287`，Run `47067142241` 通过）与 `management.spec.ts` 生产详情页时序竞态，切发补丁版本 `v0.12.1`（提交 `f0373b6`），本地全量门禁与 47 项 Chromium 回归通过；GitHub Actions `CI`（`47069252626`）、`Compose onboarding`（`47069252332`）与 `Release sbctl`（`47069253500`）全部通过，匿名 GHCR 摘要确认 `:v0.12.1` 与 `:latest` 均指向 `ghcr.io/domoxiaojun/sbctl@sha256:45f442b9ac3bad76ee47e4ef45e6c7601e8265218fdae87b1dbd90c8b8ff64e2`（含 `linux/amd64` 与 `linux/arm64`），并已发布 GitHub Release `v0.12.1`。
+
+## 2026-12-03 发布 v0.12.2：核心缺陷与规模化稳定性修复
+
+- [x] ✅ 1. 隔离订阅公开访问审计目录（`AccessDir` / `SBCTL_ACCESS_DIR`、`SBCTL_TRUSTED_PROXIES`、`compose.yaml`、Nginx `X-Forwarded-For` 与 `access_log off`），消除只读 `:ro` 挂载触发 503 的缺陷，同时在 `RecordAccess` 写入异常时安全降级保障 200 下载。
+- [x] ✅ 2. 强化 `AgentHub`、`Worker`、数据库 WAL 连接池锁与长事务隔离：修复 `applyLive` 持锁解析与 `LiveSnapshot` 越界风险、实现 `authGen` CAS、`pollSessions` 单活会话、断连释放认领命令、延迟回执兼容、`Reconcile` 短事务拆分、停机等待、禁用/排空节点状态保留及历史/`revocations` 有界裁剪。
+- [x] ✅ 3. 修复超过 2 MiB 的 `telemetry.json` 读取上限并增加 mtime/inode 缓存，修复主机网卡历史 `gaps` 跨周期污染及自定义计费时区对齐，优化前端 4xx 释放挂起锁、SSE 退避恢复、任务存储与超 50 节点分组分页，并清理冗余脚本 `scripts/update-node-contract.mjs`。
+- [x] ✅ 4. 补全前后端稳定性回归测试（`internal/sbctl/stability_hardening_test.go`、`web/tests/stability.test.ts`）并将 `.github/workflows/release.yml` 升级为全量 8-spec Playwright E2E 与 `--read-only` 双模式容器冒烟测试。
+- [ ] 5. 运行本地全量后端 `make check`、静态扫描、`actionlint`、前端测试构建与全量 Playwright E2E，切发补丁版本 `v0.12.2` 并完成 GitHub Actions 与 GHCR 双架构发布核验。

@@ -19,6 +19,7 @@ const (
 	agentRegistrationLifetime = 15 * time.Minute
 	agentHeartbeatTimeoutSecs = 60
 	maxLiveHistoryPoints      = 60
+	maxLiveStreamSubscribers  = 64
 	liveFreshnessWindow       = 30 * time.Second
 )
 
@@ -87,29 +88,43 @@ type cachedLiveFrame struct {
 	payload []byte
 }
 
+type pollSession struct {
+	ch     chan struct{}
+	cancel context.CancelFunc
+}
+
 // AgentHub coordinates zero-polling in-memory command wakeup, receipt delivery,
 // and real-time live traffic streaming across goroutines.
 type AgentHub struct {
 	mu           sync.RWMutex
 	cmdSignals   map[string]chan struct{}
+	pollSessions map[string]*pollSession
 	receiptWait  map[string]chan struct{}
 	liveNodes    map[string]*NodeLiveState
 	liveSubs     map[chan struct{}]string
 	exportSignal chan struct{}
 	agentAuth    map[string]cachedAgentAuth
+	authGen      uint64
 	liveSeq      uint64
 	liveFrames   map[string]cachedLiveFrame
 }
 
 func NewAgentHub() *AgentHub {
 	return &AgentHub{
-		cmdSignals:  map[string]chan struct{}{},
-		receiptWait: map[string]chan struct{}{},
-		liveNodes:   map[string]*NodeLiveState{},
-		liveSubs:    map[chan struct{}]string{},
-		agentAuth:   map[string]cachedAgentAuth{},
-		liveFrames:  map[string]cachedLiveFrame{},
+		cmdSignals:   map[string]chan struct{}{},
+		pollSessions: map[string]*pollSession{},
+		receiptWait:  map[string]chan struct{}{},
+		liveNodes:    map[string]*NodeLiveState{},
+		liveSubs:     map[chan struct{}]string{},
+		agentAuth:    map[string]cachedAgentAuth{},
+		liveFrames:   map[string]cachedLiveFrame{},
 	}
+}
+
+func (h *AgentHub) currentAuthGen() uint64 {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.authGen
 }
 
 func (h *AgentHub) lookupAgentAuth(tokenHash string, at time.Time) (cachedAgentAuth, bool) {
@@ -125,28 +140,54 @@ func (h *AgentHub) lookupAgentAuth(tokenHash string, at time.Time) (cachedAgentA
 	return entry, true
 }
 
-func (h *AgentHub) storeAgentAuth(tokenHash string, entry cachedAgentAuth) {
+func (h *AgentHub) storeAgentAuth(tokenHash string, entry cachedAgentAuth, expectedGen uint64) {
+	nowTime := time.Now()
 	h.mu.Lock()
-	if h.agentAuth == nil || len(h.agentAuth) > 512 {
+	defer h.mu.Unlock()
+	if h.authGen != expectedGen {
+		return
+	}
+	if h.agentAuth == nil {
 		h.agentAuth = map[string]cachedAgentAuth{}
 	}
+	if len(h.agentAuth) >= 512 {
+		for k, v := range h.agentAuth {
+			if !nowTime.Before(v.expires) {
+				delete(h.agentAuth, k)
+			}
+		}
+		if len(h.agentAuth) >= 512 {
+			keys := make([]string, 0, len(h.agentAuth))
+			for k := range h.agentAuth {
+				keys = append(keys, k)
+			}
+			sort.Slice(keys, func(i, j int) bool {
+				return h.agentAuth[keys[i]].expires.Before(h.agentAuth[keys[j]].expires)
+			})
+			evict := min(64, len(keys))
+			for _, k := range keys[:evict] {
+				delete(h.agentAuth, k)
+			}
+		}
+	}
 	h.agentAuth[tokenHash] = entry
-	h.mu.Unlock()
 }
 
 func (h *AgentHub) touchAgentAuthLastSeen(tokenHash, lastSeen string) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.agentAuth != nil {
 		if entry, ok := h.agentAuth[tokenHash]; ok {
 			entry.lastSeen = lastSeen
 			h.agentAuth[tokenHash] = entry
 		}
 	}
-	h.mu.Unlock()
 }
 
 func (h *AgentHub) invalidateAgentAuth(nodeID string) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.authGen++
 	if h.agentAuth != nil {
 		if nodeID == "" {
 			h.agentAuth = map[string]cachedAgentAuth{}
@@ -158,7 +199,6 @@ func (h *AgentHub) invalidateAgentAuth(nodeID string) {
 			}
 		}
 	}
-	h.mu.Unlock()
 }
 
 func (h *AgentHub) removeNode(nodeID string) {
@@ -166,16 +206,21 @@ func (h *AgentHub) removeNode(nodeID string) {
 		return
 	}
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.authGen++
 	for k, entry := range h.agentAuth {
 		if entry.nodeID == nodeID {
 			delete(h.agentAuth, k)
 		}
 	}
+	if sess := h.pollSessions[nodeID]; sess != nil {
+		sess.cancel()
+		delete(h.pollSessions, nodeID)
+	}
 	delete(h.liveNodes, nodeID)
 	delete(h.cmdSignals, nodeID)
 	h.liveFrames = map[string]cachedLiveFrame{}
 	h.liveSeq++
-	h.mu.Unlock()
 }
 
 func (h *AgentHub) LiveFrame(nodeIDs []string) []byte {
@@ -218,6 +263,54 @@ func (h *AgentHub) notifyCommand(nodeID string) {
 	case ch <- struct{}{}:
 	default:
 	}
+	h.mu.RLock()
+	sess := h.pollSessions[nodeID]
+	h.mu.RUnlock()
+	if sess != nil {
+		select {
+		case sess.ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (h *AgentHub) registerPollSession(nodeID string, parent context.Context) (context.Context, <-chan struct{}, func()) {
+	pollCtx, cancel := context.WithCancel(parent)
+	ch := make(chan struct{}, 1)
+	h.mu.Lock()
+	if h.pollSessions == nil {
+		h.pollSessions = map[string]*pollSession{}
+	}
+	hadPending := false
+	if prev := h.pollSessions[nodeID]; prev != nil {
+		select {
+		case <-prev.ch:
+			hadPending = true
+		default:
+		}
+		prev.cancel()
+	}
+	if cmdCh, ok := h.cmdSignals[nodeID]; ok {
+		select {
+		case <-cmdCh:
+			hadPending = true
+		default:
+		}
+	}
+	if hadPending {
+		ch <- struct{}{}
+	}
+	sess := &pollSession{ch: ch, cancel: cancel}
+	h.pollSessions[nodeID] = sess
+	h.mu.Unlock()
+	return pollCtx, ch, func() {
+		cancel()
+		h.mu.Lock()
+		if h.pollSessions[nodeID] == sess {
+			delete(h.pollSessions, nodeID)
+		}
+		h.mu.Unlock()
+	}
 }
 
 func (h *AgentHub) registerReceiptWaiter(cmdID string) (chan struct{}, func()) {
@@ -247,6 +340,10 @@ func (h *AgentHub) notifyReceipt(cmdID string) {
 func (h *AgentHub) SubscribeLive(node string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	h.mu.Lock()
+	if len(h.liveSubs) >= maxLiveStreamSubscribers {
+		h.mu.Unlock()
+		fail("STREAM_BUSY", "实时流连接数已达上限，请稍后重试", 429)
+	}
 	h.liveSubs[ch] = node
 	h.mu.Unlock()
 	return ch, func() {
@@ -276,70 +373,86 @@ func (h *AgentHub) updateLive(nodeID string, live M, eventSeq int64, semHash str
 	h.applyLive(nodeID, sample, valid, received, eventSeq, semHash, ext)
 }
 func (h *AgentHub) applyLive(nodeID string, sample liveSample, valid bool, received time.Time, eventSeq int64, semHash string, ext bool) {
-	h.mu.Lock()
-	st, ok := h.liveNodes[nodeID]
-	if !ok {
-		st = &NodeLiveState{}
-		h.liveNodes[nodeID] = st
-	}
-	if eventSeq > 0 {
-		st.ConfigEventSeq = eventSeq
-		st.SemanticHash = semHash
-		st.ConfigExternal = ext
-	}
-	if !valid || !sample.SampledAt.After(st.SampledAt) {
-		h.mu.Unlock()
-		return
-	}
-	prevSampledAt := st.SampledAt
-	nextConnBytes := make(map[string][2]uint64, len(sample.ActiveItems))
-	var nextConnRates map[string][2]int64
-	if len(sample.ActiveItems) > 0 {
-		elapsed := sample.SampledAt.Sub(prevSampledAt)
-		calcRate := !prevSampledAt.IsZero() && elapsed > 0 && elapsed <= 15*time.Second && sample.RateValid && len(st.prevConnBytes) > 0
-		if calcRate {
-			nextConnRates = make(map[string][2]int64, len(sample.ActiveItems))
-		}
+	parsedItems := make(map[string][2]uint64, len(sample.ActiveItems))
+	if valid && len(sample.ActiveItems) > 0 {
+		validItems := make([]TrafficConnection, 0, len(sample.ActiveItems))
 		for _, item := range sample.ActiveItems {
-			up := uint64(counter(item.Upload))
-			down := uint64(counter(item.Download))
-			nextConnBytes[item.ID] = [2]uint64{up, down}
+			var up, down int64
+			if Attempt(func() {
+				up = counter(item.Upload)
+				down = counter(item.Download)
+			}) == nil {
+				parsedItems[item.ID] = [2]uint64{uint64(up), uint64(down)}
+				validItems = append(validItems, item)
+			}
+		}
+		sample.ActiveItems = validItems
+	}
+	subs := func() []chan struct{} {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		st, ok := h.liveNodes[nodeID]
+		if !ok {
+			st = &NodeLiveState{}
+			h.liveNodes[nodeID] = st
+		}
+		if eventSeq > 0 {
+			st.ConfigEventSeq = eventSeq
+			st.SemanticHash = semHash
+			st.ConfigExternal = ext
+		}
+		if !valid || !sample.SampledAt.After(st.SampledAt) {
+			return nil
+		}
+		prevSampledAt := st.SampledAt
+		nextConnBytes := make(map[string][2]uint64, len(parsedItems))
+		var nextConnRates map[string][2]int64
+		if len(parsedItems) > 0 {
+			elapsed := sample.SampledAt.Sub(prevSampledAt)
+			calcRate := !prevSampledAt.IsZero() && elapsed > 0 && elapsed <= 15*time.Second && sample.RateValid && len(st.prevConnBytes) > 0
 			if calcRate {
-				if prev, ok := st.prevConnBytes[item.ID]; ok && up >= prev[0] && down >= prev[1] {
-					upBps := int64(float64(up-prev[0]) / elapsed.Seconds())
-					downBps := int64(float64(down-prev[1]) / elapsed.Seconds())
-					nextConnRates[item.ID] = [2]int64{upBps, downBps}
+				nextConnRates = make(map[string][2]int64, len(parsedItems))
+			}
+			for id, pair := range parsedItems {
+				up, down := pair[0], pair[1]
+				nextConnBytes[id] = pair
+				if calcRate {
+					if prev, ok := st.prevConnBytes[id]; ok && up >= prev[0] && down >= prev[1] {
+						upBps := int64(float64(up-prev[0]) / elapsed.Seconds())
+						downBps := int64(float64(down-prev[1]) / elapsed.Seconds())
+						nextConnRates[id] = [2]int64{upBps, downBps}
+					}
 				}
 			}
 		}
-	}
-	st.prevConnSampledAt = sample.SampledAt
-	st.prevConnBytes = nextConnBytes
-	st.connRates = nextConnRates
-	st.liveSample = sample
-	st.ReceivedAt = received
-	point := LivePoint{
-		Timestamp:         sample.SampledAt.UTC().Format(time.RFC3339Nano),
-		UploadBps:         sample.UploadBps,
-		DownloadBps:       sample.DownloadBps,
-		ActiveConnections: sample.ActiveConnections,
-		SampledNodes:      1,
-	}
-	if sample.RateValid {
-		point.RateNodes = 1
-	}
-	st.History = append(st.History, point)
-	if len(st.History) > maxLiveHistoryPoints {
-		st.History = append([]LivePoint(nil), st.History[len(st.History)-maxLiveHistoryPoints:]...)
-	}
-	h.liveSeq++
-	subs := make([]chan struct{}, 0, len(h.liveSubs))
-	for ch, filter := range h.liveSubs {
-		if filter == "" || filter == nodeID {
-			subs = append(subs, ch)
+		st.prevConnSampledAt = sample.SampledAt
+		st.prevConnBytes = nextConnBytes
+		st.connRates = nextConnRates
+		st.liveSample = sample
+		st.ReceivedAt = received
+		point := LivePoint{
+			Timestamp:         sample.SampledAt.UTC().Format(time.RFC3339Nano),
+			UploadBps:         sample.UploadBps,
+			DownloadBps:       sample.DownloadBps,
+			ActiveConnections: sample.ActiveConnections,
+			SampledNodes:      1,
 		}
-	}
-	h.mu.Unlock()
+		if sample.RateValid {
+			point.RateNodes = 1
+		}
+		st.History = append(st.History, point)
+		if len(st.History) > maxLiveHistoryPoints {
+			st.History = append([]LivePoint(nil), st.History[len(st.History)-maxLiveHistoryPoints:]...)
+		}
+		h.liveSeq++
+		out := make([]chan struct{}, 0, len(h.liveSubs))
+		for ch, filter := range h.liveSubs {
+			if filter == "" || filter == nodeID {
+				out = append(out, ch)
+			}
+		}
+		return out
+	}()
 
 	for _, ch := range subs {
 		select {
@@ -468,7 +581,11 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 						upBps, downBps = rate[0], rate[1]
 					}
 				}
-				candidates = append(candidates, activeCandidate{id, item, upBps, downBps, uint64(counter(item.Upload)) + uint64(counter(item.Download))})
+				var total uint64
+				if pair, ok := st.prevConnBytes[item.ID]; ok {
+					total = pair[0] + pair[1]
+				}
+				candidates = append(candidates, activeCandidate{id, item, upBps, downBps, total})
 			}
 		}
 		if len(nodeIDs) == 1 {
@@ -727,6 +844,7 @@ func (c *Control) authenticateAgentPeer(tok, peer string) (string, string) {
 		verifyAgentPeerAddress(peer, cached.managementAddress)
 		return cached.nodeID, cached.lastSeen
 	}
+	gen := c.hub().currentAuthGen()
 	var row M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		row = d.One("SELECT a.node_id,a.last_seen,n.management_address FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
@@ -740,9 +858,21 @@ func (c *Control) authenticateAgentPeer(tok, peer string) (string, string) {
 		lastSeen:          str(row["last_seen"]),
 		expires:           nowTime.Add(10 * time.Second),
 	}
-	c.hub().storeAgentAuth(tokHash, entry)
+	c.hub().storeAgentAuth(tokHash, entry, gen)
 	verifyAgentPeerAddress(peer, entry.managementAddress)
 	return entry.nodeID, entry.lastSeen
+}
+
+func (c *Control) releaseClaimedCommand(nodeID, cmdID string) {
+	if nodeID == "" || cmdID == "" {
+		return
+	}
+	_ = Attempt(func() {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			d.Exec("UPDATE agent_commands SET state='queued',lease_until=0,updated_at=? WHERE id=? AND node_id=? AND state='running' AND response_ciphertext IS NULL", now(), cmdID, nodeID)
+		})
+		c.hub().notifyCommand(nodeID)
+	})
 }
 
 func (c *Control) AgentPoll(tok string) M {
@@ -768,7 +898,10 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 			lastHeartbeat = stamp(lastSeen)
 		})
 	}
-	claim := func() M {
+	claim := func(pollCtx context.Context) M {
+		if pollCtx.Err() != nil {
+			return nil
+		}
 		needsHeartbeat := lastHeartbeat.IsZero() || time.Since(lastHeartbeat) >= 15*time.Second
 		var ready bool
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
@@ -781,6 +914,9 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 		var cmd M
 		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if pollCtx.Err() != nil {
+				return
+			}
 			ts := timestamp()
 			expireStaleAgentCommands(d, ts)
 			if d.Value("SELECT node_id FROM agents WHERE node_id=? AND token_hash=?", nodeID, tokHash) == nil {
@@ -810,14 +946,18 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 		return cmd
 	}
 
-	if cmd := claim(); cmd != nil {
+	if cmd := claim(ctx); cmd != nil {
 		return M{"node_id": nodeID, "poll_after_seconds": 1, "command": cmd}
 	}
 	if wait <= 0 {
 		return M{"node_id": nodeID, "poll_after_seconds": 2, "command": nil}
 	}
 
-	notifyCh := c.hub().commandChan(nodeID)
+	pollCtx, notifyCh, cleanup := c.hub().registerPollSession(nodeID, ctx)
+	defer cleanup()
+	if cmd := claim(pollCtx); cmd != nil {
+		return M{"node_id": nodeID, "poll_after_seconds": 1, "command": cmd}
+	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	// Standalone workers and CLI commands share SQLite, but not this hub.
@@ -827,12 +967,12 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 		select {
 		case <-notifyCh:
 		case <-fallback.C:
-		case <-ctx.Done():
+		case <-pollCtx.Done():
 			return M{"node_id": nodeID, "poll_after_seconds": 2, "command": nil}
 		case <-timer.C:
 			return M{"node_id": nodeID, "poll_after_seconds": 2, "command": nil}
 		}
-		if cmd := claim(); cmd != nil {
+		if cmd := claim(pollCtx); cmd != nil {
 			return M{"node_id": nodeID, "poll_after_seconds": 1, "command": cmd}
 		}
 	}
@@ -857,11 +997,12 @@ func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
 	}
 	stamped := now()
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		row := d.One("SELECT state FROM agent_commands WHERE id=? AND node_id=?", req.CommandID, nodeID)
+		row := d.One("SELECT state,error_code,response_ciphertext FROM agent_commands WHERE id=? AND node_id=?", req.CommandID, nodeID)
 		if row == nil {
 			fail("NOT_FOUND", "Agent 命令不存在", 404)
 		}
-		if row["state"] != "running" {
+		state := str(row["state"])
+		if state != "running" && !(state == "failed" && str(row["error_code"]) == "NODE_UNREACHABLE" && row["response_ciphertext"] == nil) {
 			return
 		}
 		if req.Error != nil {
@@ -871,7 +1012,7 @@ func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
 			if res == nil {
 				res = M{}
 			}
-			d.Exec("UPDATE agent_commands SET state='done',response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", c.Vault.Encrypt(res), stamped, req.CommandID)
+			d.Exec("UPDATE agent_commands SET state='done',error_code=NULL,response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", c.Vault.Encrypt(res), stamped, req.CommandID)
 		}
 		d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 	})

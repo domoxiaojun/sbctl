@@ -21,7 +21,7 @@ type Control struct {
 func NewControl(s Settings) *Control {
 	h := NewAgentHub()
 	registerHub(s.ControlDB, h)
-	return &Control{s, NewVault(s.KeyFile), PublicStore{s.PublicDir}, h}
+	return &Control{s, NewVault(s.KeyFile), s.publicStore(), h}
 }
 func (c *Control) Initialize() {
 	initialize(c.Settings.ControlDB, "control")

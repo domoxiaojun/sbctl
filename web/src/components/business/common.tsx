@@ -74,7 +74,8 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
 }
 export function Pagination({ data, onChange }: { data: { page: number; page_size: number; total: number }; onChange: (filters: Partial<Filters>) => void }) {
   const pages = Math.max(1, Math.ceil(data.total / data.page_size))
-  return <div className="pagination"><span>共 <strong>{data.total}</strong> 条记录</span><div className="pagination-actions"><span>{data.page} / {pages} 页</span><Button aria-label="上一页" variant="outline" size="icon" disabled={data.page <= 1} onClick={() => onChange({ page: data.page - 1 })}><ChevronLeft /></Button><Button aria-label="下一页" variant="outline" size="icon" disabled={data.page >= pages} onClick={() => onChange({ page: data.page + 1 })}><ChevronRight /></Button></div></div>
+  const outOfRange = data.page > pages && data.total > 0
+  return <div className="pagination"><span>共 <strong>{data.total}</strong> 条记录</span><div className="pagination-actions"><span>{data.page} / {pages} 页</span><Button aria-label="上一页" variant="outline" size="icon" disabled={data.page <= 1} onClick={() => onChange({ page: outOfRange ? pages : data.page - 1 })}><ChevronLeft /></Button><Button aria-label="下一页" variant="outline" size="icon" disabled={data.page >= pages} onClick={() => onChange({ page: data.page + 1 })}><ChevronRight /></Button></div></div>
 }
 export function BackLink({ to, label }: { to: '/nodes' | '/users' | '/operations'; label: string }) { return <Link to={to} search={{}} className="back-link"><ArrowLeft size={16} />{label}</Link> }
 export function KeyValue({ label, children }: { label: string; children: ReactNode }) { return <div className="key-value"><dt>{label}</dt><dd>{children}</dd></div> }

@@ -33,12 +33,18 @@ export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDime
   live_dimension?: 'domains' | 'destination_ips'
 }
 
+export function searchText(value: unknown, maxLen: number): string | undefined {
+  if (typeof value === 'string') return value ? value.slice(0, maxLen) : undefined
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value).slice(0, maxLen)
+  if (typeof value === 'boolean') return String(value)
+  return undefined
+}
+
 export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   const search: AnalysisSearch = {}
   for (const { key } of Object.values(filterDimensions)) {
-    const value = raw[key]
-    if (typeof value === 'string' && value) search[key] = value.slice(0, 512)
-    if (key === 'conn_port' && typeof value === 'number' && Number.isInteger(value)) search[key] = String(value)
+    const parsed = searchText(raw[key], 512)
+    if (parsed) search[key] = parsed
   }
   if (typeof raw.conn_dimension === 'string' && Object.hasOwn(dimensions, raw.conn_dimension)) search.conn_dimension = raw.conn_dimension as Dimension
   if (typeof raw.conn_metric === 'string' && Object.hasOwn(metrics, raw.conn_metric)) search.conn_metric = raw.conn_metric as Metric
@@ -46,7 +52,7 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   if (['started_at', 'bytes', 'upload', 'download'].includes(String(raw.conn_sort))) search.conn_sort = raw.conn_sort as AnalysisSearch['conn_sort']
   if (raw.conn_order === 'asc' || raw.conn_order === 'desc') search.conn_order = raw.conn_order
   const page = Number(raw.conn_page)
-  if (Number.isSafeInteger(page) && page > 1) search.conn_page = page
+  if (Number.isSafeInteger(page) && page > 1) search.conn_page = Math.min(page, 100000)
   const range = Number(raw.minute_range)
   if (range === 60 || range === 360 || range === 1440) search.minute_range = range
   if (typeof raw.minute_to === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(raw.minute_to) && Number.isFinite(Date.parse(raw.minute_to))) search.minute_to = raw.minute_to

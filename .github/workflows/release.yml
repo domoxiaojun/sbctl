@@ -63,7 +63,7 @@ jobs:
         working-directory: web
         run: |
           pnpm exec playwright install --with-deps chromium
-          pnpm exec playwright test e2e/console.spec.ts e2e/user-grants.spec.ts e2e/traffic.spec.ts e2e/workspace.spec.ts e2e/management.spec.ts e2e/node-config.spec.ts e2e/node-batch.spec.ts --grep '配置片段|批量|轮询到全部结束|全选本页|键盘勾选|按小时趋势|按月趋势|重新启用|授权调整|授权预览|响应丢失后恢复原操作|流量筛选|统计分类切换|连接明细|生产页面自动|协议入口和用户|统计日趋势|板块职责|尚未同步的节点|发现主机|已有节点绑定|用户资料、订阅重置|协议配置增改|批量归档|删除已归档用户|详情删除|生产管理页面'
+          pnpm exec playwright test
       - name: Package native executables
         env:
           ARCH: ${{ matrix.arch }}
@@ -88,10 +88,75 @@ jobs:
       - name: Smoke-test candidate runtime
         run: |
           test "v$(docker run --rm --network none sbctl:candidate version | jq -r .version)" = "$GITHUB_REF_NAME"
-          docker run -d --name sbctl-smoke --read-only --cap-drop ALL -p 127.0.0.1:18081:8080 sbctl:candidate subscriptions --listen :8080
-          trap 'docker rm -f sbctl-smoke >/dev/null' EXIT
+          sub_tmp="$(mktemp -d)"
+          ctrl_tmp="$(mktemp -d)"
+          trap 'docker rm -f sbctl-smoke sbctl-serve-smoke >/dev/null 2>&1 || true; rm -rf "$sub_tmp" "$ctrl_tmp" || true' EXIT
+
+          sub_tok="smoke-sub-token-0123456789abcdef0123456789"
+          sub_key="$(printf '%s' "$sub_tok" | sha256sum | awk '{print $1}')"
+          mkdir -p "$sub_tmp/subs/data/$sub_key/1" "$sub_tmp/access"
+          printf 'proxies:\n  - name: smoke\n' > "$sub_tmp/subs/data/$sub_key/1/mihomo.yaml"
+          mihomo_hash="$(sha256sum "$sub_tmp/subs/data/$sub_key/1/mihomo.yaml" | awk '{print $1}')"
+          jq -nc --arg k "$sub_key" --arg h "$mihomo_hash" '{($k): {revision: 1, files: {"mihomo.yaml": $h}}}' > "$sub_tmp/subs/index.json"
+          chmod 0755 "$sub_tmp"
+          chmod -R a+rX "$sub_tmp/subs"
+          chmod 0777 "$sub_tmp/access"
+
+          docker run -d --name sbctl-smoke --read-only --cap-drop ALL -u 10003:10003 -p 127.0.0.1:18081:8080 \
+            -v "$sub_tmp/subs:/data/subscriptions:ro" \
+            -v "$sub_tmp/access:/data/subscription-access" \
+            -e SBCTL_PUBLIC_DIR=/data/subscriptions \
+            -e SBCTL_ACCESS_DIR=/data/subscription-access \
+            -e SBCTL_TRUSTED_PROXIES="127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8" \
+            sbctl:candidate subscriptions --listen :8080
           curl --retry 10 --retry-delay 1 --retry-connrefused --fail --silent http://127.0.0.1:18081/healthz | jq -e --arg version "${GITHUB_REF_NAME#v}" '.status == "ok" and .version == $version'
+          sub_body="$(curl --fail --silent -H 'X-Forwarded-For: 203.0.113.5' "http://127.0.0.1:18081/s/$sub_tok/mihomo.yaml")"
+          grep -q 'name: smoke' <<< "$sub_body"
+          jq -e 'select(.ip == "203.0.113.5" and .format == "mihomo.yaml")' "$sub_tmp/access/$sub_key.jsonl" >/dev/null
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18081/api/v1/users)" = 404
+
+          mkdir -p "$ctrl_tmp"/{etc,control,traffic,telemetry,publication/subscriptions,access,inventory,discovery}
+          printf '%s\n' \
+            'control_db = "/data/control/control.db"' \
+            'traffic_db = "/data/traffic/traffic.db"' \
+            'traffic_snapshot = "/data/telemetry/traffic.json"' \
+            'public_dir = "/data/publication/subscriptions"' \
+            'public_access_dir = "/data/subscription-access"' \
+            'key_file = "/data/control/master.key"' \
+            'public_base_url = "https://smoke.example.test"' \
+            'allowed_origins = ["https://smoke.example.test"]' \
+            'inventory_file = "/data/inventory/nodes.json"' \
+            'discovery_file = "/data/discovery/tailscale.json"' \
+            > "$ctrl_tmp/etc/config.toml"
+          chmod 0755 "$ctrl_tmp" "$ctrl_tmp/etc" "$ctrl_tmp/discovery"
+          chmod 0644 "$ctrl_tmp/etc/config.toml"
+          chmod 0777 "$ctrl_tmp/control" "$ctrl_tmp/traffic" "$ctrl_tmp/telemetry" "$ctrl_tmp/publication" "$ctrl_tmp/publication/subscriptions" "$ctrl_tmp/access" "$ctrl_tmp/inventory"
+
+          printf 'SmokeAdminPass!2026\n' | docker run --rm -i \
+            -e SBCTL_CONFIG=/etc/sbctl/config.toml \
+            -v "$ctrl_tmp/etc/config.toml:/etc/sbctl/config.toml:ro" \
+            -v "$ctrl_tmp/control:/data/control" \
+            -v "$ctrl_tmp/traffic:/data/traffic" \
+            -v "$ctrl_tmp/telemetry:/data/telemetry" \
+            -v "$ctrl_tmp/publication:/data/publication" \
+            -v "$ctrl_tmp/access:/data/subscription-access" \
+            -v "$ctrl_tmp/inventory:/data/inventory" \
+            -v "$ctrl_tmp/discovery:/data/discovery:ro" \
+            sbctl:candidate initialize --login-name admin --password-stdin
+
+          docker run -d --name sbctl-serve-smoke --read-only --cap-drop ALL --tmpfs /tmp:size=32m,mode=1777 -p 127.0.0.1:18080:8080 \
+            -e SBCTL_CONFIG=/etc/sbctl/config.toml \
+            -v "$ctrl_tmp/etc/config.toml:/etc/sbctl/config.toml:ro" \
+            -v "$ctrl_tmp/control:/data/control" \
+            -v "$ctrl_tmp/traffic:/data/traffic" \
+            -v "$ctrl_tmp/telemetry:/data/telemetry" \
+            -v "$ctrl_tmp/publication:/data/publication" \
+            -v "$ctrl_tmp/access:/data/subscription-access:ro" \
+            -v "$ctrl_tmp/inventory:/data/inventory" \
+            -v "$ctrl_tmp/discovery:/data/discovery:ro" \
+            sbctl:candidate serve --listen :8080
+          curl --retry 10 --retry-delay 1 --retry-connrefused --fail --silent http://127.0.0.1:18080/healthz | jq -e --arg version "${GITHUB_REF_NAME#v}" '.status == "ok" and .version == $version'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/)" = 200
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io

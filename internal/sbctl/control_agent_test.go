@@ -24,7 +24,7 @@ func TestAgentRegistrationPollAndReceipt(t *testing.T) {
 	if digest(registration) != digest(replay) {
 		t.Fatal("agent registration creation was not idempotent")
 	}
-	if bytes.Contains(read(c.Settings.ControlDB), []byte(str(registration["registration_code"]))) {
+	if bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte(str(registration["registration_code"]))) {
 		t.Fatal("plaintext registration code stored in database")
 	}
 	expectFault(t, "INVALID_REQUEST", func() {
@@ -57,7 +57,7 @@ func TestAgentRegistrationPollAndReceipt(t *testing.T) {
 		cipher := c.Vault.Encrypt(M{"body": M{"action": "configure", "secret": secretReq}, "stats": false})
 		d.Exec("INSERT INTO agent_commands(id,node_id,action,body_ciphertext,created_at,updated_at) VALUES (?,?,?,?,?,?)", "acmd_test", "node_hk", "configure", cipher, now(), now())
 	})
-	if bytes.Contains(read(c.Settings.ControlDB), []byte(secretReq)) {
+	if bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte(secretReq)) {
 		t.Fatal("plaintext command body stored in database")
 	}
 	poll := c.AgentPoll(tok)
@@ -73,7 +73,7 @@ func TestAgentRegistrationPollAndReceipt(t *testing.T) {
 		}
 	})
 	c.AgentReceipt(tok, M{"command_id": "acmd_test", "result": M{"node_id": "node_hk", "ready": true, "secret": secretRes}})
-	if bytes.Contains(read(c.Settings.ControlDB), []byte(secretRes)) {
+	if bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte(secretRes)) {
 		t.Fatal("plaintext command receipt stored in database")
 	}
 	transaction(c.Settings.ControlDB, false, func(d *DB) {

@@ -82,8 +82,22 @@ function GroupManagerButton({ nodes }: { nodes: Node[] }) {
   const [saveKey, setSaveKey] = useState(() => crypto.randomUUID())
   const [notice, setNotice] = useState('')
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
-  const allNodesQuery = useQuery({ queryKey: ['nodes', { page: 1, page_size: 50 }], queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 50 }, signal), enabled: open })
-  const nodePool = allNodesQuery.data?.items.length ? allNodesQuery.data.items : nodes
+  const allNodesQuery = useQuery({
+    queryKey: ['nodes', 'all-for-groups'],
+    queryFn: async ({ signal }) => {
+      const first = await api.nodes({ page: 1, page_size: 50 }, signal)
+      const items = [...first.items]
+      const totalPages = Math.ceil(first.total / 50)
+      for (let p = 2; p <= totalPages; p++) {
+        const next = await api.nodes({ page: p, page_size: 50 }, signal)
+        items.push(...next.items)
+      }
+      const seen = new Set<string>()
+      return items.filter(n => !seen.has(n.id) && seen.add(n.id))
+    },
+    enabled: open,
+  })
+  const nodePool = allNodesQuery.data?.length ? allNodesQuery.data : nodes
 
   const invalidate = async () => {
     await Promise.all(['groups', 'nodes', 'users', 'operations', 'overview'].map(k => client.invalidateQueries({ queryKey: [k] })))

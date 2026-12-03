@@ -25,7 +25,7 @@ func (w *Worker) Claim() M {
 	var out M
 	ts := timestamp()
 	transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-		r := d.One("SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','restart') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1", ts, ts, ts, ts)
+		r := d.One("SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','restart','verify_inbounds') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1", ts, ts, ts, ts)
 		if r == nil {
 			return
 		}
@@ -195,28 +195,37 @@ func (w *Worker) Deliver(task M) {
 			}
 		})
 	})
+	lockBusy := false
 	if err != nil {
-		state, message, delay = "unreachable", "管理通道或回执暂不可用，保留任务并重试", float64(int64(1)<<min(integer(task["attempts"]), 4))
 		f := PublicFault(err)
-		if f.Code != "NODE_UNREACHABLE" {
-			message = f.Message
-		}
-		if f.Code == "CONFIG_SYNC_PENDING" {
-			// The next idle dispatcher pass observes the external node edit
-			// before this task is sealed and delivered again.
-			delay = 1
+		if f.Code == "LOCK_BUSY" {
+			lockBusy, delay = true, 1
+		} else {
+			state, message, delay = "unreachable", "管理通道或回执暂不可用，保留任务并重试", float64(int64(1)<<min(integer(task["attempts"]), 4))
+			if f.Code != "NODE_UNREACHABLE" {
+				message = f.Message
+			}
+			if f.Code == "CONFIG_SYNC_PENDING" {
+				// The next idle dispatcher pass observes the external node edit
+				// before this task is sealed and delivered again.
+				delay = 1
+			}
 		}
 	}
-	transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-		outState := "queued"
-		if done {
-			outState = "done"
-		}
-		changed := d.Exec("UPDATE outbox SET state=?,next_attempt_at=?,lease_owner=NULL,lease_until=0 WHERE id=? AND lease_owner=? AND claim_generation=?", outState, timestamp()+delay, task["id"], w.Owner, task["claim_generation"])
-		if changed > 0 {
-			d.Exec("UPDATE operation_targets SET state=?,message=? WHERE operation_id=? AND node_id=?", state, message, task["operation_id"], task["node_id"])
-		}
-	})
+	if dbErr := Attempt(func() {
+		transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+			outState := "queued"
+			if done {
+				outState = "done"
+			}
+			changed := d.Exec("UPDATE outbox SET state=?,next_attempt_at=?,lease_owner=NULL,lease_until=0 WHERE id=? AND lease_owner=? AND claim_generation=?", outState, timestamp()+delay, task["id"], w.Owner, task["claim_generation"])
+			if changed > 0 && !lockBusy {
+				d.Exec("UPDATE operation_targets SET state=?,message=? WHERE operation_id=? AND node_id=?", state, message, task["operation_id"], task["node_id"])
+			}
+		})
+	}); dbErr != nil {
+		fmt.Fprintln(os.Stderr, "outbox_finish:", PublicFault(dbErr).Code)
+	}
 }
 
 // Run drives the outbox and the node job queue until ctx ends, keeping up to
@@ -279,6 +288,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	}
 	last := time.Time{}
 	lastConfigSync := time.Time{}
+	lastPrune := time.Time{}
 	for {
 		claimed := false
 		err := Attempt(func() {
@@ -311,6 +321,10 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 						fmt.Fprintln(os.Stderr, "config_sync:", PublicFault(err).Code)
 					}
 				}()
+			}
+			if lastPrune.IsZero() || time.Since(lastPrune) >= 10*time.Minute {
+				w.pruneControlHistory()
+				lastPrune = time.Now()
 			}
 		})
 		delay := 250 * time.Millisecond
@@ -416,29 +430,55 @@ func (w *Worker) Reconcile() {
 	nodeViews := Views{c.Settings}.Nodes()
 	var toDrain []M
 	var toResume []string
-	func() {
-		unlock := c.Public.Lock()
-		defer unlock()
-		var index M
-		indexErr := Attempt(func() { index = c.Public.Current() })
-		transaction(c.Settings.ControlDB, true, func(d *DB) {
-		openQuotaAlerts := map[string]bool{}
+	var openQuotaAlerts map[string]bool
+	needQuotaSync := false
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		openQuotaAlerts = map[string]bool{}
 		for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'user-quota:%' AND state<>'resolved'") {
 			openQuotaAlerts[str(a["dedupe_key"])] = true
 		}
 		for _, item := range quotaAlerts {
 			if item.view.State == "warning" || openQuotaAlerts["user-quota:"+item.id] {
-				reconcileUserQuotaAlert(d, item.id, item.view)
+				needQuotaSync = true
+				break
 			}
 		}
-		for _, u := range d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'") {
-			d.Exec("SAVEPOINT publish_user")
-			if err := Attempt(func() { check(indexErr); c.publishUser(d, u, index, quotaViews) }); err != nil {
-				d.Exec("ROLLBACK TO publish_user")
-				alert(d, "subscription:"+str(u["id"]), "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
+	})
+	if needQuotaSync {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			for _, item := range quotaAlerts {
+				if item.view.State == "warning" || openQuotaAlerts["user-quota:"+item.id] {
+					reconcileUserQuotaAlert(d, item.id, item.view)
+				}
 			}
-			d.Exec("RELEASE publish_user")
+		})
+	}
+	func() {
+		unlock := c.Public.Lock()
+		defer unlock()
+		var index M
+		indexErr := Attempt(func() { index = c.Public.Current() })
+		var usersToPublish []M
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			usersToPublish = d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'")
+		})
+		for _, u := range usersToPublish {
+			uid := str(u["id"])
+			transaction(c.Settings.ControlDB, true, func(d *DB) {
+				row := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", uid)
+				if row == nil {
+					return
+				}
+				d.Exec("SAVEPOINT publish_user")
+				if err := Attempt(func() { check(indexErr); c.publishUser(d, row, index, quotaViews) }); err != nil {
+					d.Exec("ROLLBACK TO publish_user")
+					alert(d, "subscription:"+uid, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
+				}
+				d.Exec("RELEASE publish_user")
+			})
 		}
+	}()
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		for _, op := range d.Rows("SELECT o.*,s.state AS subscription_state FROM operations o JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded')") {
 			states := []string{}
 			for _, r := range d.Rows("SELECT state FROM operation_targets WHERE operation_id=?", op["id"]) {
@@ -513,13 +553,39 @@ func (w *Worker) Reconcile() {
 				toDrain = append(toDrain, M{"id": id, "percent": b["used_percent"], "threshold": pct})
 			}
 		}
-		})
-	}()
+	})
 	for _, item := range toDrain {
 		autoDrainNode(c, str(item["id"]), fmt.Sprintf("本周期用量已达 %v%%（熔断阈值 %d%%），系统自动暂停并排空节点凭据", item["percent"], integer(item["threshold"])))
 	}
 	for _, nid := range toResume {
 		autoResumeDrainedNode(c, nid, "进入新计费周期或配额阈值调整，自动恢复已熔断节点并补发用户凭据")
+	}
+}
+
+func (w *Worker) pruneControlHistory() {
+	w.pruneControlHistoryWithLimits(5000, 50, 20, 10000)
+}
+
+func (w *Worker) pruneControlHistoryWithLimits(maxRevocations, maxNodeJobs, maxNodeRequests, maxAudit int) {
+	if err := Attempt(func() {
+		jobCutoff := nowMinus(14 * 86400)
+		outboxCutoff := nowMinus(30 * 86400)
+		transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+			d.Exec("DELETE FROM outbox WHERE state='done' AND operation_id IN (SELECT id FROM operations WHERE state IN ('completed','superseded') AND created_at<?)", outboxCutoff)
+			for _, n := range d.Rows("SELECT id,revision,applied_revision FROM nodes") {
+				nid := str(n["id"])
+				d.Exec(`DELETE FROM node_jobs WHERE node_id=? AND state IN ('completed','failed') AND updated_at<? AND id NOT IN (SELECT job_id FROM inbound_retirements) AND id NOT IN (SELECT id FROM node_jobs WHERE node_id=? ORDER BY updated_at DESC, id DESC LIMIT ?)`, nid, jobCutoff, nid, maxNodeJobs)
+				d.Exec(`DELETE FROM node_requests WHERE node_id=? AND created_at<? AND id NOT IN (SELECT request_id FROM outbox WHERE request_id IS NOT NULL AND state<>'done') AND id NOT IN (SELECT request_id FROM operation_targets WHERE request_id IS NOT NULL AND state NOT IN ('verified','superseded')) AND revision NOT IN (SELECT revision FROM node_requests WHERE node_id=? ORDER BY revision DESC LIMIT ?)`, nid, jobCutoff, nid, maxNodeRequests)
+				if integer(n["applied_revision"]) == integer(n["revision"]) && integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", nid)) == 0 {
+					if integer(d.Value("SELECT count(*) FROM revocations WHERE node_id=?", nid)) > int64(maxRevocations) {
+						d.Exec(`DELETE FROM revocations WHERE node_id=? AND fingerprint NOT IN (SELECT fingerprint FROM revocations WHERE node_id=? ORDER BY created_at DESC, fingerprint DESC LIMIT ?)`, nid, nid, maxRevocations)
+					}
+				}
+			}
+			d.Exec("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id),0)-? FROM audit)", maxAudit)
+		})
+	}); err != nil {
+		fmt.Fprintln(os.Stderr, "prune_control_history:", PublicFault(err).Code)
 	}
 }
 func (w *Worker) ExportInventory() {

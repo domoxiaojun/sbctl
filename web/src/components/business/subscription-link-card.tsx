@@ -2,6 +2,7 @@ import { useId, useState } from 'react'
 import { Check, Copy, QrCode } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { Button } from '@/components/ui/button'
+import { copyText } from '@/lib/format'
 
 export function SubscriptionLinkCard({ format, url }: { format: string; url: string }) {
   const [showQR, setShowQR] = useState(false)
@@ -11,12 +12,7 @@ export function SubscriptionLinkCard({ format, url }: { format: string; url: str
   const fitsQR = new TextEncoder().encode(url).length <= 2331
 
   async function copyLink() {
-    try {
-      await navigator.clipboard.writeText(url)
-      setCopyState('copied')
-    } catch {
-      setCopyState('failed')
-    }
+    setCopyState(await copyText(url) ? 'copied' : 'failed')
   }
 
   return (

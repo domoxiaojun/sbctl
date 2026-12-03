@@ -147,7 +147,7 @@ func TestProtocolSecretStorageAndMaskedCatalog(t *testing.T) {
 	p := ProtocolChange{Action: "create", Tag: "extra_tls", SourceTag: "anytls-in", BaseHash: stringsRepeatHash(), Listen: "0.0.0.0", Port: 5444, Username: "local_alice", Password: "unique-new-password-that-must-be-encrypted"}
 	input := NodeJobInput{Kind: "protocol_change", Draft: draftFor(c), Change: &p}
 	r := c.SubmitNodeJob("admin", "protocol-secret-01", input)
-	if bytes.Contains(read(c.Settings.ControlDB), []byte(p.Password)) {
+	if bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte(p.Password)) {
 		t.Fatal("plaintext protocol password")
 	}
 	var raw string

@@ -198,7 +198,7 @@ func TestConfigSyncUpdatesCredentialsEndpointsSubscriptionsAndTemplate(t *testin
 		}
 	})
 	pub := c.Public.Current()
-	if len(pub) != 1 || !bytes.Contains(read(c.Settings.ControlDB), []byte("v2:")) {
+	if len(pub) != 1 || !bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte("v2:")) {
 		t.Fatal("subscription or encryption missing")
 	}
 	for key, rawEntry := range pub {
@@ -210,7 +210,7 @@ func TestConfigSyncUpdatesCredentialsEndpointsSubscriptionsAndTemplate(t *testin
 		}
 	}
 	for _, value := range []string{"manual-any-secret", "manual-tuic-secret", "private-outbound-value"} {
-		if bytes.Contains(read(c.Settings.ControlDB), []byte(value)) || bytes.Contains(canonical((Views{c.Settings}).Nodes()), []byte(value)) {
+		if bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte(value)) || bytes.Contains(canonical((Views{c.Settings}).Nodes()), []byte(value)) {
 			t.Fatal("snapshot secret leaked")
 		}
 	}
@@ -256,7 +256,7 @@ func TestConfigSyncUnknownIdentityIsAtomic(t *testing.T) {
 	if syncState(c) != "conflict" || digest(credentialRows(c, user)) != before || b.adopts != 0 {
 		t.Fatal("unknown identity partially changed center state")
 	}
-	if !bytes.Contains(read(c.Settings.ControlDB), []byte("v2:")) {
+	if !bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte("v2:")) {
 		t.Fatal("conflicting snapshot was not saved")
 	}
 }

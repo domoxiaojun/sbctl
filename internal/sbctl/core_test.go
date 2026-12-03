@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -473,9 +474,9 @@ func TestAPIContractFlow(t *testing.T) {
 			t.Fatal("grant csrf", w.Code)
 		}
 	}
-	beforePreview := read(c.Settings.ControlDB)
+	beforePreview := readDBWithWAL(c.Settings.ControlDB)
 	w = request("POST", grantPath+"/preview", selection, "https://admin.test", csrf, "")
-	if w.Code != 200 || !bytes.Equal(beforePreview, read(c.Settings.ControlDB)) {
+	if w.Code != 200 || !bytes.Equal(beforePreview, readDBWithWAL(c.Settings.ControlDB)) {
 		t.Fatal("preview must be read only", w.Code)
 	}
 	validate("/api/v1/users/{user_id}/grants/preview", "post", 200, w.Body.Bytes())
@@ -600,7 +601,7 @@ func TestAPIContractFlow(t *testing.T) {
 	}
 }
 func TestPublicationTamperAndTraversal(t *testing.T) {
-	p := PublicStore{t.TempDir()}
+	p := PublicStore{Root: t.TempDir()}
 	tok := token(48)
 	key := hash([]byte(tok))
 	p.Publish(key, 1, map[string]string{"surge.conf": "test", "mihomo.yaml": "test"})
@@ -642,4 +643,12 @@ func TestFreshnessAndLargeTotals(t *testing.T) {
 	if r := v.Nodes()[0]; r["status"] != "offline" || r["agent_state"] != "offline" {
 		t.Fatal("offline agent must remain offline with fresh telemetry")
 	}
+}
+func readDBWithWAL(path string) []byte {
+	b, err := os.ReadFile(path)
+	check(err)
+	if wal, err := os.ReadFile(path + "-wal"); err == nil {
+		b = append(append([]byte(nil), b...), wal...)
+	}
+	return b
 }

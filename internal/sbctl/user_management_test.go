@@ -69,7 +69,7 @@ func TestUserManagementMetadataArchiveAndSubscription(t *testing.T) {
 	if (Views{c.Settings}).Users()[0]["status"] != "disabled" {
 		t.Fatal("restore granted access")
 	}
-	if bytes.Contains(read(c.Settings.ControlDB), []byte(oldToken)) {
+	if bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte(oldToken)) {
 		t.Fatal("plaintext URL token in database")
 	}
 }

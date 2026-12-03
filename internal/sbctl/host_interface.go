@@ -159,16 +159,22 @@ func (v Views) hostInterface(q url.Values, at time.Time) M {
 		fail("INVALID_REQUEST", "网卡名称无效", 422)
 	}
 	resetDay := 1
+	tzName := "Asia/Singapore"
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		row := d.One("SELECT coalesce(b.reset_day,1) AS reset_day FROM nodes n LEFT JOIN node_billing b ON n.id=b.node_id WHERE n.id=?", node)
+		row := d.One("SELECT coalesce(b.reset_day,1) AS reset_day,coalesce(NULLIF(b.cycle_timezone,''),'Asia/Singapore') AS cycle_timezone FROM nodes n LEFT JOIN node_billing b ON n.id=b.node_id WHERE n.id=?", node)
 		if row == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
 		resetDay = int(integer(row["reset_day"]))
+		tzName = str(row["cycle_timezone"])
 	})
-	cycle, end := billingCycleWindow(at, resetDay)
+	loc, locErr := time.LoadLocation(tzName)
+	if locErr != nil {
+		loc = trafficZone
+	}
+	cycle, end := billingCycleWindowIn(at, resetDay, loc)
 	startDay := cycle.Format(time.DateOnly)
-	today := at.In(trafficZone).Format(time.DateOnly)
+	today := at.In(loc).Format(time.DateOnly)
 	hf, ht := startDay, today
 	if from, to := trafficDates(q); !from.IsZero() {
 		hf, ht = from.Format(time.DateOnly), to.AddDate(0, 0, -1).Format(time.DateOnly)

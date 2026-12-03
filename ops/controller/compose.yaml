@@ -15,12 +15,16 @@ services:
   api:
     <<: *common
     ports: [127.0.0.1:18100:8080, 100.70.0.9:18100:8080]
+    environment:
+      SBCTL_CONFIG: /opt/sbctl/config/server.toml
+      SBCTL_ACCESS_DIR: /data/subscription-access
     volumes:
       - /opt/sbctl/config/server.toml:/opt/sbctl/config/server.toml:ro
       - /opt/sbctl/config/master.key:/run/secrets/master.key:ro
       - /opt/sbctl/data/traffic:/data/traffic
       - /opt/sbctl/data/control:/data/control
       - /opt/sbctl/data/publication:/data/publication
+      - /opt/sbctl/data/subscription-access:/data/subscription-access:ro
       - /opt/sbctl/data/telemetry:/data/telemetry
       - /opt/sbctl/data/inventory:/data/inventory
       - /opt/sbctl/data/discovery:/data/discovery:ro
@@ -31,5 +35,8 @@ services:
     ports: [127.0.0.1:18101:8080]
     environment:
       SBCTL_PUBLIC_DIR: /data/subscriptions
+      SBCTL_ACCESS_DIR: /data/subscription-access
+      SBCTL_TRUSTED_PROXIES: ${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
     volumes:
       - /opt/sbctl/data/publication/subscriptions:/data/subscriptions:ro
+      - /opt/sbctl/data/subscription-access:/data/subscription-access

@@ -17,11 +17,15 @@ import (
 
 const CookieName = "sbctl_session"
 
-func jsonResponse(w http.ResponseWriter, status int, value any) {
+func tryJSONResponse(w http.ResponseWriter, status int, value any) error {
 	b := canonical(value)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	_, _ = w.Write(b)
+	_, err := w.Write(b)
+	return err
+}
+func jsonResponse(w http.ResponseWriter, status int, value any) {
+	_ = tryJSONResponse(w, status, value)
 }
 func securityHeaders(w http.ResponseWriter) {
 	h := w.Header()
@@ -202,19 +206,25 @@ func API(c *Control) http.Handler {
 		if !ok {
 			fail("STREAM_UNSUPPORTED", "当前连接不支持流式响应", 503)
 		}
+		ch, unsub := c.hub().SubscribeLive(nodeFilter)
+		defer unsub()
+		nodeIDs := v.liveNodeIDs(nodeFilter)
+
 		rc := http.NewResponseController(w)
 		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
 		w.WriteHeader(200)
 
-		ch, unsub := c.hub().SubscribeLive(nodeFilter)
-		defer unsub()
-
-		nodeIDs := v.liveNodeIDs(nodeFilter)
 		send := func() bool {
-			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-			payload := c.hub().LiveFrame(nodeIDs)
+			var payload []byte
+			if err := Attempt(func() {
+				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+				payload = c.hub().LiveFrame(nodeIDs)
+			}); err != nil {
+				return false
+			}
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
 				return false
 			}
@@ -240,10 +250,12 @@ func API(c *Control) http.Handler {
 				default:
 				}
 				if !at.Before(nextCheck) {
-					if Attempt(func() { Authenticate(s, cookie(r)) }) != nil {
+					if Attempt(func() {
+						Authenticate(s, cookie(r))
+						nodeIDs = v.liveNodeIDs(nodeFilter)
+					}) != nil {
 						return
 					}
-					nodeIDs = v.liveNodeIDs(nodeFilter)
 					nextCheck = at.Add(10 * time.Second)
 					changed = true
 				}
@@ -300,7 +312,10 @@ func API(c *Control) http.Handler {
 		jsonResponse(w, 200, c.NodeConfig(r.PathValue("id")))
 	})
 	agentPeer := func(r *http.Request) string {
-		client := clientAddress(s, r)
+		client := strings.TrimSpace(r.RemoteAddr)
+		if host, _, err := net.SplitHostPort(client); err == nil {
+			client = host
+		}
 		if !s.allowsAgentPeer(client) {
 			fail("AGENT_ORIGIN_REJECTED", "仅允许受控管理网络接入 Agent", 403)
 		}
@@ -323,7 +338,12 @@ func API(c *Control) http.Handler {
 			wait = n
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Duration(wait+10) * time.Second))
-		jsonResponse(w, 200, c.AgentPollWaitPeer(r.Context(), bearer(r), peer, time.Duration(wait)*time.Second))
+		res := c.AgentPollWaitPeer(r.Context(), bearer(r), peer, time.Duration(wait)*time.Second)
+		if err := tryJSONResponse(w, 200, res); err != nil {
+			if cmd := mapping(res["command"]); str(cmd["id"]) != "" {
+				c.releaseClaimedCommand(str(res["node_id"]), str(cmd["id"]))
+			}
+		}
 	})
 	mux.HandleFunc("POST /api/v1/agent/receipt", func(w http.ResponseWriter, r *http.Request) {
 		peer := agentPeer(r)
@@ -570,7 +590,10 @@ func negotiateSubscriptionFile(r *http.Request) string {
 	}
 }
 
-func publicClientIP(r *http.Request) string {
+func publicClientIP(r *http.Request, trustedProxies []string) string {
+	if len(trustedProxies) > 0 {
+		return clientAddress(Settings{TrustedProxies: trustedProxies}, r)
+	}
 	addr := strings.TrimSpace(r.RemoteAddr)
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		return host
@@ -579,21 +602,32 @@ func publicClientIP(r *http.Request) string {
 }
 
 func PublicAPI(root string) http.Handler {
-	store := PublicStore{root}
+	return PublicAPIWithOptions(
+		PublicStore{Root: root, AccessDir: env("SBCTL_ACCESS_DIR", "")},
+		parseCommaList(env("SBCTL_TRUSTED_PROXIES", "")),
+	)
+}
+
+func PublicAPIWithOptions(store PublicStore, trustedProxies []string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, M{"status": "ok", "version": Version, "language": "go"})
 	})
+	recordAccessSafe := func(tok, ip, ua, format, status string) {
+		if err := Attempt(func() { store.RecordAccess(tok, ip, ua, format, status) }); err != nil {
+			fmt.Fprintln(os.Stderr, "subscription_access:", PublicFault(err).Code)
+		}
+	}
 	serveSub := func(w http.ResponseWriter, r *http.Request, tok, requested string) {
 		ua := r.UserAgent()
-		ip := publicClientIP(r)
+		ip := publicClientIP(r, trustedProxies)
 		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
 		if isCrawlerUA(ua) {
 			logFormat := requested
 			if logFormat == "" {
 				logFormat = "adaptive"
 			}
-			store.RecordAccess(tok, ip, ua, logFormat, "blocked_bot")
+			recordAccessSafe(tok, ip, ua, logFormat, "blocked_bot")
 			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
 			return
 		}
@@ -602,7 +636,7 @@ func PublicAPI(root string) http.Handler {
 			name = negotiateSubscriptionFile(r)
 		}
 		b, meta := store.ReadWithMeta(tok, name)
-		store.RecordAccess(tok, ip, ua, name, "delivered")
+		recordAccessSafe(tok, ip, ua, name, "delivered")
 		contentType := "text/plain; charset=utf-8"
 		switch {
 		case strings.HasSuffix(name, ".json"):

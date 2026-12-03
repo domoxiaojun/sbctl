@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -318,6 +319,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 	})
 	if !replayed {
 		c.hub().removeNode(id)
+		_ = os.Remove(c.Settings.ControlDB + ".node-" + hash([]byte(id)) + ".lock")
 		w := NewWorker(c, nil)
 		w.ExportInventory()
 		w.Reconcile()

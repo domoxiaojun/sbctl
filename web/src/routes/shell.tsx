@@ -13,6 +13,18 @@ import { DataState } from '@/components/business/common'
 import { PendingRequestNotice } from '@/components/business/user-actions'
 import { useTheme } from '@/lib/theme'
 import { clearPendingRequest } from '@/lib/pending-request'
+import { clearAllNodeJobs } from '@/lib/node-jobs'
+
+function clearSessionWorkspaceState() {
+  clearPendingRequest()
+  clearAllNodeJobs()
+  try {
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i)
+      if (k?.startsWith('sbctl-node-management:')) sessionStorage.removeItem(k)
+    }
+  } catch { /* Best effort */ }
+}
 
 const nav = [
   { to: '/', label: '总览', icon: LayoutDashboard, group: '工作空间' },
@@ -86,9 +98,9 @@ function ConsoleLayout({ displayName, onLogout, loggingOut, logoutError }: { dis
 export default function Shell() {
   const client = useQueryClient()
   const session = useQuery({ queryKey: ['session'], queryFn: ({ signal }) => api.session(signal), retry: false, staleTime: 60_000 })
-  const logout = useMutation({ mutationFn: () => api.logout(), onSuccess: async () => { await client.cancelQueries(); client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' }); client.getMutationCache().clear(); clearPendingRequest(); client.setQueryData(['session'], null) } })
+  const logout = useMutation({ mutationFn: () => api.logout(), onSuccess: async () => { await client.cancelQueries(); client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' }); client.getMutationCache().clear(); clearSessionWorkspaceState(); client.setQueryData(['session'], null) } })
   useEffect(() => {
-    const expired = () => { void client.cancelQueries().then(() => { client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' }); client.getMutationCache().clear(); client.setQueryData(['session'], null) }) }
+    const expired = () => { void client.cancelQueries().then(() => { client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' }); client.getMutationCache().clear(); clearSessionWorkspaceState(); client.setQueryData(['session'], null) }) }
     window.addEventListener('sbctl-session-expired', expired)
     return () => window.removeEventListener('sbctl-session-expired', expired)
   }, [client])

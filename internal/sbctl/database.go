@@ -105,10 +105,7 @@ func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB
 }
 
 func writePragmas(path string) []string {
-	if filepath.Base(path) == "traffic.db" {
-		return []string{"synchronous(NORMAL)", "wal_autocheckpoint(1000)"}
-	}
-	return []string{"synchronous(FULL)", "wal_autocheckpoint(1)"}
+	return []string{"synchronous(NORMAL)", "wal_autocheckpoint(1000)"}
 }
 
 func openRawDB(path, mode string, maxConns int) *sql.DB {
@@ -125,58 +122,60 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn) {
 	}
 	ino := inode(info)
 	nowTime := time.Now()
+	readMode := "rw"
+	if !write {
+		if f, err := os.OpenFile(path, os.O_RDWR, 0); err != nil {
+			readMode = "ro"
+		} else {
+			_ = f.Close()
+		}
+	}
 
-	dbPool.Lock()
-	h, ok := dbPool.entries[path]
-	if ok && h.inode != ino {
-		h.close()
-		delete(dbPool.entries, path)
-		ok = false
-	}
-	if !ok {
-		for len(dbPool.entries) >= maxPooledDatabases {
-			var oldestKey string
-			var oldestTime time.Time
-			for k, cand := range dbPool.entries {
-				if oldestKey == "" || cand.lastUsed.Before(oldestTime) {
-					oldestKey, oldestTime = k, cand.lastUsed
+	h, db := func() (*pooledHandle, *sql.DB) {
+		dbPool.Lock()
+		defer dbPool.Unlock()
+		h, ok := dbPool.entries[path]
+		if ok && h.inode != ino {
+			h.close()
+			delete(dbPool.entries, path)
+			ok = false
+		}
+		if !ok {
+			for len(dbPool.entries) >= maxPooledDatabases {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, cand := range dbPool.entries {
+					if oldestKey == "" || cand.lastUsed.Before(oldestTime) {
+						oldestKey, oldestTime = k, cand.lastUsed
+					}
 				}
+				if oldestKey == "" {
+					break
+				}
+				evicted := dbPool.entries[oldestKey]
+				delete(dbPool.entries, oldestKey)
+				evicted.close()
 			}
-			if oldestKey == "" {
-				break
+			h = &pooledHandle{
+				path:     path,
+				inode:    ino,
+				lastUsed: nowTime,
 			}
-			evicted := dbPool.entries[oldestKey]
-			delete(dbPool.entries, oldestKey)
-			evicted.close()
+			dbPool.entries[path] = h
+		} else {
+			h.lastUsed = nowTime
 		}
-		h = &pooledHandle{
-			path:     path,
-			inode:    ino,
-			lastUsed: nowTime,
+		if write {
+			if h.writeDB == nil {
+				h.writeDB = openPoolDB(path, "rw", 1, writePragmas(path)...)
+			}
+			return h, h.writeDB
 		}
-		dbPool.entries[path] = h
-	} else {
-		h.lastUsed = nowTime
-	}
-	var db *sql.DB
-	if write {
-		if h.writeDB == nil {
-			h.writeDB = openPoolDB(path, "rw", 1, writePragmas(path)...)
-		}
-		db = h.writeDB
-	} else {
 		if h.readDB == nil {
-			readMode := "rw"
-			if f, err := os.OpenFile(path, os.O_RDWR, 0); err != nil {
-				readMode = "ro"
-			} else {
-				_ = f.Close()
-			}
 			h.readDB = openPoolDB(path, readMode, 8, "query_only(1)")
 		}
-		db = h.readDB
-	}
-	dbPool.Unlock()
+		return h, h.readDB
+	}()
 
 	conn, e := db.Conn(context.Background())
 	check(e)
@@ -347,11 +346,7 @@ func initialize(path, kind string) {
 	if modeStr != "wal" && modeStr != "memory" {
 		fail("JOURNAL_MODE", "无法设置 WAL 日志模式", 503)
 	}
-	if filepath.Base(path) == "traffic.db" {
-		d.Exec("PRAGMA wal_autocheckpoint=1000")
-	} else {
-		d.Exec("PRAGMA wal_autocheckpoint=1")
-	}
+	d.Exec("PRAGMA wal_autocheckpoint=1000")
 	d.Exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
 	existing := d.Value("SELECT value FROM meta WHERE key='schema_version'")
 	if existing != nil && str(existing) != schemaVersion && str(existing) != "2" {

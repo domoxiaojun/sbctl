@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -361,9 +362,13 @@ func (w *Worker) SyncConfigSnapshots() {
 			if err := Attempt(func() { w.syncNodeConfig(nodeID, link) }); err != nil {
 				code := PublicFault(err).Code
 				if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
-					transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-						d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=?", code, nodeID)
-					})
+					if dbErr := Attempt(func() {
+						transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+							d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=?", code, nodeID)
+						})
+					}); dbErr != nil {
+						fmt.Fprintln(os.Stderr, "config_sync_error_write:", PublicFault(dbErr).Code)
+					}
 				}
 			}
 		}(id, conn)
@@ -459,7 +464,7 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 		// queued request against this new template/revision instead of importing
 		// an older credential snapshot over it.
 		r := plan.Adoption.Request
-		d.Exec("UPDATE nodes SET template_hash=?,endpoints_json=?,revision=max(revision,?),applied_revision=max(applied_revision,?),enabled=1 WHERE id=?", r.TemplateHash, string(canonical(plan.Endpoints)), r.NodeRevision, r.NodeRevision, id)
+		d.Exec("UPDATE nodes SET template_hash=?,endpoints_json=?,revision=max(revision,?),applied_revision=max(applied_revision,?) WHERE id=?", r.TemplateHash, string(canonical(plan.Endpoints)), r.NodeRevision, r.NodeRevision, id)
 		saveProbeVerification(d, id, result)
 		d.Exec("UPDATE outbox SET request_id=NULL WHERE node_id=? AND state<>'done'", id)
 		d.Exec("UPDATE operation_targets SET request_id=NULL WHERE node_id=? AND state NOT IN ('verified','superseded')", id)

@@ -32,10 +32,7 @@ export async function submitUserRequest(kind: PendingRequest['kind'], send: (key
     return result
   } catch (error) {
     // Network/server failures may have committed. Keep the original key for lookup.
-    if (error instanceof ApiError && (
-      [400, 401, 403, 404, 422].includes(error.status) ||
-      ['STALE_REVISION', 'NOT_DISABLED', 'USER_DISABLED', 'USER_ARCHIVED', 'USER_EXPIRED', 'USER_QUOTA_EXCEEDED', 'ALREADY_DISABLED', 'GRANT_PREVIEW_CHANGED', 'GRANT_UNCHANGED', 'USER_LIMIT', 'NODE_BUSY', 'SUBSCRIPTION_REVOKE_PENDING', 'SUBSCRIPTION_MISSING'].includes(error.code)
-    )) clearPendingRequest()
+    if (error instanceof ApiError && error.status >= 400 && error.status < 500) clearPendingRequest()
     throw error
   }
 }

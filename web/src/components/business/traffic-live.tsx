@@ -67,37 +67,87 @@ export function TrafficLivePanel({ node, search, update }: LiveProps) {
   const streamData = stream?.node === node ? stream?.data : undefined
   const [showActive, setShowActive] = useState(false)
   const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
   const frozenData = frozen && frozen.node === node ? frozen.data : undefined
 
   useEffect(() => {
-    if (isDemo || typeof EventSource === 'undefined') return
+    if (typeof document === 'undefined') return
+    const onVisibility = () => {
+      const next = document.visibilityState !== 'hidden'
+      setVisible(next)
+      if (!next) setStream(null)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => document.removeEventListener('visibilitychange', onVisibility)
+  }, [])
+
+  useEffect(() => {
+    if (!visible || isDemo || typeof EventSource === 'undefined') return
     const url = `/api/v1/traffic/live/stream${node ? `?node=${encodeURIComponent(node)}` : ''}`
-    const es = new EventSource(url, { withCredentials: true })
+    let closed = false
+    let attempt = 0
+    let es: EventSource | null = null
     let heartbeatTimeout: number | undefined
-    es.onmessage = event => {
-      try {
-        const parsed = JSON.parse(event.data) as Schema['LiveTraffic']
-        window.clearTimeout(heartbeatTimeout)
-        heartbeatTimeout = window.setTimeout(() => setStream(null), 15_000)
-        setStream({ node, data: parsed })
-      } catch {
-        // ignore malformed frame
+    let reconnectTimeout: number | undefined
+
+    const closeStream = () => {
+      window.clearTimeout(heartbeatTimeout)
+      if (es) {
+        es.close()
+        es = null
+      }
+      setStream(null)
+    }
+
+    const scheduleReconnect = () => {
+      if (closed) return
+      const delay = Math.min(15_000, 3_000 * 2 ** Math.min(attempt, 2))
+      attempt++
+      window.clearTimeout(reconnectTimeout)
+      reconnectTimeout = window.setTimeout(connect, delay)
+    }
+
+    function connect() {
+      if (closed) return
+      closeStream()
+      const current = new EventSource(url, { withCredentials: true })
+      es = current
+      current.onmessage = event => {
+        if (closed || es !== current) return
+        try {
+          const parsed = JSON.parse(event.data) as Schema['LiveTraffic']
+          attempt = 0
+          window.clearTimeout(heartbeatTimeout)
+          heartbeatTimeout = window.setTimeout(() => {
+            if (es === current) {
+              closeStream()
+              scheduleReconnect()
+            }
+          }, 15_000)
+          setStream({ node, data: parsed })
+        } catch {
+          // ignore malformed frame
+        }
+      }
+      current.onerror = () => {
+        if (es !== current) return
+        closeStream()
+        scheduleReconnect()
       }
     }
-    es.onerror = () => {
-      setStream(null)
-    }
+
+    connect()
     return () => {
-      window.clearTimeout(heartbeatTimeout)
-      es.close()
-      setStream(null)
+      closed = true
+      window.clearTimeout(reconnectTimeout)
+      closeStream()
     }
-  }, [node])
+  }, [node, visible])
 
   const fallback = useQuery({
     queryKey: ['traffic-live', node ?? ''],
     queryFn: ({ signal }) => api.trafficLive(node, signal),
-    enabled: isDemo || !streamData,
+    enabled: visible && (isDemo || !streamData),
     refetchInterval: 2_500,
   })
 

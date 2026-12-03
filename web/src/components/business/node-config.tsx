@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw } from 'lucide-react'
 import { api, ApiError } from '@/api/client'
@@ -14,14 +14,20 @@ const sections: [Section, string][] = [['route', '路由'], ['dns', 'DNS'], ['lo
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 // 提交节点任务并等待结束。任务保存在服务端，页面关闭后仍可在“节点管理任务”中查看。
-async function runNodeJob(input: Schema['NodeJobInput'], key: string) {
+async function runNodeJob(input: Schema['NodeJobInput'], key: string, signal?: AbortSignal) {
   const { job_id } = await api.submitNodeJob(input, key)
-  for (;;) {
-    const job = await api.nodeJob(job_id)
+  for (let i = 0; i < 310; i++) {
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    const job = await api.nodeJob(job_id, signal)
     if (job.state === 'completed') return job
     if (job.state === 'failed') throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败，请在下方管理任务中查看。')
-    await new Promise(resolve => setTimeout(resolve, 1000))
+    await new Promise<void>((resolve, reject) => {
+      const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, 1000)
+      function onAbort() { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')) }
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
   }
+  throw new ApiError('TIMEOUT', '等待节点任务超时，请在下方管理任务中查看结果。')
 }
 function parseSection(text: string): { value?: Record<string, unknown>; problem?: string } {
   try {
@@ -32,17 +38,24 @@ function parseSection(text: string): { value?: Record<string, unknown>; problem?
 
 export function NodeConfigSections({ nodeId }: { nodeId: string }) {
   const client = useQueryClient()
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    abortRef.current = controller
+    return () => controller.abort()
+  }, [nodeId])
   const config = useQuery({ queryKey: ['node-config', nodeId], queryFn: ({ signal }) => api.nodeConfig(nodeId, signal) })
   const [view, setView] = useState<View | null>(null), [section, setSection] = useState<Section>('route'), [drafts, setDrafts] = useState<Partial<Record<Section, string>>>({})
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [saved, setSaved] = useState('')
   const base = (extra: Partial<Schema['NodeJobInput']>) => ({ draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '', ...extra }) as Schema['NodeJobInput']
   const refresh = () => { for (const query of [['node-jobs', nodeId], ['node-config', nodeId], ['node', nodeId]]) void client.invalidateQueries({ queryKey: query }) }
   const loaded = (next: View) => { setView(next); setDrafts({}) }
-  const read = useMutation({ gcTime: 0, mutationFn: async () => (await runNodeJob(base({ kind: 'config' }), crypto.randomUUID())).result as View, onSuccess: loaded, onSettled: refresh })
+  const read = useMutation({ gcTime: 0, mutationFn: async () => (await runNodeJob(base({ kind: 'config' }), crypto.randomUUID(), abortRef.current?.signal)).result as View, onSuccess: loaded, onSettled: refresh })
   const save = useMutation({ gcTime: 0, mutationFn: async (change: Schema['ConfigChange']) => {
-    await runNodeJob(base({ kind: 'config_change', config_change: change }), key)
+    const sig = abortRef.current?.signal
+    await runNodeJob(base({ kind: 'config_change', config_change: change }), key, sig)
     // 保存后版本已变化；重新读取以取得下一次修改所需的版本。
-    return (await runNodeJob(base({ kind: 'config' }), crypto.randomUUID())).result as View
+    return (await runNodeJob(base({ kind: 'config' }), crypto.randomUUID(), sig)).result as View
   }, onSuccess: next => { loaded(next); setOpen(false); setSaved(label) }, onSettled: refresh })
   const label = sections.find(([id]) => id === section)![1], busy = read.isPending || save.isPending
   const original = view ? pretty(view.sections[section]) : '', text = drafts[section] ?? original, parsed = parseSection(text)

@@ -170,9 +170,9 @@ func TestGrantsPreviewConflictAndValidationDoNotMutate(t *testing.T) {
 			case "reason":
 				req.Reason, code = "\n\x00", "INVALID_REQUEST"
 			}
-			before := read(c.Settings.ControlDB)
+			before := readDBWithWAL(c.Settings.ControlDB)
 			expectFault(t, code, func() { c.UpdateGrants("admin", "grants-update-001", id, req) })
-			if !bytes.Equal(before, read(c.Settings.ControlDB)) {
+			if !bytes.Equal(before, readDBWithWAL(c.Settings.ControlDB)) {
 				t.Fatal("rejected request changed state")
 			}
 		})

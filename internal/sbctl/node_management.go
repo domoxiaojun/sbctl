@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
+	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -574,15 +575,21 @@ func (w *Worker) RunNodeJob(job M) {
 		state = "failed"
 		f := PublicFault(err)
 		code, message = f.Code, f.Message
-		if code == "AUTHORIZATION_PENDING" || code == "LOCK_BUSY" || code == "CONFIG_SYNC_PENDING" || (input.Change != nil && contains([]string{"disable", "delete"}, input.Change.Action) && code == "NODE_UNREACHABLE") {
-			state, code, nextAttempt = "queued", "", timestamp()+1
+		if code == "AUTHORIZATION_PENDING" || code == "LOCK_BUSY" || code == "CONFIG_SYNC_PENDING" {
+			state, code, nextAttempt = "queued", "", timestamp()+2
+		} else if input.Change != nil && contains([]string{"disable", "delete"}, input.Change.Action) && code == "NODE_UNREACHABLE" {
+			state, code, nextAttempt = "queued", "", timestamp()+10
 		}
 	} else {
 		output = string(canonical(result))
 	}
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		d.Exec("UPDATE node_jobs SET state=?,result_json=?,error_code=?,message=?,updated_at=?,lease_owner=NULL,lease_until=? WHERE id=? AND lease_owner=?", state, output, code, message, now(), nextAttempt, job["id"], w.Owner)
-	})
+	if dbErr := Attempt(func() {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			d.Exec("UPDATE node_jobs SET state=?,result_json=?,error_code=?,message=?,updated_at=?,lease_owner=NULL,lease_until=? WHERE id=? AND lease_owner=?", state, output, code, message, now(), nextAttempt, job["id"], w.Owner)
+		})
+	}); dbErr != nil {
+		fmt.Fprintln(os.Stderr, "node_job_finish:", PublicFault(dbErr).Code)
+	}
 }
 func DiscoveryExport(path string) {
 	raw := object(runCommand([]string{"/usr/bin/tailscale", "status", "--json"}, nil, 10*time.Second))

@@ -1,9 +1,14 @@
 package sbctl
 
 import (
+	"encoding/json"
+	"fmt"
+	"io"
 	"math/big"
+	"os"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -92,10 +97,61 @@ func Paginate(rows []M, f Filters) M {
 
 type Views struct{ Settings Settings }
 
+const maxTelemetrySnapshot = 64 * 1024 * 1024
+
+var telemetryCache = struct {
+	sync.Mutex
+	path    string
+	size    int64
+	modNano int64
+	ino     uint64
+	nodes   M
+}{}
+
 func (v Views) Telemetry() M {
-	m := M{}
-	_ = Attempt(func() { m = mapping(object(read(v.Settings.TrafficSnapshot))["nodes"]) })
-	return m
+	path := v.Settings.TrafficSnapshot
+	if path == "" {
+		return M{}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			fmt.Fprintln(os.Stderr, "telemetry_stat:", err)
+		}
+		return M{}
+	}
+	size, modNano, ino := info.Size(), info.ModTime().UnixNano(), inode(info)
+	telemetryCache.Lock()
+	cached := telemetryCache.path == path && telemetryCache.size == size && telemetryCache.modNano == modNano && telemetryCache.ino == ino
+	cachedNodes := telemetryCache.nodes
+	telemetryCache.Unlock()
+	if cached && cachedNodes != nil {
+		return cachedNodes
+	}
+	var nodes M
+	readErr := Attempt(func() {
+		f, e := os.Open(path)
+		check(e)
+		defer f.Close()
+		b, e := io.ReadAll(io.LimitReader(f, maxTelemetrySnapshot+1))
+		check(e)
+		if len(b) > maxTelemetrySnapshot {
+			fail("INPUT_TOO_LARGE", "遥测快照超过 64 MiB 上限", 413)
+		}
+		var doc M
+		dec := json.NewDecoder(strings.NewReader(string(b)))
+		dec.UseNumber()
+		check(dec.Decode(&doc))
+		nodes = mapping(doc["nodes"])
+	})
+	if readErr != nil {
+		fmt.Fprintln(os.Stderr, "telemetry_read:", PublicFault(readErr).Code)
+		return M{}
+	}
+	telemetryCache.Lock()
+	telemetryCache.path, telemetryCache.size, telemetryCache.modNano, telemetryCache.ino, telemetryCache.nodes = path, size, modNano, ino, nodes
+	telemetryCache.Unlock()
+	return nodes
 }
 func (v Views) Quality(nodes []string, started string, t M) M {
 	q := M{"freshness": "current", "integrity_state": "ok", "has_historical_gap": false, "gap_count": int64(0), "started_at": started, "sampled_at": nil, "synced_at": nil}
@@ -327,7 +383,7 @@ func (v Views) usersWhere(filterID string) []M {
 			id := str(r["user_id"])
 			grants[id] = append(grants[id], str(r["group_id"]))
 		}
-		for _, r := range d.Rows("SELECT DISTINCT c.user_id,c.node_id,n.region FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE (?='' OR c.user_id=?)", filterID, filterID) {
+		for _, r := range d.Rows("SELECT DISTINCT c.user_id,c.node_id,n.region FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 AND (?='' OR c.user_id=?)", filterID, filterID) {
 			id := str(r["user_id"])
 			nodes[id] = append(nodes[id], str(r["node_id"]))
 			regions[id] = append(regions[id], str(r["region"]))
@@ -453,7 +509,7 @@ func (v Views) Subscription(id string) M {
 		}
 		total := integer(d.Value("SELECT count(DISTINCT node_id) FROM credentials WHERE user_id=? AND (revoked=0 OR EXISTS(SELECT 1 FROM users WHERE id=? AND status='disabled'))", id, id))
 		var ready int64
-		rev, known := (PublicStore{v.Settings.PublicDir}).livePublication(str(r["token_hash"]))
+		rev, known := v.Settings.publicStore().livePublication(str(r["token_hash"]))
 		if rev != nil {
 			count := d.Value(`SELECT (SELECT count(DISTINCT json_extract(value,'$.node_id')) FROM json_each(entries_json))
 			 FROM subscription_publications WHERE user_id=? AND generation=? AND revision=? AND kind='published'`, id, r["generation"], rev)

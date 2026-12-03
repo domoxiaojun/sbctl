@@ -54,7 +54,7 @@ func TestBackupRestoresSubscriptionsRevocationsAndTrafficInIsolation(t *testing.
 	if restored.AlertWebhookURL != "" || integer(object(read(filepath.Join(dest, "recovery.json")))["audit_sequence"]) < 1 {
 		t.Fatal("recovery point or webhook isolation failed")
 	}
-	public := PublicStore{restored.PublicDir}
+	public := PublicStore{Root: restored.PublicDir}
 	if string(public.Read(tokens["keep"], "mihomo.yaml")) != string(c.Public.Read(tokens["keep"], "mihomo.yaml")) {
 		t.Fatal("verified subscription changed")
 	}

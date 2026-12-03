@@ -215,13 +215,13 @@ func ResetAdminPassword(s Settings, name, password string) {
 	})
 }
 func Login(s Settings, name, password, client string) (string, M) {
+	subjects := reserveLoginAttempt(s, name, client)
 	select {
 	case loginSlots <- struct{}{}:
 		defer func() { <-loginSlots }()
 	default:
 		fail("LOGIN_BUSY", "登录请求繁忙，请稍后再试", 429)
 	}
-	subjects := reserveLoginAttempt(s, name, client)
 	var admin M
 	transaction(s.ControlDB, false, func(d *DB) {
 		admin = d.One("SELECT * FROM admins WHERE login_name=? AND enabled=1", name)
@@ -239,7 +239,7 @@ func Login(s Settings, name, password, client string) (string, M) {
 	transaction(s.ControlDB, true, func(d *DB) {
 		ts := timestamp()
 		d.Exec("DELETE FROM sessions WHERE expires_at<?", ts)
-		d.Exec("DELETE FROM login_failures WHERE subject IN (?,?,?)", subjects...)
+		d.Exec("DELETE FROM login_failures WHERE subject IN (?,?)", subjects[:2]...)
 		d.Exec("INSERT INTO sessions VALUES (?,?,?,?)", hash([]byte(t)), admin["id"], ts+float64(s.SessionSeconds), now())
 	})
 	return t, M{"admin_id": admin["id"], "display_name": admin["display_name"]}

@@ -30,3 +30,27 @@ export function formatTime(value: string | null | undefined, full = false) {
 }
 export const operationNames = { create_user: '添加用户', disable_user: '禁用用户', enable_user: '重新启用', update_grants: '调整授权', rotate_credentials: '轮换凭证', publish: '发布配置' } as const
 export const accountingModeNames = { both: '双向合计', download_only: '仅计下载', upload_only: '仅计上传', max_direction: '单向取大' } as const
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+      return true
+    }
+  } catch { /* Fallback to execCommand in insecure context */ }
+  try {
+    const area = document.createElement('textarea')
+    area.value = text
+    area.setAttribute('readonly', '')
+    area.style.position = 'fixed'
+    area.style.opacity = '0'
+    area.style.pointerEvents = 'none'
+    document.body.appendChild(area)
+    area.focus()
+    area.select()
+    const ok = document.execCommand('copy')
+    document.body.removeChild(area)
+    return ok
+  } catch {
+    return false
+  }
+}

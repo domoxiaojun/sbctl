@@ -72,7 +72,7 @@ e2e 自行启动 `15186`（开发版）和 `14186`（生产预览，读 `web/dis
 
 ### API 契约
 
-`contracts/openapi.json` 是唯一契约并嵌入二进制。Go 测试用 JSON Schema 校验真实响应；前端类型由它生成。改接口时四处要同步：`openapi.json`、Go handler（`api.go`）、`pnpm api:generate` 的产物、以及 `web/src/demo/transport.ts` 的演示实现。`scripts/update-node-contract.mjs` 是向契约批量追加节点/管理 schema 的补丁脚本，会原地重写 `openapi.json`。
+`contracts/openapi.json` 是唯一契约并嵌入二进制。Go 测试用 JSON Schema 校验真实响应；前端类型由它生成。改接口时四处要同步：`openapi.json`、Go handler（`api.go`）、`pnpm api:generate` 的产物、以及 `web/src/demo/transport.ts` 的演示实现。
 
 ### 前端
 

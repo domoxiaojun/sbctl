@@ -12,6 +12,7 @@ import (
 	"sbctl/contracts"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -224,13 +225,19 @@ func ControllerMain(args []string) int {
 				go t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
 				_ = c.Doctor()
 				stopTelemetryExport := c.hub().startTelemetryExport(ctx, t, 2*time.Second)
-				defer stopTelemetryExport()
+				defer func() { _ = Attempt(stopTelemetryExport) }()
+				var workerWG sync.WaitGroup
 				if *embeddedWorker {
 					w := NewWorker(c, nil)
 					w.ExportInventory()
-					go w.Run(ctx, *parallel)
+					workerWG.Add(1)
+					go func() {
+						defer workerWG.Done()
+						w.Run(ctx, *parallel)
+					}()
 				}
 				serving(ctx, *listen, API(c))
+				workerWG.Wait()
 			case "sync":
 				f := argsFor(cmd, rest)
 				parallel := f.Int("parallel", 4, "")

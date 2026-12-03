@@ -29,6 +29,7 @@ type Settings struct {
 	TrafficDB               string   `toml:"traffic_db"`
 	TrafficSnapshot         string   `toml:"traffic_snapshot"`
 	PublicDir               string   `toml:"public_dir"`
+	PublicAccessDir         string   `toml:"public_access_dir,omitempty"`
 	KeyFile                 string   `toml:"key_file"`
 	PublicBaseURL           string   `toml:"public_base_url"`
 	AllowedOrigins          []string `toml:"allowed_origins"`
@@ -76,6 +77,22 @@ func env(name, fallback string) string {
 		return s
 	}
 	return fallback
+}
+func (s Settings) publicStore() PublicStore {
+	accessDir := s.PublicAccessDir
+	if accessDir == "" {
+		accessDir = env("SBCTL_ACCESS_DIR", "")
+	}
+	return PublicStore{Root: s.PublicDir, AccessDir: accessDir}
+}
+func parseCommaList(raw string) []string {
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		if v := strings.TrimSpace(item); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 func LoadSettings() Settings {
 	s := DefaultSettings()

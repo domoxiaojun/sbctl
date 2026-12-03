@@ -15,13 +15,22 @@ import (
 
 var subscriptionFiles = []string{"surge.conf", "mihomo.yaml", "proxies.yaml", "sing-box.json", "v2ray.txt"}
 
-type PublicStore struct{ Root string }
+type PublicStore struct {
+	Root      string
+	AccessDir string
+}
 
+func (p PublicStore) accessDir() string {
+	if p.AccessDir != "" {
+		return p.AccessDir
+	}
+	return filepath.Join(p.Root, "access")
+}
 func (p PublicStore) Lock() func() {
 	return fileLock(filepath.Join(filepath.Dir(p.Root), "publication.lock"), 3*time.Second)
 }
 func (p PublicStore) AccessLock() func() {
-	return fileLock(filepath.Join(filepath.Dir(p.Root), "access.lock"), 3*time.Second)
+	return fileLock(filepath.Join(p.accessDir(), ".access.lock"), 3*time.Second)
 }
 func (p PublicStore) Current() M {
 	path := filepath.Join(p.Root, "index.json")
@@ -36,7 +45,7 @@ func (p PublicStore) Revoke(key string) {
 	atomicWrite(filepath.Join(p.Root, "index.json"), canonical(idx), 0644)
 	if hashRE.MatchString(key) {
 		_ = os.RemoveAll(filepath.Join(p.Root, "data", key))
-		_ = os.Remove(filepath.Join(p.Root, "access", key+".jsonl"))
+		_ = os.Remove(filepath.Join(p.accessDir(), key+".jsonl"))
 	}
 }
 func publicationManifest(files map[string]string) M {
@@ -128,14 +137,17 @@ func (p PublicStore) RecordAccess(t, clientIP, ua, format, status string) {
 		return
 	}
 	key := hash([]byte(t))
-	if len(mapping(p.Current()[key])) == 0 {
+	idx := p.Current()
+	if len(mapping(idx[key])) == 0 {
 		return
 	}
 	unlock := p.AccessLock()
 	defer unlock()
-	accessPath := filepath.Join(p.Root, "access", key+".jsonl")
+	accessDir := p.accessDir()
+	accessPath := filepath.Join(accessDir, key+".jsonl")
+	isNewFile := !exists(accessPath)
 	var lines []string
-	if exists(accessPath) {
+	if !isNewFile {
 		for _, line := range strings.Split(strings.TrimSpace(string(read(accessPath))), "\n") {
 			if strings.TrimSpace(line) != "" {
 				lines = append(lines, line)
@@ -155,18 +167,35 @@ func (p PublicStore) RecordAccess(t, clientIP, ua, format, status string) {
 	check(err)
 	lines = append(lines, string(rec))
 	atomicWrite(accessPath, []byte(strings.Join(lines, "\n")+"\n"), 0644)
+	if isNewFile {
+		if entries, err := os.ReadDir(accessDir); err == nil {
+			for _, entry := range entries {
+				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
+					continue
+				}
+				staleKey := strings.TrimSuffix(entry.Name(), ".jsonl")
+				if hashRE.MatchString(staleKey) && idx[staleKey] == nil {
+					_ = os.Remove(filepath.Join(accessDir, entry.Name()))
+				}
+			}
+		}
+	}
 }
 func (p PublicStore) ReadAccess(key string) M {
+	empty := M{"items": []M{}, "unique_ips_24h": 0, "blocked_count": 0, "leak_warning": false}
 	if !hashRE.MatchString(key) {
-		return M{"items": []M{}, "unique_ips_24h": 0, "blocked_count": 0, "leak_warning": false}
+		return empty
 	}
-	unlock := p.AccessLock()
-	defer unlock()
-	accessPath := filepath.Join(p.Root, "access", key+".jsonl")
-	if !exists(accessPath) {
-		return M{"items": []M{}, "unique_ips_24h": 0, "blocked_count": 0, "leak_warning": false}
+	accessPath := filepath.Join(p.accessDir(), key+".jsonl")
+	var raw []byte
+	if err := Attempt(func() {
+		if exists(accessPath) {
+			raw = read(accessPath)
+		}
+	}); err != nil || len(raw) == 0 {
+		return empty
 	}
-	rawLines := strings.Split(strings.TrimSpace(string(read(accessPath))), "\n")
+	rawLines := strings.Split(strings.TrimSpace(string(raw)), "\n")
 	items := make([]M, 0, len(rawLines))
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
 	ips24h := map[string]bool{}

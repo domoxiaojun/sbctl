@@ -275,16 +275,25 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 	// Current Asia/Singapore cycles reuse Views.hostInterface when ControlDB matches so
 	// billing and interface panels always read identical continuity numbers.
 	if isCurrent && tz == "Asia/Singapore" {
-		var dbReset int
+		dbReset, dbTz := 1, "Asia/Singapore"
+		reqReset := cfg.ResetDay
+		if reqReset == 0 {
+			reqReset = 1
+		}
 		_ = Attempt(func() {
 			transaction(s.ControlDB, false, func(d *DB) {
-				dbReset = int(integer(d.Value("SELECT reset_day FROM node_billing WHERE node_id=?", nodeID)))
+				if row := d.One("SELECT reset_day,cycle_timezone FROM node_billing WHERE node_id=?", nodeID); row != nil {
+					if r := int(integer(row["reset_day"])); r > 0 {
+						dbReset = r
+					}
+					if t := str(row["cycle_timezone"]); t != "" {
+						dbTz = t
+					}
+				}
 			})
 		})
-		if dbReset == 0 {
-			dbReset = 1
-		}
-		if dbReset == cfg.ResetDay {
+		expStart, expEnd := billingCycleWindowIn(nowTime, dbReset, trafficZone)
+		if dbReset == reqReset && dbTz == tz && cycleStart.Equal(expStart) && cycleEnd.Equal(expEnd) {
 			var info M
 			if err := Attempt(func() { info = Views{s}.hostInterface(url.Values{"node": {nodeID}}, nowTime) }); err == nil && info != nil {
 				if info["cycle_rx_bytes"] != nil {
@@ -311,13 +320,11 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 	lastDaySG := startOfTrafficDay(endCap).Format(time.DateOnly)
 	var rows []M
 	var primaryName string
-	var liveGaps int64
 	_ = Attempt(func() {
 		readTrafficDB(s.TrafficDB, func(d *DB) {
-			active := d.One("SELECT name,gaps FROM host_interfaces WHERE node_id=? ORDER BY sampled_ns DESC, name LIMIT 1", nodeID)
+			active := d.One("SELECT name FROM host_interfaces WHERE node_id=? ORDER BY sampled_ns DESC, name LIMIT 1", nodeID)
 			if active != nil {
 				primaryName = str(active["name"])
-				liveGaps = integer(active["gaps"])
 			} else {
 				primaryName = str(d.Value("SELECT name FROM host_interface_days WHERE node_id=? ORDER BY day DESC, covered_ns DESC, name LIMIT 1", nodeID))
 			}
@@ -329,7 +336,7 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 	if len(rows) == 0 {
 		return rxSum, txSum, "unavailable"
 	}
-	hasGap := liveGaps > 0
+	hasGap := false
 	partialBoundary := false
 	for _, r := range rows {
 		dayKey := str(r["day"])

@@ -13,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { BackLink, DataState, FilterSelect, KeyValue, PageHeader } from './common'
 import { StatusBadge } from './status'
 import { RestartNodeButton } from './node-tasks'
-import { formatTime } from '@/lib/format'
+import { copyText, formatTime } from '@/lib/format'
 
 type Draft = Schema['NodeDraft']
 type BootstrapTLS = NonNullable<Schema['NodeEnrollInput']['anytls']>
@@ -74,12 +74,15 @@ function useNodeJob(id: string) {
   })
 }
 
-function Field({ name, label, value, onChange, required = false, hint, placeholder, readOnly = false, type = 'text' }: { name: string; label: string; value: string; onChange: (value: string) => void; required?: boolean; hint?: string; placeholder?: string; readOnly?: boolean; type?: string }) {
-  return <div className="field"><Label htmlFor={name}>{label}{required && <span aria-hidden="true" className="text-destructive"> *</span>}</Label><Input id={name} type={type} value={value} onChange={e => onChange(e.target.value)} required={required} readOnly={readOnly} placeholder={placeholder} autoComplete="off" />{hint && <p className="text-xs text-muted-foreground leading-5">{hint}</p>}</div>
+function Field({ name, label, value, onChange, onBlur, required = false, hint, placeholder, readOnly = false, type = 'text' }: { name: string; label: string; value: string; onChange: (value: string) => void; onBlur?: () => void; required?: boolean; hint?: string; placeholder?: string; readOnly?: boolean; type?: string }) {
+  return <div className="field"><Label htmlFor={name}>{label}{required && <span aria-hidden="true" className="text-destructive"> *</span>}</Label><Input id={name} type={type} value={value} onChange={e => onChange(e.target.value)} onBlur={onBlur} required={required} readOnly={readOnly} placeholder={placeholder} autoComplete="off" />{hint && <p className="text-xs text-muted-foreground leading-5">{hint}</p>}</div>
 }
 
 function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (next: Billing) => void }) {
   const [gibInput, setGibInput] = useState(() => bytesToGibText(billing.quota_bytes))
+  const [warnInput, setWarnInput] = useState(() => String(billing.warn_percent))
+  const [drainInput, setDrainInput] = useState(() => String(billing.auto_drain_percent ?? 0))
+  const [resetInput, setResetInput] = useState(() => String(billing.reset_day))
   return <div className="space-y-4 rounded-xl border p-4">
     <div>
       <h3 className="text-sm font-medium">代理入口月配额（可选）</h3>
@@ -95,6 +98,7 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
           setGibInput(val)
           onChange({ ...billing, quota_bytes: gibTextToBytes(val) })
         }}
+        onBlur={() => setGibInput(bytesToGibText(billing.quota_bytes))}
         placeholder="0 关闭提醒，例如 1024"
         hint="1024 GiB = 1 TiB"
       />
@@ -102,8 +106,15 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
         name="billing-reset-day"
         label="每月重置日 (1-31)"
         type="number"
-        value={String(billing.reset_day)}
-        onChange={val => onChange({ ...billing, reset_day: Math.min(31, Math.max(1, Number(val) || 1)) })}
+        value={resetInput}
+        onChange={val => {
+          setResetInput(val)
+          const parsed = Math.trunc(Number(val))
+          if (val.trim() !== '' && Number.isFinite(parsed)) {
+            onChange({ ...billing, reset_day: Math.min(31, Math.max(1, parsed)) })
+          }
+        }}
+        onBlur={() => setResetInput(String(billing.reset_day))}
         hint="大小月与二月自动对齐月末"
       />
       <div className="field">
@@ -124,8 +135,15 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
         name="billing-warn-percent"
         label="预警阈值 (%)"
         type="number"
-        value={String(billing.warn_percent)}
-        onChange={val => onChange({ ...billing, warn_percent: Math.min(100, Math.max(1, Number(val) || 80)) })}
+        value={warnInput}
+        onChange={val => {
+          setWarnInput(val)
+          const parsed = Math.trunc(Number(val))
+          if (val.trim() !== '' && Number.isFinite(parsed)) {
+            onChange({ ...billing, warn_percent: Math.min(100, Math.max(1, parsed)) })
+          }
+        }}
+        onBlur={() => setWarnInput(String(billing.warn_percent))}
         hint="达到百分比时触发告警"
       />
     </div>
@@ -165,11 +183,15 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
         name="billing-auto-drain"
         label="超额自动熔断阈值 (%)"
         type="number"
-        value={String(billing.auto_drain_percent ?? 0)}
+        value={drainInput}
         onChange={val => {
-          const n = Math.trunc(Number(val) || 0)
-          onChange({ ...billing, auto_drain_percent: n <= 0 ? 0 : Math.min(100, Math.max(50, n)) })
+          setDrainInput(val)
+          const n = Math.trunc(Number(val))
+          if (val.trim() !== '' && Number.isFinite(n)) {
+            onChange({ ...billing, auto_drain_percent: n <= 0 ? 0 : Math.min(100, Math.max(50, n)) })
+          }
         }}
+        onBlur={() => setDrainInput(String(billing.auto_drain_percent ?? 0))}
         hint="0 关闭；设 50~100 时达标自动排空凭据，新周期自动恢复"
       />
     </div>
@@ -195,8 +217,7 @@ function suggestedID(address: string) {
 function InstallCommand({ command }: { command: string }) {
   const [copyState, setCopyState] = useState('')
   const copy = async () => {
-    try { await navigator.clipboard.writeText(command); setCopyState('已复制') }
-    catch { setCopyState('请在下方文本框全选复制。') }
+    setCopyState(await copyText(command) ? '已复制' : '请在下方文本框全选复制。')
   }
   return <div className="space-y-2"><Button type="button" variant="outline" onClick={() => { void copy() }}><Copy size={14} />复制部署命令</Button><span role="status" className="ml-2 text-xs">{copyState}</span><details open={copyState.startsWith('请') || undefined}><summary className="cursor-pointer text-sm">查看部署命令</summary><Textarea aria-label="部署命令" readOnly value={command} rows={8} className="font-mono text-xs" /></details></div>
 }
@@ -233,7 +254,7 @@ export function NodeSetupPage() {
 function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const edit = !!initial
   const recoveryKey = `sbctl-node-management:${initial?.draft.id ?? 'new'}`
-  const [recovered] = useState(() => {
+  const [rawRecovered] = useState(() => {
     try {
       const raw = sessionStorage.getItem(recoveryKey)
       return raw ? JSON.parse(raw) as { mode?: 'enroll' | 'adopt'; controlUrl?: string; firstTLS?: BootstrapTLS | null; trafficInterface?: string; draft?: Draft; billing?: Billing; step?: number; jobId?: string; inspectionId?: string; submitKey?: string; version?: number } : null
@@ -241,6 +262,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
       return null
     }
   })
+  const recovered = edit && rawRecovered && rawRecovered.version !== initial?.version ? null : rawRecovered
 
   const [mode, setMode] = useState<'enroll' | 'adopt'>(edit ? 'adopt' : (recovered?.mode ?? 'enroll'))
   const [draft, setDraft] = useState<Draft>(() => {
@@ -249,6 +271,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   })
   const [billing, setBilling] = useState<Billing>(recovered?.billing ?? initial?.billing ?? defaultBilling)
   const [controlUrl, setControlUrl] = useState(() => recovered?.controlUrl ?? '')
+  const [controlUrlTouched, setControlUrlTouched] = useState(() => recovered?.controlUrl !== undefined)
   const [trafficInterface, setTrafficInterface] = useState(recovered?.trafficInterface ?? '')
   const [firstTLS, setFirstTLS] = useState<BootstrapTLS | null>(recovered?.firstTLS ?? null)
   const updateTLS = (value: BootstrapTLS | null) => { setFirstTLS(value); setSubmitKey(crypto.randomUUID()) }
@@ -267,7 +290,8 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const job = useNodeJob(jobId), inspection = useNodeJob(inspectionId)
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: mode === 'enroll' })
   const onboarding = useQuery({ queryKey: ['node-onboarding'], queryFn: ({ signal }) => api.nodeOnboarding(signal), enabled: mode === 'enroll' })
-  const resolvedControlUrl = controlUrl || onboarding.data?.control_url || location.origin
+  const defaultControlUrl = onboarding.data?.control_url || location.origin
+  const resolvedControlUrl = controlUrlTouched ? controlUrl : (controlUrl || defaultControlUrl)
   const availableGroups = groups.data ?? []
   const selectHost = (address: string, name: string) => {
     setDraft(d => ({ ...d, name, id: mode === 'enroll' ? suggestedID(address) : d.id, connection: { ...d.connection, address } }))
@@ -275,8 +299,9 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   }
 
   const enrollMutation = useMutation({
-    mutationFn: () => api.enrollNode({ draft, billing, control_url: resolvedControlUrl, ...(firstTLS && { anytls: firstTLS }), ...(trafficInterface && { traffic_interface: trafficInterface }) }, submitKey),
+    mutationFn: () => api.enrollNode({ draft, billing, control_url: resolvedControlUrl.trim() || defaultControlUrl, ...(firstTLS && { anytls: firstTLS }), ...(trafficInterface && { traffic_interface: trafficInterface }) }, submitKey),
     onSuccess: result => {
+      try { sessionStorage.removeItem(recoveryKey) } catch { /* ignore */ }
       setEnrolled(result)
       void client.invalidateQueries({ queryKey: ['nodes'] })
       void client.invalidateQueries({ queryKey: ['groups'] })
@@ -296,12 +321,13 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const busy = submit.isPending || (job.data && ['queued', 'running'].includes(job.data.state))
 
   useEffect(() => {
+    if (enrolled) return
     try {
-      sessionStorage.setItem(recoveryKey, JSON.stringify({ mode, controlUrl, firstTLS, trafficInterface, draft, billing, step, jobId, inspectionId, submitKey, version }))
+      sessionStorage.setItem(recoveryKey, JSON.stringify({ mode, ...(controlUrlTouched ? { controlUrl } : {}), firstTLS, trafficInterface, draft, billing, step, jobId, inspectionId, submitKey, version }))
     } catch {
       /* best effort */
     }
-  }, [recoveryKey, mode, controlUrl, firstTLS, trafficInterface, draft, billing, step, jobId, inspectionId, submitKey, version])
+  }, [recoveryKey, enrolled, mode, controlUrlTouched, controlUrl, firstTLS, trafficInterface, draft, billing, step, jobId, inspectionId, submitKey, version])
 
   useEffect(() => {
     if (job.data?.state === 'completed' && step === 3) {
@@ -394,7 +420,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
             {!firstTLS && <Field name="enroll-public-host" label="公网地址或域名（可选）" value={draft.public_host} onChange={v => update('public_host', v)} />}
             <Field name="enroll-interface" label="VPS 公网网卡（可选）" value={trafficInterface} onChange={v => { setTrafficInterface(v); setSubmitKey(crypto.randomUUID()) }} placeholder="例如 ens3" hint="填写这台 VPS 的实际接口名。留空关闭网卡计量，使用前需选用支持网卡上报的节点镜像。" />
             <Field name="enroll-config-dir" label="配置目录" value={draft.config_dir} onChange={v => update('config_dir', v)} required />
-            <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} required hint="VPS 需要能经 Tailscale 访问此地址。" />
+            <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrlTouched(true); setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} required hint="VPS 需要能经 Tailscale 访问此地址。" />
           </div><div className="mt-4"><BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(crypto.randomUUID()) }} /></div></details>
           {(error || enrollMutation.error) && <p role="alert" className="field-error">{error || enrollMutation.error?.message}</p>}
           <div className="flex justify-end"><Button type="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>

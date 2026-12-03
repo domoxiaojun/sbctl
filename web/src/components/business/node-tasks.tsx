@@ -17,10 +17,14 @@ export function RestartNodeButton({ config }: { config: Schema['NodeConfiguratio
 export function NodeTasks({ nodeId }: { nodeId: string }) {
   const client = useQueryClient()
   const query = useQuery({ queryKey: ['node-jobs', nodeId], queryFn: ({ signal }) => api.nodeJobs(nodeId, signal), refetchInterval: q => q.state.data?.some(j => ['queued', 'running'].includes(j.state)) ? 1000 : false })
-  const refreshed = useRef('')
+  const refreshed = useRef<string | null>(null)
   useEffect(() => {
     if (!query.data) return
     const completed = query.data.filter(j => ['completed', 'failed'].includes(j.state)).map(j => `${j.id}:${j.state}:${j.updated_at}`).join('|')
+    if (refreshed.current === null) {
+      refreshed.current = completed
+      return
+    }
     if (completed === refreshed.current) return
     refreshed.current = completed
     for (const key of [['node-config', nodeId], ['node', nodeId], ['nodes']]) void client.invalidateQueries({ queryKey: key })
