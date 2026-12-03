@@ -84,9 +84,7 @@ func (c *Control) NodeJob(id string) M {
 }
 func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 	input.Draft.Validate()
-	if (input.DesiredContainer != "" && !containerName(input.DesiredContainer)) || (input.DesiredImage != "" && !imageReference(input.DesiredImage)) {
-		fail("INVALID_REQUEST", "目标容器名或镜像名称格式无效", 422)
-	}
+
 	if !contains([]string{"inspect", "configure", "check", "verify_inbounds", "protocols", "protocol_change", "config", "config_change", "restart"}, input.Kind) {
 		fail("INVALID_REQUEST", "未知节点操作", 422)
 	}
@@ -119,6 +117,7 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 		if out = c.replay(d, actor, key, path, input); out != nil {
 			return
 		}
+		rejectComposeChange(input)
 		if integer(d.Value("SELECT count(*) FROM node_jobs WHERE state IN ('queued','running')")) >= 20 {
 			fail("QUEUE_BUSY", "节点检查队列繁忙，请稍后重试", 429)
 		}
@@ -238,14 +237,18 @@ func (c *Control) NodeConfig(id string) M {
 	return M{"protocol_catalog": catalog, "draft": draft, "billing": billingCfg, "version": integer(row["config_version"]), "binding": binding, "checked_at": row["checked_at"], "last_check": last}
 }
 
-func renderSingleContainerCompose(controlURL, nodeID, code string, draft NodeDraft) string {
+func renderSingleContainerCompose(controlURL, nodeID, code string, draft NodeDraft, options NodeBootstrapOptions, image string) string {
+	iface := ""
+	if options.TrafficInterface != "" {
+		iface = "      SBCTL_TRAFFIC_INTERFACE: " + strconv.Quote(options.TrafficInterface) + "\n"
+	}
 	container := draft.Container
 	if container == "" {
 		container = "sing-box"
 	}
 	return fmt.Sprintf(`services:
   sing-box:
-    image: ${SING_BOX_IMAGE:?set an image with the embedded sbctl Agent}
+    image: %s
     container_name: %s
     network_mode: host
     restart: unless-stopped
@@ -253,18 +256,23 @@ func renderSingleContainerCompose(controlURL, nodeID, code string, draft NodeDra
       SBCTL_CONTROL_URL: %s
       SBCTL_NODE_ID: %s
       SBCTL_REGISTRATION_CODE: %s
-    volumes:
+%s    volumes:
       - type: bind
         source: %s
         target: /etc/sing-box
       - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl
-    command: ["-c", "/etc/sing-box/config.json", "run"]
-`, strconv.Quote(container), strconv.Quote(controlURL), strconv.Quote(nodeID), strconv.Quote(code), strconv.Quote(strings.ReplaceAll(draft.ConfigDir, "$", "$$")))
+%s    command: ["-c", "/etc/sing-box/config.json", "run"]
+`, pinnedNodeImage(image), strconv.Quote(container), strconv.Quote(controlURL), strconv.Quote(nodeID), strconv.Quote(code), iface, strconv.Quote(strings.ReplaceAll(draft.ConfigDir, "$", "$$")), options.AnyTLS.mounts())
 }
 
-func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBilling, controlURL string) M {
+func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBilling, controlURL string, options NodeBootstrapOptions) M {
+	tls := options.AnyTLS
+	if options.TrafficInterface != "" && !validInterfaceName(options.TrafficInterface) {
+		fail("INVALID_REQUEST", "网卡名须为 1 至 15 个有效字符", 422)
+	}
 	draft.Validate()
 	validateNodeLabels(draft)
+	tls.validate(draft)
 	if billing != nil {
 		billing.NormalizeAndValidate()
 	}
@@ -272,6 +280,9 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 	nowUnix := timestamp()
 	path := "/nodes/enroll"
 	baseURL := strings.TrimRight(controlURL, "/")
+	if baseURL == "" {
+		baseURL = c.Settings.AgentControlURL
+	}
 	if baseURL == "" && len(c.Settings.AllowedOrigins) > 0 {
 		baseURL = strings.TrimRight(c.Settings.AllowedOrigins[0], "/")
 	}
@@ -280,9 +291,18 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 		fail("INVALID_REQUEST", "请填写节点可访问的 HTTP 或 HTTPS 主控地址", 422)
 	}
 	reqBody := M{"draft": draft, "billing": billing, "control_url": baseURL}
+	if options.TrafficInterface != "" {
+		reqBody["traffic_interface"] = options.TrafficInterface
+	}
+	if tls != nil {
+		reqBody["anytls"] = tls
+	}
 	var out M
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if out = c.replay(d, actor, key, path, reqBody); out != nil {
+			if out["install_command"] == nil {
+				out["install_command"] = nodeInstallCommand(baseURL, str(out["registration_code"]), draft, options, bootstrapImage)
+			}
 			return
 		}
 		if other := d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", draft.Connection.Address, draft.ID); other != nil {
@@ -297,7 +317,9 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, draft.PublicHost, string(canonical(draft.Connection)), "[]", zeros, "sha256:"+zeros, now())
 		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, draft.ID)
-		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,'{}')", draft.ID)
+		image := pinnedNodeImage(c.Settings.AgentImage)
+		binding := M{"bootstrap_image": image, "bootstrap_interface": options.TrafficInterface, "bootstrap_draft": draft, "bootstrap_control_url": baseURL, "bootstrap_anytls": tls, "config_dir": draft.ConfigDir}
+		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,?)", draft.ID, string(canonical(binding)))
 		if billing != nil {
 			saveNodeBilling(d, draft.ID, billing)
 		}
@@ -308,7 +330,8 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			"node_id":           draft.ID,
 			"registration_code": code,
 			"expires_at":        time.Now().UTC().Add(agentRegistrationLifetime).Format(time.RFC3339Nano),
-			"compose_yaml":      renderSingleContainerCompose(baseURL, draft.ID, code, draft),
+			"compose_yaml":      renderSingleContainerCompose(baseURL, draft.ID, code, draft, options, image),
+			"install_command":   nodeInstallCommand(baseURL, code, draft, options, image),
 		}
 		c.remember(d, actor, key, path, reqBody, out, 201, true)
 		audit(d, actor, "enroll_node", draft.ID, "登记单容器节点并签发注册码")
@@ -359,6 +382,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		c.remember(d, actor, key, path, body, out, 200, false)
 		audit(d, actor, "edit_node", id, "修改节点资料与计费规则")
 	})
+	c.hub().invalidateAgentAuth(id)
 	return out
 }
 func (w *Worker) ClaimNodeJob() M {
@@ -484,10 +508,11 @@ func (w *Worker) RunNodeJob(job M) {
 				w.ExportInventory()
 				break
 			}
+			rejectComposeChange(input) // Also check queued jobs persisted by previous releases.
 			if !boolean(observation["can_adopt"]) {
 				fail("NODE_NOT_READY", "检查结果尚不满足接管条件", 409)
 			}
-			result = w.Transport.Call(draft.Connection, M{"action": "configure", "node_id": draft.ID, "inspection": observation, "request_id": str(job["id"]), "desired_container": input.DesiredContainer, "desired_image": input.DesiredImage}, false)
+			result = w.Transport.Call(draft.Connection, M{"action": "configure", "node_id": draft.ID, "inspection": observation, "request_id": str(job["id"])}, false)
 			if str(result["node_id"]) != draft.ID {
 				fail("NODE_IDENTITY", "节点响应身份不匹配")
 			}
@@ -523,6 +548,7 @@ func (w *Worker) RunNodeJob(job M) {
 				saveProbeVerification(d, draft.ID, result)
 				audit(d, "worker", "configure_node", draft.ID, "节点绑定已确认并保存")
 			})
+			c.hub().invalidateAgentAuth(draft.ID)
 			w.ExportInventory()
 		}
 		if result["error"] != nil {
@@ -618,7 +644,8 @@ func (c *Control) Onboarding() M {
 			"在受管 VPS 准备 /etc/sing-box/config.json，设置 SING_BOX_IMAGE 为带内嵌 sbctl Agent 的镜像后启动单容器（无需安装 sbctl-node 二进制、SSH 账号或启动守卫）",
 			"容器启动后自动经 Tailscale 向主控完成 Token 注册、进程内热重载接管与实时流量上报",
 		},
-		"release": Version,
+		"release":     Version,
+		"control_url": c.Settings.AgentControlURL,
 	}
 }
 

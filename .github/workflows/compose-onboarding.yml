@@ -1,0 +1,33 @@
+name: Compose onboarding
+
+on:
+  pull_request:
+    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', '.github/workflows/compose-onboarding.yml']
+  push:
+    branches: [main]
+    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', '.github/workflows/compose-onboarding.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: compose-onboarding-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  onboard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Build controller from this revision
+        run: go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sbctl-compose-test" ./cmd/sbctl
+      - name: Exercise the generated installer with the pinned release image
+        run: bash scripts/compose-onboarding-smoke.sh "$RUNNER_TEMP/sbctl-compose-test"

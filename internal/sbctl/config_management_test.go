@@ -121,7 +121,7 @@ func (c *configTransport) Call(_ NodeConnection, body M, _ bool) M {
 	case "config":
 		return c.view
 	case "config_change":
-		endpoints := normalizeEndpoints([]Endpoint{{"anytls", "anytls-in", "example.test", 443, "example.test", []string{"h3"}, ""}, {"tuic", "tuic-in", "example.test", 443, "example.test", []string{"h3"}, ""}})
+		endpoints := normalizeEndpoints([]Endpoint{{Protocol: "anytls", Tag: "anytls-in", Server: "example.test", Port: 443, SNI: "example.test", ALPN: []string{"h3"}}, {Protocol: "tuic", Tag: "tuic-in", Server: "example.test", Port: 443, SNI: "example.test", ALPN: []string{"h3"}}})
 		h := strings.Repeat("c", 64)
 		return M{
 			"node_id": "node_hk", "ready": true, "template_hash": h,

@@ -13,6 +13,7 @@ export default function Overview() {
   const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: 5_000 })
   if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
   const data = query.data
+  const rateNodes = data.rate_node_count ?? data.fresh_node_count
   const onlinePercent = data.node_count ? data.online_count / data.node_count * 100 : 0
   const degradedEnd = data.node_count ? (data.online_count + data.degraded_count) / data.node_count * 100 : 0
 
@@ -20,7 +21,16 @@ export default function Overview() {
     <PageHeader title="全局总览" description="查看单容器节点运行状况、实时吞吐与待办事项。" action={<><Button variant="outline" aria-label="刷新总览" disabled={query.isFetching} onClick={() => { void query.refetch() }}><RefreshCw className={query.isFetching ? 'animate-spin' : ''} /><span className="hide-small">刷新数据</span></Button></>} />
     <div className="metric-grid">
       <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">已登记节点<span className="metric-icon"><Server /></span></div><div className="metric-value">{data.node_count}<small>个节点</small></div><div className="metric-meta"><span className="metric-pill"><span className="online-dot" />{data.online_count} 在线</span><span>分布在 {data.regions.length} 个地区</span></div></CardContent></Card>
-      <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">实时总吞吐<span className="metric-icon"><Activity /></span></div><div className="metric-value tabular-nums text-xl sm:text-2xl">↓ {formatRate(data.download_bps)}</div><div className="metric-meta"><span className="tabular-nums">↑ {formatRate(data.upload_bps)}</span><span>· {data.active_connections} 活跃连接</span></div></CardContent></Card>
+      <Card className="metric-card gap-0 py-0"><CardContent className="p-5">
+        <div className="metric-label">实时总吞吐<span className="metric-icon"><Activity /></span></div>
+        <div className="metric-value tabular-nums text-xl sm:text-2xl">{rateNodes > 0 ? `↓ ${formatRate(data.download_bps)}` : data.fresh_node_count > 0 ? '等待下一次速率采样' : '暂无实时采样'}</div>
+        <div className="metric-meta flex-wrap">
+          {rateNodes > 0 && <span className="tabular-nums">↑ {formatRate(data.upload_bps)}</span>}
+          {data.fresh_node_count > 0 && <span>{data.active_connections} 活跃连接</span>}
+          <span>采样覆盖 {data.fresh_node_count}/{data.node_count} 台</span>
+          {rateNodes !== data.fresh_node_count && <span>速率覆盖 {rateNodes}/{data.node_count} 台</span>}
+        </div>
+      </CardContent></Card>
       <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">已启用用户<span className="metric-icon violet"><Users /></span></div><div className="metric-value">{data.user_count}<small>位用户</small></div><div className="metric-meta"><Users size={13} /><span>独立身份，按组授权</span></div></CardContent></Card>
       <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">需关注与待办<span className="metric-icon amber"><ListChecks /></span></div><div className="metric-value">{data.degraded_count + data.offline_count + data.pending_count}<small>项</small></div><div className="metric-meta"><span>{data.degraded_count + data.offline_count} 节点关注 · </span><Link to="/operations" className="metric-action">{data.pending_count} 待办 <ArrowRight /></Link></div></CardContent></Card>
     </div>

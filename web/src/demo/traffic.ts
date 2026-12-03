@@ -1,4 +1,5 @@
 import type { Schema } from '../api/types'
+import { bucketTime, dimensions, filterDimensions, metricValue, type Dimension, type Metric } from '../lib/connection-analysis'
 import { calendarDate, dateError, hourlyAllowed, trafficTotals } from '../lib/traffic'
 
 type State = { nodes: Schema['Node'][] }
@@ -60,23 +61,26 @@ export function demoTraffic(state: State, params: URLSearchParams, now: number):
 export function demoTrafficLive(state: State, params: URLSearchParams, now: number): Schema['LiveTraffic'] {
  const filterNode = params.get('node') || ''
  const selected = state.nodes.filter(n => !filterNode || n.id === filterNode)
- const points: Schema['LivePoint'][] = Array.from({ length: 24 }, (_, idx) => {
+ const reporting = selected.filter(n => n.live_fresh)
+ const measured = reporting.filter(n => n.live_rate_valid !== false)
+ const points: Schema['LivePoint'][] = Array.from({ length: reporting.length ? 24 : 0 }, (_, idx) => {
   const wave = 0.75 + 0.25 * Math.sin((now / 2000) + idx * 0.45)
-  const up = Math.round(selected.reduce((s, n) => s + n.upload_bps, 0) * wave)
-  const down = Math.round(selected.reduce((s, n) => s + n.download_bps, 0) * wave)
-  const act = selected.reduce((s, n) => s + n.active_connections, 0)
-  return { timestamp: new Date(now - (23 - idx) * 2000).toISOString(), upload_bps: up, download_bps: down, active_connections: act }
+  const up = Math.round(measured.reduce((s, n) => s + n.upload_bps, 0) * wave)
+  const down = Math.round(measured.reduce((s, n) => s + n.download_bps, 0) * wave)
+  const act = reporting.reduce((s, n) => s + n.active_connections, 0)
+  return { timestamp: new Date(now - (23 - idx) * 2000).toISOString(), upload_bps: up, download_bps: down, active_connections: act, sampled_nodes: reporting.length, rate_nodes: measured.length }
  })
- const nodes: Schema['LiveNode'][] = selected.map(n => ({
+ const nodes: Schema['LiveNode'][] = reporting.map(n => ({
   node_id: n.id,
   sampled_at: new Date(now).toISOString(),
-  fresh: n.live_fresh,
+  received_at: new Date(now).toISOString(),
+  fresh: n.live_fresh, rate_valid: n.live_rate_valid !== false,
   upload_bps: n.upload_bps,
   download_bps: n.download_bps,
   active_connections: n.active_connections,
   inbounds: n.inbounds.map(i => ({ tag: i.tag, upload_bps: Math.round(n.upload_bps / 2), download_bps: Math.round(n.download_bps / 2) })),
   outbounds: n.outbounds.map(o => ({ tag: o.tag, upload_bps: Math.round(n.upload_bps / 2), download_bps: Math.round(n.download_bps / 2) })),
-  history: points.slice(-12),
+  history: points.slice(-12).map(p => ({ ...p, sampled_nodes: 1, rate_nodes: n.live_rate_valid === false ? 0 : 1, upload_bps: n.upload_bps, download_bps: n.download_bps, active_connections: n.active_connections })),
  }))
  const active_items: Schema['TrafficConnection'][] = selected.filter(n => n.live_fresh).slice(0, 6).map((n, idx) => ({
   node_id: n.id,
@@ -94,29 +98,119 @@ export function demoTrafficLive(state: State, params: URLSearchParams, now: numb
   rule: idx % 2 === 0 ? 'geosite:streaming' : 'final',
   upload_bytes: String((idx + 1) * 32768),
   download_bytes: String((idx + 1) * 1048576),
+  upload_bps: n.live_rate_valid === false ? 0 : Math.max(1024, Math.round(n.upload_bps / (idx + 1))),
+  download_bps: n.live_rate_valid === false ? 0 : Math.max(8192, Math.round(n.download_bps / (idx + 1))),
   started_at: new Date(now - (idx + 1) * 15_000).toISOString(),
   closed_at: '',
  }))
  const latest = points.at(-1) ?? { upload_bps: 0, download_bps: 0, active_connections: 0 }
- return { as_of: new Date(now).toISOString(), upload_bps: latest.upload_bps, download_bps: latest.download_bps, active_connections: latest.active_connections, nodes, history: points, active_items }
+ return { as_of: new Date(now).toISOString(), sampled_at: reporting.length ? new Date(now).toISOString() : null, fresh_node_count: reporting.length, rate_node_count: measured.length, expected_node_count: selected.length, upload_bps: latest.upload_bps, download_bps: latest.download_bps, active_connections: latest.active_connections, nodes, history: points, active_items, rankings: liveRankingFixtures(reporting) }
+}
+
+function liveRankingFixtures(nodes: Schema['Node'][]) {
+  // Demo Agent aggregates cover the reporting nodes independently of the
+  // short active connection preview. Only the packaged demo uses this source.
+  const measured = nodes.filter(n => n.live_rate_valid !== false)
+  const targets = (ip: boolean) => [0, 1].map(index => {
+    const share = index ? 0.3 : 0.5
+    return { name: ip ? ['192.0.2.10', '2001:db8::2'][index] : ['example-1.com', 'example-2.com'][index],
+      active_connections: nodes.reduce((s, n) => s + Math.floor(n.active_connections * share), 0),
+      upload_bps: measured.reduce((s, n) => s + Math.floor(n.upload_bps * share), 0), download_bps: measured.reduce((s, n) => s + Math.floor(n.download_bps * share), 0),
+      upload_bytes: String(nodes.length * (2 - index) * 198654), download_bytes: String(nodes.length * (2 - index) * 624171),
+    }
+  }).filter(row => row.active_connections > 0)
+  const domains = targets(false), destination_ips = targets(true)
+  return { sampled_nodes: nodes.length, rate_nodes: measured.length, truncated_nodes: 0, domain_truncated_nodes: 0, ip_truncated_nodes: 0, domain_connections: domains.reduce((s, r) => s + r.active_connections, 0), ip_connections: destination_ips.reduce((s, r) => s + r.active_connections, 0), domains, destination_ips }
+}
+
+export function demoTrafficMinutes(state: State, params: URLSearchParams, now: number): Schema['LiveMinuteReport'] {
+  const nodes = state.nodes.filter(n => !params.get('node') || n.id === params.get('node')), reporting = nodes.filter(n => n.live_fresh)
+  const minutes = Number(params.get('minutes') || 60)
+  const end = params.has('to') ? Math.floor(Date.parse(params.get('to')!) / 60_000) * 60_000 : (Math.floor(now / 60_000) + 1) * 60_000
+  if (![60, 360, 1440].includes(minutes) || !Number.isFinite(end) || end > (Math.floor(now / 60_000) + 1) * 60_000 || end <= now - 7 * 86_400_000) throw Error('回看区间无效')
+  const start = Math.max(end - minutes * 60_000, Math.ceil((now - 7 * 86_400_000) / 60_000) * 60_000)
+  const points = Array.from({ length: Math.round((end - start) / 60_000) }, (_, i) => {
+    const stamp = start + i * 60_000, wave = 0.6 + 0.3 * Math.sin(stamp / 240_000)
+    const sampled = i % 15 === 0 ? [] : reporting
+    const measured = sampled.filter(n => n.live_rate_valid !== false)
+    return { timestamp: new Date(stamp).toISOString(), rate_nodes: measured.length, rate_sample_count: measured.length * 10, sampled_nodes: sampled.length, sample_count: sampled.length * 10,
+      avg_upload_bps: measured.length ? measured.reduce((s, n) => s + Math.round(n.upload_bps * wave), 0) : null,
+      avg_download_bps: measured.length ? measured.reduce((s, n) => s + Math.round(n.download_bps * wave), 0) : null,
+      peak_node_upload_bps: measured.length ? Math.max(...measured.map(n => Math.round(n.upload_bps * (wave + 0.3)))) : null,
+      peak_node_download_bps: measured.length ? Math.max(...measured.map(n => Math.round(n.download_bps * (wave + 0.3)))) : null,
+      avg_active_connections: sampled.length ? Math.round(sampled.reduce((s, n) => s + n.active_connections, 0) * wave) : null,
+    }
+  })
+  return { as_of: new Date(now).toISOString(), from: new Date(start).toISOString(), to: new Date(end).toISOString(), retention_days: 7, expected_node_count: nodes.length, points }
 }
 
 export function demoTrafficConnections(state: State, params: URLSearchParams, now: number): Schema['TrafficConnectionReport'] {
- const node = params.get('node'), protocol = params.get('protocol'), outboundFilter = params.get('outbound'), rankBy = params.get('rank_by') || 'bytes'
- const selected = state.nodes.filter(n => !node || n.id === node)
- const items: Schema['TrafficConnection'][] = selected.flatMap(n => n.inbounds.filter(i => !protocol || i.protocol === protocol).slice(0, 4).map((i, index) => ({
-  node_id: n.id, connection_id: `demo-${n.id}-${i.tag}-${index}`, inbound_id: '', inbound: i.tag, inbound_type: i.protocol, network: 'tcp', domain: `example-${index + 1}.com`, destination: `93.184.216.${34 + index}:443`, source: '10.0.0.2:50000', outbound: index % 2 === 0 ? 'warp-out' : 'direct', outbound_type: index % 2 === 0 ? 'wireguard' : 'direct', chain: [index % 2 === 0 ? 'warp-out' : 'direct'], rule: index % 2 === 0 ? 'geosite:streaming' : 'final', upload_bytes: String((index + 1) * 2048), download_bytes: String((4 - index) * 65536), started_at: new Date(now - (index + 1) * 60_000).toISOString(), closed_at: new Date(now - index * 30_000).toISOString(),
- }))).filter(item => !outboundFilter || item.outbound === outboundFilter)
- const summary = (key: keyof Schema['TrafficConnection']) => {
-  const counts = new Map<string, Schema['TrafficConnectionSummary']>()
-  for (const item of items) { const name = String(item[key] || ''); if (!name) continue; const old = counts.get(name); counts.set(name, { name, connections: (old?.connections ?? 0) + 1, upload_bytes: (BigInt(old?.upload_bytes ?? '0') + BigInt(item.upload_bytes)).toString(), download_bytes: (BigInt(old?.download_bytes ?? '0') + BigInt(item.download_bytes)).toString() }) }
-  return [...counts.values()].sort((a, b) => {
-   if (rankBy === 'connections' && b.connections !== a.connections) return b.connections - a.connections
-   const diff = (BigInt(b.upload_bytes) + BigInt(b.download_bytes)) - (BigInt(a.upload_bytes) + BigInt(a.download_bytes))
-   if (diff !== 0n) return diff > 0n ? 1 : -1
-   return b.connections - a.connections
-  })
- }
- const page = Number(params.get('page') || 1), pageSize = Number(params.get('page_size') || 100)
- return { items: items.slice((page - 1) * pageSize, page * pageSize), total: items.length, page, page_size: pageSize, retention_days: 90, history_gap: false, from: params.get('from') ?? '', to: params.get('to') ?? '', as_of: new Date(now).toISOString(), summary: { domains: summary('domain'), destinations: summary('destination'), rules: summary('rule'), outbounds: summary('outbound') } }
+  const from = params.get('from'), to = params.get('to')
+  const start = from ? Date.parse(from + 'T00:00:00+08:00') : now - 86_400_000
+  const end = to ? Date.parse(to + 'T00:00:00+08:00') + 86_400_000 : now
+  if (!!from !== !!to || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 90 * 86_400_000) throw Error('连接明细日期无效')
+  const selected = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
+  const columns = { domains: 'domain', destination_ips: 'destination_ip', destination_ports: 'destination_port', networks: 'network', protocols: 'inbound_type', inbounds: 'inbound', outbounds: 'outbound', rules: 'rule', destinations: 'destination', nodes: 'node_id', sources: 'source', outbound_types: 'outbound_type' } as const
+  const items: Schema['TrafficConnection'][] = []
+  for (const node of selected) for (const [index, inbound] of node.inbounds.filter(i => i.active).slice(0, 4).entries()) {
+    const odd = index % 2 === 1, domain = `example-${index + 1}.com`, ip = odd ? '2001:db8::2' : '192.0.2.10', port = odd ? 8443 : 443
+    const started = now - (index + 1) * 3_600_000 - 1000 * Number(node.id.match(/\d+$/)?.[0] ?? 0)
+    const row: Schema['TrafficConnection'] = {
+      node_id: node.id, connection_id: `demo-${node.id}-${index}`, inbound_id: inbound.inbound_id ?? '', inbound: inbound.tag, inbound_type: inbound.protocol, network: odd ? 'udp' : 'tcp',
+      domain, domain_source: 'requested', requested_destination: `${domain}:${port}`, destination: `${odd ? '[' + ip + ']' : ip}:${port}`, destination_ip: ip, destination_port: port, source: '198.51.100.10:50000',
+      outbound: odd ? 'direct' : 'warp-out', outbound_type: odd ? 'direct' : 'wireguard', chain: [odd ? 'direct' : 'warp-out'], rule: odd ? 'final' : 'geosite:streaming',
+      upload_bytes: String((index + 1) * 2048), download_bytes: String((4 - index) * 65536), started_at: new Date(started).toISOString(), closed_at: new Date(started + 60_000).toISOString(),
+    }
+    const matches = started >= start && started < end && Object.entries(filterDimensions).every(([id, def]) => {
+      const value = params.get(def.field); if (!value) return true
+      const observed = String(row[columns[id as keyof typeof columns]] ?? '')
+      return params.get('match') === 'exact' || ['node', 'protocol', 'destination_ip', 'destination_port', 'network', 'outbound_type'].includes(def.field) ? observed === value : observed.includes(value)
+    })
+    if (matches) items.push(row)
+  }
+  const rankMetric = (params.get('rank_by') ?? 'bytes') as Metric, requested = (params.get('summary_by') ?? 'domains,destinations,rules,outbounds').split(',')
+  const summary: Schema['TrafficConnectionReport']['summary'] = { domains: [], destinations: [], rules: [], outbounds: [] }
+  for (const id of requested) {
+    if (!Object.hasOwn(dimensions, id)) continue
+    const dimension = id as Dimension, counts = new Map<string, Schema['TrafficConnectionSummary']>()
+    for (const item of items) {
+      const name = String(item[columns[dimension]] ?? ''); if (!name) continue
+      const old = counts.get(name)
+      counts.set(name, { name, connections: (old?.connections ?? 0) + 1, upload_bytes: String(BigInt(old?.upload_bytes ?? 0) + BigInt(item.upload_bytes)), download_bytes: String(BigInt(old?.download_bytes ?? 0) + BigInt(item.download_bytes)) })
+    }
+    summary[dimension] = [...counts.values()].sort((a, b) => { const diff = metricValue(b, rankMetric) - metricValue(a, rankMetric); return diff === 0n ? a.name.localeCompare(b.name) : diff > 0n ? 1 : -1 }).slice(0, 20)
+  }
+  const interval = params.get('trend_by'), buckets = new Map<string, { timestamp: string; connections: number; upload_bytes: string; download_bytes: string }>()
+  if (interval === 'hour' || interval === 'day') for (const item of items) {
+    const timestamp = new Date(bucketTime(Date.parse(item.started_at), interval)).toISOString(), previous = buckets.get(timestamp)
+    buckets.set(timestamp, { timestamp, connections: (previous?.connections ?? 0) + 1, upload_bytes: String(BigInt(previous?.upload_bytes ?? 0) + BigInt(item.upload_bytes)), download_bytes: String(BigInt(previous?.download_bytes ?? 0) + BigInt(item.download_bytes)) })
+  }
+  const sort = params.get('sort') ?? 'started_at', direction = params.get('order') === 'asc' ? 1 : -1
+  items.sort((a, b) => { const diff = sort === 'started_at' ? BigInt(Date.parse(a.started_at) - Date.parse(b.started_at)) : metricValue({ ...a, connections: 1 }, sort as Metric) - metricValue({ ...b, connections: 1 }, sort as Metric); return direction * (diff === 0n ? a.connection_id.localeCompare(b.connection_id) : diff > 0n ? 1 : -1) })
+  const page = Number(params.get('page') || 1), page_size = Number(params.get('page_size') || 100)
+  return { items: items.slice((page - 1) * page_size, page * page_size), ...trafficTotals(items), total: items.length, page, page_size, retention_days: 90, history_gap: false, from: new Date(start).toISOString(), to: new Date(end).toISOString(), as_of: new Date(now).toISOString(), summary, ...(interval && { trend: [...buckets.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) }) }
+}
+
+export function demoHostInterface(node: Schema['Node'], name: string | null, now: number): Schema['HostInterfaceReport'] {
+  const today = calendarDate(now), firstDay = today.slice(0, 8) + '01'
+  const lastDay = new Date(Date.UTC(Number(today.slice(0, 4)), Number(today.slice(5, 7)), 0)).toISOString().slice(0, 10)
+  const interfaces = node.id === 'sg-01' ? ['ens3', 'eth1'] : node.id === 'sg-02' ? ['ens4'] : []
+  const selected = name || interfaces[0] || null
+  const result: Schema['HostInterfaceReport'] = {
+    node_id: node.id, source: 'host_interface', active_interface: interfaces[0] ?? null, selected_interface: selected, interfaces,
+    state: 'unavailable', observed_from: null, sampled_at: null, received_at: null, sample_count: 0, gap_count: 0, last_gap_at: null, last_gap_reason: null,
+    observed_rx_bytes: null, observed_tx_bytes: null, rx_bps: null, tx_bps: null, cycle_rx_bytes: null, cycle_tx_bytes: null,
+    cycle_from: firstDay, cycle_to: lastDay, reset_day: 1, cycle_coverage: 'unavailable', cycle_covered_seconds: 0,
+    cycle_elapsed_seconds: (now - Date.parse(firstDay + 'T00:00:00+08:00')) / 1000, history_from: firstDay, history_to: today, days: [],
+  }
+  if (!selected || !interfaces.includes(selected)) return result
+  const time = new Date(now - (selected === 'eth1' ? 3600_000 : 2000)).toISOString()
+  Object.assign(result, { sampled_at: time, received_at: time, observed_from: time, state: 'baseline', sample_count: 1 })
+  if (selected === 'ens4') return result
+  return { ...result, state: selected === 'eth1' ? 'inactive' : 'fresh', sample_count: 21, observed_from: new Date(now - 6 * 3600_000).toISOString(),
+    observed_rx_bytes: '8388608', observed_tx_bytes: '1048576', rx_bps: selected === 'eth1' ? null : 0, tx_bps: selected === 'eth1' ? null : 2048,
+    cycle_rx_bytes: '8388608', cycle_tx_bytes: '1048576', cycle_coverage: 'partial', cycle_covered_seconds: Math.min(100, result.cycle_elapsed_seconds),
+    gap_count: 1, last_gap_at: new Date(now - 3600_000).toISOString(), last_gap_reason: 'interface_changed',
+    days: [{ day: today, rx_bytes: '8388608', tx_bytes: '1048576', sample_count: 21, covered_seconds: 100, gap_count: 1, boundary_rx_bytes: null, boundary_tx_bytes: null }],
+  }
 }

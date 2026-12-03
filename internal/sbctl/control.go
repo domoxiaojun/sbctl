@@ -1,9 +1,14 @@
 package sbctl
 
 import (
-	"github.com/google/uuid"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
 	"sort"
 	"strings"
+	"time"
+
+	"github.com/google/uuid"
 )
 
 type Control struct {
@@ -18,7 +23,12 @@ func NewControl(s Settings) *Control {
 	registerHub(s.ControlDB, h)
 	return &Control{s, NewVault(s.KeyFile), PublicStore{s.PublicDir}, h}
 }
-func (c *Control) Initialize() { initialize(c.Settings.ControlDB, "control") }
+func (c *Control) Initialize() {
+	initialize(c.Settings.ControlDB, "control")
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		expireStaleAgentCommands(d, timestamp())
+	})
+}
 func (c *Control) replay(d *DB, actor, key, path string, body any) M {
 	if !match(`^[A-Za-z0-9_-]{16,128}$`, key) {
 		fail("KEY_REQUIRED", "请求标识无效")
@@ -41,6 +51,7 @@ func (c *Control) remember(d *DB, actor, key, path string, body, result any, sta
 	if secret {
 		v = "enc:" + c.Vault.Encrypt(result)
 	}
+	d.Exec("DELETE FROM idempotency WHERE created_at<?", nowMinus(7*86400))
 	d.Exec("INSERT INTO idempotency VALUES (?,?,?,?,?,?,?,?)", actor, key, "POST", path, digest(body), v, status, now())
 }
 func unique(in []string) []string {
@@ -84,15 +95,38 @@ func targets(d *DB, groups []string) []M {
 	}
 	return eligible
 }
+func shadowsocksUserKey(method string) string {
+	if strings.HasPrefix(method, "2022-") {
+		size := 32
+		if strings.Contains(method, "128") {
+			size = 16
+		}
+		buf := make([]byte, size)
+		_, e := rand.Read(buf)
+		check(e)
+		return base64.StdEncoding.EncodeToString(buf)
+	}
+	return token(32)
+}
+
 func (c *Control) credential(d *DB, user string, node M, endpoint Endpoint, existing M) {
 	if integer(d.Value("SELECT count(*) FROM credentials WHERE node_id=? AND revoked=0", node["id"])) >= maxNodeCredentials {
 		fail("NODE_CREDENTIAL_LIMIT", "目标节点已达到有效凭据容量上限", 409)
 	}
-	password := token(32)
+	var password string
 	var u *string
-	if endpoint.Protocol == "tuic" {
+	switch endpoint.Protocol {
+	case "tuic":
+		password = token(32)
 		s := uuid.NewString()
 		u = &s
+	case "vless", "vmess":
+		s := uuid.NewString()
+		u = &s
+	case "shadowsocks":
+		password = shadowsocksUserKey(endpoint.Method)
+	default:
+		password = token(32)
 	}
 	if existing != nil {
 		password = str(existing["password"])
@@ -143,6 +177,13 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		}
 		uid := identifier("usr")
 		d.Exec("INSERT INTO users VALUES (?,?,?,?,?,?)", uid, req.DisplayName, req.Note, "provisioning", 1, now())
+		if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") {
+			var expVal any
+			if req.ExpiresAt != nil {
+				expVal = *req.ExpiresAt
+			}
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,0,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes", uid, expVal, req.QuotaLimitBytes)
+		}
 		for _, g := range unique(req.GroupIDs) {
 			d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)
 		}
@@ -180,6 +221,18 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 	})
 	return result
 }
+func disableUserCredentials(d *DB, user, displayName string) string {
+	nodes := []string{}
+	for _, r := range d.Rows("SELECT * FROM credentials WHERE user_id=?", user) {
+		nodes = append(nodes, str(r["node_id"]))
+		d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", r["node_id"], r["fingerprint"], r["id"], now())
+	}
+	d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=?", user)
+	d.Exec("UPDATE users SET status='disabled',revision=revision+1 WHERE id=?", user)
+	d.Exec("UPDATE subscriptions SET state='revoke_pending' WHERE user_id=?", user)
+	return operation(d, "disable_user", user, displayName, nodes, 100)
+}
+
 func (c *Control) DisableUser(actor, key, user string, req DisableUser) M {
 	req.Validate()
 	path := "/users/" + user + "/disable"
@@ -198,15 +251,7 @@ func (c *Control) DisableUser(actor, key, user string, req DisableUser) M {
 		if str(u["status"]) == "disabled" {
 			fail("ALREADY_DISABLED", "用户已经禁用", 409)
 		}
-		nodes := []string{}
-		for _, r := range d.Rows("SELECT * FROM credentials WHERE user_id=?", user) {
-			nodes = append(nodes, str(r["node_id"]))
-			d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", r["node_id"], r["fingerprint"], r["id"], now())
-		}
-		d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=?", user)
-		d.Exec("UPDATE users SET status='disabled',revision=revision+1 WHERE id=?", user)
-		d.Exec("UPDATE subscriptions SET state='revoke_pending' WHERE user_id=?", user)
-		id := operation(d, "disable_user", user, str(u["display_name"]), nodes, 100)
+		id := disableUserCredentials(d, user, str(u["display_name"]))
 		result = M{"operation_id": id}
 		c.remember(d, actor, key, path, req, result, 202, false)
 		audit(d, actor, "disable_user", user, req.Reason)
@@ -214,14 +259,44 @@ func (c *Control) DisableUser(actor, key, user string, req DisableUser) M {
 	c.RevokeSubscription(user)
 	return result
 }
+
+func (c *Control) autoDisableUser(user, auditAction, reason string, beforeDisable func(*DB)) {
+	disabled := false
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		u := d.One("SELECT * FROM users WHERE id=?", user)
+		if u == nil || str(u["status"]) == "disabled" {
+			return
+		}
+		if beforeDisable != nil {
+			beforeDisable(d)
+		}
+		disableUserCredentials(d, user, str(u["display_name"]))
+		audit(d, "system", auditAction, user, reason)
+		disabled = true
+	})
+	if disabled {
+		c.RevokeSubscription(user)
+	}
+}
+
+func (c *Control) autoDisableExpiredUser(user, reason string) {
+	c.autoDisableUser(user, "expire_user", reason, nil)
+}
+
+func (c *Control) autoDisableQuotaUser(user string, q UserQuotaView) {
+	reason := fmt.Sprintf("已用流量 %s 达到或超过配额上限 %s，系统自动禁用并吊销订阅", formatQuotaBytes(q.Used), formatQuotaBytes(q.Limit))
+	c.autoDisableUser(user, "quota_exceeded_user", reason, func(d *DB) {
+		reconcileUserQuotaAlert(d, user, q)
+	})
+}
 func (c *Control) RevokeSubscription(user string) {
 	err := Attempt(func() {
 		unlock := c.Public.Lock()
 		defer unlock()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
-			r := d.One("SELECT s.token_hash,u.status FROM subscriptions s JOIN users u ON s.user_id=u.id WHERE user_id=?", user)
+			r := d.One("SELECT s.token_hash,s.publish_revision,s.generation,u.status FROM subscriptions s JOIN users u ON s.user_id=u.id WHERE user_id=?", user)
 			if r != nil && str(r["status"]) == "disabled" {
-				c.Public.Revoke(str(r["token_hash"]))
+				c.withdrawPublication(d, user, r, mapping(c.Public.Current()[str(r["token_hash"])]))
 				d.Exec("UPDATE subscriptions SET state='revoked' WHERE user_id=?", user)
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+user)
 			}
@@ -235,6 +310,7 @@ func (c *Control) RevokeSubscription(user string) {
 }
 func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 	req.Validate()
+	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
 	path := "/users/" + user + "/enable"
 	var result M
 	// Use the same lock order as publication. Remove the old public entry before
@@ -252,9 +328,21 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		if integer(u["revision"]) != *req.Revision {
 			fail("STALE_REVISION", "用户状态已变化，请刷新后重试", 409)
 		}
-		if userManagement(d, user)["archived_at"] != nil {
+		mgmt := userManagement(d, user)
+		if mgmt["archived_at"] != nil {
 			fail("USER_ARCHIVED", "请先恢复归档用户，再重新启用", 409)
 		}
+		if mgmt["expires_at"] != nil && str(mgmt["expires_at"]) != "" {
+			if exp, err := time.Parse(time.RFC3339Nano, str(mgmt["expires_at"])); err == nil && !time.Now().UTC().Before(exp) {
+				fail("USER_EXPIRED", "用户有效期已届满，请先修改或清空到期时间再重新启用", 409)
+			}
+		}
+		base := loadUserQuotaBaselines(d, user)[user]
+		q := computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))
+		if q.State == "exceeded" {
+			fail("USER_QUOTA_EXCEEDED", "用户流量配额已用尽，请先重置已用流量或提高配额上限后再重新启用", 409)
+		}
+		reconcileUserQuotaAlert(d, user, q)
 		if u["status"] != "disabled" {
 			fail("NOT_DISABLED", "只能重新启用已禁用的用户", 409)
 		}
@@ -285,11 +373,12 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 				c.credential(d, user, n, ep, nil)
 			}
 		}
-		oldToken := str(d.Value("SELECT token_hash FROM subscriptions WHERE user_id=?", user))
+		sub := d.One("SELECT token_hash,generation,publish_revision FROM subscriptions WHERE user_id=?", user)
+		oldToken := str(sub["token_hash"])
 		if oldToken == "" {
 			fail("SUBSCRIPTION_MISSING", "用户订阅记录缺失，需维护处理", 409)
 		}
-		if err := Attempt(func() { c.Public.Revoke(oldToken) }); err != nil {
+		if err := Attempt(func() { c.withdrawPublication(d, user, sub, mapping(c.Public.Current()[oldToken])) }); err != nil {
 			fail("SUBSCRIPTION_REVOKE_PENDING", "旧订阅链接暂时无法吊销，重新启用未提交，请稍后重试", 409)
 		}
 		t := token(48)
@@ -325,7 +414,14 @@ func (c *Control) SubscriptionLink(actor, key, user string) M {
 			}
 			return
 		}
-		result = M{"url": base + "surge.conf", "mihomo_url": base + "mihomo.yaml"}
+		result = M{
+			"url":          base + "surge.conf",
+			"adaptive_url": strings.TrimSuffix(base, "/"),
+			"mihomo_url":   base + "mihomo.yaml",
+			"proxies_url":  base + "proxies.yaml",
+			"singbox_url":  base + "sing-box.json",
+			"v2ray_url":    base + "v2ray.txt",
+		}
 		c.remember(d, actor, key, path, M{}, result, 200, true)
 		audit(d, actor, "subscription_link", user, "管理员显式获取订阅链接")
 	})
@@ -392,6 +488,7 @@ func (c *Control) Register(v M) {
 		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", g, gn)
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", g, id)
 	})
+	c.hub().invalidateAgentAuth(id)
 	NewWorker(c, nil).ExportInventory()
 }
 func (c *Control) Doctor() M {
@@ -402,6 +499,7 @@ func (c *Control) Doctor() M {
 			counts[t] = d.Value("SELECT count(*) FROM " + t)
 		}
 		r["counts"] = counts
+		r["alert_webhook"] = d.One("SELECT count(*) AS pending, count(NULLIF(last_error,'')) AS retrying, min(occurred_at) AS oldest_event_unix FROM alert_webhook_events")
 		r["sqlite"] = d.Value("SELECT sqlite_version()")
 		r["journal"] = d.Value("PRAGMA journal_mode")
 	})

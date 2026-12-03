@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.12.0-rc.2",
+    "version": "0.12.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -1151,6 +1151,94 @@
           },
           "503": {
             "description": "Service Unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save Group",
+        "operationId": "post__groups",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveGroupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveGroupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
             "content": {
               "application/json": {
                 "schema": {
@@ -2591,6 +2679,65 @@
         }
       }
     },
+    "/api/v1/users/{id}/quota-reset": {
+      "post": {
+        "operationId": "post__user_quota_reset",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QuotaResetResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Origin or CSRF rejected"
+          },
+          "409": {
+            "description": "State conflict"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetUserQuota"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/users/{id}/audit": {
       "get": {
         "operationId": "get__user_audit",
@@ -2813,11 +2960,114 @@
               "type": "string",
               "enum": [
                 "bytes",
-                "connections"
+                "connections",
+                "upload",
+                "download"
               ],
               "default": "bytes"
             },
             "description": "Top 聚合排序方式，默认按字节总量"
+          },
+          {
+            "name": "destination_ip",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination_port",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tcp",
+                "udp"
+              ]
+            }
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outbound_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exact",
+                "contains"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "started_at",
+                "bytes",
+                "upload",
+                "download"
+              ]
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "summary_by",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "trend_by",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hour",
+                "day"
+              ]
+            }
           }
         ],
         "responses": {
@@ -3171,6 +3421,1062 @@
           }
         }
       }
+    },
+    "/api/v1/traffic/live/minutes": {
+      "get": {
+        "operationId": "get__traffic_live_minutes",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按节点 ID 筛选实时速率与活跃连接"
+          },
+          {
+            "name": "minutes",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1440,
+              "default": 60
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "返回窗口的结束时间（不含），按 UTC 分钟对齐"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveMinuteReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Origin or CSRF rejected"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/api/v1/traffic/interface": {
+      "get": {
+        "operationId": "get__traffic_interface",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "interface",
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "in": "query",
+            "name": "to",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HostInterfaceReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Origin or CSRF rejected"
+          },
+          "404": {
+            "description": "未知节点"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        },
+        "description": "指定 VPS 网卡的 RX/TX 计数差分，UTC+8 账期。方向为网卡接收与发出，独立于代理入口及服务商账单。可选 from、to 一起指定日期明细，当前周期字段独立。"
+      }
+    },
+    "/api/v1/users/{user_id}/subscription/publications": {
+      "get": {
+        "summary": "用户订阅发布明细和相邻版本差异",
+        "operationId": "get_subscription_publications",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "User Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "省略时返回最近一次发布或撤下的版本。"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionPublications"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
+          "404": {
+            "description": "用户或版本不存在",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "发布版本无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/disable": {
+      "post": {
+        "summary": "暂停并排空节点",
+        "operationId": "post__nodes__id__disable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeDisableInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLifecycleResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/enable": {
+      "post": {
+        "summary": "恢复启用节点",
+        "operationId": "post__nodes__id__enable",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeEnableInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLifecycleResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/delete": {
+      "post": {
+        "summary": "移除已暂停节点",
+        "operationId": "post__nodes__id__delete",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeDeleteInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeDeleteResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/reconcile": {
+      "post": {
+        "summary": "同步分组活跃用户到节点",
+        "operationId": "post__nodes__id__reconcile",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeReconcileInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GrantReconcileResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/rotate-credentials": {
+      "post": {
+        "summary": "一键轮换用户节点凭证",
+        "operationId": "post__users__id__rotate_credentials",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateCredentials"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Accepted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/groups/{id}": {
+      "delete": {
+        "summary": "Delete Group",
+        "operationId": "delete__groups__id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteGroupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/billing/history": {
+      "get": {
+        "summary": "Node Billing History",
+        "operationId": "get__nodes__id__billing__history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "cycles",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 12
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeBillingHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/routes": {
+      "get": {
+        "summary": "Node Routes",
+        "operationId": "get__nodes__id__routes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeRoutes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Save Node Routes",
+        "operationId": "post__nodes__id__routes",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveNodeRoutesInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeRoutes"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/subscription-access": {
+      "get": {
+        "summary": "User Subscription Access Audit",
+        "operationId": "get__users__id__subscription_access",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubscriptionAccessReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3310,6 +4616,23 @@
             "maxItems": 100,
             "minItems": 1,
             "title": "Group Ids"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "title": "Quota Limit Bytes"
           }
         },
         "additionalProperties": false,
@@ -3436,6 +4759,11 @@
           "public_host": {
             "type": "string",
             "title": "Public Host"
+          },
+          "enabled": {
+            "type": "boolean",
+            "description": "节点是否启用并参与用户授权与订阅发布。",
+            "title": "Enabled"
           },
           "protocols": {
             "items": {
@@ -3590,6 +4918,32 @@
                 "type": "null"
               }
             ]
+          },
+          "live_sampled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live_received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "live_rate_valid": {
+            "type": "boolean",
+            "description": "当前节点拥有新鲜且有效的吞吐速率窗口。"
           }
         },
         "additionalProperties": false,
@@ -3601,6 +4955,7 @@
           "location",
           "management_address",
           "public_host",
+          "enabled",
           "protocols",
           "status",
           "version",
@@ -3628,7 +4983,9 @@
           "config_external_drift",
           "agent_state",
           "agent_version",
-          "agent_last_seen"
+          "agent_last_seen",
+          "live_sampled_at",
+          "live_received_at"
         ],
         "title": "Node"
       },
@@ -3896,6 +5253,15 @@
             "type": "string",
             "format": "date-time",
             "title": "As Of"
+          },
+          "fresh_node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rate_node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "拥有有效速率窗口且采样新鲜的节点数。"
           }
         },
         "additionalProperties": false,
@@ -3913,7 +5279,8 @@
           "regions",
           "operations",
           "alerts",
-          "as_of"
+          "as_of",
+          "fresh_node_count"
         ],
         "title": "Overview"
       },
@@ -4065,6 +5432,10 @@
             "type": "integer",
             "minimum": 0,
             "title": "Total Nodes"
+          },
+          "published_nodes_known": {
+            "type": "boolean",
+            "description": "公开索引与入口清单可核实时为 true。"
           }
         },
         "additionalProperties": false,
@@ -4082,6 +5453,17 @@
             "type": "string",
             "title": "Url"
           },
+          "adaptive_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adaptive Url"
+          },
           "mihomo_url": {
             "anyOf": [
               {
@@ -4092,6 +5474,39 @@
               }
             ],
             "title": "Mihomo Url"
+          },
+          "proxies_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proxies Url"
+          },
+          "singbox_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Singbox Url"
+          },
+          "v2ray_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "V2ray Url"
           }
         },
         "additionalProperties": false,
@@ -4175,6 +5590,45 @@
               }
             ]
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_upload_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_download_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_used_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_used_percent": {
+            "type": "number",
+            "minimum": 0
+          },
+          "quota_state": {
+            "type": "string",
+            "enum": [
+              "unconfigured",
+              "normal",
+              "warning",
+              "exceeded"
+            ]
+          },
           "subscription_generation": {
             "type": "integer"
           }
@@ -4195,6 +5649,13 @@
           "metadata_version",
           "archived",
           "archived_at",
+          "expires_at",
+          "quota_limit_bytes",
+          "quota_upload_bytes",
+          "quota_download_bytes",
+          "quota_used_bytes",
+          "quota_used_percent",
+          "quota_state",
           "subscription_generation"
         ],
         "title": "User"
@@ -4615,6 +6076,10 @@
           },
           "release": {
             "type": "string"
+          },
+          "control_url": {
+            "type": "string",
+            "description": "管理员配置的节点接入地址。空值时使用当前主控地址。"
           }
         },
         "required": [
@@ -5001,6 +6466,21 @@
           "note": {
             "type": "string",
             "maxLength": 160
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
           }
         },
         "required": [
@@ -5491,6 +6971,33 @@
           },
           "closed_at": {
             "type": "string"
+          },
+          "destination_ip": {
+            "type": "string"
+          },
+          "destination_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "requested_destination": {
+            "type": "string"
+          },
+          "domain_source": {
+            "type": "string",
+            "enum": [
+              "requested",
+              "routed",
+              "metadata"
+            ]
+          },
+          "upload_bps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_bps": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -5573,6 +7080,42 @@
                 "items": {
                   "$ref": "#/components/schemas/TrafficConnectionSummary"
                 }
+              },
+              "destination_ips": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "destination_ports": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "nodes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "protocols": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "inbounds": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "networks": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
               }
             },
             "required": [
@@ -5585,6 +7128,45 @@
           },
           "history_gap": {
             "type": "boolean"
+          },
+          "upload_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "download_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "trend": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "timestamp": {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                "connections": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "upload_bytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                },
+                "download_bytes": {
+                  "type": "string",
+                  "pattern": "^(0|[1-9][0-9]*)$"
+                }
+              },
+              "required": [
+                "timestamp",
+                "connections",
+                "upload_bytes",
+                "download_bytes"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -5636,6 +7218,10 @@
           },
           "expires_at": {
             "type": "string"
+          },
+          "install_command": {
+            "type": "string",
+            "description": "在对应 VPS 的 root 终端一次粘贴执行的自包含部署命令。"
           }
         },
         "required": [
@@ -5809,6 +7395,21 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 100
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "inbounds",
+              "host_interface"
+            ]
+          },
+          "cycle_timezone": {
+            "type": "string"
+          },
+          "auto_drain_percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
           }
         },
         "required": [
@@ -5861,6 +7462,28 @@
             "minimum": 1,
             "maximum": 100
           },
+          "interface_used_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "inbounds",
+              "host_interface"
+            ]
+          },
+          "cycle_timezone": {
+            "type": "string"
+          },
+          "auto_drain_percent": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "auto_drained": {
+            "type": "boolean"
+          },
           "cycle_from": {
             "type": "string"
           },
@@ -5873,7 +7496,8 @@
               "unconfigured",
               "normal",
               "warning",
-              "exceeded"
+              "exceeded",
+              "unknown"
             ]
           },
           "completeness": {
@@ -5883,6 +7507,16 @@
               "partial",
               "unavailable"
             ]
+          },
+          "boundary_upload_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "跨账期归属待定的上传字节上界，配额判断只使用已确认用量。"
+          },
+          "boundary_download_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$",
+            "description": "跨账期归属待定的下载字节上界，配额判断只使用已确认用量。"
           }
         },
         "required": [
@@ -5890,10 +7524,15 @@
           "used_bytes",
           "upload_bytes",
           "download_bytes",
+          "interface_used_bytes",
           "used_percent",
           "reset_day",
           "accounting_mode",
           "warn_percent",
+          "source",
+          "cycle_timezone",
+          "auto_drain_percent",
+          "auto_drained",
           "cycle_from",
           "cycle_to",
           "state",
@@ -5912,6 +7551,40 @@
           },
           "control_url": {
             "type": "string"
+          },
+          "anytls": {
+            "type": "object",
+            "properties": {
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "certificate_path": {
+                "type": "string"
+              },
+              "key_path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "port",
+              "certificate_path",
+              "key_path"
+            ],
+            "additionalProperties": false,
+            "description": "可选，在新节点生成首个 TLS 入口。证书与私钥在 VPS 上，只传文件路径。"
+          },
+          "traffic_interface": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_.-]{0,15}$",
+            "description": "可选 Linux 网卡名，留空仅采集代理流量。",
+            "not": {
+              "enum": [
+                ".",
+                ".."
+              ]
+            }
           }
         },
         "required": [
@@ -5933,6 +7606,10 @@
           },
           "compose_yaml": {
             "type": "string"
+          },
+          "install_command": {
+            "type": "string",
+            "description": "在对应 VPS 的 root 终端一次粘贴执行的自包含部署命令。"
           }
         },
         "required": [
@@ -5982,13 +7659,23 @@
           "active_connections": {
             "type": "integer",
             "minimum": 0
+          },
+          "sampled_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rate_nodes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "此时间点拥有有效速率样本的节点数。"
           }
         },
         "required": [
           "timestamp",
           "upload_bps",
           "download_bps",
-          "active_connections"
+          "active_connections",
+          "sampled_nodes"
         ],
         "additionalProperties": false
       },
@@ -6033,6 +7720,14 @@
             "items": {
               "$ref": "#/components/schemas/LivePoint"
             }
+          },
+          "received_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rate_valid": {
+            "type": "boolean",
+            "description": "当前节点速率可用。活跃连接按 fresh 判断。"
           }
         },
         "required": [
@@ -6044,7 +7739,8 @@
           "active_connections",
           "inbounds",
           "outbounds",
-          "history"
+          "history",
+          "received_at"
         ],
         "additionalProperties": false
       },
@@ -6083,6 +7779,33 @@
             "items": {
               "$ref": "#/components/schemas/TrafficConnection"
             }
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fresh_node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rankings": {
+            "$ref": "#/components/schemas/LiveRankings"
+          },
+          "rate_node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "拥有有效速率窗口且采样新鲜的节点数。"
           }
         },
         "required": [
@@ -6092,7 +7815,10 @@
           "active_connections",
           "nodes",
           "history",
-          "active_items"
+          "active_items",
+          "sampled_at",
+          "fresh_node_count",
+          "expected_node_count"
         ],
         "additionalProperties": false
       },
@@ -6124,7 +7850,13 @@
           },
           "live": {
             "type": "object",
-            "additionalProperties": true
+            "additionalProperties": true,
+            "properties": {
+              "rate_valid": {
+                "type": "boolean",
+                "description": "节点已获得可计算吞吐的有效采样窗口。旧节点可省略。"
+              }
+            }
           },
           "config_event_seq": {
             "type": "integer"
@@ -6134,6 +7866,23 @@
           },
           "config_external": {
             "type": "boolean"
+          },
+          "minute_history": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "$ref": "#/components/schemas/FinishedLiveMinute"
+            }
+          },
+          "host_interface": {
+            "$ref": "#/components/schemas/HostInterfaceSample"
+          },
+          "minute_history_v2": {
+            "type": "array",
+            "maxItems": 60,
+            "items": {
+              "$ref": "#/components/schemas/FinishedLiveMinuteV2"
+            }
           }
         },
         "additionalProperties": true
@@ -6152,6 +7901,29 @@
           },
           "next_interval_ms": {
             "type": "integer"
+          },
+          "acked_minute": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "host_interface_status": {
+            "type": "string",
+            "enum": [
+              "recorded",
+              "ignored",
+              "invalid",
+              "storage_error"
+            ]
+          },
+          "minute_history_version": {
+            "type": "integer",
+            "enum": [
+              2
+            ]
+          },
+          "acked_minute_v2": {
+            "type": "string",
+            "format": "date-time"
           }
         },
         "required": [
@@ -6159,6 +7931,1407 @@
           "acked_connection_seq",
           "live_subscribers",
           "next_interval_ms"
+        ],
+        "additionalProperties": false
+      },
+      "LiveTarget": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "active_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_bps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_bps": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_bytes": {
+            "type": "string"
+          },
+          "download_bytes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "active_connections",
+          "upload_bps",
+          "download_bps",
+          "upload_bytes",
+          "download_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "LiveRankings": {
+        "type": "object",
+        "properties": {
+          "sampled_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rate_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "truncated_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "domain_truncated_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ip_truncated_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "domain_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ip_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveTarget"
+            }
+          },
+          "destination_ips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveTarget"
+            }
+          }
+        },
+        "required": [
+          "sampled_nodes",
+          "rate_nodes",
+          "truncated_nodes",
+          "domain_truncated_nodes",
+          "ip_truncated_nodes",
+          "domain_connections",
+          "ip_connections",
+          "domains",
+          "destination_ips"
+        ],
+        "additionalProperties": false
+      },
+      "LiveMinutePoint": {
+        "type": "object",
+        "properties": {
+          "timestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sampled_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "avg_upload_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "avg_download_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "avg_active_connections": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peak_node_upload_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peak_node_download_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rate_nodes": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "此时间点拥有有效速率样本的节点数。"
+          },
+          "rate_sample_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "本分钟具有有效速率的样本数。"
+          }
+        },
+        "required": [
+          "timestamp",
+          "sampled_nodes",
+          "sample_count",
+          "avg_upload_bps",
+          "avg_download_bps",
+          "avg_active_connections",
+          "peak_node_upload_bps",
+          "peak_node_download_bps"
+        ],
+        "additionalProperties": false
+      },
+      "LiveMinuteReport": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "from": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "to": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retention_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expected_node_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/LiveMinutePoint"
+            }
+          }
+        },
+        "required": [
+          "as_of",
+          "from",
+          "to",
+          "retention_days",
+          "expected_node_count",
+          "points"
+        ],
+        "additionalProperties": false
+      },
+      "FinishedLiveMinute": {
+        "type": "object",
+        "properties": {
+          "minute": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60000
+          },
+          "upload_sum": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_sum": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_sum": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_peak": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_peak": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "minute",
+          "samples",
+          "upload_sum",
+          "download_sum",
+          "active_sum",
+          "upload_peak",
+          "download_peak"
+        ],
+        "additionalProperties": false
+      },
+      "HostInterfaceSample": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$"
+          },
+          "boot_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "ifindex": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          },
+          "sampled_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rx_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "tx_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": [
+          "name",
+          "boot_id",
+          "ifindex",
+          "sampled_at",
+          "rx_bytes",
+          "tx_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "HostInterfaceDay": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "rx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "boundary_rx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "boundary_tx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gap_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "covered_seconds": {
+            "type": "number",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "day",
+          "rx_bytes",
+          "tx_bytes",
+          "boundary_rx_bytes",
+          "boundary_tx_bytes",
+          "sample_count",
+          "gap_count",
+          "covered_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "HostInterfaceReport": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "host_interface"
+            ]
+          },
+          "interfaces": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$"
+            }
+          },
+          "selected_interface": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_interface": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unavailable",
+              "baseline",
+              "fresh",
+              "stale",
+              "gap",
+              "inactive"
+            ]
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "received_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_from": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_rx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "observed_tx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rx_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tx_bps": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sample_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "gap_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_gap_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_gap_reason": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "interface_changed",
+                  "boot_changed",
+                  "interface_replaced",
+                  "counter_reset",
+                  "sample_gap"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cycle_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "cycle_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "reset_day": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 31
+          },
+          "cycle_rx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cycle_tx_bytes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^(0|[1-9][0-9]*)$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cycle_coverage": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "partial",
+              "unavailable"
+            ]
+          },
+          "cycle_covered_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cycle_elapsed_seconds": {
+            "type": "number",
+            "minimum": 0
+          },
+          "history_from": {
+            "type": "string",
+            "format": "date"
+          },
+          "history_to": {
+            "type": "string",
+            "format": "date"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostInterfaceDay"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "source",
+          "interfaces",
+          "selected_interface",
+          "active_interface",
+          "state",
+          "sampled_at",
+          "received_at",
+          "observed_from",
+          "observed_rx_bytes",
+          "observed_tx_bytes",
+          "rx_bps",
+          "tx_bps",
+          "sample_count",
+          "gap_count",
+          "last_gap_at",
+          "last_gap_reason",
+          "cycle_from",
+          "cycle_to",
+          "reset_day",
+          "cycle_rx_bytes",
+          "cycle_tx_bytes",
+          "cycle_coverage",
+          "cycle_covered_seconds",
+          "cycle_elapsed_seconds",
+          "history_from",
+          "history_to",
+          "days"
+        ],
+        "additionalProperties": false
+      },
+      "PublicationEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "node_id",
+          "node_name",
+          "inbound_id",
+          "tag",
+          "protocol",
+          "server",
+          "port",
+          "sni",
+          "credential_generation",
+          "client_name",
+          "alpn"
+        ],
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "inbound_id": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "sni": {
+            "type": "string"
+          },
+          "credential_generation": {
+            "type": "integer"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "alpn": {
+            "type": "string"
+          }
+        }
+      },
+      "PublicationVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision",
+          "generation",
+          "kind",
+          "published_at",
+          "entries"
+        ],
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "generation": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "published",
+              "withdrawn"
+            ]
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationEntry"
+            }
+          }
+        }
+      },
+      "PublicationDiff": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "link_reset"
+        ],
+        "properties": {
+          "added": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationEntry"
+            }
+          },
+          "removed": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PublicationEntry"
+            }
+          },
+          "changed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "before",
+                "after"
+              ],
+              "properties": {
+                "before": {
+                  "$ref": "#/components/schemas/PublicationEntry"
+                },
+                "after": {
+                  "$ref": "#/components/schemas/PublicationEntry"
+                }
+              }
+            }
+          },
+          "link_reset": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SubscriptionPublications": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "live_revision",
+          "latest_revision",
+          "version",
+          "previous_revision",
+          "next_revision",
+          "diff",
+          "pending",
+          "index_known"
+        ],
+        "properties": {
+          "live_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_revision": {
+            "type": "integer"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationVersion"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "previous_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diff": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PublicationDiff"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "node_id",
+                "node_name",
+                "inbound_id",
+                "tag",
+                "protocol",
+                "reason"
+              ],
+              "properties": {
+                "node_id": {
+                  "type": "string"
+                },
+                "node_name": {
+                  "type": "string"
+                },
+                "inbound_id": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "protocol": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "missing_binding",
+                    "awaiting_verification",
+                    "awaiting_publication",
+                    "awaiting_removal"
+                  ]
+                }
+              }
+            }
+          },
+          "index_known": {
+            "type": "boolean"
+          }
+        }
+      },
+      "NodeDisableInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "NodeEnableInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "reconcile_grants": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "NodeDeleteInput": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "force_offline": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "NodeLifecycleResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "revoked_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reconciled_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "operation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "saved",
+          "version",
+          "revoked_users",
+          "reconciled_users",
+          "operation_ids"
+        ],
+        "additionalProperties": false
+      },
+      "NodeDeleteResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "node_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "node_id"
+        ],
+        "additionalProperties": false
+      },
+      "NodeReconcileInput": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "additionalProperties": false
+      },
+      "GrantReconcileResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "reconciled_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "operation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "saved",
+          "node_id",
+          "reconciled_users",
+          "operation_ids"
+        ],
+        "additionalProperties": false
+      },
+      "RotateCredentials": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "reset_subscription": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "revision",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "FinishedLiveMinuteV2": {
+        "type": "object",
+        "properties": {
+          "minute": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "samples": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "upload_sum": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_sum": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_sum": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_peak": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "download_peak": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "baseline_samples": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60000
+          },
+          "baseline_active_sum": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "minute",
+          "samples",
+          "upload_sum",
+          "download_sum",
+          "active_sum",
+          "upload_peak",
+          "download_peak"
+        ],
+        "additionalProperties": false,
+        "description": "samples 为有效速率样本数，baseline_samples 为只有连接数的样本数。两者之和至少为 1。",
+        "anyOf": [
+          {
+            "properties": {
+              "samples": {
+                "minimum": 1
+              }
+            }
+          },
+          {
+            "required": [
+              "baseline_samples"
+            ],
+            "properties": {
+              "baseline_samples": {
+                "minimum": 1
+              }
+            }
+          }
+        ]
+      },
+      "NodeBillingHistory": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "cycles": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeBillingView"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "cycles"
+        ],
+        "additionalProperties": false
+      },
+      "NodeRouteItem": {
+        "type": "object",
+        "properties": {
+          "inbound_id": {
+            "type": "string"
+          },
+          "route_label": {
+            "type": "string"
+          },
+          "server_override": {
+            "type": "string"
+          },
+          "port_override": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          }
+        },
+        "required": [
+          "inbound_id",
+          "route_label",
+          "server_override",
+          "port_override"
+        ],
+        "additionalProperties": false
+      },
+      "NodeRoutes": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeRouteItem"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "routes"
+        ],
+        "additionalProperties": false
+      },
+      "SaveNodeRoutesInput": {
+        "type": "object",
+        "properties": {
+          "routes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeRouteItem"
+            }
+          }
+        },
+        "required": [
+          "routes"
+        ],
+        "additionalProperties": false
+      },
+      "SaveGroupInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "node_ids"
+        ],
+        "additionalProperties": false
+      },
+      "SaveGroupResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reconciled_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "operation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "node_ids",
+          "reconciled_users",
+          "operation_ids"
+        ],
+        "additionalProperties": false
+      },
+      "DeleteGroupResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "SubscriptionAccessItem": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "user_agent": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "ip",
+          "user_agent",
+          "format",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "SubscriptionAccessReport": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionAccessItem"
+            }
+          },
+          "unique_ips_24h": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "leak_warning": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "user_id",
+          "items",
+          "unique_ips_24h",
+          "blocked_count",
+          "leak_warning"
+        ],
+        "additionalProperties": false
+      },
+      "ResetUserQuota": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "QuotaResetResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quota_used_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": [
+          "saved",
+          "version",
+          "quota_used_bytes"
         ],
         "additionalProperties": false
       }

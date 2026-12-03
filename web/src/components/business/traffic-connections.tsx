@@ -1,45 +1,86 @@
-import { useState } from 'react'
-import { Button } from '@/components/ui/button'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { api } from '@/api/client'
-import { DataState } from './common'
-import { formatBytes, formatTime } from '@/lib/format'
+import type { Schema } from '@/api/types'
+import { formatBytes, formatTime, usageChartScale } from '@/lib/format'
+import { calendarDate, connectionRankingCsv, downloadTrafficCsv, type TrafficFilters } from '@/lib/traffic'
+import { bucketTime, dimensions, filterDimensions, metrics, metricValue, type Dimension, type Metric, type FilterDimension } from '@/lib/connection-analysis'
+import { DataState, FilterSelect } from './common'
+const AnalysisChart = lazy(() => import('./analysis-chart'))
+const pageSize = 20
+const sortOptions = [{ value: 'started_at', label: '建立时间' }, { value: 'bytes', label: '总流量' }, { value: 'upload', label: '上传' }, { value: 'download', label: '下载' }]
+const domainSources: Record<string, string> = { requested: '请求域名', routed: '路由域名', metadata: '连接元数据' }
+type Props = { search: TrafficFilters; update: (next: TrafficFilters) => void }
 
-type Props = { node?: string; protocol?: string; outbound?: string; from?: string; to?: string }
+function ConnectionTrend({ report, metric, interval }: { report: Schema['TrafficConnectionReport']; metric: Metric; interval: 'hour' | 'day' }) {
+  if (!report.trend) return <p className="text-sm text-muted-foreground">未取得分时连接记录。</p>
+  const rows = new Map(report.trend.map(p => [Date.parse(p.timestamp), p]))
+  const scale = usageChartScale(report.trend)
+  const start = bucketTime(Date.parse(report.from), interval), end = Date.parse(report.to)
+  const duration = interval === 'hour' ? 3_600_000 : 86_400_000
+  const points = []
+  for (let t = start; t < end; t += duration) {
+    const item = rows.get(t), value = item ? metricValue(item, metric) : null
+    points.push({ stamp: new Date(t).toISOString(), first: value === null ? null : metric === 'connections' ? Number(value) : scale.value(String(value)), detail: value === null ? '无已同步记录' : metric === 'connections' ? `${value} 条连接` : formatBytes(String(value)) })
+  }
+  return <Suspense><AnalysisChart title="已记录连接随时间变化" points={points} first={metrics[metric]} format={n => metric === 'connections' ? String(n) : `${Number(n.toFixed(1))} ${scale.unit}`} /></Suspense>
+}
 
-export function TrafficConnections({ node, protocol, outbound, from, to }: Props) {
- const [page, setPage] = useState(1)
- const [rankBy, setRankBy] = useState<'bytes' | 'connections'>('bytes')
- const pageSize = 20
- const tooLong = !!from && !!to && Date.parse(to) - Date.parse(from) >= 90 * 86_400_000
- const query = useQuery({ queryKey: ['traffic-connections', node, protocol, outbound, from, to, page, rankBy], queryFn: ({ signal }) => api.trafficConnections({ node, protocol, outbound, from, to, page, page_size: pageSize, rank_by: rankBy }, signal), refetchInterval: 15_000, enabled: !tooLong })
- if (tooLong) return <p className="text-sm text-muted-foreground">连接明细最多查询 90 天，请缩短日期范围。</p>
- if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
- const report = query.data
- const summaries = [['domains', '域名'], ['destinations', '目标'], ['rules', '规则'], ['outbounds', '出站']] as const
- return <section className="panel overflow-hidden" aria-label="连接明细">
-  <div className="p-5 border-b flex flex-wrap items-center justify-between gap-3">
-   <div>
-    <h2>连接明细与路由命中</h2>
-    <p className="text-sm text-muted-foreground mt-1">保留 {report.retention_days} 天，默认按实际消耗字节统计热门目标，避免高频 DNS 小连接掩盖真实大流量。</p>
-    {report.history_gap && <p className="mt-2 text-sm text-muted-foreground">部分连接历史缺失，排行基于已同步记录。</p>}
-   </div>
-   <div role="group" aria-label="热门聚合排序" className="flex gap-1">
-    <Button type="button" size="sm" variant={rankBy === 'bytes' ? 'secondary' : 'ghost'} onClick={() => setRankBy('bytes')}>按流量排行</Button>
-    <Button type="button" size="sm" variant={rankBy === 'connections' ? 'secondary' : 'ghost'} onClick={() => setRankBy('connections')}>按连接数排行</Button>
-   </div>
-  </div>
-  <div className="grid gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">{summaries.map(([key, label]) => <div className="rounded-lg border p-3" key={key}><p className="text-xs text-muted-foreground">热门{label}</p><div className="mt-2 space-y-1.5">{report.summary[key].slice(0, 4).map(item => <div className="flex justify-between gap-2 text-sm" key={item.name}><span className="truncate" title={item.name}>{item.name}</span><span className="numeric text-xs text-muted-foreground shrink-0">{formatBytes((BigInt(item.upload_bytes) + BigInt(item.download_bytes)).toString())} · {item.connections}次</span></div>)}{!report.summary[key].length && <span className="text-sm text-muted-foreground">暂无记录</span>}</div></div>)}</div>
-  <div className="overflow-x-auto"><table className="w-full text-sm"><thead><tr className="border-b text-left text-muted-foreground"><th className="p-3">时间</th><th className="p-3">节点 / 入口</th><th className="p-3">目标</th><th className="p-3">出站</th><th className="p-3">流量</th><th className="p-3">状态</th></tr></thead><tbody>
-   {report.items.map(item => <tr className="border-b last:border-0" key={`${item.node_id}/${item.connection_id}`}><td className="p-3 whitespace-nowrap">{formatTime(item.started_at, true)}</td><td className="p-3"><span className="block text-xs text-muted-foreground">{item.node_id}</span><strong>{item.inbound || '—'}</strong><span className="block text-xs text-muted-foreground">{item.inbound_type || item.network || '—'}</span></td><td className="p-3 max-w-64 truncate" title={item.destination || item.domain}>{item.domain || item.destination || '—'}{item.source && <span className="block text-xs text-muted-foreground">源 {item.source}</span>}</td><td className="p-3">{item.outbound || '—'}<span className="block text-xs text-muted-foreground">{item.rule || '默认规则'}</span>{item.chain.length > 1 && <span className="block text-xs text-muted-foreground">{item.chain.join(' → ')}</span>}</td><td className="p-3 whitespace-nowrap tabular-nums">↑ {formatBytes(item.upload_bytes)} · ↓ {formatBytes(item.download_bytes)}</td><td className="p-3">{item.closed_at ? '已结束' : '进行中'}</td></tr>)}
-   {!report.items.length && <tr><td className="p-6 text-center text-muted-foreground" colSpan={6}>当前区间没有连接明细。</td></tr>}
-  </tbody></table></div>
-  {report.total > pageSize && <div className="flex flex-wrap items-center justify-between gap-2 border-t p-4 text-sm">
-   <span>第 {page} 页 · 共 {report.total} 条</span>
-   <div className="flex gap-2">
-    <Button variant="outline" disabled={page <= 1} onClick={() => setPage(page - 1)}>上一页</Button>
-    <Button variant="outline" disabled={page * pageSize >= report.total} onClick={() => setPage(page + 1)}>下一页</Button>
-   </div>
-  </div>}
- </section>
+function ConnectionRow({ row }: { row: Schema['TrafficConnection'] }) {
+  return <tr className="border-b align-top last:border-0">
+    <td className="p-3 whitespace-nowrap">{formatTime(row.started_at, true)}<small className="block text-muted-foreground">{row.closed_at ? `已结束 ${formatTime(row.closed_at, true)}` : '结束时间未知'}</small></td>
+    <td className="p-3"><strong>{row.inbound || '未知'}</strong><small className="block">{row.node_id} · {row.inbound_type || '未知协议'} · {row.network || '未知传输'}</small></td>
+    <td className="p-3 min-w-40 break-all"><strong>{row.domain || '域名未知'}</strong><small className="block text-muted-foreground">{row.domain_source && `${domainSources[row.domain_source] ?? row.domain_source} · `}目标 IP {row.destination_ip || '未知'} · 端口 {row.destination_port || '未知'}</small><details><summary className="cursor-pointer text-xs text-primary">连接地址</summary><p className="text-xs">原始请求 {row.requested_destination || '未知'}<br />路由目标 {row.destination || '未知'}<br />来源 {row.source || '未知'}</p></details></td>
+    <td className="p-3"><strong>{row.outbound || '未知出站'}</strong><small className="block text-muted-foreground">{row.outbound_type || '未知协议'} · {row.rule || '规则未知'}</small>{row.chain.length > 1 && <small>{row.chain.join(' → ')}</small>}</td>
+    <td className="p-3 whitespace-nowrap tabular-nums">↑ {formatBytes(row.upload_bytes)}<br />↓ {formatBytes(row.download_bytes)}</td>
+  </tr>
+}
+
+export function TrafficConnections({ search, update }: Props) {
+  const [addDimension, setAddDimension] = useState<FilterDimension>('domains')
+  const [input, setInput] = useState('')
+  const [inputError, setInputError] = useState('')
+  const dimension = search.conn_dimension ?? 'domains', metric = search.conn_metric ?? 'bytes', page = search.conn_page ?? 1
+  const days = search.from && search.to ? (Date.parse(search.to) - Date.parse(search.from)) / 86_400_000 + 1 : 1
+  const interval = search.conn_trend ?? (days <= 3 ? 'hour' : 'day')
+  const activeFilters = Object.values(filterDimensions).filter(d => search[d.key])
+  const params = { ...Object.fromEntries(activeFilters.map(d => [d.field, search[d.key]])), from: search.from, to: search.to, page, page_size: pageSize, match: 'exact', summary_by: dimension, rank_by: metric, trend_by: interval, sort: search.conn_sort ?? 'started_at', order: search.conn_order ?? 'desc' }
+  const query = useQuery({ queryKey: ['traffic-connections', params], queryFn: ({ signal }) => api.trafficConnections(params, signal), enabled: days <= 90, staleTime: 25_000, refetchInterval: !search.to || search.to >= calendarDate() ? 60_000 : false })
+  const report = query.data
+  const rankings = report?.summary[dimension]
+  const cutoff = report ? Date.parse(report.as_of) - report.retention_days * 86_400_000 : undefined
+  const outsideRetention = cutoff !== undefined && search.from && Date.parse(search.from + 'T00:00:00+08:00') < cutoff
+  const change = (next: TrafficFilters) => update({ conn_page: undefined, ...next })
+  const add = (event: FormEvent) => {
+    event.preventDefault()
+    const value = input.trim()
+    if (!value) return
+    if (addDimension === 'destination_ports' && (!/^\d+$/.test(value) || Number(value) < 1 || Number(value) > 65535)) { setInputError('请输入 1 至 65535 的端口。'); return }
+    change({ [filterDimensions[addDimension].key]: value }); setInput(''); setInputError('')
+  }
+  return <section id="connection-analysis" className="panel min-w-0 overflow-hidden scroll-mt-4" aria-label="连接明细">
+    <header className="p-4 sm:p-5 border-b"><h2>历史连接分析</h2><p className="mt-1 text-sm text-muted-foreground">连接字节按建立时间归属，默认查看最近 24 小时。排行、趋势和明细共用筛选条件。</p></header>
+    <div className="p-4 sm:p-5 space-y-4">
+      <form onSubmit={add} className="flex flex-wrap items-center gap-2"><FilterSelect label="连接筛选维度" value={addDimension} onChange={v => { setAddDimension(v as FilterDimension); setInputError('') }} options={Object.entries(filterDimensions).map(([value, d]) => ({ value, label: d.label }))} /><Input className="min-w-0 basis-40 grow sm:max-w-72" aria-label="精确筛选值" placeholder="输入精确值" value={input} maxLength={512} onChange={e => setInput(e.target.value)} /><Button type="submit" variant="outline" disabled={!input.trim()}>添加条件</Button></form>
+      {inputError && <p role="alert" className="text-sm text-destructive">{inputError}</p>}
+      {activeFilters.length > 0 && <div className="flex flex-wrap items-center gap-2" aria-label="当前连接条件">{activeFilters.map(d => <Button variant="outline" className="max-w-full" size="sm" key={d.key} onClick={() => change({ [d.key]: undefined })} aria-label={`移除${d.label}条件`}><span className="truncate">{d.label} · {search[d.key]}</span> ×</Button>)}<Button size="sm" variant="ghost" onClick={() => change(Object.fromEntries(activeFilters.map(d => [d.key, undefined])))}>清除连接条件</Button></div>}
+      {days > 90 ? <p className="text-sm text-muted-foreground">连接明细最多查询 90 天，请缩短日期范围。</p> : <>
+        <div className="flex flex-wrap gap-2"><FilterSelect label="历史排行维度" value={dimension} onChange={v => change({ conn_dimension: v as Dimension })} options={Object.entries(dimensions).map(([value, d]) => ({ value, label: d.label }))} /><FilterSelect label="历史排行指标" value={metric} onChange={v => change({ conn_metric: v as Metric })} options={Object.entries(metrics).map(([value, label]) => ({ value, label }))} /><FilterSelect label="连接趋势粒度" value={interval} onChange={v => change({ conn_trend: v as 'hour' | 'day' })} options={[{ value: 'hour', label: '每小时' }, { value: 'day', label: '每日' }]} /></div>
+        {query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : report && <>
+          <p className="text-sm tabular-nums">已记录 <strong>{report.total.toLocaleString()} 条</strong> · 上传 {report.upload_bytes == null ? '未知' : formatBytes(report.upload_bytes)} · 下载 {report.download_bytes == null ? '未知' : formatBytes(report.download_bytes)}</p>
+          <p className="text-xs text-muted-foreground">明细保留 {report.retention_days} 天。{outsideRetention && '所选时段包含已超过保留期的日期，结果仅覆盖留存部分。'}</p>
+          {report.history_gap && <p className="notice notice-warning">这些节点曾有连接历史缺口，排行仅覆盖已同步记录。</p>}
+          <div className="grid gap-4 xl:grid-cols-2"><div className="min-w-0"><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">热门{dimensions[dimension].label}</h3><Button size="sm" variant="ghost" disabled={!rankings?.length} onClick={() => downloadTrafficCsv(connectionRankingCsv(report, dimension, metric), `sbctl-history-rank-${dimension}-${metric}.csv`)}>导出排行前 {rankings?.length ?? 0} 项</Button></div>
+            {rankings?.length ? <ol className="max-h-60 overflow-y-auto divide-y">{rankings.map(row => <li key={row.name}><button type="button" className="flex w-full min-h-10 items-center justify-between gap-3 text-left text-sm hover:text-primary focus-visible:outline-ring" onClick={() => change({ [dimensions[dimension].key]: row.name })} aria-label={`筛选${dimensions[dimension].label} ${row.name}`}><span className="truncate">{row.name}</span><span className="shrink-0 tabular-nums">{metric === 'connections' ? `${row.connections} 次` : formatBytes(String(metricValue(row, metric)))}</span></button></li>)}</ol> : <p className="text-sm text-muted-foreground">{rankings ? '此维度暂无已归属记录。' : '主控未返回此维度。'}</p>}
+          </div><div className="min-w-0"><h3 className="text-sm font-medium">已记录连接趋势</h3><ConnectionTrend report={report} metric={metric} interval={interval} /><p className="text-xs text-muted-foreground">空白时段没有匹配的已同步连接。</p></div></div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><h3 className="text-sm font-medium">连接明细</h3><div className="flex flex-wrap gap-2"><FilterSelect label="连接明细排序" value={params.sort} onChange={v => change({ conn_sort: v as TrafficFilters['conn_sort'] })} options={sortOptions} /><Button size="sm" variant="outline" onClick={() => change({ conn_order: params.order === 'asc' ? 'desc' : 'asc' })}>{params.order === 'asc' ? '升序' : '降序'}</Button></div></div>
+          <div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-muted-foreground">{['时间', '节点 / 入站', '目标', '出站 / 规则', '流量'].map(h => <th key={h} className="p-3">{h}</th>)}</tr></thead><tbody>{report.items.map(row => <ConnectionRow key={`${row.node_id}/${row.connection_id}`} row={row} />)}</tbody></table></div>
+          {!report.items.length && <p className="text-center text-sm text-muted-foreground">当前页没有已同步连接。</p>}
+          {(report.total > pageSize || page > 1) && <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span>第 {page} 页 · 共 {report.total} 条</span><div className="flex gap-2"><Button variant="outline" disabled={page <= 1} onClick={() => update({ conn_page: page === 2 ? undefined : page - 1 })}>上一页</Button><Button variant="outline" disabled={page * pageSize >= report.total} onClick={() => update({ conn_page: page + 1 })}>下一页</Button></div></div>}
+        </>}
+      </>}
+    </div>
+  </section>
 }

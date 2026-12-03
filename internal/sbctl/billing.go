@@ -3,22 +3,33 @@ package sbctl
 import (
 	"math"
 	"math/big"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"time"
 )
 
 type NodeBilling struct {
-	QuotaBytes     string `json:"quota_bytes"`
-	ResetDay       int    `json:"reset_day"`
-	AccountingMode string `json:"accounting_mode"`
-	WarnPercent    int    `json:"warn_percent"`
+	QuotaBytes       string `json:"quota_bytes"`
+	ResetDay         int    `json:"reset_day"`
+	AccountingMode   string `json:"accounting_mode"`
+	WarnPercent      int    `json:"warn_percent"`
+	Source           string `json:"source,omitempty"`
+	CycleTimezone    string `json:"cycle_timezone,omitempty"`
+	AutoDrainPercent int    `json:"auto_drain_percent,omitempty"`
+	autoDrained      bool
 }
 
 func defaultNodeBilling() NodeBilling {
 	return NodeBilling{
-		QuotaBytes:     "0",
-		ResetDay:       1,
-		AccountingMode: "both",
-		WarnPercent:    80,
+		QuotaBytes:       "0",
+		ResetDay:         1,
+		AccountingMode:   "both",
+		WarnPercent:      80,
+		Source:           "inbounds",
+		CycleTimezone:    "Asia/Singapore",
+		AutoDrainPercent: 0,
 	}
 }
 
@@ -48,6 +59,21 @@ func (b *NodeBilling) NormalizeAndValidate() int64 {
 	if b.WarnPercent < 1 || b.WarnPercent > 100 {
 		fail("INVALID_REQUEST", "告警阈值百分比须在 1 到 100 之间", 422)
 	}
+	if b.Source == "" {
+		b.Source = "inbounds"
+	}
+	if !contains([]string{"inbounds", "host_interface"}, b.Source) {
+		fail("INVALID_REQUEST", "计费数据源仅支持 inbounds 或 host_interface", 422)
+	}
+	if b.CycleTimezone == "" {
+		b.CycleTimezone = "Asia/Singapore"
+	}
+	if _, err := time.LoadLocation(b.CycleTimezone); err != nil {
+		fail("INVALID_REQUEST", "结算周期时区无效", 422)
+	}
+	if b.AutoDrainPercent != 0 && (b.AutoDrainPercent < 50 || b.AutoDrainPercent > 100) {
+		fail("INVALID_REQUEST", "自动熔断阈值须为 0 或 50 到 100 之间", 422)
+	}
 	return quota
 }
 
@@ -67,27 +93,46 @@ func clampedDay(year int, month time.Month, day int) int {
 }
 
 func billingCycleWindow(nowTime time.Time, resetDay int) (time.Time, time.Time) {
-	local := nowTime.In(trafficZone)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, trafficZone)
-	thisReset := time.Date(today.Year(), today.Month(), clampedDay(today.Year(), today.Month(), resetDay), 0, 0, 0, 0, trafficZone)
+	return billingCycleWindowIn(nowTime, resetDay, trafficZone)
+}
+
+func billingCycleWindowIn(nowTime time.Time, resetDay int, loc *time.Location) (time.Time, time.Time) {
+	if loc == nil {
+		loc = trafficZone
+	}
+	local := nowTime.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+	thisReset := time.Date(today.Year(), today.Month(), clampedDay(today.Year(), today.Month(), resetDay), 0, 0, 0, 0, loc)
 	if !today.Before(thisReset) {
-		nextFirst := time.Date(today.Year(), today.Month()+1, 1, 0, 0, 0, 0, trafficZone)
-		nextReset := time.Date(nextFirst.Year(), nextFirst.Month(), clampedDay(nextFirst.Year(), nextFirst.Month(), resetDay), 0, 0, 0, 0, trafficZone)
+		nextFirst := time.Date(today.Year(), today.Month()+1, 1, 0, 0, 0, 0, loc)
+		nextReset := time.Date(nextFirst.Year(), nextFirst.Month(), clampedDay(nextFirst.Year(), nextFirst.Month(), resetDay), 0, 0, 0, 0, loc)
 		return thisReset, nextReset
 	}
-	prevFirst := time.Date(today.Year(), today.Month()-1, 1, 0, 0, 0, 0, trafficZone)
-	prevReset := time.Date(prevFirst.Year(), prevFirst.Month(), clampedDay(prevFirst.Year(), prevFirst.Month(), resetDay), 0, 0, 0, 0, trafficZone)
+	prevFirst := time.Date(today.Year(), today.Month()-1, 1, 0, 0, 0, 0, loc)
+	prevReset := time.Date(prevFirst.Year(), prevFirst.Month(), clampedDay(prevFirst.Year(), prevFirst.Month(), resetDay), 0, 0, 0, 0, loc)
 	return prevReset, thisReset
 }
 
 func loadNodeBillingMap(d *DB) map[string]NodeBilling {
 	out := map[string]NodeBilling{}
-	for _, r := range d.Rows("SELECT node_id,quota_bytes,reset_day,accounting_mode,warn_percent FROM node_billing") {
+	for _, r := range d.Rows("SELECT node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,auto_drained FROM node_billing") {
+		src := str(r["source"])
+		if src == "" {
+			src = "inbounds"
+		}
+		tz := str(r["cycle_timezone"])
+		if tz == "" {
+			tz = "Asia/Singapore"
+		}
 		out[str(r["node_id"])] = NodeBilling{
-			QuotaBytes:     str(r["quota_bytes"]),
-			ResetDay:       int(integer(r["reset_day"])),
-			AccountingMode: str(r["accounting_mode"]),
-			WarnPercent:    int(integer(r["warn_percent"])),
+			QuotaBytes:       str(r["quota_bytes"]),
+			ResetDay:         int(integer(r["reset_day"])),
+			AccountingMode:   str(r["accounting_mode"]),
+			WarnPercent:      int(integer(r["warn_percent"])),
+			Source:           src,
+			CycleTimezone:    tz,
+			AutoDrainPercent: int(integer(r["auto_drain_percent"])),
+			autoDrained:      integer(r["auto_drained"]) != 0,
 		}
 	}
 	return out
@@ -98,60 +143,260 @@ func saveNodeBilling(d *DB, nodeID string, b *NodeBilling) {
 		return
 	}
 	quota := b.NormalizeAndValidate()
-	d.Exec(`INSERT INTO node_billing(node_id,quota_bytes,reset_day,accounting_mode,warn_percent,updated_at)
-VALUES (?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
-quota_bytes=excluded.quota_bytes,reset_day=excluded.reset_day,accounting_mode=excluded.accounting_mode,warn_percent=excluded.warn_percent,updated_at=excluded.updated_at`,
-		nodeID, quota, b.ResetDay, b.AccountingMode, b.WarnPercent, now())
+	d.Exec(`INSERT INTO node_billing(node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,updated_at)
+VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
+quota_bytes=excluded.quota_bytes,reset_day=excluded.reset_day,accounting_mode=excluded.accounting_mode,warn_percent=excluded.warn_percent,source=excluded.source,cycle_timezone=excluded.cycle_timezone,auto_drain_percent=excluded.auto_drain_percent,updated_at=excluded.updated_at`,
+		nodeID, quota, b.ResetDay, b.AccountingMode, b.WarnPercent, b.Source, b.CycleTimezone, b.AutoDrainPercent, now())
+}
+
+func isTrafficDayMidnight(t time.Time) bool {
+	in := t.In(trafficZone)
+	return in.Hour() == 0 && in.Minute() == 0 && in.Second() == 0 && in.Nanosecond() == 0
+}
+
+func startOfTrafficDay(t time.Time) time.Time {
+	in := t.In(trafficZone)
+	return time.Date(in.Year(), in.Month(), in.Day(), 0, 0, 0, 0, trafficZone)
+}
+
+func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime time.Time) (upSum, downSum, boundaryUp, boundaryDown *big.Int, completeness string) {
+	upSum, downSum = new(big.Int), new(big.Int)
+	boundaryUp, boundaryDown = new(big.Int), new(big.Int)
+	coverage := historyCoverage{through: cycleStart}
+
+	localNow := nowTime.In(trafficZone)
+	tomorrow := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, trafficZone).AddDate(0, 0, 1)
+	dir := filepath.Dir(historyPath(s.TrafficSnapshot, nodeID, "2000-01-01"))
+	entries, err := os.ReadDir(dir)
+	var present map[string]bool
+	if err == nil {
+		present = make(map[string]bool, len(entries))
+		for _, e := range entries {
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+				present[e.Name()] = true
+			}
+		}
+	} else if !os.IsNotExist(err) {
+		check(err)
+	}
+
+	effectiveEnd := cycleEnd
+	if nowTime.Before(effectiveEnd) {
+		effectiveEnd = nowTime
+	}
+	splitWithoutHours := false
+	addDoc := func(doc M, rangeStart, rangeEnd time.Time) {
+		doc = historyForRange(doc, rangeStart, cycleStart, cycleEnd)
+		up, down := inboundBoundaryBytes(doc, cycleStart)
+		boundaryUp.Add(boundaryUp, up)
+		boundaryDown.Add(boundaryDown, down)
+		coverage.add(doc)
+		for _, raw := range mapping(doc["inbounds"]) {
+			m := mapping(raw)
+			upSum.Add(upSum, bytesInt(m["upload_bytes"]))
+			downSum.Add(downSum, bytesInt(m["download_bytes"]))
+		}
+		_ = rangeEnd
+	}
+
+	if present != nil {
+		if isTrafficDayMidnight(cycleStart) && isTrafficDayMidnight(cycleEnd) {
+			scanEnd := cycleEnd.In(trafficZone)
+			if scanEnd.After(tomorrow) {
+				scanEnd = tomorrow
+			}
+			for day := cycleStart.In(trafficZone); day.Before(scanEnd); day = day.AddDate(0, 0, 1) {
+				dayKey := day.Format(time.DateOnly)
+				if !present[dayKey+".json"] {
+					continue
+				}
+				doc := readHistoryDay(s.TrafficSnapshot, nodeID, day)
+				if doc == nil {
+					continue
+				}
+				addDoc(doc, day, day.AddDate(0, 0, 1))
+			}
+		} else {
+			scanEnd := startOfTrafficDay(cycleEnd.Add(-time.Nanosecond)).AddDate(0, 0, 1)
+			if scanEnd.After(tomorrow) {
+				scanEnd = tomorrow
+			}
+			firstDay := startOfTrafficDay(cycleStart)
+			for day := firstDay; day.Before(scanEnd); day = day.AddDate(0, 0, 1) {
+				dayEnd := day.AddDate(0, 0, 1)
+				dayKey := day.Format(time.DateOnly)
+				if !day.Before(cycleStart) && !dayEnd.After(cycleEnd) {
+					if present[dayKey+".json"] {
+						if doc := readHistoryDay(s.TrafficSnapshot, nodeID, day); doc != nil {
+							addDoc(doc, day, dayEnd)
+						}
+					}
+					continue
+				}
+				if present[dayKey+".hours.json"] {
+					hoursDoc := mapping(historyDocument(hoursPath(s.TrafficSnapshot, nodeID, dayKey))["hours"])
+					for hr := day; hr.Before(dayEnd); hr = hr.Add(time.Hour) {
+						hrEnd := hr.Add(time.Hour)
+						if !hrEnd.After(cycleStart) || !hr.Before(cycleEnd) {
+							continue
+						}
+						if hr.Before(cycleStart) || hrEnd.After(cycleEnd) {
+							splitWithoutHours = true
+						}
+						if hDoc := mapping(hoursDoc[hr.Format("15")]); len(hDoc) > 0 {
+							addDoc(hDoc, hr, hrEnd)
+						}
+					}
+				} else if present[dayKey+".json"] {
+					splitWithoutHours = true
+				}
+			}
+		}
+	}
+
+	completeness = coverage.status(effectiveEnd)
+	if splitWithoutHours && completeness == "complete" {
+		completeness = "partial"
+	}
+	return upSum, downSum, boundaryUp, boundaryDown, completeness
+}
+
+func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart, cycleEnd, nowTime time.Time) (rxSum, txSum *big.Int, completeness string) {
+	rxSum, txSum = new(big.Int), new(big.Int)
+	completeness = "unavailable"
+	if s.TrafficDB == "" || !exists(s.TrafficDB) {
+		return rxSum, txSum, completeness
+	}
+	isCurrent := !nowTime.Before(cycleStart) && nowTime.Before(cycleEnd)
+	tz := cfg.CycleTimezone
+	if tz == "" {
+		tz = "Asia/Singapore"
+	}
+	// Current Asia/Singapore cycles reuse Views.hostInterface when ControlDB matches so
+	// billing and interface panels always read identical continuity numbers.
+	if isCurrent && tz == "Asia/Singapore" {
+		var dbReset int
+		_ = Attempt(func() {
+			transaction(s.ControlDB, false, func(d *DB) {
+				dbReset = int(integer(d.Value("SELECT reset_day FROM node_billing WHERE node_id=?", nodeID)))
+			})
+		})
+		if dbReset == 0 {
+			dbReset = 1
+		}
+		if dbReset == cfg.ResetDay {
+			var info M
+			if err := Attempt(func() { info = Views{s}.hostInterface(url.Values{"node": {nodeID}}, nowTime) }); err == nil && info != nil {
+				if info["cycle_rx_bytes"] != nil {
+					rxSum = bytesInt(info["cycle_rx_bytes"])
+					txSum = bytesInt(info["cycle_tx_bytes"])
+					completeness = str(info["cycle_coverage"])
+					if completeness == "" {
+						completeness = "partial"
+					}
+				}
+				return rxSum, txSum, completeness
+			}
+		}
+	}
+
+	if !cycleStart.Before(nowTime) {
+		return rxSum, txSum, "unavailable"
+	}
+	firstDaySG := startOfTrafficDay(cycleStart).Format(time.DateOnly)
+	endCap := cycleEnd.Add(-time.Nanosecond)
+	if nowTime.Before(endCap) {
+		endCap = nowTime
+	}
+	lastDaySG := startOfTrafficDay(endCap).Format(time.DateOnly)
+	var rows []M
+	var primaryName string
+	var liveGaps int64
+	_ = Attempt(func() {
+		readTrafficDB(s.TrafficDB, func(d *DB) {
+			active := d.One("SELECT name,gaps FROM host_interfaces WHERE node_id=? ORDER BY sampled_ns DESC, name LIMIT 1", nodeID)
+			if active != nil {
+				primaryName = str(active["name"])
+				liveGaps = integer(active["gaps"])
+			} else {
+				primaryName = str(d.Value("SELECT name FROM host_interface_days WHERE node_id=? ORDER BY day DESC, covered_ns DESC, name LIMIT 1", nodeID))
+			}
+			if primaryName != "" {
+				rows = d.Rows("SELECT day,rx,tx,covered_ns,boundary_rx,boundary_tx,boundary_ns,gaps FROM host_interface_days WHERE node_id=? AND name=? AND day>=? AND day<=? ORDER BY day", nodeID, primaryName, firstDaySG, lastDaySG)
+			}
+		})
+	})
+	if len(rows) == 0 {
+		return rxSum, txSum, "unavailable"
+	}
+	hasGap := liveGaps > 0
+	partialBoundary := false
+	for _, r := range rows {
+		dayKey := str(r["day"])
+		dayStart, err := time.ParseInLocation(time.DateOnly, dayKey, trafficZone)
+		if err != nil {
+			continue
+		}
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		if dayStart.Before(cycleStart) || dayEnd.After(cycleEnd) {
+			partialBoundary = true
+		}
+		rxSum.Add(rxSum, bytesInt(r["rx"]))
+		txSum.Add(txSum, bytesInt(r["tx"]))
+		if dayKey != firstDaySG {
+			rxSum.Add(rxSum, bytesInt(r["boundary_rx"]))
+			txSum.Add(txSum, bytesInt(r["boundary_tx"]))
+		}
+		if integer(r["gaps"]) > 0 || integer(r["boundary_ns"]) > 0 {
+			hasGap = true
+		}
+	}
+	expectedDays := 0
+	for day := startOfTrafficDay(cycleStart); !day.After(startOfTrafficDay(endCap)); day = day.AddDate(0, 0, 1) {
+		expectedDays++
+	}
+	if !partialBoundary && !hasGap && len(rows) >= expectedDays {
+		completeness = "complete"
+	} else {
+		completeness = "partial"
+	}
+	return rxSum, txSum, completeness
 }
 
 func computeNodeBillingView(s Settings, nodeID string, cfg NodeBilling, nowTime time.Time) M {
 	if cfg.ResetDay < 1 || cfg.ResetDay > 31 {
 		cfg = defaultNodeBilling()
 	}
-	cycleStart, cycleEnd := billingCycleWindow(nowTime, cfg.ResetDay)
-	localNow := nowTime.In(trafficZone)
-	tomorrow := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, trafficZone).AddDate(0, 0, 1)
-	scanEnd := cycleEnd
-	if scanEnd.After(tomorrow) {
-		scanEnd = tomorrow
+	if cfg.Source == "" {
+		cfg.Source = "inbounds"
 	}
-
-	upSum, downSum := new(big.Int), new(big.Int)
-	seen, incomplete := false, false
-	for day := cycleStart; day.Before(scanEnd); day = day.AddDate(0, 0, 1) {
-		doc := historyDocument(historyPath(s.TrafficSnapshot, nodeID, day.Format(time.DateOnly)))
-		if doc == nil {
-			incomplete = true
-			continue
-		}
-		seen = true
-		reqEnd := day.AddDate(0, 0, 1)
-		if reqEnd.After(nowTime) {
-			reqEnd = nowTime
-		}
-		partial := stamp(str(doc["from"])).After(day) || stamp(str(doc["to"])).Before(reqEnd.Add(-180*time.Second)) || boolean(doc["incomplete"])
-		incomplete = incomplete || partial
-		for _, raw := range mapping(doc["inbounds"]) {
-			m := mapping(raw)
-			upSum.Add(upSum, bytesInt(m["upload_bytes"]))
-			downSum.Add(downSum, bytesInt(m["download_bytes"]))
-		}
+	if cfg.CycleTimezone == "" {
+		cfg.CycleTimezone = "Asia/Singapore"
 	}
+	loc, err := time.LoadLocation(cfg.CycleTimezone)
+	if err != nil {
+		loc = trafficZone
+		cfg.CycleTimezone = "Asia/Singapore"
+	}
+	cycleStart, cycleEnd := billingCycleWindowIn(nowTime, cfg.ResetDay, loc)
+	return computeCycleBillingView(s, nodeID, cfg, cycleStart, cycleEnd, loc, nowTime)
+}
 
-	used := new(big.Int)
-	switch cfg.AccountingMode {
-	case "download_only":
-		used.Set(downSum)
-	case "upload_only":
-		used.Set(upSum)
-	case "max_direction":
-		if upSum.Cmp(downSum) >= 0 {
-			used.Set(upSum)
-		} else {
-			used.Set(downSum)
-		}
-	default:
-		used.Add(upSum, downSum)
+func computeCycleBillingView(s Settings, nodeID string, cfg NodeBilling, cycleStart, cycleEnd time.Time, loc *time.Location, nowTime time.Time) M {
+	if loc == nil {
+		loc = trafficZone
+	}
+	inUp, inDown, bUp, bDown, inComp := inboundCycleUsage(s, nodeID, cycleStart, cycleEnd, nowTime)
+	inUsed := billedBytes(cfg.AccountingMode, inUp, inDown)
+
+	ifRx, ifTx, ifComp := interfaceCycleUsage(s, nodeID, cfg, cycleStart, cycleEnd, nowTime)
+	ifUsed := billedBytes(cfg.AccountingMode, ifRx, ifTx)
+
+	used, upReport, downReport := inUsed, inUp, inDown
+	bUpReport, bDownReport, completeness := bUp, bDown, inComp
+	if cfg.Source == "host_interface" {
+		used, upReport, downReport = ifUsed, ifRx, ifTx
+		bUpReport, bDownReport, completeness = new(big.Int), new(big.Int), ifComp
 	}
 
 	quota := bytesInt(cfg.QuotaBytes)
@@ -170,28 +415,131 @@ func computeNodeBillingView(s Settings, nodeID string, cfg NodeBilling, nowTime 
 			state = "exceeded"
 		} else if percent >= float64(cfg.WarnPercent) {
 			state = "warning"
+		} else if completeness != "complete" {
+			state = "unknown"
 		}
 	}
 
-	completeness := "complete"
-	if !seen {
-		completeness = "unavailable"
-	} else if incomplete {
-		completeness = "partial"
-	}
-
 	return M{
-		"quota_bytes":     quota.String(),
-		"used_bytes":      used.String(),
-		"upload_bytes":    upSum.String(),
-		"download_bytes":  downSum.String(),
-		"used_percent":    percent,
-		"reset_day":       cfg.ResetDay,
-		"accounting_mode": cfg.AccountingMode,
-		"warn_percent":    cfg.WarnPercent,
-		"cycle_from":      cycleStart.Format(time.DateOnly),
-		"cycle_to":        cycleEnd.AddDate(0, 0, -1).Format(time.DateOnly),
-		"state":           state,
-		"completeness":    completeness,
+		"quota_bytes":             quota.String(),
+		"used_bytes":              used.String(),
+		"upload_bytes":            upReport.String(),
+		"download_bytes":          downReport.String(),
+		"boundary_upload_bytes":   bUpReport.String(),
+		"boundary_download_bytes": bDownReport.String(),
+		"interface_used_bytes":    ifUsed.String(),
+		"used_percent":            percent,
+		"reset_day":               cfg.ResetDay,
+		"accounting_mode":         cfg.AccountingMode,
+		"warn_percent":            cfg.WarnPercent,
+		"source":                  cfg.Source,
+		"cycle_timezone":          cfg.CycleTimezone,
+		"auto_drain_percent":      cfg.AutoDrainPercent,
+		"auto_drained":            cfg.autoDrained,
+		"cycle_from":              cycleStart.In(loc).Format(time.DateOnly),
+		"cycle_to":                cycleEnd.Add(-time.Nanosecond).In(loc).Format(time.DateOnly),
+		"state":                   state,
+		"completeness":            completeness,
 	}
+}
+
+func (v Views) NodeBillingHistory(nodeID string, cycles int, nowTime time.Time) M {
+	validIdentity(nodeID)
+	if cycles <= 0 {
+		cycles = 6
+	}
+	if cycles > 12 {
+		cycles = 12
+	}
+	var cfg NodeBilling
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		if d.One("SELECT 1 FROM nodes WHERE id=?", nodeID) == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		m := loadNodeBillingMap(d)
+		var ok bool
+		cfg, ok = m[nodeID]
+		if !ok {
+			cfg = defaultNodeBilling()
+		}
+	})
+	loc, err := time.LoadLocation(cfg.CycleTimezone)
+	if err != nil {
+		loc = trafficZone
+		cfg.CycleTimezone = "Asia/Singapore"
+	}
+	items := make([]M, 0, cycles)
+	cycleStart, cycleEnd := billingCycleWindowIn(nowTime, cfg.ResetDay, loc)
+	for i := 0; i < cycles; i++ {
+		items = append(items, computeCycleBillingView(v.Settings, nodeID, cfg, cycleStart, cycleEnd, loc, nowTime))
+		cycleStart, cycleEnd = billingCycleWindowIn(cycleStart.Add(-time.Second), cfg.ResetDay, loc)
+	}
+	return M{"node_id": nodeID, "cycles": items}
+}
+
+func billedBytes(mode string, up, down *big.Int) *big.Int {
+	switch mode {
+	case "download_only":
+		return down
+	case "upload_only":
+		return up
+	case "max_direction":
+		if down.Cmp(up) > 0 {
+			return down
+		}
+		return up
+	default:
+		return new(big.Int).Add(up, down)
+	}
+}
+
+// Existing alerts survive ordinary missing telemetry. On upgrade, correct a
+// legacy alert only when its threshold lies inside the newly identified band
+// of uncertainty. Confirmed alerts can keep their incident and acknowledgement.
+func reconcileBillingBasis(d *DB, id string, b M) (allowDowngrade bool) {
+	if b["state"] == "unconfigured" {
+		return false
+	}
+	policy := pick(b, "cycle_from", "quota_bytes", "warn_percent", "accounting_mode")
+	legacy := digest(policy)
+	policy["attribution_version"] = 2
+	if src := str(b["source"]); src != "" && src != "inbounds" {
+		policy["source"] = src
+	}
+	if tz := str(b["cycle_timezone"]); tz != "" && tz != "Asia/Singapore" {
+		policy["cycle_timezone"] = tz
+	}
+	basis := digest(policy)
+	key := "billing-basis:" + id
+	previous := str(d.Value("SELECT value FROM meta WHERE key=?", key))
+	if previous == basis {
+		return false
+	}
+	alertKey := "billing:" + id
+	if previous != "" && previous != legacy {
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", alertKey)
+	} else if b["completeness"] != "complete" && b["state"] != "exceeded" {
+		severity := d.Value("SELECT severity FROM alerts WHERE dedupe_key=? AND state<>'resolved'", alertKey)
+		if severity != nil && (severity == "high" || b["state"] != "warning") {
+			limit := bytesInt(b["quota_bytes"])
+			if severity == "medium" {
+				// Byte threshold = ceil(quota * percent / 100).
+				limit.Mul(limit, big.NewInt(integer(b["warn_percent"])))
+				limit.Add(limit, big.NewInt(99))
+				limit.Quo(limit, big.NewInt(100))
+			}
+			up := new(big.Int).Add(bytesInt(b["upload_bytes"]), bytesInt(b["boundary_upload_bytes"]))
+			down := new(big.Int).Add(bytesInt(b["download_bytes"]), bytesInt(b["boundary_download_bytes"]))
+			if billedBytes(str(b["accounting_mode"]), up, down).Cmp(limit) < 0 {
+				// Other history is still missing. Try again when it becomes readable.
+				return false
+			}
+			allowDowngrade = b["state"] == "warning"
+			if !allowDowngrade {
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", alertKey)
+			}
+		}
+	}
+	putMeta(d, key, basis)
+	return allowDowngrade
 }

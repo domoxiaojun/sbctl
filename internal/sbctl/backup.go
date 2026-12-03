@@ -1,0 +1,247 @@
+package sbctl
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"sort"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+	"modernc.org/sqlite"
+)
+
+// Both read transactions are pinned while control writes are briefly fenced.
+// Copying large files happens after the fence is released, under WAL snapshots.
+func controllerBackup(s Settings, parent string, keep int) string {
+	if keep < 0 {
+		fail("CLI_USAGE", "保留份数须为非负整数")
+	}
+	parent, err := filepath.Abs(parent)
+	check(err)
+	v := NewVault(s.KeyFile)
+	check(os.MkdirAll(parent, 0700))
+	unlock := fileLock(filepath.Join(parent, ".backup.lock"), 5*time.Second)
+	defer unlock()
+	dir, err := os.MkdirTemp(parent, "sbctl-"+time.Now().UTC().Format("20060102T150405Z")+"-")
+	check(err)
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.RemoveAll(dir)
+		}
+	}()
+	controlDB, controlConn := connectMode(s.ControlDB, "ro")
+	defer controlDB.Close()
+	defer controlConn.Close()
+	trafficDB, trafficConn := connectMode(s.TrafficDB, "ro")
+	defer trafficDB.Close()
+	defer trafficConn.Close()
+	point := ""
+	transaction(s.ControlDB, true, func(_ *DB) {
+		for _, conn := range []*sql.Conn{controlConn, trafficConn} {
+			src := &DB{conn}
+			src.Exec("BEGIN")
+			if str(src.Value("SELECT value FROM meta WHERE key='schema_version'")) != schemaVersion {
+				fail("SCHEMA_MISMATCH", "备份数据库版本不兼容")
+			}
+		}
+		point = now()
+	})
+	control := &DB{controlConn}
+	auditSeq := integer(control.Value("SELECT COALESCE(MAX(id),0) FROM audit"))
+	if encrypted := str(control.Value("SELECT token_ciphertext FROM subscriptions LIMIT 1")); encrypted != "" {
+		v.Decrypt(encrypted)
+	}
+	sums := map[string]string{}
+	for _, source := range []struct {
+		name string
+		conn *sql.Conn
+	}{{"control.db", controlConn}, {"traffic.db", trafficConn}} {
+		dst := filepath.Join(dir, source.name)
+		uri := (&url.URL{Scheme: "file", Path: dst}).String()
+		check(source.conn.Raw(func(raw any) error {
+			op, err := raw.(interface {
+				NewBackup(string) (*sqlite.Backup, error)
+			}).NewBackup(uri)
+			if err != nil {
+				return err
+			}
+			_, err = op.Step(-1)
+			finishErr := op.Finish()
+			if err != nil {
+				return err
+			}
+			return finishErr
+		}))
+		(&DB{source.conn}).Exec("ROLLBACK")
+		check(os.Chmod(dst, 0600))
+		sums[source.name] = backupDigest(dst, io.Discard)
+	}
+	manifest := backupManifest{Kind: "sbctl-controller-backup-v1", CreatedAt: point, AuditSequence: auditSeq, Version: Version, Settings: s, Files: sums}
+	// Encrypt and authenticate settings, filenames and digests with the separately held master key.
+	atomicWrite(filepath.Join(dir, "manifest.enc"), []byte(v.Encrypt(manifest)), 0600)
+	syncBackupDir(parent)
+	complete = true
+	if keep > 0 {
+		pruneControllerBackups(parent, dir, keep, v)
+	}
+	return dir
+}
+
+// Prune only authenticated, finished snapshots in the selected directory. Unrelated
+// files, snapshots with extra files, and snapshots sealed by another key are preserved.
+func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
+	type candidate struct{ dir, created string }
+	var older []candidate
+	entries, err := os.ReadDir(parent)
+	check(err)
+	for _, e := range entries {
+		dir := filepath.Join(parent, e.Name())
+		if dir == current || !e.IsDir() || !match("^sbctl-[0-9]{8}T[0-9]{6}Z-[0-9]+$", e.Name()) {
+			continue
+		}
+		files, err := os.ReadDir(dir)
+		if err != nil || len(files) != 3 {
+			continue
+		}
+		if files[0].Name() != "control.db" || files[1].Name() != "manifest.enc" || files[2].Name() != "traffic.db" || !files[0].Type().IsRegular() || !files[1].Type().IsRegular() || !files[2].Type().IsRegular() {
+			continue
+		}
+		var manifest backupManifest
+		if err := Attempt(func() { decode(canonical(vault.Decrypt(string(read(filepath.Join(dir, "manifest.enc"))))), &manifest) }); err != nil || manifest.Kind != "sbctl-controller-backup-v1" {
+			continue
+		}
+		older = append(older, candidate{dir, manifest.CreatedAt})
+	}
+	sort.Slice(older, func(i, j int) bool { return older[i].created > older[j].created })
+	for _, old := range older[min(keep-1, len(older)):] {
+		for _, name := range []string{"manifest.enc", "traffic.db", "control.db"} {
+			check(os.Remove(filepath.Join(old.dir, name)))
+		}
+		check(os.Remove(old.dir))
+	}
+	syncBackupDir(parent)
+}
+
+type backupManifest struct {
+	AuditSequence int64             `json:"audit_sequence"`
+	Kind          string            `json:"kind"`
+	CreatedAt     string            `json:"created_at"`
+	Version       string            `json:"version"`
+	Settings      Settings          `json:"settings"`
+	Files         map[string]string `json:"sha256"`
+}
+
+func syncBackupDir(path string) {
+	d, err := os.Open(path)
+	check(err)
+	defer d.Close()
+	check(d.Sync())
+}
+
+func backupDigest(path string, out io.Writer) string {
+	f, err := os.Open(path)
+	check(err)
+	defer f.Close()
+	info, err := f.Stat()
+	check(err)
+	if !info.Mode().IsRegular() {
+		fail("BACKUP_INVALID", "备份内容必须为普通文件")
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(h, out), f)
+	check(err)
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+func restoreController(src, dest, keyPath string) Settings {
+	dest, err := filepath.Abs(dest)
+	check(err)
+	keyPath, err = filepath.Abs(keyPath)
+	check(err)
+	v := NewVault(keyPath)
+	var manifest backupManifest
+	decode(canonical(v.Decrypt(string(read(filepath.Join(src, "manifest.enc"))))), &manifest)
+	if manifest.Kind != "sbctl-controller-backup-v1" || len(manifest.Files) != 2 {
+		fail("BACKUP_INVALID", "主控备份清单无效")
+	}
+	// Only restore into a new private directory. server.toml is the last file published.
+	check(os.Mkdir(dest, 0700))
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.RemoveAll(dest)
+		}
+	}()
+	for _, name := range []string{"control.db", "traffic.db"} {
+		if !hashRE.MatchString(manifest.Files[name]) {
+			fail("BACKUP_INVALID", "备份清单缺少数据库校验值")
+		}
+		func() {
+			path := filepath.Join(dest, name)
+			out, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			check(err)
+			defer out.Close()
+			actual := backupDigest(filepath.Join(src, name), out)
+			if actual != manifest.Files[name] {
+				fail("BACKUP_INVALID", "数据库校验值不匹配")
+			}
+			check(out.Sync())
+			check(out.Close())
+			db, conn := connectMode(path, "ro")
+			defer db.Close()
+			defer conn.Close()
+			d := &DB{conn}
+			if str(d.Value("PRAGMA quick_check")) != "ok" || d.One("PRAGMA foreign_key_check") != nil {
+				fail("BACKUP_INVALID", "数据库完整性检查失败")
+			}
+		}()
+	}
+	s := manifest.Settings
+	s.ConnectionRetentionDays = s.connectionRetentionDays()
+	s.KeyFile = keyPath
+	s.ControlDB = filepath.Join(dest, "control.db")
+	s.TrafficDB = filepath.Join(dest, "traffic.db")
+	s.PublicDir = filepath.Join(dest, "publication", "subscriptions")
+	s.TrafficSnapshot = filepath.Join(dest, "telemetry", "traffic.json")
+	s.InventoryFile = filepath.Join(dest, "inventory", "nodes.json")
+	s.DiscoveryFile = filepath.Join(dest, "discovery", "tailscale.json")
+	s.LegacySSHDir = ""
+	// An isolated drill must not notify the production incident endpoint.
+	s.AlertWebhookURL = ""
+	c := NewControl(s)
+	defer invalidatePooledDB(s.ControlDB)
+	defer invalidatePooledDB(s.TrafficDB)
+	c.Initialize()
+	traffic := Traffic{s.TrafficDB, s.TrafficSnapshot}
+	traffic.Initialize()
+	traffic.setConnectionRetention(s.ConnectionRetentionDays)
+	transaction(s.ControlDB, true, func(d *DB) {
+		d.Exec("DELETE FROM sessions")
+		d.Exec("DELETE FROM agent_registrations")
+		// Rebuild only subscriptions published at the recovery point, using currently verified grants.
+		d.Exec("DELETE FROM meta WHERE key LIKE 'publication:%'")
+		for _, u := range d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled' AND s.state='published'") {
+			c.publishUser(d, u, c.Public.Current())
+		}
+		audit(d, "maintenance", "restore", "controller", "从隔离备份恢复，恢复点 "+manifest.CreatedAt)
+	})
+	transaction(s.TrafficDB, true, func(d *DB) {
+		d.Exec("UPDATE history_days SET dirty=1")
+		d.Exec("UPDATE history_hours SET dirty=1")
+	})
+	traffic.WriteExport()
+	NewWorker(c, nil).ExportInventory()
+	atomicWrite(filepath.Join(dest, "recovery.json"), canonical(M{"backup_time": manifest.CreatedAt, "source_version": manifest.Version, "audit_sequence": manifest.AuditSequence}), 0600)
+	config, err := toml.Marshal(s)
+	check(err)
+	atomicWrite(filepath.Join(dest, "server.toml"), config, 0600)
+	syncBackupDir(filepath.Dir(dest))
+	complete = true
+	return s
+}

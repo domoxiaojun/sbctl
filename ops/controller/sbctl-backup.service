@@ -1,0 +1,15 @@
+[Unit]
+Description=Create a consistent sbctl controller recovery point
+
+[Service]
+Type=oneshot
+User=10001
+Group=10001
+UMask=0077
+Environment=SBCTL_CONFIG=/opt/sbctl/config/server.host.toml
+ExecStart=/opt/sbctl/bin/sbctl backup --directory /opt/sbctl/backups/controller --keep 14
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/sbctl/data/control /opt/sbctl/data/traffic /opt/sbctl/backups/controller

@@ -1,13 +1,15 @@
 import type { Schema } from '@/api/types'
 import { totalBytes } from './format'
+import { analysisSearch, dimensions, metrics, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
 
-export type TrafficFilters = {
+export type TrafficFilters = AnalysisSearch & {
  q?: string; node?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
  from?: string; to?: string; scope?: 'inbounds' | 'local' | 'outbounds'; sort?: 'name' | 'bytes' | 'created'; granularity?: 'hour' | 'month'
 }
 export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
  const text = (key: string) => typeof raw[key] === 'string' ? raw[key].slice(0, 100) : undefined
  return {
+  ...analysisSearch(raw),
   local_user: text('local_user'),
   outbound: text('outbound'),
   node: text('node'),
@@ -58,6 +60,7 @@ export function knownTrafficNodes(report: Schema['TrafficReport']) {
 }
 
 export type TrafficRank = { id: string; name: string; upload_bytes: string; download_bytes: string; filter: TrafficFilters }
+export function trafficProtocolLabel(protocol: string) { return protocol === 'unknown' ? '历史协议未区分' : protocol.toUpperCase() }
 export function trafficRankings(report: Schema['TrafficReport'], scope: TrafficFilters['scope'] = 'inbounds') {
  const nodes = knownTrafficNodes(report)
  const byNode = new Map<string, TrafficRank>(), byIdentity = new Map<string, TrafficRank>()
@@ -68,7 +71,7 @@ export function trafficRankings(report: Schema['TrafficReport'], scope: TrafficF
  for (const node of nodes) {
   const rows = scope === 'local' ? node.local_users : scope === 'outbounds' ? node.outbounds : node.inbounds
   add(byNode, node.id, node.name, trafficTotals(rows), { node: node.id })
-  if (scope === 'inbounds') for (const row of node.inbounds) add(byIdentity, row.protocol, row.protocol.toUpperCase(), row, { protocol: row.protocol })
+  if (scope === 'inbounds') for (const row of node.inbounds) add(byIdentity, row.protocol, trafficProtocolLabel(row.protocol), row, { protocol: row.protocol })
   else if (scope === 'outbounds') for (const row of node.outbounds) add(byIdentity, row.tag, row.tag, row, { outbound: row.tag })
   else for (const row of node.local_users) add(byIdentity, JSON.stringify([node.id, row.name]), `${row.name} · ${node.name}`, row, { node: node.id, local_user: row.name })
  }
@@ -77,7 +80,7 @@ export function trafficRankings(report: Schema['TrafficReport'], scope: TrafficF
 
 // 以 = + - @ 开头的文本会被表格软件当作公式，导出时加前缀使其保持为文本。
 function csvCell(value: string | number) {
- const text = /^[=+\-@\t\r]/.test(String(value)) ? `'${value}` : String(value)
+ const text = /^(?:[\t\r\n]|\s*[=+\-@])/.test(String(value)) ? `'${value}` : String(value)
  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 export function trafficCsv(report: Schema['TrafficReport'], scope: TrafficFilters['scope'] = 'inbounds') {
@@ -89,5 +92,27 @@ export function trafficCsv(report: Schema['TrafficReport'], scope: TrafficFilter
   : scope === 'outbounds'
   ? [['节点', '节点 ID', '出站标签', '记录状态', '上传字节', '下载字节', '合计字节', '首次纳入采集', '统计范围'], ...nodes.flatMap(n => n.outbounds.map(o => [n.name, n.id, o.tag, state(o.active), o.upload_bytes, o.download_bytes, totalBytes(o), o.started_at, range]))]
   : [['节点', '节点 ID', '入口', '协议', '端口', '记录状态', '上传字节', '下载字节', '合计字节', '首次纳入采集', '统计范围'], ...nodes.flatMap(n => n.inbounds.map(i => [n.name, n.id, i.tag, i.protocol, i.port, state(i.active), i.upload_bytes, i.download_bytes, totalBytes(i), i.started_at, range]))]
- return '\uFEFF' + table.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+ return csvDocument(table)
+}
+function csvDocument(rows: (string | number)[][]) {
+ return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+}
+export function connectionRankingCsv(report: Schema['TrafficConnectionReport'], dimension: Dimension, metric: Metric) {
+ const rows = report.summary[dimension] ?? []
+ const header = ['排名', '维度', '值', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
+ return csvDocument([header, ...rows.map((r, i) => [i + 1, dimensions[dimension].label, r.name, metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记'])])
+}
+export function liveRankingCsv(live: Schema['LiveTraffic'], dimension: 'domains' | 'destination_ips') {
+ const rank = live.rankings
+ const rows = rank?.[dimension] ?? []
+ const header = ['排名', '维度', '值', '活跃连接数', '已传输上传字节', '已传输下载字节', '观测上传 B/s', '观测下载 B/s', '最近采样', '排行条数', '目标覆盖节点', '速率覆盖节点', '应采节点', '候选截断节点']
+ return csvDocument([header, ...rows.map((r, i) => {
+   const known = rank && rank.rate_nodes > 0 && (rank.rate_nodes === rank.sampled_nodes || r.upload_bps + r.download_bps > 0)
+   return [i + 1, dimensions[dimension].label, r.name, r.active_connections, r.upload_bytes, r.download_bytes, known ? r.upload_bps : '', known ? r.download_bps : '', live.sampled_at ?? '', rows.length, rank?.sampled_nodes ?? 0, rank?.rate_nodes ?? 0, live.expected_node_count, (dimension === 'domains' ? rank?.domain_truncated_nodes : rank?.ip_truncated_nodes) ?? 0]
+ })])
+}
+export function downloadTrafficCsv(content: string, filename: string) {
+ const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+ const link = document.createElement('a'); link.href = url; link.download = filename; link.click()
+ window.setTimeout(() => URL.revokeObjectURL(url), 0)
 }

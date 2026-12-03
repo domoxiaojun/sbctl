@@ -11,19 +11,28 @@ const saved = (page: Page) => page.evaluate(() => {
   const state = JSON.parse(sessionStorage.getItem('sbctl-demo-node-management-v1') ?? '{}') as { jobs?: [string, { kind: string; node_id: string }][]; requests?: [string, unknown][] }
   return { jobs: (state.jobs ?? []).map(([, job]) => `${job.kind}:${job.node_id}`).sort(), keys: (state.requests ?? []).map(([key]) => key) }
 })
-// Demo jobs always finish at once. To script queued, running and failed jobs, the client methods the batch uses are
-// replaced inside the page (the dev server shares one module instance) and answered from the test process.
+// Exercise the production HTTP client and its error mapping without depending
+// on a Vite module URL or mutating the module the application imported.
 async function script(page: Page, backend: (name: string, ...args: unknown[]) => Reply) {
-  await page.exposeFunction('nodeBatchBackend', backend)
-  await page.evaluate(async () => {
-    const backend = (window as unknown as { nodeBatchBackend: (name: string, ...args: unknown[]) => Promise<Reply> }).nodeBatchBackend
-    const { api, ApiError } = await import(/* @vite-ignore */ new URL('/src/api/client.ts', location.origin).href)
-    const call = async (name: string, ...args: unknown[]) => { const reply = await backend(name, ...args); if (reply.error) throw new ApiError(reply.error.code, reply.error.message, reply.error.status); return reply.value }
-    const nodes = api.nodes
-    api.nodes = async (...args: unknown[]) => (await call('nodes', ...args)) ?? nodes(...args)
-    api.nodeConfig = (id: string) => call('config', id)
-    api.submitNodeJob = (body: unknown, key: string) => call('submit', body, key)
-    api.nodeJob = (id: string) => call('job', id)
+  const seed = fixtures(Date.now()).nodes
+  await page.route('**/api/v1/**', async route => {
+    const request = route.request(), url = new URL(request.url()), path = url.pathname.slice('/api/v1'.length)
+    if (path === '/session') return route.fulfill({ json: { admin_id: 'batch-test', display_name: '测试', csrf_token: 'test' } })
+    let response: Reply
+    if (path === '/nodes') {
+      response = backend('nodes', Object.fromEntries(url.searchParams))
+      if (response.value === undefined && !response.error) {
+        const region = url.searchParams.get('region'), rows = region ? seed.filter(n => n.region === region) : seed
+        const pageSize = Number(url.searchParams.get('page_size') || 8)
+        response = { value: { items: rows.slice(0, pageSize), total: rows.length, page: 1, page_size: pageSize } }
+      }
+    } else if (/^\/nodes\/[^/]+\/config$/.test(path)) response = backend('config', path.split('/')[2])
+    else if (path === '/node-jobs' && request.method() === 'POST') response = backend('submit', request.postDataJSON(), request.headers()['idempotency-key'])
+    else if (path.startsWith('/node-jobs/')) response = backend('job', path.split('/')[2])
+    else return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: path } })
+    if (response.error?.status === 0) return route.abort('failed')
+    if (response.error) return route.fulfill({ status: response.error.status, json: response.error })
+    return route.fulfill({ status: request.method() === 'POST' ? 202 : 200, json: response.value })
   })
 }
 
@@ -184,8 +193,6 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   const jobs: Record<string, { id: string; kind: string; node_id: string; state: string; result: null; error_code: string | null; message: string | null; created_at: string; updated_at: string }> = {}
   const submits: { id: string; key: string; kind: string; version: number; inspection: string }[] = [], polls: Record<string, number[]> = {}
   let listed = 0
-  await page.goto('/nodes?region=sg')
-  await expect(page.getByText('共 6 条记录')).toBeVisible()
   await script(page, (name, ...args) => {
     if (name === 'nodes') { listed++; return {} }
     if (name === 'config') { const id = String(args[0]); return id === 'sg-03' ? refuse('API_UNAVAILABLE', '无法连接管理服务，请稍后重试。', 0) : { value: { draft: { id }, version: Number(id.slice(-1)) + 10 } } }
@@ -201,6 +208,8 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
     const id = String(args[0]); (polls[id] ??= []).push(Date.now())
     return { value: jobs[id] }
   })
+  await page.goto('http://127.0.0.1:14186/nodes?region=sg')
+  await expect(page.getByText('共 6 条记录')).toBeVisible()
   await page.getByRole('checkbox', { name: '全选本页节点', exact: true }).check()
   const check = bar(page).getByRole('button', { name: '批量检查所选节点', exact: true }), restart = bar(page).getByRole('button', { name: '批量重启所选节点', exact: true }), clear = progress(page).getByRole('button', { name: '清除批量任务结果', exact: true })
   await restart.click()
@@ -245,9 +254,9 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
 test('超过 20 台时提示并禁用批量操作', async ({ page }) => {
   const nodes = fixtures(Date.now()).nodes
   nodes.push({ ...nodes[0], id: 'sg-21', name: '新加坡 21' })
-  await page.goto('/nodes')
+  await script(page, (name, filters) => name === 'nodes' && (filters as { q?: string }).q === '全部' ? { value: { items: nodes, total: nodes.length, page: 1, page_size: nodes.length } } : {})
+  await page.goto('http://127.0.0.1:14186/nodes')
   await expect(page.getByText('共 20 条记录')).toBeVisible()
-  await script(page, name => name === 'nodes' ? { value: { items: nodes, total: nodes.length, page: 1, page_size: nodes.length } } : {})
   await page.getByRole('textbox', { name: '搜索节点名称或编号…' }).fill('全部')
   await expect(page.getByText('共 21 条记录')).toBeVisible()
   await page.getByRole('checkbox', { name: '全选本页节点', exact: true }).check()

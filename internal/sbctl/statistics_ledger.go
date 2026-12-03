@@ -3,6 +3,7 @@ package sbctl
 import (
 	"fmt"
 	"math"
+	"os"
 	"strings"
 )
 
@@ -55,7 +56,7 @@ func prepareSeries(d *DB, runtime Runtime, raw []M, initialFromZero bool) ([]ser
 		if scope != "inbound" && scope != "outbound" && scope != "user" {
 			continue
 		}
-		if scope == "user" && contains(runtime.Users, key) {
+		if scope == "user" && contains(runtime.Users, key) && os.Getenv("SBCTL_COLLECT_MANAGED_USER_STATS") != "1" {
 			continue
 		}
 		if !keys[scope+">>>"+key] || !contains([]string{"uplink", "downlink"}, dir) {

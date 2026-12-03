@@ -1,0 +1,51 @@
+name: Paired controller and node acceptance
+
+on:
+  workflow_dispatch:
+    inputs:
+      node_revision:
+        description: Full commit SHA of the paired domoxiaojun/sing-box source
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      node_revision:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - name: Validate immutable node revision
+        env:
+          NODE_REVISION: ${{ inputs.node_revision }}
+        run: '[[ "$NODE_REVISION" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: sbctl
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: domoxiaojun/sing-box
+          ref: ${{ inputs.node_revision }}
+          path: sing-box
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version-file: sbctl/go.mod
+          cache: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: sbctl/.node-version
+          package-manager-cache: false
+      - name: Verify node race-sensitive packages with production QUIC support
+        working-directory: sing-box
+        run: go test -mod=readonly -race -tags with_quic ./common/sbctlagent ./common/sbctlstats ./common/trafficcontrol ./protocol/anytls ./protocol/tuic
+      - name: Exercise node lifecycle against the selected controller and node revisions
+        working-directory: sbctl
+        run: node scripts/native-fleet-smoke.mjs

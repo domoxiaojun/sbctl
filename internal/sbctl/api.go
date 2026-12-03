@@ -180,12 +180,18 @@ func API(c *Control) http.Handler {
 	auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.TrafficConnections(r.URL.Query()))
 	})
+	auth("GET /api/v1/traffic/interface", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.hostInterface(r.URL.Query(), time.Now()))
+	})
+	auth("GET /api/v1/traffic/live/minutes", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.liveMinutes(r.URL.Query(), time.Now()))
+	})
 	auth("GET /api/v1/traffic/live", func(w http.ResponseWriter, r *http.Request, a M) {
 		nodeFilter := strings.TrimSpace(r.URL.Query().Get("node"))
 		if nodeFilter != "" {
 			validIdentity(nodeFilter)
 		}
-		jsonResponse(w, 200, c.hub().LiveSnapshot(nodeFilter))
+		jsonResponse(w, 200, c.hub().LiveSnapshot(v.liveNodeIDs(nodeFilter)))
 	})
 	auth("GET /api/v1/traffic/live/stream", func(w http.ResponseWriter, r *http.Request, a M) {
 		nodeFilter := strings.TrimSpace(r.URL.Query().Get("node"))
@@ -202,12 +208,13 @@ func API(c *Control) http.Handler {
 		w.Header().Set("Connection", "keep-alive")
 		w.WriteHeader(200)
 
-		ch, unsub := c.hub().SubscribeLive()
+		ch, unsub := c.hub().SubscribeLive(nodeFilter)
 		defer unsub()
 
+		nodeIDs := v.liveNodeIDs(nodeFilter)
 		send := func() bool {
 			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-			payload := canonical(c.hub().LiveSnapshot(nodeFilter))
+			payload := c.hub().LiveFrame(nodeIDs)
 			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
 				return false
 			}
@@ -217,21 +224,30 @@ func API(c *Control) http.Handler {
 		if !send() {
 			return
 		}
-		heartbeat := time.NewTicker(10 * time.Second)
-		defer heartbeat.Stop()
+		// All nodes can report independently; each browser needs at most one frame per second.
+		frames := time.NewTicker(time.Second)
+		defer frames.Stop()
+		nextCheck := time.Now().Add(10 * time.Second)
 		for {
 			select {
 			case <-r.Context().Done():
 				return
-			case <-ch:
-				if !send() {
-					return
+			case at := <-frames.C:
+				changed := false
+				select {
+				case <-ch:
+					changed = true
+				default:
 				}
-			case <-heartbeat.C:
-				if Attempt(func() { Authenticate(s, cookie(r)) }) != nil {
-					return
+				if !at.Before(nextCheck) {
+					if Attempt(func() { Authenticate(s, cookie(r)) }) != nil {
+						return
+					}
+					nodeIDs = v.liveNodeIDs(nodeFilter)
+					nextCheck = at.Add(10 * time.Second)
+					changed = true
 				}
-				if !send() {
+				if changed && !send() {
 					return
 				}
 			}
@@ -244,13 +260,17 @@ func API(c *Control) http.Handler {
 			Draft      NodeDraft    `json:"draft"`
 			Billing    *NodeBilling `json:"billing,omitempty"`
 			ControlURL string       `json:"control_url,omitempty"`
+			NodeBootstrapOptions
 		}
 		decode(requestBody(w, r), &input)
 		baseURL := input.ControlURL
 		if baseURL == "" {
+			baseURL = c.Settings.AgentControlURL
+		}
+		if baseURL == "" {
 			baseURL = r.Header.Get("Origin")
 		}
-		jsonResponse(w, 201, c.EnrollNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.Draft, input.Billing, baseURL))
+		jsonResponse(w, 201, c.EnrollNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.Draft, input.Billing, baseURL, input.NodeBootstrapOptions))
 	})
 	auth("POST /api/v1/nodes/{id}/agent-registration", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 201, c.CreateAgentRegistration(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
@@ -293,7 +313,7 @@ func API(c *Control) http.Handler {
 		jsonResponse(w, 201, c.AgentRegister(input, client))
 	})
 	mux.HandleFunc("GET /api/v1/agent/poll", func(w http.ResponseWriter, r *http.Request) {
-		agentPeer(r)
+		peer := agentPeer(r)
 		wait := 20
 		if raw := r.URL.Query().Get("wait"); raw != "" {
 			n, err := strconv.Atoi(raw)
@@ -303,19 +323,19 @@ func API(c *Control) http.Handler {
 			wait = n
 		}
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Duration(wait+10) * time.Second))
-		jsonResponse(w, 200, c.AgentPollWait(r.Context(), bearer(r), time.Duration(wait)*time.Second))
+		jsonResponse(w, 200, c.AgentPollWaitPeer(r.Context(), bearer(r), peer, time.Duration(wait)*time.Second))
 	})
 	mux.HandleFunc("POST /api/v1/agent/receipt", func(w http.ResponseWriter, r *http.Request) {
-		agentPeer(r)
+		peer := agentPeer(r)
 		var input M
 		decode(requestBody(w, r, MaxDocument), &input)
-		jsonResponse(w, 200, c.AgentReceipt(bearer(r), input))
+		jsonResponse(w, 200, c.AgentReceiptPeer(bearer(r), peer, input))
 	})
 	mux.HandleFunc("POST /api/v1/agent/telemetry", func(w http.ResponseWriter, r *http.Request) {
-		agentPeer(r)
+		peer := agentPeer(r)
 		var input M
 		decode(requestBody(w, r, MaxDocument), &input)
-		jsonResponse(w, 200, c.AgentTelemetry(bearer(r), input))
+		jsonResponse(w, 200, c.AgentTelemetryPeer(bearer(r), peer, input))
 	})
 	auth("POST /api/v1/nodes/{id}/metadata", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input struct {
@@ -335,15 +355,65 @@ func API(c *Control) http.Handler {
 			jsonResponse(w, 200, Paginate(route.get(), f))
 		})
 	}
-	for _, route := range []struct {
-		path string
-		get  func() []M
-	}{{"nodes", v.Nodes}, {"users", v.Users}, {"operations", v.Operations}} {
-		auth("GET /api/v1/"+route.path+"/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-			jsonResponse(w, 200, one(route.get(), r.PathValue("id")))
-		})
-	}
+	auth("GET /api/v1/nodes/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.Node(r.PathValue("id")))
+	})
+	auth("GET /api/v1/users/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.User(r.PathValue("id")))
+	})
+	auth("GET /api/v1/operations/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.Operation(r.PathValue("id")))
+	})
+	auth("POST /api/v1/nodes/{id}/disable", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NodeDisableInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.DisableNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
+	auth("POST /api/v1/nodes/{id}/enable", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NodeEnableInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.EnableNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
+	auth("POST /api/v1/nodes/{id}/delete", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NodeDeleteInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.DeleteNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
+	auth("POST /api/v1/nodes/{id}/reconcile", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NodeReconcileInput
+		if body := requestBody(w, r); len(body) > 0 {
+			decode(body, &input)
+		}
+		jsonResponse(w, 200, c.ReconcileNodeGrants(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
+	auth("GET /api/v1/nodes/{id}/billing/history", func(w http.ResponseWriter, r *http.Request, a M) {
+		cycles := 6
+		if raw := strings.TrimSpace(r.URL.Query().Get("cycles")); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > 12 {
+				fail("INVALID_REQUEST", "账单历史周期数必须在 1 至 12 之间", 422)
+			}
+			cycles = n
+		}
+		jsonResponse(w, 200, v.NodeBillingHistory(r.PathValue("id"), cycles, time.Now()))
+	})
+	auth("GET /api/v1/nodes/{id}/routes", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.NodeRoutes(r.PathValue("id")))
+	})
+	auth("POST /api/v1/nodes/{id}/routes", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input SaveNodeRoutesInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveNodeRoutes(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
 	auth("GET /api/v1/groups", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Groups()) })
+	auth("POST /api/v1/groups", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input SaveGroupInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveGroup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("DELETE /api/v1/groups/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.DeleteGroup(str(a["admin_id"]), r.PathValue("id")))
+	})
 	auth("POST /api/v1/users", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input CreateUser
 		decode(requestBody(w, r), &input)
@@ -369,6 +439,11 @@ func API(c *Control) http.Handler {
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 200, c.ResetSubscription(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
 	})
+	auth("POST /api/v1/users/{id}/quota-reset", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input ResetUserQuota
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.ResetUserQuota(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
 	auth("POST /api/v1/users/{id}/disable", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input DisableUser
 		decode(requestBody(w, r), &input)
@@ -378,6 +453,11 @@ func API(c *Control) http.Handler {
 		var input EnableUser
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 202, c.EnableUser(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
+	auth("POST /api/v1/users/{id}/rotate-credentials", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input RotateCredentials
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 202, c.RotateCredentials(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
 	})
 	auth("POST /api/v1/users/{id}/grants/preview", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input GrantSelection
@@ -399,6 +479,20 @@ func API(c *Control) http.Handler {
 	})
 	auth("GET /api/v1/users/{id}/subscription", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.Subscription(r.PathValue("id")))
+	})
+	auth("GET /api/v1/users/{id}/subscription/publications", func(w http.ResponseWriter, r *http.Request, a M) {
+		var revision int64
+		if values, ok := r.URL.Query()["revision"]; ok {
+			var err error
+			revision, err = strconv.ParseInt(values[0], 10, 64)
+			if len(values) != 1 || err != nil || revision < 1 {
+				fail("INVALID_REQUEST", "发布版本必须是正整数", 422)
+			}
+		}
+		jsonResponse(w, 200, c.SubscriptionPublications(r.PathValue("id"), revision))
+	})
+	auth("GET /api/v1/users/{id}/subscription-access", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.SubscriptionAccess(r.PathValue("id")))
 	})
 	auth("POST /api/v1/users/{id}/subscription-link", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.SubscriptionLink(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
@@ -426,18 +520,109 @@ func API(c *Control) http.Handler {
 	return protect(mux)
 }
 
+func isCrawlerUA(ua string) bool {
+	low := strings.ToLower(ua)
+	for _, bot := range []string{
+		"telegrambot", "whatsapp", "twitterbot", "facebookexternalhit",
+		"discordbot", "slackbot", "linkedinbot", "googlebot",
+		"bingbot", "baiduspider", "yandexbot", "petalbot",
+		"bytespider", "semrushbot", "ahrefsbot",
+	} {
+		if strings.Contains(low, bot) {
+			return true
+		}
+	}
+	return false
+}
+
+func negotiateSubscriptionFile(r *http.Request) string {
+	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
+	case "":
+	case "surge", "surge.conf":
+		return "surge.conf"
+	case "mihomo", "clash", "mihomo.yaml":
+		return "mihomo.yaml"
+	case "proxies", "proxies.yaml", "substore":
+		return "proxies.yaml"
+	case "sing-box", "singbox", "sing-box.json":
+		return "sing-box.json"
+	case "v2ray", "shadowrocket", "base64", "v2ray.txt":
+		return "v2ray.txt"
+	default:
+		fail("INVALID_REQUEST", "不支持的订阅格式参数", 422)
+	}
+	ua := strings.ToLower(r.UserAgent())
+	switch {
+	case strings.Contains(ua, "surge"):
+		return "surge.conf"
+	case strings.Contains(ua, "clash"), strings.Contains(ua, "mihomo"), strings.Contains(ua, "stash"),
+		strings.Contains(ua, "flclash"), strings.Contains(ua, "nyanpasu"), strings.Contains(ua, "verge"):
+		return "mihomo.yaml"
+	case strings.Contains(ua, "sing-box"), strings.Contains(ua, "singbox"), strings.Contains(ua, "sfa"),
+		strings.Contains(ua, "sfi"), strings.Contains(ua, "sfm"), strings.Contains(ua, "hiddify"),
+		strings.Contains(ua, "nekobox"), strings.Contains(ua, "nekoray"):
+		return "sing-box.json"
+	case strings.Contains(ua, "shadowrocket"), strings.Contains(ua, "quantumult"), strings.Contains(ua, "v2ray"),
+		strings.Contains(ua, "loon"), strings.Contains(ua, "karing"), strings.Contains(ua, "streisand"):
+		return "v2ray.txt"
+	default:
+		return "mihomo.yaml"
+	}
+}
+
+func publicClientIP(r *http.Request) string {
+	addr := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
 func PublicAPI(root string) http.Handler {
 	store := PublicStore{root}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, M{"status": "ok", "version": Version, "language": "go"})
 	})
-	mux.HandleFunc("GET /s/{token}/{filename}", func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("filename")
-		b := store.Read(r.PathValue("token"), name)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	serveSub := func(w http.ResponseWriter, r *http.Request, tok, requested string) {
+		ua := r.UserAgent()
+		ip := publicClientIP(r)
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		if isCrawlerUA(ua) {
+			logFormat := requested
+			if logFormat == "" {
+				logFormat = "adaptive"
+			}
+			store.RecordAccess(tok, ip, ua, logFormat, "blocked_bot")
+			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
+			return
+		}
+		name := requested
+		if name == "" {
+			name = negotiateSubscriptionFile(r)
+		}
+		b, meta := store.ReadWithMeta(tok, name)
+		store.RecordAccess(tok, ip, ua, name, "delivered")
+		contentType := "text/plain; charset=utf-8"
+		switch {
+		case strings.HasSuffix(name, ".json"):
+			contentType = "application/json; charset=utf-8"
+		case strings.HasSuffix(name, ".yaml"):
+			contentType = "text/yaml; charset=utf-8"
+		}
+		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		w.Header().Set("Profile-Update-Interval", "24")
+		if ui := str(meta["userinfo"]); ui != "" {
+			w.Header().Set("Subscription-Userinfo", ui)
+		}
 		_, _ = w.Write(b)
+	}
+	mux.HandleFunc("GET /s/{token}", func(w http.ResponseWriter, r *http.Request) {
+		serveSub(w, r, r.PathValue("token"), "")
+	})
+	mux.HandleFunc("GET /s/{token}/{filename}", func(w http.ResponseWriter, r *http.Request) {
+		serveSub(w, r, r.PathValue("token"), r.PathValue("filename"))
 	})
 	return protect(mux)
 }

@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -97,7 +98,7 @@ func configProjection(_ NodeSettings, config M) M {
 	endpoints := []M{}
 	for _, raw := range array(config["inbounds"]) {
 		in := mapping(raw)
-		if in["type"] != "anytls" && in["type"] != "tuic" {
+		if !isManagedProtocol(str(in["type"])) {
 			continue
 		}
 		users := []M{}
@@ -198,14 +199,7 @@ func projectedConfig(s NodeSettings, config M) (NodeSettings, M, []Credential) {
 			fail("BINDING_CONFLICT", "多个入口绑定到同一标签", 409)
 		}
 		claimed[e.Tag] = true
-		e.Port = int(integer(in["listen_port"]))
-		tls := mapping(in["tls"])
-		if str(tls["server_name"]) != "" {
-			e.SNI = str(tls["server_name"])
-		}
-		if tls["alpn"] != nil {
-			e.ALPN = inspectionALPN(tls["alpn"])
-		}
+		populateEndpointFromInbound(e, in, false)
 		e.Validate()
 		kept := []any{}
 		for _, rawUser := range array(in["users"]) {
@@ -350,19 +344,31 @@ func (w *Worker) SyncConfigSnapshots() {
 		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.state FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id ORDER BY n.id")
 	})
 	// Skip full config RPC when telemetry already confirms the same synced event sequence.
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
 	for _, n := range nodes {
 		id := str(n["id"])
 		obsSeq, obsHash, obsExt := w.Control.hub().ObservedConfigEvent(id)
 		if obsSeq > 0 && !obsExt && str(n["state"]) == "synced" && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash {
 			continue
 		}
-		if err := Attempt(func() { w.syncNodeConfig(id, parseConnection(object([]byte(str(n["connection_json"]))))) }); err != nil {
-			code := PublicFault(err).Code
-			if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
-				transaction(w.Control.Settings.ControlDB, true, func(d *DB) { d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=?", code, id) })
+		conn := parseConnection(object([]byte(str(n["connection_json"]))))
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(nodeID string, link NodeConnection) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := Attempt(func() { w.syncNodeConfig(nodeID, link) }); err != nil {
+				code := PublicFault(err).Code
+				if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
+					transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+						d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=?", code, nodeID)
+					})
+				}
 			}
-		}
+		}(id, conn)
 	}
+	wg.Wait()
 }
 func syncContext(d *DB, id string) string {
 	return digest(M{"users": d.Rows("SELECT c.id,c.generation,c.fingerprint,c.revoked,u.status,u.revision FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.node_id=? ORDER BY c.id", id), "template": d.Value("SELECT template_hash FROM nodes WHERE id=?", id)})

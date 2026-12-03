@@ -1,0 +1,66 @@
+package sbctl
+
+import (
+	"context"
+	"log"
+	"time"
+)
+
+// SQLite is authoritative. The serve process coalesces derived JSON writes;
+// startup always rebuilds any exports left behind by an interrupted process.
+func (h *AgentHub) startTelemetryExport(parent context.Context, traffic Traffic, interval time.Duration) func() {
+	ctx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	signal := make(chan struct{}, 1)
+	h.mu.Lock()
+	h.exportSignal = signal
+	h.mu.Unlock()
+	signal <- struct{}{}
+	go func() {
+		defer close(done)
+		retry := false
+		for {
+			if !retry {
+				select {
+				case <-ctx.Done():
+					return
+				case <-signal:
+				}
+			}
+			if stopped(ctx, interval) {
+				return
+			}
+			select {
+			case <-signal:
+			default:
+			}
+			err := Attempt(traffic.WriteExport)
+			retry = err != nil
+			if retry {
+				log.Printf("traffic_export: %s", PublicFault(err).Code)
+			}
+		}
+	}()
+	return func() {
+		h.mu.Lock()
+		h.exportSignal = nil
+		h.mu.Unlock()
+		cancel()
+		<-done
+		traffic.WriteExport()
+	}
+}
+func (h *AgentHub) publishTelemetry(traffic Traffic) {
+	h.mu.RLock()
+	sig := h.exportSignal
+	if sig != nil {
+		select {
+		case sig <- struct{}{}:
+		default:
+		}
+	}
+	h.mu.RUnlock()
+	if sig == nil {
+		traffic.WriteExport()
+	}
+}

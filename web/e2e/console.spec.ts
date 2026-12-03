@@ -1,8 +1,5 @@
 import { test, expect } from '@playwright/test'
-import fs from 'node:fs/promises'
-import { fileURLToPath } from 'node:url'
 import { fixtures } from '../src/demo/fixtures'
-const qaDirectory = fileURLToPath(new URL('../../docs/qa/management-20261116/', import.meta.url))
 
 test('全局筛选、分页、深链接和浏览器返回', async ({ page }) => {
   await page.goto('/nodes')
@@ -44,7 +41,8 @@ for (const width of [375, 1440]) test(`新增表单、持久操作恢复、订�
   const oldLink = await page.getByText(/https:\/\/subscription.example.invalid.*surge.conf/).innerText()
   const userURL = page.url()
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('DEMO-NOT-A-SECRET')
-  await page.getByRole('button', { name: '隐藏', exact: true }).first().click()
+  await page.getByRole('button', { name: '隐藏订阅链接', exact: true }).click()
+  await expect(page.getByRole('link', { name: '导入 Surge' })).toHaveCount(0)
   await page.getByRole('button', { name: '禁用用户', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('节点会重启')
   await page.getByRole('button', { name: '确认禁用', exact: true }).click()
@@ -90,6 +88,7 @@ for (const width of [375, 1440]) test(`发现主机、只读检查、刷新恢�
   await page.setViewportSize({ width, height: 1000 })
   await page.goto('/nodes/new')
   await expect(page.getByRole('heading', { name: '添加节点', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '检查与接管在线容器' }).click()
   await page.getByRole('button', { name: /香港新节点/ }).click()
   await expect(page.getByRole('textbox', { name: 'Tailscale 管理地址' })).toHaveValue('100.70.0.99')
   await page.getByRole('textbox', { name: '公网地址或域名（可选）', exact: true }).fill('hk.example.invalid')
@@ -107,8 +106,8 @@ for (const width of [375, 1440]) test(`发现主机、只读检查、刷新恢�
   await expect(page.getByText('实际运行信息')).toBeVisible()
   await expect(page.getByRole('textbox', { name: '节点 ID', exact: true })).toHaveValue('node_new_hk')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await fs.mkdir(qaDirectory, { recursive: true })
-  await page.screenshot({ path: `${qaDirectory}setup-${width}.png`, fullPage: true })
+
+  await page.screenshot({ path: test.info().outputPath(`setup-${width}.png`), fullPage: true })
   await page.getByRole('checkbox', { name: '我确认接管此节点，并接受必要时的短暂重连。' }).check()
   await page.getByRole('button', { name: '确认添加节点', exact: true }).click()
   await expect(page.getByText('节点已接入')).toBeVisible()
@@ -272,8 +271,8 @@ for (const width of [375, 768, 1440]) for (const colorScheme of ['light', 'dark'
     await expect(page.getByLabel('流量筛选')).toHaveCount(0)
     const bodyFits = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
     expect(bodyFits).toBe(true)
-    await fs.mkdir(qaDirectory, { recursive: true })
-    await page.screenshot({ path: `${qaDirectory}overview-${width}-${colorScheme}.png`, fullPage: true })
+
+    await page.screenshot({ path: test.info().outputPath(`overview-${width}-${colorScheme}.png`), fullPage: true })
     if (width === 375) {
       await page.getByRole('button', { name: '打开导航', exact: true }).click()
       await page.getByRole('navigation', { name: '移动导航' }).getByRole('link', { name: '用户与授权' }).click()
@@ -281,7 +280,7 @@ for (const width of [375, 768, 1440]) for (const colorScheme of ['light', 'dark'
       await expect(page.getByText('共 12 条记录')).toBeVisible()
       await expect(page.getByRole('dialog')).toHaveCount(0)
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-      await page.screenshot({ path: `${qaDirectory}users-${width}-${colorScheme}.png`, fullPage: true })
+      await page.screenshot({ path: test.info().outputPath(`users-${width}-${colorScheme}.png`), fullPage: true })
     }
     expect(errors).toEqual([])
   })
@@ -310,4 +309,22 @@ for (const width of [375, 1440]) test(`协议入口和节点本地用户用量�
   await expect(page.getByRole('group',{name:'统计范围'}).getByRole('button')).toHaveCount(3)
   await expect(page.getByRole('button',{name:'出站分流',exact:true})).toBeVisible()
   await expect(page.getByRole('button',{name:'sbctl 用户',exact:true})).toHaveCount(0)
+})
+
+test('首次部署从发现主机预填参数并显示登记与实际运行状态', async ({ page }) => {
+  await page.goto('/nodes/new')
+  await page.getByRole('button', { name: /香港新节点/ }).click()
+  await expect(page.getByRole('textbox', { name: '节点名称', exact: true })).toHaveValue('香港新节点')
+  await expect(page.getByRole('textbox', { name: 'Tailscale 管理地址' })).toHaveValue('100.70.0.99')
+  await page.getByRole('checkbox', { name: '部署首个 AnyTLS 入口' }).check()
+  await page.getByRole('textbox', { name: '对外域名' }).fill('hk.example.test')
+  await page.getByRole('textbox', { name: 'VPS 证书文件路径' }).fill('/etc/tls/cert.pem')
+  await page.getByRole('textbox', { name: 'VPS 私钥文件路径' }).fill('/etc/tls/key.pem')
+  await page.getByRole('button', { name: '生成部署命令' }).click()
+  const progress = page.getByRole('region', { name: '单容器部署进度' })
+  await expect(progress.getByRole('heading')).toHaveText('部署节点 node_100_70_0_99')
+  await expect(progress.getByRole('button', { name: '复制部署命令' })).toBeVisible()
+  await expect(progress.getByText('等待容器首次注册', { exact: true })).toBeVisible()
+  await expect(progress.getByText('等待有效采样', { exact: true })).toBeVisible()
+  await expect(progress.getByText('尚未绑定用户入口', { exact: true })).toBeVisible()
 })

@@ -1,0 +1,494 @@
+package sbctl
+
+import (
+	"context"
+	"fmt"
+	"iter"
+	"math"
+	"math/big"
+	"net/netip"
+	"net/url"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+var connectionDimensions = map[string]string{"domains": "domain", "destinations": "destination", "outbounds": "outbound", "rules": "rule", "inbounds": "inbound_tag", "protocols": "inbound_type", "networks": "network", "nodes": "node_id", "destination_ips": "destination_ip", "destination_ports": "destination_port"}
+var defaultConnectionDimensions = []string{"domains", "destinations", "outbounds", "rules"}
+
+type connectionQuery struct {
+	start, end           time.Time
+	sealedStart          time.Time
+	dbPath               string
+	page, size           int
+	rank, trend, orderBy string
+	sortMetric           string
+	dimensions           []string
+	conditions           string
+	args                 []any
+}
+
+func connectionChoice(q url.Values, key, fallback string, allowed ...string) string {
+	s := q.Get(key)
+	if s == "" {
+		return fallback
+	}
+	if !slices.Contains(allowed, s) {
+		fail("INVALID_REQUEST", "连接查询参数无效: "+key, 422)
+	}
+	return s
+}
+func connectionPageNumber(q url.Values, key string, fallback, limit int) int {
+	if q.Get(key) == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(q.Get(key))
+	if err != nil || n < 1 || n > limit {
+		fail("PAGE_INVALID", "连接分页参数无效: "+key, 422)
+	}
+	return n
+}
+func parseConnectionQuery(q url.Values) connectionQuery {
+	var f connectionQuery
+	f.start, f.end = trafficDates(q)
+	if f.start.IsZero() {
+		f.end = time.Now().UTC()
+		f.start = f.end.Add(-24 * time.Hour)
+	}
+	if f.end.Sub(f.start) > 90*24*time.Hour {
+		fail("DATE_RANGE_INVALID", "连接明细最多查询 90 天", 422)
+	}
+	f.size = connectionPageNumber(q, "page_size", 100, 500)
+	f.page = connectionPageNumber(q, "page", 1, math.MaxInt/f.size)
+	f.rank = connectionChoice(q, "rank_by", "bytes", "bytes", "connections", "upload", "download")
+	f.trend = connectionChoice(q, "trend_by", "", "hour", "day")
+	order := strings.ToUpper(connectionChoice(q, "order", "desc", "asc", "desc"))
+	sortBy := connectionChoice(q, "sort", "started_at", "started_at", "bytes", "upload", "download")
+	f.sortMetric = sortBy
+	if sortBy == "bytes" { // Split the low bit to compare upload+download exactly even beyond signed 64 bits.
+		f.orderBy = "((upload>>1)+(download>>1)+(upload&download&1)) " + order + ", ((upload&1)<>(download&1)) " + order
+	} else {
+		f.orderBy = sortBy + " " + order
+	}
+	if sortBy != "started_at" {
+		f.orderBy += ", started_at " + order
+	}
+	f.orderBy += ", connection_id " + order + ",node_id " + order
+	switch v := q.Get("summary_by"); v {
+	case "":
+		f.dimensions = defaultConnectionDimensions
+	case "none":
+	default:
+		for _, key := range strings.Split(v, ",") {
+			if _, ok := connectionDimensions[key]; !ok {
+				fail("INVALID_REQUEST", "连接排行维度无效", 422)
+			}
+			if !slices.Contains(f.dimensions, key) {
+				f.dimensions = append(f.dimensions, key)
+			}
+		}
+	}
+	exact := connectionChoice(q, "match", "contains", "contains", "exact") == "exact"
+	for _, filter := range []struct {
+		key, col string
+		exact    bool
+	}{{"node", "node_id", true}, {"protocol", "inbound_type", true}, {"network", "network", true}, {"outbound_type", "outbound_type", true}, {"inbound", "inbound_tag", false}, {"outbound", "outbound", false}, {"domain", "domain", false}, {"destination", "destination", false}, {"rule", "rule", false}, {"source", "source", false}} {
+		value := strings.TrimSpace(q.Get(filter.key))
+		if value == "" {
+			continue
+		}
+		if len(value) > 512 {
+			fail("INVALID_REQUEST", "连接筛选值过长", 422)
+		}
+		if filter.key == "network" && value != "tcp" && value != "udp" {
+			fail("INVALID_REQUEST", "传输网络无效", 422)
+		}
+		if exact || filter.exact {
+			f.conditions += " AND " + filter.col + "=?"
+		} else {
+			f.conditions += " AND " + filter.col + " LIKE ? ESCAPE '\\'"
+			value = "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(value) + "%"
+		}
+		f.args = append(f.args, value)
+	}
+	if val := q.Get("destination_port"); val != "" {
+		p, e := strconv.ParseUint(val, 10, 16)
+		if e != nil || p == 0 {
+			fail("INVALID_REQUEST", "目标端口无效", 422)
+		}
+		f.conditions += " AND destination_port>0 AND destination_port=?"
+		f.args = append(f.args, int(p))
+	}
+	if val := q.Get("destination_ip"); val != "" {
+		ip, e := netip.ParseAddr(val)
+		if e != nil {
+			fail("INVALID_REQUEST", "目标 IP 无效", 422)
+		}
+		f.conditions += " AND destination_ip<>'' AND destination_ip=?"
+		f.args = append(f.args, ip.Unmap().String())
+	}
+	return f
+}
+
+func (f connectionQuery) bounds(start, end time.Time) []any {
+	return append([]any{connectionTime(start), connectionTime(end)}, f.args...)
+}
+
+const connectionRange = " FROM connections WHERE started_at>=? AND started_at<?"
+
+// Each 21-bit limb remains within SQLite's exact signed integer SUM for up to four trillion rows per group.
+const summedCounters = `count(*), coalesce(sum(upload&2097151),0),coalesce(sum((upload>>21)&2097151),0),coalesce(sum(upload>>42),0),coalesce(sum(download&2097151),0),coalesce(sum((download>>21)&2097151),0),coalesce(sum(download>>42),0)`
+
+type connectionGroup struct {
+	name            string
+	count           int64
+	up, down, total *big.Int
+}
+
+func joinCounter(lo, mid, hi int64) *big.Int {
+	n := big.NewInt(hi)
+	n.Lsh(n, 21)
+	n.Add(n, big.NewInt(mid))
+	n.Lsh(n, 21)
+	return n.Add(n, big.NewInt(lo))
+}
+func (g connectionGroup) item() M {
+	return M{"name": g.name, "connections": g.count, "upload_bytes": g.up.String(), "download_bytes": g.down.String()}
+}
+func (g connectionGroup) better(b connectionGroup, rank string) bool {
+	switch rank {
+	case "connections":
+		if g.count != b.count {
+			return g.count > b.count
+		}
+	case "upload":
+		if c := g.up.Cmp(b.up); c != 0 {
+			return c > 0
+		}
+	case "download":
+		if c := g.down.Cmp(b.down); c != 0 {
+			return c > 0
+		}
+	}
+	if c := g.total.Cmp(b.total); c != 0 {
+		return c > 0
+	}
+	if g.count != b.count {
+		return g.count > b.count
+	}
+	return g.name < b.name
+}
+
+func (f connectionQuery) groups(d *DB, dim string, start, end time.Time) iter.Seq[connectionGroup] {
+	return func(yield func(connectionGroup) bool) {
+		if !start.Before(end) {
+			return
+		}
+		expr := connectionDimensions[dim]
+		extra := ""
+		groupBy := " GROUP BY 1 ORDER BY 1"
+		switch dim {
+		case "":
+			expr = "''"
+			groupBy = ""
+		case "day", "hour":
+			pattern := "%Y-%m-%dT00:00:00+08:00"
+			if dim == "hour" {
+				pattern = "%Y-%m-%dT%H:00:00+08:00"
+			}
+			expr = "strftime('" + pattern + "',substr(started_at,1,19),'+8 hours')"
+		case "destination_ports":
+			extra = " AND destination_port>0"
+			expr = "CAST(destination_port AS TEXT)"
+		default:
+			extra = " AND " + expr + "<>''"
+		}
+		var last string
+		emitted := false
+		// Most reports fit in SQLite's integer sum. Retry any overflowing group on exact limbs within the same read snapshot.
+		for _, wide := range []bool{false, true} {
+			columns := "count(*),coalesce(sum(upload),0),coalesce(sum(download),0)"
+			if wide {
+				columns = summedCounters
+			}
+			rows, err := d.conn.QueryContext(context.Background(), "SELECT "+expr+","+columns+connectionRange+f.conditions+extra+groupBy, f.bounds(start, end)...)
+			if err == nil {
+				func() {
+					defer rows.Close()
+					for rows.Next() {
+						var n connectionGroup
+						var upLo, upMid, upHi, downLo, downMid, downHi int64
+						if wide {
+							check(rows.Scan(&n.name, &n.count, &upLo, &upMid, &upHi, &downLo, &downMid, &downHi))
+							if emitted && n.name <= last {
+								continue
+							}
+							n.up, n.down = joinCounter(upLo, upMid, upHi), joinCounter(downLo, downMid, downHi)
+						} else {
+							check(rows.Scan(&n.name, &n.count, &upLo, &downLo))
+							n.up, n.down = big.NewInt(upLo), big.NewInt(downLo)
+						}
+						n.total = new(big.Int).Add(n.up, n.down)
+						last, emitted = n.name, true
+						if !yield(n) {
+							return
+						}
+					}
+					err = rows.Err()
+				}()
+			}
+			if err == nil {
+				return
+			}
+			if wide || !strings.Contains(err.Error(), "integer overflow") {
+				check(err)
+			}
+		}
+
+	}
+}
+
+// The cache stores all groups for a closed part of the range. Keeping only earlier top-20 would misrank names shared with the current day.
+// Very high cardinality groups stream directly; both the cache and the per-query top list have a fixed bound.
+type connectionCacheEntry struct {
+	start  time.Time
+	dbPath string
+	bytes  int
+	groups []connectionGroup
+}
+
+var historicalConnectionGroups = struct {
+	sync.Mutex
+	entries map[string]connectionCacheEntry
+	order   []string
+	bytes   int
+}{entries: map[string]connectionCacheEntry{}}
+
+func purgeCachedConnectionGroups(path string, cutoff time.Time) {
+	cache := &historicalConnectionGroups
+	cache.Lock()
+	defer cache.Unlock()
+	cache.order = slices.DeleteFunc(cache.order, func(key string) bool {
+		entry := cache.entries[key]
+		if entry.dbPath != path || !entry.start.Before(cutoff) {
+			return false
+		}
+		cache.bytes -= entry.bytes
+		delete(cache.entries, key)
+		return true
+	})
+}
+func cachedConnectionGroups(key, dbPath string, start time.Time, source iter.Seq[connectionGroup]) iter.Seq[connectionGroup] {
+	return func(yield func(connectionGroup) bool) {
+		cache := &historicalConnectionGroups
+		cache.Lock()
+		entry, found := cache.entries[key]
+		cache.Unlock()
+		if found {
+			for _, g := range entry.groups {
+				if !yield(g) {
+					return
+				}
+			}
+			return
+		}
+		saved := []connectionGroup{}
+		size := 128
+		for g := range source {
+			size += len(g.name) + 256
+			if size <= 2<<20 {
+				saved = append(saved, g)
+			} else {
+				saved = nil
+			}
+			if !yield(g) {
+				return
+			}
+		}
+		if size > 2<<20 {
+			return
+		}
+		cache.Lock()
+		defer cache.Unlock()
+		if _, ok := cache.entries[key]; ok {
+			return
+		}
+		for len(cache.order) >= 128 || cache.bytes+size > 16<<20 {
+			old := cache.order[0]
+			cache.order = cache.order[1:]
+			cache.bytes -= cache.entries[old].bytes
+			delete(cache.entries, old)
+		}
+		cache.entries[key] = connectionCacheEntry{start, dbPath, size, saved}
+		cache.order = append(cache.order, key)
+		cache.bytes += size
+	}
+}
+
+func (f connectionQuery) reportGroups(d *DB, dim string, cut time.Time, baseKey string) iter.Seq[connectionGroup] {
+	if baseKey == "" {
+		return f.groups(d, dim, f.start, f.end)
+	}
+	sealed := cachedConnectionGroups(baseKey+"/"+dim, f.dbPath, f.sealedStart, f.groups(d, dim, f.sealedStart, cut))
+	if f.start.Before(f.sealedStart) {
+		sealed = mergeConnectionGroups(f.groups(d, dim, f.start, f.sealedStart), sealed)
+	}
+	if !cut.Before(f.end) {
+		return sealed
+	}
+	return mergeConnectionGroups(sealed, f.groups(d, dim, cut, f.end))
+}
+func mergeConnectionGroups(earlier, later iter.Seq[connectionGroup]) iter.Seq[connectionGroup] {
+	return func(yield func(connectionGroup) bool) {
+		next, stop := iter.Pull(earlier)
+		defer stop()
+		a, ok := next()
+		for b := range later {
+			for ok && a.name < b.name {
+				if !yield(a) {
+					return
+				}
+				a, ok = next()
+			}
+			if ok && a.name == b.name {
+				b.count += a.count
+				b.up = new(big.Int).Add(b.up, a.up)
+				b.down = new(big.Int).Add(b.down, a.down)
+				b.total = new(big.Int).Add(b.up, b.down)
+				a, ok = next()
+			}
+			if !yield(b) {
+				return
+			}
+		}
+		for ok {
+			if !yield(a) {
+				return
+			}
+			a, ok = next()
+		}
+	}
+}
+
+func (v Views) TrafficConnections(q url.Values) M {
+	f := parseConnectionQuery(q)
+	retentionDays := v.Settings.connectionRetentionDays()
+	f.dbPath = v.Settings.TrafficDB
+	f.sealedStart = f.start
+	if q.Get("from") == "" {
+		f.sealedStart = f.start.UTC().Truncate(time.Hour).Add(time.Hour)
+	}
+	if cutoff := connectionCutoff(retentionDays, time.Now()); f.start.Before(cutoff) {
+		f.start = cutoff
+		if f.start.After(f.end) {
+			f.start = f.end
+		}
+		f.sealedStart = f.start.UTC().Truncate(24 * time.Hour).Add(24 * time.Hour)
+	}
+	summary := M{}
+	for _, key := range defaultConnectionDimensions {
+		summary[key] = []M{}
+	}
+	for _, key := range f.dimensions {
+		summary[key] = []M{}
+	}
+	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now()}
+	if f.trend != "" {
+		result["trend"] = []M{}
+	}
+	if !exists(v.Settings.TrafficDB) {
+		return result
+	}
+	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
+		cut := time.Now().UTC().Truncate(24 * time.Hour)
+		if cut.After(f.end) {
+			cut = f.end
+		}
+		baseKey := ""
+		if cut.After(f.sealedStart) {
+			revisions := d.Rows("SELECT day,revision FROM connection_day_revisions WHERE day BETWEEN ? AND ? ORDER BY day", f.sealedStart.UTC().Format(time.DateOnly), cut.Add(-time.Nanosecond).UTC().Format(time.DateOnly))
+			baseKey = digest([]any{v.Settings.TrafficDB, d.Value("SELECT value FROM meta WHERE key='connection-cache-identity'"), revisions, f.conditions, f.bounds(f.sealedStart, cut)})
+		}
+		var total int64
+		up, down := new(big.Int), new(big.Int)
+		trend := []M{}
+		for g := range f.reportGroups(d, f.trend, cut, baseKey) {
+			total += g.count
+			up.Add(up, g.up)
+			down.Add(down, g.down)
+			if f.trend != "" {
+				p := g.item()
+				delete(p, "name")
+				p["timestamp"] = g.name
+				trend = append(trend, p)
+			}
+		}
+		result["total"] = total
+		result["upload_bytes"] = up.String()
+		result["download_bytes"] = down.String()
+		if f.trend != "" {
+			result["trend"] = trend
+		}
+		for _, dim := range f.dimensions {
+			top := make([]connectionGroup, 0, 20)
+			for g := range f.reportGroups(d, dim, cut, baseKey) {
+				if len(top) == 20 && !g.better(top[19], f.rank) {
+					continue
+				}
+				i := len(top)
+				for i > 0 && g.better(top[i-1], f.rank) {
+					i--
+				}
+				top = slices.Insert(top, i, g)
+				if len(top) > 20 {
+					top = top[:20]
+				}
+			}
+			items := make([]M, 0, len(top))
+			for _, g := range top {
+				items = append(items, g.item())
+			}
+			summary[dim] = items
+		}
+		gapSQL := "SELECT coalesce(max(history_gap),0) FROM connection_cursors"
+		gapArgs := []any{}
+		if node := q.Get("node"); node != "" {
+			gapSQL += " WHERE node_id=?"
+			gapArgs = append(gapArgs, node)
+		}
+		result["history_gap"] = integer(d.Value(gapSQL, gapArgs...)) != 0
+		args := append(f.bounds(f.start, f.end), f.size, (f.page-1)*f.size)
+		pageRange := connectionRange
+		if f.sortMetric != "started_at" && f.conditions == "" && f.end.Sub(f.start) >= 30*24*time.Hour && (f.page-1)*f.size < 4096 {
+			// A month's unfiltered leaderboard can stream its first pages from the byte index without sorting all matching connections.
+			pageRange = " FROM connections INDEXED BY traffic_connections_" + f.sortMetric + "_sort WHERE started_at>=? AND started_at<?"
+		}
+		rows := d.Rows("SELECT *"+pageRange+f.conditions+" ORDER BY "+f.orderBy+" LIMIT ? OFFSET ?", args...)
+		items := make([]M, 0, len(rows))
+		for _, r := range rows {
+			var chain []string
+			decode([]byte(str(r["chain_json"])), &chain)
+			if chain == nil {
+				chain = []string{}
+			}
+			item := pick(r, "node_id", "connection_id", "inbound_id", "inbound_type", "network", "domain", "destination", "source", "outbound", "outbound_type", "rule", "started_at", "closed_at")
+			item["inbound"] = r["inbound_tag"]
+			item["chain"] = chain
+			item["upload_bytes"] = fmt.Sprint(r["upload"])
+			item["download_bytes"] = fmt.Sprint(r["download"])
+			for _, k := range []string{"destination_ip", "requested_destination", "domain_source"} {
+				if str(r[k]) != "" {
+					item[k] = r[k]
+				}
+			}
+			if integer(r["destination_port"]) > 0 {
+				item["destination_port"] = r["destination_port"]
+			}
+			items = append(items, item)
+		}
+		result["items"] = items
+	})
+	return result
+}

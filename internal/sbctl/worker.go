@@ -3,6 +3,7 @@ package sbctl
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"os"
 	"strings"
 	"time"
@@ -34,8 +35,14 @@ func (w *Worker) Claim() M {
 	return out
 }
 func (w *Worker) Request(task M) (NodeRequest, NodeConnection) {
+	req, link, _ := w.requestWithReceipt(task)
+	return req, link
+}
+
+func (w *Worker) requestWithReceipt(task M) (NodeRequest, NodeConnection, M) {
 	var req NodeRequest
 	var link NodeConnection
+	var cachedReceipt M
 	transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
 		lease := d.One("SELECT lease_owner,claim_generation FROM outbox WHERE id=? AND lease_until>?", task["id"], timestamp())
 		if lease == nil || str(lease["lease_owner"]) != w.Owner || integer(lease["claim_generation"]) != integer(task["claim_generation"]) {
@@ -69,6 +76,12 @@ func (w *Worker) Request(task M) (NodeRequest, NodeConnection) {
 			b := without(object(canonical(old)), "request_id", "node_revision", "payload_hash")
 			if integer(last["revision"]) == integer(n["revision"]) && digest(a) == digest(b) {
 				req = old
+				if raw := str(last["receipt_json"]); raw != "" {
+					cand := object([]byte(raw))
+					if str(cand["id"]) == req.RequestID && str(cand["payload_hash"]) == req.PayloadHash && integer(cand["revision"]) == req.NodeRevision && str(cand["state"]) == "verified" {
+						cachedReceipt = cand
+					}
+				}
 			}
 		}
 		if last == nil || req.RequestID != str(last["id"]) {
@@ -79,7 +92,7 @@ func (w *Worker) Request(task M) (NodeRequest, NodeConnection) {
 		d.Exec("UPDATE operation_targets SET request_id=? WHERE operation_id=? AND node_id=?", req.RequestID, task["operation_id"], n["id"])
 		link = parseConnection(object([]byte(str(n["connection_json"]))))
 	})
-	return req, link
+	return req, link, cachedReceipt
 }
 
 // Step claims and delivers a single outbox task. Run does the same for several
@@ -98,7 +111,7 @@ func (w *Worker) Deliver(task M) {
 	err := Attempt(func() {
 		unlock := w.nodeLock(str(task["node_id"]))
 		defer unlock()
-		req, link := w.Request(task)
+		req, link, receipt := w.requestWithReceipt(task)
 		if req.Retirement != "" {
 			var users []M
 			transaction(w.Control.Settings.ControlDB, false, func(d *DB) { users = retirementUsers(d, req.NodeID, req.Retirement) })
@@ -106,13 +119,15 @@ func (w *Worker) Deliver(task M) {
 				w.Control.RefreshSubscription(str(user["user_id"]))
 			}
 		}
-		value := w.Transport.Call(link, M{"action": "submit", "request": req}, false)
-		if str(value["node_id"]) != req.NodeID {
-			fail("NODE_IDENTITY", "节点响应身份不匹配")
-		}
-		receipt := mapping(value["latest"])
-		if str(receipt["id"]) != req.RequestID || str(receipt["payload_hash"]) != req.PayloadHash || integer(receipt["revision"]) != req.NodeRevision {
-			fail("RECEIPT_MISMATCH", "节点回执与持久请求不匹配")
+		if receipt == nil {
+			value := w.Transport.Call(link, M{"action": "submit", "request": req}, false)
+			if str(value["node_id"]) != req.NodeID {
+				fail("NODE_IDENTITY", "节点响应身份不匹配")
+			}
+			receipt = mapping(value["latest"])
+			if str(receipt["id"]) != req.RequestID || str(receipt["payload_hash"]) != req.PayloadHash || integer(receipt["revision"]) != req.NodeRevision {
+				fail("RECEIPT_MISMATCH", "节点回执与持久请求不匹配")
+			}
 		}
 		transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
 			lease := d.One("SELECT lease_owner,claim_generation FROM outbox WHERE id=? AND lease_until>?", task["id"], timestamp())
@@ -136,7 +151,7 @@ func (w *Worker) Deliver(task M) {
 				if op["kind"] == "disable_user" {
 					goal = disabled && !present
 				}
-				if op["kind"] == "update_grants" {
+				if op["kind"] == "update_grants" || op["kind"] == "rotate_credentials" {
 					wanted := integer(d.Value("SELECT count(*) FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", op["user_id"], req.NodeID)) > 0
 					goal = !disabled && present == wanted
 				}
@@ -149,12 +164,22 @@ func (w *Worker) Deliver(task M) {
 						d.Exec("UPDATE operations SET state='completed' WHERE id=?", task["operation_id"])
 					}
 				}
+				if op["kind"] == "retire_node" {
+					goal = len(req.Users) == 0 && integer(d.Value("SELECT enabled FROM nodes WHERE id=?", req.NodeID)) == 0
+					nextOpState := "superseded"
+					if goal {
+						nextOpState = "completed"
+					}
+					d.Exec("UPDATE operations SET state=? WHERE id=?", nextOpState, task["operation_id"])
+				}
 				goal = goal && operationCurrent(d, op)
 				state, message, done = "superseded", "用户后续变更已替代本次授权目标", true
 				if goal {
 					state, message = "verified", "实际协议请求及当前配置绑定验证通过"
 					if op["kind"] == "update_grants" && !present {
 						message = "该用户的节点访问权限已撤销并验证"
+					} else if op["kind"] == "retire_node" {
+						message = "节点凭据已排空并验证"
 					}
 				}
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "node-operation:"+req.NodeID)
@@ -200,6 +225,29 @@ func (w *Worker) Deliver(task M) {
 // that changes that node, so a slow or unreachable node no longer delays
 // authorization and revocation elsewhere.
 func (w *Worker) Run(ctx context.Context, parallel int) {
+	w.run(ctx, parallel, newAlertWebhook(w.Control.Settings))
+}
+
+func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
+	setupErr := Attempt(hook.configure)
+	if hook.url != "" || setupErr != nil {
+		done := make(chan struct{})
+		noticeCtx, cancel := context.WithCancel(ctx)
+		go func() {
+			defer close(done)
+			for setupErr != nil {
+				fmt.Fprintln(os.Stderr, "alert_webhook:", PublicFault(setupErr).Code)
+				if stopped(noticeCtx, time.Second) {
+					return
+				}
+				setupErr = Attempt(hook.configure)
+			}
+			if hook.url != "" {
+				hook.run(noticeCtx)
+			}
+		}()
+		defer func() { cancel(); <-done }()
+	}
 	if parallel < 1 {
 		parallel = 1
 	}
@@ -208,6 +256,8 @@ func (w *Worker) Run(ctx context.Context, parallel int) {
 	jobLimit := max(1, parallel-1)
 	finished := make(chan bool, parallel)
 	running, jobs, settled := 0, 0, false
+	syncing := false
+	syncDone := make(chan struct{}, 1)
 	settle := func(job bool) {
 		running--
 		if job {
@@ -252,9 +302,15 @@ func (w *Worker) Run(ctx context.Context, parallel int) {
 				w.Reconcile()
 				settled, last = false, time.Now()
 			}
-			if running < parallel && jobs < jobLimit && time.Since(lastConfigSync) > 5*time.Second {
-				start(true, w.SyncConfigSnapshots)
+			if !syncing && time.Since(lastConfigSync) > 5*time.Second {
+				syncing = true
 				lastConfigSync = time.Now()
+				go func() {
+					defer func() { syncDone <- struct{}{} }()
+					if err := Attempt(w.SyncConfigSnapshots); err != nil {
+						fmt.Fprintln(os.Stderr, "config_sync:", PublicFault(err).Code)
+					}
+				}()
 			}
 		})
 		delay := 250 * time.Millisecond
@@ -272,10 +328,12 @@ func (w *Worker) Run(ctx context.Context, parallel int) {
 			// Give short calls a moment to finish. A lease that is still held when
 			// the process exits simply expires and the task is claimed again.
 			grace := time.After(8 * time.Second)
-			for running > 0 {
+			for running > 0 || syncing {
 				select {
 				case job := <-finished:
 					settle(job)
+				case <-syncDone:
+					syncing = false
 				case <-grace:
 					return
 				}
@@ -284,12 +342,17 @@ func (w *Worker) Run(ctx context.Context, parallel int) {
 		case job := <-finished:
 			timer.Stop()
 			settle(job)
+		case <-syncDone:
+			timer.Stop()
+			syncing = false
 		case <-timer.C:
 		}
 		for more := true; more; {
 			select {
 			case job := <-finished:
 				settle(job)
+			case <-syncDone:
+				syncing = false
 			default:
 				more = false
 			}
@@ -298,19 +361,83 @@ func (w *Worker) Run(ctx context.Context, parallel int) {
 }
 func (w *Worker) Reconcile() {
 	c := w.Control
+	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
+	var expiredUsers []string
+	var quotaExceeded []struct {
+		id   string
+		view UserQuotaView
+	}
+	var quotaAlerts []struct {
+		id   string
+		view UserQuotaView
+	}
+	quotaViews := map[string]UserQuotaView{}
+	nowISO := now()
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		baselines := loadUserQuotaBaselines(d, "")
+		for _, r := range d.Rows("SELECT u.id,u.status,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u LEFT JOIN user_management m ON m.user_id=u.id") {
+			uid := str(r["id"])
+			q := computeUserQuotaView(rawTotals[uid], baselines[uid], str(r["quota_limit_bytes"]))
+			quotaViews[uid] = q
+			if str(r["status"]) == "disabled" {
+				continue
+			}
+			expired := false
+			if expRaw := str(r["expires_at"]); expRaw != "" {
+				if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !stamp(nowISO).Before(exp) {
+					expiredUsers = append(expiredUsers, uid)
+					expired = true
+				}
+			}
+			if !expired && q.State == "exceeded" {
+				quotaExceeded = append(quotaExceeded, struct {
+					id   string
+					view UserQuotaView
+				}{uid, q})
+				continue
+			}
+			quotaAlerts = append(quotaAlerts, struct {
+				id   string
+				view UserQuotaView
+			}{uid, q})
+		}
+	})
+	for _, uid := range expiredUsers {
+		c.autoDisableExpiredUser(uid, "已到达设定到期时间，系统自动禁用并吊销订阅")
+	}
+	for _, item := range quotaExceeded {
+		c.autoDisableQuotaUser(item.id, item.view)
+	}
 	var pending []M
 	transaction(c.Settings.ControlDB, false, func(d *DB) { pending = d.Rows("SELECT user_id FROM subscriptions WHERE state='revoke_pending'") })
 	for _, r := range pending {
 		c.RevokeSubscription(str(r["user_id"]))
 	}
 	nodeViews := Views{c.Settings}.Nodes()
-	unlock := c.Public.Lock()
-	defer unlock()
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
+	var toDrain []M
+	var toResume []string
+	func() {
+		unlock := c.Public.Lock()
+		defer unlock()
+		var index M
+		indexErr := Attempt(func() { index = c.Public.Current() })
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+		openQuotaAlerts := map[string]bool{}
+		for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'user-quota:%' AND state<>'resolved'") {
+			openQuotaAlerts[str(a["dedupe_key"])] = true
+		}
+		for _, item := range quotaAlerts {
+			if item.view.State == "warning" || openQuotaAlerts["user-quota:"+item.id] {
+				reconcileUserQuotaAlert(d, item.id, item.view)
+			}
+		}
 		for _, u := range d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'") {
-			if err := Attempt(func() { c.publishUser(d, u) }); err != nil {
+			d.Exec("SAVEPOINT publish_user")
+			if err := Attempt(func() { check(indexErr); c.publishUser(d, u, index, quotaViews) }); err != nil {
+				d.Exec("ROLLBACK TO publish_user")
 				alert(d, "subscription:"+str(u["id"]), "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
 			}
+			d.Exec("RELEASE publish_user")
 		}
 		for _, op := range d.Rows("SELECT o.*,s.state AS subscription_state FROM operations o JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded')") {
 			states := []string{}
@@ -329,14 +456,14 @@ func (w *Worker) Reconcile() {
 				return true
 			}
 			expected := "published"
-			if op["kind"] == "disable_user" || (op["kind"] == "update_grants" && d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", op["user_id"]) == nil) {
+			if op["kind"] == "disable_user" || d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", op["user_id"]) == nil {
 				expected = "revoked"
 			}
 			state := "running"
 			switch {
-			case all("verified", "superseded") && (contains(states, "superseded") || !operationCurrent(d, op)):
+			case (all("verified", "superseded") || len(states) == 0) && (contains(states, "superseded") || !operationCurrent(d, op)):
 				state = "superseded"
-			case (all("verified") || (op["kind"] == "update_grants" && len(states) == 0)) && op["subscription_state"] == expected:
+			case (all("verified") || len(states) == 0) && op["subscription_state"] == expected:
 				state = "completed"
 			case contains(states, "failed") || contains(states, "revoke_blocked"):
 				state = "failed"
@@ -346,23 +473,54 @@ func (w *Worker) Reconcile() {
 			d.Exec("UPDATE operations SET state=? WHERE id=?", state, op["id"])
 		}
 		for _, n := range nodeViews {
+			id := str(n["id"])
+			b := mapping(n["billing"])
+			pct := integer(b["auto_drain_percent"])
+			quota := bytesInt(b["quota_bytes"])
+			used := bytesInt(b["used_bytes"])
+			belowDrain := pct == 0 || quota.Sign() == 0 || new(big.Int).Mul(used, big.NewInt(100)).Cmp(new(big.Int).Mul(quota, big.NewInt(pct))) < 0
+			if !boolean(n["enabled"]) {
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "telemetry:"+id)
+				if boolean(b["auto_drained"]) && belowDrain {
+					toResume = append(toResume, id)
+				}
+				continue
+			}
 			q := mapping(n["quality"])
 			if q["freshness"] != "current" || q["integrity_state"] != "ok" {
-				alert(d, "telemetry:"+str(n["id"]), "节点统计需关注", "统计尚未就绪、过期或累计异常；已记录历史保留", "medium", n["id"])
+				alert(d, "telemetry:"+id, "节点统计需关注", "统计尚未就绪、过期或累计异常；已记录历史保留", "medium", id)
 			} else {
-				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "telemetry:"+str(n["id"]))
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "telemetry:"+id)
 			}
-			b := mapping(n["billing"])
+			billingKey := "billing:" + id
+			allowDowngrade := reconcileBillingBasis(d, id, b)
+			sourceLabel := "代理入口"
+			if str(b["source"]) == "host_interface" {
+				sourceLabel = "宿主机网卡"
+			}
 			switch str(b["state"]) {
 			case "exceeded":
-				alert(d, "billing:"+str(n["id"]), "节点月流量已超上限", "当前计费周期用量已达到或超过设定的月流量包配额", "high", n["id"])
+				alert(d, billingKey, sourceLabel+"用量已达月配额", "本周期已记录的"+sourceLabel+"用量已达到或超过设定配额", "high", id)
 			case "warning":
-				alert(d, "billing:"+str(n["id"]), "节点月流量接近上限", "当前计费周期用量已超过预警阈值，请关注剩余额度", "medium", n["id"])
-			default:
-				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "billing:"+str(n["id"]))
+				if !allowDowngrade && b["completeness"] == "partial" && d.One("SELECT 1 FROM alerts WHERE dedupe_key=? AND severity='high' AND state<>'resolved'", billingKey) != nil {
+					continue
+				}
+				alert(d, billingKey, sourceLabel+"用量接近月配额", "本周期已记录的"+sourceLabel+"用量已达到预警阈值", "medium", id)
+			case "normal", "unconfigured":
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", billingKey)
+			}
+			if pct >= 50 && !belowDrain {
+				toDrain = append(toDrain, M{"id": id, "percent": b["used_percent"], "threshold": pct})
 			}
 		}
-	})
+		})
+	}()
+	for _, item := range toDrain {
+		autoDrainNode(c, str(item["id"]), fmt.Sprintf("本周期用量已达 %v%%（熔断阈值 %d%%），系统自动暂停并排空节点凭据", item["percent"], integer(item["threshold"])))
+	}
+	for _, nid := range toResume {
+		autoResumeDrainedNode(c, nid, "进入新计费周期或配额阈值调整，自动恢复已熔断节点并补发用户凭据")
+	}
 }
 func (w *Worker) ExportInventory() {
 	// Different node jobs and CLI processes publish the same file. Serialize

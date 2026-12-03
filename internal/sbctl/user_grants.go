@@ -1,6 +1,8 @@
 package sbctl
 
-import "strings"
+import (
+	"strings"
+)
 
 type GrantSelection struct {
 	Revision *int64   `json:"revision"`
@@ -155,52 +157,116 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 	return result
 }
 
-func (c *Control) publishUser(d *DB, u M) {
+func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuotaView) {
+	live := mapping(index[str(u["token_hash"])])
+	routes := map[string]M{}
+	for _, rt := range d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override FROM node_subscription_routes") {
+		routes[str(rt["node_id"])+"\x00"+str(rt["inbound_id"])] = rt
+	}
 	eps := []M{}
-	for _, r := range d.Rows("SELECT c.*,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
-		endpoints := endpointMaps(r["endpoints_json"])
-		for _, e := range endpoints {
-			if e["inbound_id"] == r["inbound_id"] || (str(r["inbound_id"]) == "" && e["protocol"] == r["protocol"]) {
-				merge(e, M{"node_id": r["node_id"]})
-				merge(e, mapping(c.Vault.Decrypt(str(r["secret_ciphertext"]))))
-				eps = append(eps, e)
-				break
+	for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
+		if e := subscriptionEndpoint(r); e != nil {
+			secret := mapping(c.Vault.Decrypt(str(r["secret_ciphertext"])))
+			ep := merge(e, pick(secret, "password", "uuid"))
+			nid, iid := str(ep["node_id"]), str(ep["inbound_id"])
+			rt := routes[nid+"\x00"+iid]
+			if rt == nil {
+				rt = routes[nid+"\x00*"]
 			}
+			if rt == nil {
+				rt = routes[nid+"\x00"]
+			}
+			if rt != nil {
+				if so := str(rt["server_override"]); so != "" {
+					ep["server"] = so
+				}
+				if po := integer(rt["port_override"]); po > 0 {
+					ep["port"] = po
+				}
+				if lb := str(rt["route_label"]); lb != "" {
+					ep["route_label"] = lb
+				}
+			}
+			eps = append(eps, ep)
 		}
 	}
+	uid := str(u["id"])
 	if len(eps) == 0 {
-		if c.Public.Current()[str(u["token_hash"])] != nil {
-			c.Public.Revoke(str(u["token_hash"]))
-		}
-		if d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", u["id"]) == nil {
-			d.Exec("UPDATE subscriptions SET state='revoked' WHERE user_id=?", u["id"])
-			d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", u["id"])
+		c.withdrawPublication(d, uid, u, live)
+		if d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", uid) == nil {
+			d.Exec("UPDATE subscriptions SET state='revoked' WHERE user_id=?", uid)
+			d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", uid)
 		} else {
-			d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", u["id"])
+			d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", uid)
 		}
 		return
 	}
-	files := renderSubscriptions(eps)
-	source := digest(files)
-	prev := d.Value("SELECT value FROM meta WHERE key=?", "publication:"+str(u["id"]))
-	if str(prev) != source || u["state"] != "published" {
-		rev := integer(u["publish_revision"]) + 1
-		c.Public.Publish(str(u["token_hash"]), rev, files)
-		d.Exec("UPDATE subscriptions SET state='published',publish_revision=? WHERE user_id=?", rev, u["id"])
-		putMeta(d, "publication:"+str(u["id"]), source)
+	mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", uid)
+	var qView UserQuotaView
+	if len(usage) > 0 && usage[0] != nil {
+		var ok bool
+		qView, ok = usage[0][uid]
+		if !ok {
+			qView = computeUserQuotaView(rawManagedTraffic{}, loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
+		}
+	} else {
+		raw := rawManagedUserTotals(c.Settings.TrafficDB)[uid]
+		qView = computeUserQuotaView(raw, loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
 	}
-	d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", u["id"])
-	d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+str(u["id"]))
+	userinfo := buildSubscriptionUserinfo(qView, mgmt)
+
+	files, entries := renderSubscriptions(eps)
+	filesDigest := digest(M{"files": files})
+	prev := d.Value("SELECT value FROM meta WHERE key=?", "publication:"+uid)
+	rev := integer(u["publish_revision"])
+	liveRev := integer(live["revision"])
+	liveFilesMatch := digest(live["files"]) == digest(publicationManifest(files))
+	needsPublish := u["state"] != "published" || liveRev != rev || !liveFilesMatch
+	if !needsPublish && d.Value("SELECT 1 FROM subscription_publications WHERE user_id=? AND revision=?", uid, rev) == nil {
+		// Adopt a legacy release only if all public file digests match. A mismatch needs a new release.
+		needsPublish = !liveFilesMatch
+		if !needsPublish {
+			recordPublication(d, uid, rev, u["generation"], "published", nil, entries)
+		}
+	}
+	if needsPublish {
+		rev = max(rev, liveRev) + 1
+		recordPublication(d, uid, rev, u["generation"], "published", now(), entries)
+		d.Exec("UPDATE subscriptions SET state='published',publish_revision=? WHERE user_id=?", rev, uid)
+		putMeta(d, "publication:"+uid, filesDigest)
+		putMeta(d, "userinfo_sync:"+uid, now())
+		c.Public.Publish(str(u["token_hash"]), rev, files, M{"userinfo": userinfo})
+		if index != nil {
+			index[str(u["token_hash"])] = M{"revision": rev, "files": publicationManifest(files), "userinfo": userinfo}
+		}
+	} else {
+		if str(prev) != filesDigest {
+			putMeta(d, "publication:"+uid, filesDigest)
+		}
+		if shouldSyncUserinfo(d, uid, str(live["userinfo"]), userinfo) {
+			c.Public.UpdateUserinfo(str(u["token_hash"]), userinfo)
+			putMeta(d, "userinfo_sync:"+uid, now())
+			if live != nil {
+				live["userinfo"] = userinfo
+			}
+		}
+	}
+	d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", uid)
+	d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+uid)
 }
 
 func (c *Control) RefreshSubscription(user string) {
+	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
 	err := Attempt(func() {
 		unlock := c.Public.Lock()
 		defer unlock()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			u := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", user)
 			if u != nil {
-				c.publishUser(d, u)
+				mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", user)
+				base := loadUserQuotaBaselines(d, user)[user]
+				usage := map[string]UserQuotaView{user: computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))}
+				c.publishUser(d, u, c.Public.Current(), usage)
 			}
 		})
 	})

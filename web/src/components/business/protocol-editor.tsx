@@ -9,7 +9,7 @@ import { useNodeCommand } from '@/lib/node-jobs'
 
 type Item = Schema['ProtocolItem']
 export function ProtocolEditor({ config, item, action, onClose }: { config: Schema['NodeConfiguration']; item?: Item; action: Schema['ProtocolChange']['action']; onClose: () => void }) {
-  const id = useId(), catalog = config.protocol_catalog!, sources = catalog.items.filter(i => i.enabled && ['anytls', 'tuic', 'vmess', 'vless', 'shadowsocks', 'direct'].includes(i.protocol))
+  const id = useId(), catalog = config.protocol_catalog!, sources = catalog.items.filter(i => i.enabled && ['anytls', 'tuic', 'vless', 'vmess', 'trojan', 'hysteria2', 'shadowsocks', 'direct'].includes(i.protocol))
   const [sourceTag, setSourceTag] = useState(item?.tag ?? sources[0]?.tag ?? ''), [tag, setTag] = useState(action === 'create' ? '' : item!.tag), [listen, setListen] = useState(item?.listen || '::'), [port, setPort] = useState(item?.port ?? 0)
   const [targetHost, setTargetHost] = useState(item?.target_host ?? ''), [targetPort, setTargetPort] = useState(item?.target_port ?? 443), [username, setUsername] = useState('local_user'), [password, setPassword] = useState(''), [uuid, setUUID] = useState<string>(() => crypto.randomUUID()), [show, setShow] = useState(false), [submitted, setSubmitted] = useState(false)
   const [subscriptionHost, setSubscriptionHost] = useState(''), [serverName, setServerName] = useState('')
@@ -17,10 +17,10 @@ export function ProtocolEditor({ config, item, action, onClose }: { config: Sche
   const source = sources.find(i => i.tag === sourceTag), protocol = action === 'create' ? source?.protocol : item?.protocol
   const labels = { create: '新增协议入口', edit: '编辑协议入口', enable: '启用协议入口', disable: '停用协议入口', delete: '删除协议入口' }
   const editing = action === 'create' || action === 'edit'
-  const requiresPassword = action === 'create' && ['anytls', 'tuic', 'shadowsocks'].includes(protocol ?? '')
+  const requiresPassword = action === 'create' && ['anytls', 'tuic', 'trojan', 'hysteria2', 'shadowsocks'].includes(protocol ?? '')
   const requiresUUID = action === 'create' && ['tuic', 'vmess', 'vless'].includes(protocol ?? '')
   const needsTarget = editing && protocol === 'direct'
-  const supportsSubscription = editing && ['anytls', 'tuic'].includes(protocol ?? '') && !!(source?.tls || item?.tls)
+  const supportsSubscription = editing && (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(protocol ?? '') ? !!(source?.tls || item?.tls) : ['vmess', 'shadowsocks'].includes(protocol ?? ''))
   const valid = !editing || (tag.trim() && port > 0 && port <= 65535 && listen.trim() && (!needsTarget || targetHost.trim() && targetPort > 0) && (!requiresPassword || password.length >= 16) && (!requiresUUID || uuid))
   const confirm = () => {
     const change: Schema['ProtocolChange'] = { action, tag: item?.tag ?? tag.trim(), base_hash: catalog.hash, ...(action === 'edit' && item?.tag !== tag.trim() ? { new_tag: tag.trim() } : {}), ...(supportsSubscription && subscriptionHost.trim() ? { subscription_host: subscriptionHost.trim() } : {}), ...(supportsSubscription && serverName.trim() ? { server_name: serverName.trim() } : {}), ...(editing ? { listen, port, ...(needsTarget ? { target_host: targetHost, target_port: targetPort } : {}) } : {}), ...(action === 'create' ? { source_tag: sourceTag, username, ...(requiresPassword ? { password } : {}), ...(requiresUUID ? { uuid } : {}) } : {}) }

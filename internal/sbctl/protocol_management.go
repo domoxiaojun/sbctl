@@ -229,29 +229,44 @@ func planProtocol(s NodeSettings, config, template, disabled M, p ProtocolChange
 		if source == nil {
 			source = findInbound(disabled, p.SourceTag)
 		}
-		if source == nil || !contains([]string{"anytls", "tuic", "vmess", "vless", "shadowsocks", "direct"}, str(source["type"])) {
+		if source == nil || !contains([]string{"anytls", "tuic", "vmess", "vless", "trojan", "hysteria2", "shadowsocks", "direct"}, str(source["type"])) {
 			fail("PROTOCOL_TEMPLATE", "请选择受支持的现有协议作为配置模板", 422)
 		}
 		entry := object(canonical(source))
 		entry["tag"] = p.Tag
 		protocol := str(entry["type"])
-		if contains([]string{"anytls", "tuic", "shadowsocks"}, protocol) && len(p.Password) < 16 {
+		if contains([]string{"anytls", "tuic", "trojan", "hysteria2", "shadowsocks"}, protocol) && len(p.Password) < 16 {
 			fail("INVALID_REQUEST", "新入口密码至少 16 个字符", 422)
 		}
 		if contains([]string{"vmess", "vless", "tuic"}, protocol) && p.UUID == "" {
 			fail("INVALID_REQUEST", "新入口需要独立 UUID", 422)
 		}
 		if protocol == "shadowsocks" {
-			entry["password"] = p.Password
-			delete(entry, "users")
+			method := str(entry["method"])
+			if strings.HasPrefix(method, "2022-") || boolean(entry["managed"]) || len(array(source["users"])) > 0 {
+				entry["users"] = []M{{"name": p.Username, "password": p.Password}}
+			} else {
+				entry["password"] = p.Password
+				delete(entry, "users")
+			}
 		}
-		if contains([]string{"anytls", "tuic", "vmess", "vless"}, protocol) {
+		if contains([]string{"anytls", "tuic", "vmess", "vless", "trojan", "hysteria2"}, protocol) {
 			u := M{"name": p.Username}
-			if protocol == "anytls" || protocol == "tuic" {
+			if contains([]string{"anytls", "tuic", "trojan", "hysteria2"}, protocol) {
 				u["password"] = p.Password
 			}
-			if protocol != "anytls" {
+			if contains([]string{"tuic", "vmess", "vless"}, protocol) {
 				u["uuid"] = p.UUID
+			}
+			if protocol == "vmess" {
+				u["alterId"] = 0
+			}
+			if protocol == "vless" {
+				if sourceUsers := array(source["users"]); len(sourceUsers) > 0 {
+					if flow := str(mapping(sourceUsers[0])["flow"]); flow != "" {
+						u["flow"] = flow
+					}
+				}
 			}
 			entry["users"] = []M{u}
 		}
@@ -274,7 +289,7 @@ func planProtocol(s NodeSettings, config, template, disabled M, p ProtocolChange
 		if entry == nil {
 			entry = inactive
 		}
-		if !contains([]string{"anytls", "tuic", "vmess", "vless", "shadowsocks", "direct"}, str(entry["type"])) {
+		if !contains([]string{"anytls", "tuic", "vmess", "vless", "trojan", "hysteria2", "shadowsocks", "direct"}, str(entry["type"])) {
 			fail("PROTOCOL_UNSUPPORTED", "当前表单不支持该入口类型", 422)
 		}
 		set := func(i M) {
@@ -287,16 +302,20 @@ func planProtocol(s NodeSettings, config, template, disabled M, p ProtocolChange
 				i["override_address"] = p.TargetHost
 				i["override_port"] = p.TargetPort
 			}
+			if p.ServerName != "" && i["tls"] != nil {
+				mapping(i["tls"])["server_name"] = p.ServerName
+			}
 		}
 		set(entry)
 		if active != nil {
 			set(findInbound(template, p.Tag))
 		}
 		if p.PublicHost != "" && !managed {
-			if active == nil || !contains([]string{"anytls", "tuic"}, str(entry["type"])) || !boolean(mapping(entry["tls"])["enabled"]) {
-				fail("PROTOCOL_UNSUPPORTED", "只有已启用 TLS 的活动 AnyTLS 或 TUIC 入口可以加入授权", 422)
+			if active == nil || !isGrantableInbound(entry) {
+				fail("PROTOCOL_UNSUPPORTED", "该入口当前配置尚不支持加入用户授权（AnyTLS/TUIC/Hysteria2 需开启 TLS；Shadowsocks 需配置为 2022 或多用户模式）", 422)
 			}
-			currentEndpoint = Endpoint{InboundID: entryID, Protocol: str(entry["type"]), Tag: p.Tag, ALPN: inspectionALPN(mapping(entry["tls"])["alpn"])}
+			currentEndpoint = Endpoint{InboundID: entryID, Protocol: str(entry["type"]), Tag: p.Tag, Server: p.PublicHost, Port: p.Port, SNI: p.ServerName}
+			populateEndpointFromInbound(&currentEndpoint, entry, p.ServerName != "")
 			s.Endpoints = append(s.Endpoints, currentEndpoint)
 			managed = true
 		}
@@ -313,12 +332,7 @@ func planProtocol(s NodeSettings, config, template, disabled M, p ProtocolChange
 				if p.ServerName != "" {
 					ep.SNI = p.ServerName
 				}
-				if ep.SNI == "" {
-					ep.SNI = str(mapping(entry["tls"])["server_name"])
-				}
-				if ep.SNI == "" {
-					ep.SNI = ep.Server
-				}
+				populateEndpointFromInbound(ep, entry, p.ServerName != "")
 				ep.Validate()
 			}
 		}

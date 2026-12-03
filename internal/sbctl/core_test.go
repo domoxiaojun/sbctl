@@ -42,7 +42,7 @@ func testControl(t *testing.T) *Control {
 	CreateKey(s.KeyFile)
 	c := NewControl(s)
 	c.Initialize()
-	c.Register(M{"id": "node_hk", "name": "香港", "region": "hk", "location": "香港", "connection": M{"address": "100.70.0.10"}, "endpoints": []Endpoint{{"anytls", "anytls-in", "example.test", 443, "example.test", nil, ""}, {"tuic", "tuic-in", "example.test", 443, "example.test", nil, ""}}, "template_hash": strings.Repeat("a", 64), "image_digest": "sha256:" + strings.Repeat("b", 64), "group_id": "grp_hk", "group_name": "香港"})
+	c.Register(M{"id": "node_hk", "name": "香港", "region": "hk", "location": "香港", "connection": M{"address": "100.70.0.10"}, "endpoints": []Endpoint{{Protocol: "anytls", Tag: "anytls-in", Server: "example.test", Port: 443, SNI: "example.test"}, {Protocol: "tuic", Tag: "tuic-in", Server: "example.test", Port: 443, SNI: "example.test"}}, "template_hash": strings.Repeat("a", 64), "image_digest": "sha256:" + strings.Repeat("b", 64), "group_id": "grp_hk", "group_name": "香港"})
 	markTestEndpointsVerified(c)
 	return c
 }
@@ -340,6 +340,9 @@ func TestAPIContractFlow(t *testing.T) {
 	if w := request("GET", "/api/v1/users", nil, "", "", ""); w.Code != 401 {
 		t.Fatal(w.Code)
 	}
+	if w := request("GET", "/api/v1/users/example/subscription/publications", nil, "", "", ""); w.Code != 401 {
+		t.Fatal("unauthenticated publication history", w.Code)
+	}
 	loginBody := M{"login_name": "admin", "password": "only-a-test-password"}
 	if w := request("POST", "/api/v1/session", loginBody, "http://untrusted.test", "", ""); w.Code != 403 {
 		t.Fatal(w.Code)
@@ -393,6 +396,17 @@ func TestAPIContractFlow(t *testing.T) {
 	}
 	u := Views{c.Settings}.Users()[0]
 	uid, revision := str(u["id"]), integer(u["revision"])
+	historyPath := "/api/v1/users/" + uid + "/subscription/publications"
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{{"", 200}, {"?revision=1", 200}, {"?revision=9999", 404}, {"?revision=0", 422}, {"?revision=1&revision=2", 422}} {
+		w = request("GET", historyPath+tc.query, nil, "", "", "")
+		if w.Code != tc.status {
+			t.Fatalf("publication history %s: %d", tc.query, w.Code)
+		}
+		validate("/api/v1/users/{user_id}/subscription/publications", "get", w.Code, w.Body.Bytes())
+	}
 	traffic := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	traffic.Initialize()
 	for i, sample := range []string{"2026-01-01T10:00:00Z", "2026-01-01T10:00:15Z"} {
@@ -505,7 +519,7 @@ func TestAPIContractFlow(t *testing.T) {
 	validate("/api/v1/nodes/{id}/jobs", "get", 200, w.Body.Bytes())
 	u = Views{c.Settings}.Users()[0]
 	metadataVersion := integer(u["metadata_version"])
-	metadata := UserMetadata{&metadataVersion, "管理验收用户", "保留授权和历史"}
+	metadata := UserMetadata{Version: &metadataVersion, DisplayName: "管理验收用户", Note: "保留授权和历史"}
 	metadataPath := "/api/v1/users/" + uid + "/metadata"
 	w = request("POST", metadataPath, metadata, "https://admin.test", "wrong", "api-user-metadata")
 	if w.Code != 403 {

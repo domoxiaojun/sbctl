@@ -1,7 +1,6 @@
 package sbctl
 
 import (
-	"fmt"
 	"math/big"
 	"net/url"
 	"os"
@@ -82,7 +81,7 @@ func historyDocument(path string) M {
 func snapshotSeries(s Snapshot) M {
 	groups := M{"inbounds": M{}, "outbounds": M{}, "local_users": M{}}
 	for _, r := range s.Inbounds {
-		mapping(groups["inbounds"])[r.historyKey()] = M{"upload_bytes": r.Upload, "download_bytes": r.Download}
+		mapping(groups["inbounds"])["inbound>>>"+r.identity()] = M{"upload_bytes": r.Upload, "download_bytes": r.Download}
 	}
 	for _, r := range s.Outbounds {
 		mapping(groups["outbounds"])[r.Tag] = M{"upload_bytes": r.Upload, "download_bytes": r.Download}
@@ -114,54 +113,17 @@ func recordTrafficDay(d *DB, node string, prev M, s Snapshot) {
 	if started == nil {
 		d.Exec("INSERT INTO history_nodes VALUES (?,?)", node, *s.SampledAt)
 	}
-	gap := switchedLedger || end.Sub(from) > 180*time.Second || s.Quality.Integrity != "ok" || (started != nil && (old.Quality.Integrity != "ok" || s.Quality.Gaps > old.Quality.Gaps))
-	measured := started != nil && old.SampledAt != nil && !gap
-	var before, after M
-	if measured {
-		before, after = snapshotSeries(old), snapshotSeries(s)
+	badBaseline := switchedLedger || s.Quality.Integrity != "ok" || (started != nil && old.Quality.Integrity != "ok")
+	incomplete := badBaseline || (started != nil && s.Quality.Gaps > old.Quality.Gaps)
+	var delta M
+	positive := false
+	if started != nil && old.SampledAt != nil && !badBaseline {
+		var missing bool
+		delta, missing, positive = historyDelta(old, s)
+		incomplete = incomplete || missing
 	}
-	local := end.In(trafficZone)
-	for _, bucket := range []struct{ table, column, key string }{
-		{"history_days", "day", local.Format(time.DateOnly)},
-		{"history_hours", "hour", local.Format(hourKey)},
-	} {
-		row := d.One("SELECT document FROM "+bucket.table+" WHERE node_id=? AND "+bucket.column+"=?", node, bucket.key)
-		doc := M{"from": from.Format(time.RFC3339Nano), "to": *s.SampledAt, "incomplete": false, "inbounds": M{}, "outbounds": M{}, "local_users": M{}}
-		if row != nil {
-			doc = pick(object([]byte(str(row["document"]))), "from", "to", "incomplete", "inbounds", "outbounds", "local_users")
-			for _, g := range []string{"inbounds", "outbounds", "local_users"} {
-				if doc[g] == nil {
-					doc[g] = M{}
-				}
-			}
-			doc["to"] = *s.SampledAt
-		} else if bucket.table == "history_hours" {
-			d.Exec("DELETE FROM history_hours WHERE node_id=? AND hour<?", node, local.AddDate(0, 0, -hourlyRetentionDays).Format(hourKey))
-		}
-		doc["incomplete"] = boolean(doc["incomplete"]) || gap
-		if measured {
-			for _, group := range []string{"inbounds", "outbounds", "local_users"} {
-				for key, raw := range mapping(after[group]) {
-					current, prior := mapping(raw), mapping(mapping(before[group])[key])
-					if len(prior) == 0 {
-						if bytesInt(current["upload_bytes"]).Sign() > 0 || bytesInt(current["download_bytes"]).Sign() > 0 {
-							doc["incomplete"] = true
-						}
-						continue
-					}
-					aggregate := mapping(mapping(doc[group])[key])
-					for _, direction := range []string{"upload_bytes", "download_bytes"} {
-						delta := new(big.Int).Sub(bytesInt(current[direction]), bytesInt(prior[direction]))
-						if delta.Sign() < 0 {
-							fail("TOTAL_REGRESSION", "区间累计回退")
-						}
-						aggregate[direction] = new(big.Int).Add(bytesInt(aggregate[direction]), delta).String()
-					}
-					mapping(doc[group])[key] = aggregate
-				}
-			}
-		}
-		d.Exec("INSERT INTO "+bucket.table+" VALUES (?,?,?,1) ON CONFLICT(node_id,"+bucket.column+") DO UPDATE SET document=excluded.document,dirty=1", node, bucket.key, string(canonical(doc)))
+	for _, bin := range []historyBin{{"history_days", "day", time.DateOnly, 24 * time.Hour}, {"history_hours", "hour", hourKey, time.Hour}} {
+		bin.record(d, node, from, end, delta, incomplete, positive)
 	}
 }
 
@@ -177,22 +139,29 @@ func bytesInt(v any) *big.Int {
 
 func (t Traffic) writeHistoryExport() {
 	var rows, days []M
+	hoursByDay := map[string][]M{}
 	transaction(t.Path, false, func(d *DB) {
 		rows = d.Rows("SELECT node_id,day,document FROM history_days WHERE dirty=1")
 		days = d.Rows("SELECT DISTINCT node_id,substr(hour,1,10) AS day FROM history_hours WHERE dirty=1")
+		for _, changed := range days {
+			node, day := str(changed["node_id"]), str(changed["day"])
+			hoursByDay[node+"/"+day] = d.Rows("SELECT hour,document FROM history_hours WHERE node_id=? AND hour>=? AND hour<=? ORDER BY hour", node, day+"T00", day+"T23")
+		}
 	})
+	if len(rows) == 0 && len(days) == 0 {
+		return
+	}
 	for _, row := range rows {
 		atomicWrite(historyPath(t.Export, str(row["node_id"]), str(row["day"])), []byte(str(row["document"])), 0644)
-		transaction(t.Path, true, func(d *DB) {
-			d.Exec("UPDATE history_days SET dirty=0 WHERE node_id=? AND day=? AND document=?", row["node_id"], row["day"], row["document"])
-		})
 	}
+	type hourWrite struct {
+		node, day string
+		hours     []M
+	}
+	writtenHours := make([]hourWrite, 0, len(days))
 	for _, changed := range days {
 		node, day := str(changed["node_id"]), str(changed["day"])
-		var hours []M
-		transaction(t.Path, false, func(d *DB) {
-			hours = d.Rows("SELECT hour,document FROM history_hours WHERE node_id=? AND hour>=? AND hour<=? ORDER BY hour", node, day+"T00", day+"T23")
-		})
+		hours := hoursByDay[node+"/"+day]
 		buckets := M{}
 		for _, h := range hours {
 			buckets[str(h["hour"])[11:]] = object([]byte(str(h["document"])))
@@ -200,17 +169,23 @@ func (t Traffic) writeHistoryExport() {
 		path := hoursPath(t.Export, node, day)
 		firstOfDay := !exists(path)
 		atomicWrite(path, canonical(M{"hours": buckets}), 0644)
-		transaction(t.Path, true, func(d *DB) {
-			for _, h := range hours {
-				d.Exec("UPDATE history_hours SET dirty=0 WHERE node_id=? AND hour=? AND document=?", node, h["hour"], h["document"])
-			}
-		})
+		writtenHours = append(writtenHours, hourWrite{node: node, day: day, hours: hours})
 		if firstOfDay {
 			if written, err := time.Parse(time.DateOnly, day); err == nil {
 				pruneHourlyExports(filepath.Dir(path), written.AddDate(0, 0, -hourlyRetentionDays).Format(time.DateOnly))
 			}
 		}
 	}
+	transaction(t.Path, true, func(d *DB) {
+		for _, row := range rows {
+			d.Exec("UPDATE history_days SET dirty=0 WHERE node_id=? AND day=? AND document=?", row["node_id"], row["day"], row["document"])
+		}
+		for _, item := range writtenHours {
+			for _, h := range item.hours {
+				d.Exec("UPDATE history_hours SET dirty=0 WHERE node_id=? AND hour=? AND document=?", item.node, h["hour"], h["document"])
+			}
+		}
+	})
 }
 
 func pruneHourlyExports(dir, cutoff string) {
@@ -276,7 +251,9 @@ func (v Views) TrafficReport(q url.Values) M {
 		daily[day.Format(time.DateOnly)] = M{"known": 0, "partial": false, "upload_bytes": "0", "download_bytes": "0"}
 	}
 	telemetry := v.Telemetry()
-	nodes := v.nodesFrom(telemetry)
+	nodes := v.nodesWhere(telemetry, q.Get("node"))
+	archives := archivedReportCatalogues(v.Settings.TrafficDB, q.Get("node"), trendStart, trendEnd)
+	catalogues := map[string]reportCatalogue{}
 	result := []M{}
 	periods := []M{}
 	for _, node := range nodes {
@@ -285,29 +262,43 @@ func (v Views) TrafficReport(q url.Values) M {
 			continue
 		}
 		selectedNodes++
+		catalogue := newReportCatalogue(node, archives[id], trendEnd)
+		catalogues[id] = catalogue
 		entry := mapping(telemetry[id])
 		period := M{"node_id": id, "history_started_at": entry["history_started_at"], "status": "cumulative"}
 		aggregates := M{"inbounds": M{}, "outbounds": M{}, "local_users": M{}}
 		documents := map[string]M{}
-		seen, incomplete := false, false
+		coverage := historyCoverage{through: start}
 		for day := trendStart; day.Before(trendEnd); day = day.AddDate(0, 0, 1) {
 			key := day.Format(time.DateOnly)
-			doc := historyDocument(historyPath(v.Settings.TrafficSnapshot, id, key))
+			doc := readHistoryDay(v.Settings.TrafficSnapshot, id, day)
 			if doc == nil {
-				incomplete = true
 				continue
 			}
-			documents[key] = doc
-			seen = true
-			requiredEnd := day.AddDate(0, 0, 1)
+			dayEnd := day.AddDate(0, 0, 1)
+			requiredEnd := dayEnd
 			if requiredEnd.After(time.Now()) {
 				requiredEnd = time.Now()
 			}
-			partial := stamp(str(doc["from"])).After(day) || stamp(str(doc["to"])).Before(requiredEnd.Add(-180*time.Second)) || boolean(doc["incomplete"])
-			incomplete = incomplete || partial
+			startBin, endBin := day, dayEnd
+			if granularity == "month" {
+				startBin = time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, trafficZone)
+				endBin = startBin.AddDate(0, 1, 0)
+				if startBin.Before(trendStart) {
+					startBin = trendStart
+				}
+				if endBin.After(trendEnd) {
+					endBin = trendEnd
+				}
+			}
+			binDoc := catalogue.projectLegacyKeys(historyForRange(doc, day, startBin, endBin))
+			documents[key] = binDoc
+			partialCoverage := stamp(str(doc["from"])).After(day) || stamp(str(doc["to"])).Before(requiredEnd.Add(-180*time.Second))
 			daily[key]["known"] = integer(daily[key]["known"]) + 1
-			daily[key]["partial"] = boolean(daily[key]["partial"]) || partial
+			daily[key]["partial"] = boolean(daily[key]["partial"]) || partialCoverage || boolean(binDoc["incomplete"])
 			if !start.IsZero() {
+				doc = catalogue.projectLegacyKeys(historyForRange(doc, day, start, end))
+				coverage.add(doc)
 				for _, category := range []string{"inbounds", "outbounds", "local_users"} {
 					for k, raw := range mapping(doc[category]) {
 						agg := mapping(mapping(aggregates[category])[k])
@@ -320,51 +311,20 @@ func (v Views) TrafficReport(q url.Values) M {
 			}
 		}
 		if !start.IsZero() {
-			period["status"] = "complete"
-			if incomplete {
-				period["status"] = "partial"
+			requiredEnd := end
+			if nowTime := time.Now(); requiredEnd.After(nowTime) {
+				requiredEnd = nowTime
 			}
-			if !seen {
-				period["status"] = "unavailable"
-			}
+			period["status"] = coverage.status(requiredEnd)
 		}
 		periods = append(periods, period)
+		var keys []string
 		for _, g := range []string{"inbounds", "outbounds", "local_users"} {
-			filtered := []M{}
-			keyName := "tag"
-			if g == "local_users" {
-				keyName = "name"
+			rows, selected := catalogue.rows(node, g, q, !start.IsZero(), mapping(aggregates[g]))
+			node[g] = rows
+			if g == group {
+				keys = selected
 			}
-			for _, raw := range array(node[g]) {
-				row := mapping(raw)
-				if g == "local_users" && q.Get("local_user") != "" && str(row["name"]) != q.Get("local_user") {
-					continue
-				}
-				if g == "outbounds" && q.Get("outbound") != "" && str(row["tag"]) != q.Get("outbound") {
-					continue
-				}
-				if q.Get("protocol") != "" && g == "inbounds" && str(row["protocol"]) != q.Get("protocol") {
-					continue
-				}
-				if q.Get("activity") == "active" && !boolean(row["active"]) || q.Get("activity") == "removed" && boolean(row["active"]) {
-					continue
-				}
-				if query := strings.ToLower(q.Get("q")); query != "" && !strings.Contains(strings.ToLower(str(row[keyName])+" "+str(row["protocol"])+" "+str(row["port"])+" "+str(node["name"])), query) {
-					continue
-				}
-				if !start.IsZero() {
-					key := str(row[keyName])
-					if g == "inbounds" {
-						key = inboundHistoryKey(key, str(row["inbound_id"]), str(row["history_tag"]))
-					}
-					agg := mapping(mapping(aggregates[g])[key])
-					for _, direction := range []string{"upload_bytes", "download_bytes"} {
-						row[direction] = bytesInt(agg[direction]).String()
-					}
-				}
-				filtered = append(filtered, row)
-			}
-			node[g] = filtered
 		}
 		for _, direction := range []string{"upload_bytes", "download_bytes"} {
 			sum := new(big.Int)
@@ -377,19 +337,6 @@ func (v Views) TrafficReport(q url.Values) M {
 				outSum.Add(outSum, bytesInt(mapping(raw)[direction]))
 			}
 			node["outbound_"+direction] = outSum.String()
-		}
-		keys := []string{}
-		identity := "tag"
-		if group == "local_users" {
-			identity = "name"
-		}
-		for _, raw := range array(node[group]) {
-			row := mapping(raw)
-			key := str(row[identity])
-			if group == "inbounds" {
-				key = inboundHistoryKey(key, str(row["inbound_id"]), str(row["history_tag"]))
-			}
-			keys = append(keys, key)
 		}
 		for day, doc := range documents {
 			for _, key := range keys {
@@ -405,7 +352,7 @@ func (v Views) TrafficReport(q url.Values) M {
 	}
 	trend := []M{}
 	if granularity == "hour" {
-		trend = v.hourlyTrend(trendStart, trendEnd, group, selected, selectedKeys)
+		trend = v.hourlyTrend(trendStart, trendEnd, group, selected, selectedKeys, catalogues)
 	}
 	for day := trendStart; granularity != "hour" && day.Before(trendEnd); day = day.AddDate(0, 0, 1) {
 		key := day.Format(time.DateOnly)
@@ -424,96 +371,6 @@ func (v Views) TrafficReport(q url.Values) M {
 		trend = monthlyTrend(trend)
 	}
 	return M{"nodes": result, "periods": periods, "from": q.Get("from"), "to": q.Get("to"), "timezone": "Asia/Singapore", "scope": scope, "granularity": granularity, "trend": trend, "trend_from": trendStart.Format(time.DateOnly), "trend_to": trendEnd.AddDate(0, 0, -1).Format(time.DateOnly), "as_of": now()}
-}
-
-func (v Views) TrafficConnections(q url.Values) M {
-	start, end := trafficDates(q)
-	if start.IsZero() {
-		end = time.Now().UTC()
-		start = end.Add(-24 * time.Hour)
-	}
-	if end.Sub(start) > 90*24*time.Hour {
-		fail("DATE_RANGE_INVALID", "连接明细最多查询 90 天", 422)
-	}
-	page, pageSize := 1, 100
-	if value := q.Get("page"); value != "" {
-		if _, err := fmt.Sscanf(value, "%d", &page); err != nil || page < 1 {
-			fail("PAGE_INVALID", "页码无效", 422)
-		}
-	}
-	if value := q.Get("page_size"); value != "" {
-		if _, err := fmt.Sscanf(value, "%d", &pageSize); err != nil || pageSize < 1 || pageSize > 500 {
-			fail("PAGE_INVALID", "每页数量无效", 422)
-		}
-	}
-	rankBy := q.Get("rank_by")
-	if rankBy == "" {
-		rankBy = "bytes"
-	}
-	if rankBy != "bytes" && rankBy != "connections" {
-		fail("INVALID_REQUEST", "热门统计排序方式无效", 422)
-	}
-
-	filters := []string{"started_at>=?", "started_at<?"}
-	args := []any{connectionTime(start), connectionTime(end)}
-	for _, filter := range []struct{ key, column string }{{"node", "node_id"}, {"inbound", "inbound_tag"}, {"protocol", "inbound_type"}, {"outbound", "outbound"}, {"domain", "domain"}, {"rule", "rule"}} {
-		if value := strings.TrimSpace(q.Get(filter.key)); value != "" {
-			if filter.key == "node" || filter.key == "protocol" {
-				filters = append(filters, filter.column+"=?")
-				args = append(args, value)
-				continue
-			}
-			filters = append(filters, filter.column+" LIKE ?")
-			args = append(args, "%"+value+"%")
-		}
-	}
-	where := strings.Join(filters, " AND ")
-	result := M{"items": []M{}, "page": page, "page_size": pageSize, "retention_days": 90, "from": start.UTC().Format(time.RFC3339Nano), "to": end.UTC().Format(time.RFC3339Nano), "as_of": now()}
-	if exists(v.Settings.TrafficDB) {
-		readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
-			gapWhere, gapArgs := "", []any{}
-			if node := q.Get("node"); node != "" {
-				gapWhere, gapArgs = " WHERE node_id=?", []any{node}
-			}
-			result["history_gap"] = integer(d.Value("SELECT COALESCE(max(history_gap),0) FROM connection_cursors"+gapWhere, gapArgs...)) != 0
-			result["total"] = integer(d.Value("SELECT count(*) FROM connections WHERE "+where, args...))
-			result["summary"] = M{
-				"domains":      connectionSummary(d, where, args, "domain", rankBy),
-				"destinations": connectionSummary(d, where, args, "destination", rankBy),
-				"rules":        connectionSummary(d, where, args, "rule", rankBy),
-				"outbounds":    connectionSummary(d, where, args, "outbound", rankBy),
-			}
-			rows := d.Rows("SELECT * FROM connections WHERE "+where+" ORDER BY started_at DESC,connection_id DESC LIMIT ? OFFSET ?", append(args, pageSize, (page-1)*pageSize)...)
-			items := []M{}
-			for _, row := range rows {
-				var chain []string
-				decode([]byte(str(row["chain_json"])), &chain)
-				if chain == nil {
-					chain = []string{}
-				}
-				items = append(items, M{"node_id": row["node_id"], "connection_id": row["connection_id"], "inbound_id": row["inbound_id"], "inbound": row["inbound_tag"], "inbound_type": row["inbound_type"], "network": row["network"], "domain": row["domain"], "destination": row["destination"], "source": row["source"], "outbound": row["outbound"], "outbound_type": row["outbound_type"], "chain": chain, "rule": row["rule"], "upload_bytes": fmt.Sprint(row["upload"]), "download_bytes": fmt.Sprint(row["download"]), "started_at": row["started_at"], "closed_at": row["closed_at"]})
-			}
-			result["items"] = items
-		})
-	} else {
-		result["history_gap"] = false
-		result["total"] = int64(0)
-		result["summary"] = M{"domains": []M{}, "destinations": []M{}, "rules": []M{}, "outbounds": []M{}}
-	}
-	return result
-}
-
-func connectionSummary(d *DB, where string, args []any, column, rankBy string) []M {
-	orderClause := "(COALESCE(sum(upload),0)+COALESCE(sum(download),0)) DESC,connections DESC,name"
-	if rankBy == "connections" {
-		orderClause = "connections DESC,(COALESCE(sum(upload),0)+COALESCE(sum(download),0)) DESC,name"
-	}
-	rows := d.Rows("SELECT "+column+" AS name,count(*) AS connections,COALESCE(sum(upload),0) AS upload,COALESCE(sum(download),0) AS download FROM connections WHERE "+where+" AND "+column+"<>'' GROUP BY "+column+" ORDER BY "+orderClause+" LIMIT 20", args...)
-	result := make([]M, 0, len(rows))
-	for _, row := range rows {
-		result = append(result, M{"name": row["name"], "connections": integer(row["connections"]), "upload_bytes": fmt.Sprint(row["upload"]), "download_bytes": fmt.Sprint(row["download"])})
-	}
-	return result
 }
 
 func monthlyTrend(days []M) []M {
@@ -539,7 +396,7 @@ func monthlyTrend(days []M) []M {
 	return months
 }
 
-func (v Views) hourlyTrend(start, end time.Time, group string, nodes []string, keys map[string][]string) []M {
+func (v Views) hourlyTrend(start, end time.Time, group string, nodes []string, keys map[string][]string, catalogues map[string]reportCatalogue) []M {
 	current := time.Now()
 	if limit := current.In(trafficZone).Truncate(time.Hour).Add(time.Hour); end.After(limit) {
 		end = limit
@@ -560,6 +417,7 @@ func (v Views) hourlyTrend(start, end time.Time, group string, nodes []string, k
 			if len(doc) == 0 {
 				continue
 			}
+			doc = catalogues[id].projectLegacyKeys(historyForRange(doc, hour, hour, hour.Add(time.Hour)))
 			known++
 			required := hour.Add(time.Hour)
 			if required.After(current) {

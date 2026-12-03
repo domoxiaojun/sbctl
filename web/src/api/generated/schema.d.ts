@@ -170,7 +170,8 @@ export interface paths {
         /** Groups */
         get: operations["get__groups"];
         put?: never;
-        post?: never;
+        /** Save Group */
+        post: operations["post__groups"];
         delete?: never;
         options?: never;
         head?: never;
@@ -498,6 +499,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/users/{id}/quota-reset": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post__user_quota_reset"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/users/{id}/audit": {
         parameters: {
             query?: never;
@@ -690,6 +707,210 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/traffic/live/minutes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["get__traffic_live_minutes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/traffic/interface": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description 指定 VPS 网卡的 RX/TX 计数差分，UTC+8 账期。方向为网卡接收与发出，独立于代理入口及服务商账单。可选 from、to 一起指定日期明细，当前周期字段独立。 */
+        get: operations["get__traffic_interface"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{user_id}/subscription/publications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 用户订阅发布明细和相邻版本差异 */
+        get: operations["get_subscription_publications"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停并排空节点 */
+        post: operations["post__nodes__id__disable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 恢复启用节点 */
+        post: operations["post__nodes__id__enable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 移除已暂停节点 */
+        post: operations["post__nodes__id__delete"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/reconcile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 同步分组活跃用户到节点 */
+        post: operations["post__nodes__id__reconcile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/rotate-credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 一键轮换用户节点凭证 */
+        post: operations["post__users__id__rotate_credentials"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/groups/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Group */
+        delete: operations["delete__groups__id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/billing/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Node Billing History */
+        get: operations["get__nodes__id__billing__history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/routes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Node Routes */
+        get: operations["get__nodes__id__routes"];
+        put?: never;
+        /** Save Node Routes */
+        post: operations["post__nodes__id__routes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/subscription-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** User Subscription Access Audit */
+        get: operations["get__users__id__subscription_access"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -747,6 +968,10 @@ export interface components {
             note: string;
             /** Group Ids */
             group_ids: string[];
+            /** Expires At */
+            expires_at?: string | null;
+            /** Quota Limit Bytes */
+            quota_limit_bytes?: string;
         };
         /** DisableUser */
         DisableUser: {
@@ -792,6 +1017,11 @@ export interface components {
             management_address: string;
             /** Public Host */
             public_host: string;
+            /**
+             * Enabled
+             * @description 节点是否启用并参与用户授权与订阅发布。
+             */
+            enabled: boolean;
             /** Protocols */
             protocols: ("AnyTLS" | "TUIC v5")[];
             /**
@@ -832,6 +1062,10 @@ export interface components {
             agent_state: "online" | "offline" | "unregistered";
             agent_version: string;
             agent_last_seen: string | null;
+            live_sampled_at: string | null;
+            live_received_at: string | null;
+            /** @description 当前节点拥有新鲜且有效的吞吐速率窗口。 */
+            live_rate_valid?: boolean;
         };
         /** NodePage */
         NodePage: {
@@ -931,6 +1165,9 @@ export interface components {
              * Format: date-time
              */
             as_of: string;
+            fresh_node_count: number;
+            /** @description 拥有有效速率窗口且采样新鲜的节点数。 */
+            rate_node_count?: number;
         };
         /** Quality */
         Quality: {
@@ -989,13 +1226,23 @@ export interface components {
             published_nodes: number;
             /** Total Nodes */
             total_nodes: number;
+            /** @description 公开索引与入口清单可核实时为 true。 */
+            published_nodes_known?: boolean;
         };
         /** SubscriptionLink */
         SubscriptionLink: {
             /** Url */
             url: string;
+            /** Adaptive Url */
+            adaptive_url?: string | null;
             /** Mihomo Url */
             mihomo_url?: string | null;
+            /** Proxies Url */
+            proxies_url?: string | null;
+            /** Singbox Url */
+            singbox_url?: string | null;
+            /** V2ray Url */
+            v2ray_url?: string | null;
         };
         /** User */
         User: {
@@ -1030,6 +1277,14 @@ export interface components {
             metadata_version: number;
             archived: boolean;
             archived_at: string | null;
+            expires_at: string | null;
+            quota_limit_bytes: string;
+            quota_upload_bytes: string;
+            quota_download_bytes: string;
+            quota_used_bytes: string;
+            quota_used_percent: number;
+            /** @enum {string} */
+            quota_state: "unconfigured" | "normal" | "warning" | "exceeded";
             subscription_generation: number;
         };
         /** UserPage */
@@ -1130,6 +1385,8 @@ export interface components {
             };
             instructions: string[];
             release: string;
+            /** @description 管理员配置的节点接入地址。空值时使用当前主控地址。 */
+            control_url?: string;
         };
         NodeInbound: {
             inbound_id?: string;
@@ -1212,6 +1469,8 @@ export interface components {
             version: number;
             display_name: string;
             note: string;
+            expires_at?: string | null;
+            quota_limit_bytes?: string;
         };
         UserVersion: {
             id: string;
@@ -1342,6 +1601,13 @@ export interface components {
             /** Format: date-time */
             started_at: string;
             closed_at: string;
+            destination_ip?: string;
+            destination_port?: number;
+            requested_destination?: string;
+            /** @enum {string} */
+            domain_source?: "requested" | "routed" | "metadata";
+            upload_bps?: number;
+            download_bps?: number;
         };
         TrafficConnectionReport: {
             items: components["schemas"]["TrafficConnection"][];
@@ -1360,8 +1626,23 @@ export interface components {
                 destinations: components["schemas"]["TrafficConnectionSummary"][];
                 rules: components["schemas"]["TrafficConnectionSummary"][];
                 outbounds: components["schemas"]["TrafficConnectionSummary"][];
+                destination_ips?: components["schemas"]["TrafficConnectionSummary"][];
+                destination_ports?: components["schemas"]["TrafficConnectionSummary"][];
+                nodes?: components["schemas"]["TrafficConnectionSummary"][];
+                protocols?: components["schemas"]["TrafficConnectionSummary"][];
+                inbounds?: components["schemas"]["TrafficConnectionSummary"][];
+                networks?: components["schemas"]["TrafficConnectionSummary"][];
             };
             history_gap: boolean;
+            upload_bytes?: string;
+            download_bytes?: string;
+            trend?: {
+                /** Format: date-time */
+                timestamp: string;
+                connections: number;
+                upload_bytes: string;
+                download_bytes: string;
+            }[];
         };
         TrafficConnectionSummary: {
             name: string;
@@ -1373,6 +1654,8 @@ export interface components {
             node_id: string;
             registration_code: string;
             expires_at: string;
+            /** @description 在对应 VPS 的 root 终端一次粘贴执行的自包含部署命令。 */
+            install_command?: string;
         };
         AgentRegisterRequest: {
             node_id: string;
@@ -1421,6 +1704,10 @@ export interface components {
             /** @enum {string} */
             accounting_mode: "both" | "download_only" | "upload_only" | "max_direction";
             warn_percent: number;
+            /** @enum {string} */
+            source?: "inbounds" | "host_interface";
+            cycle_timezone?: string;
+            auto_drain_percent?: number;
         };
         NodeBillingView: {
             quota_bytes: string;
@@ -1432,23 +1719,43 @@ export interface components {
             /** @enum {string} */
             accounting_mode: "both" | "download_only" | "upload_only" | "max_direction";
             warn_percent: number;
+            interface_used_bytes: string;
+            /** @enum {string} */
+            source: "inbounds" | "host_interface";
+            cycle_timezone: string;
+            auto_drain_percent: number;
+            auto_drained: boolean;
             cycle_from: string;
             cycle_to: string;
             /** @enum {string} */
-            state: "unconfigured" | "normal" | "warning" | "exceeded";
+            state: "unconfigured" | "normal" | "warning" | "exceeded" | "unknown";
             /** @enum {string} */
             completeness: "complete" | "partial" | "unavailable";
+            /** @description 跨账期归属待定的上传字节上界，配额判断只使用已确认用量。 */
+            boundary_upload_bytes?: string;
+            /** @description 跨账期归属待定的下载字节上界，配额判断只使用已确认用量。 */
+            boundary_download_bytes?: string;
         };
         NodeEnrollInput: {
             draft: components["schemas"]["NodeDraft"];
             billing?: components["schemas"]["NodeBilling"];
             control_url?: string;
+            /** @description 可选，在新节点生成首个 TLS 入口。证书与私钥在 VPS 上，只传文件路径。 */
+            anytls?: {
+                port: number;
+                certificate_path: string;
+                key_path: string;
+            };
+            /** @description 可选 Linux 网卡名，留空仅采集代理流量。 */
+            traffic_interface?: string;
         };
         NodeEnrollResult: {
             node_id: string;
             registration_code: string;
             expires_at: string;
             compose_yaml: string;
+            /** @description 在对应 VPS 的 root 终端一次粘贴执行的自包含部署命令。 */
+            install_command?: string;
         };
         LiveRateItem: {
             tag: string;
@@ -1460,6 +1767,9 @@ export interface components {
             upload_bps: number;
             download_bps: number;
             active_connections: number;
+            sampled_nodes: number;
+            /** @description 此时间点拥有有效速率样本的节点数。 */
+            rate_nodes?: number;
         };
         LiveNode: {
             node_id: string;
@@ -1471,6 +1781,10 @@ export interface components {
             inbounds: components["schemas"]["LiveRateItem"][];
             outbounds: components["schemas"]["LiveRateItem"][];
             history: components["schemas"]["LivePoint"][];
+            /** Format: date-time */
+            received_at: string;
+            /** @description 当前节点速率可用。活跃连接按 fresh 判断。 */
+            rate_valid?: boolean;
         };
         LiveTraffic: {
             as_of: string;
@@ -1480,6 +1794,12 @@ export interface components {
             nodes: components["schemas"]["LiveNode"][];
             history: components["schemas"]["LivePoint"][];
             active_items: components["schemas"]["TrafficConnection"][];
+            sampled_at: string | null;
+            fresh_node_count: number;
+            expected_node_count: number;
+            rankings?: components["schemas"]["LiveRankings"];
+            /** @description 拥有有效速率窗口且采样新鲜的节点数。 */
+            rate_node_count?: number;
         };
         AgentTelemetryRequest: {
             version?: string;
@@ -1493,11 +1813,17 @@ export interface components {
             connection_next?: number;
             connection_gap?: boolean;
             live?: {
+                /** @description 节点已获得可计算吞吐的有效采样窗口。旧节点可省略。 */
+                rate_valid?: boolean;
+            } & {
                 [key: string]: unknown;
             };
             config_event_seq?: number;
             semantic_hash?: string;
             config_external?: boolean;
+            minute_history?: components["schemas"]["FinishedLiveMinute"][];
+            host_interface?: components["schemas"]["HostInterfaceSample"];
+            minute_history_v2?: components["schemas"]["FinishedLiveMinuteV2"][];
         } & {
             [key: string]: unknown;
         };
@@ -1506,6 +1832,287 @@ export interface components {
             acked_connection_seq: number;
             live_subscribers: number;
             next_interval_ms: number;
+            /** Format: date-time */
+            acked_minute?: string;
+            /** @enum {string} */
+            host_interface_status?: "recorded" | "ignored" | "invalid" | "storage_error";
+            /** @enum {integer} */
+            minute_history_version?: 2;
+            /** Format: date-time */
+            acked_minute_v2?: string;
+        };
+        LiveTarget: {
+            name: string;
+            active_connections: number;
+            upload_bps: number;
+            download_bps: number;
+            upload_bytes: string;
+            download_bytes: string;
+        };
+        LiveRankings: {
+            sampled_nodes: number;
+            rate_nodes: number;
+            truncated_nodes: number;
+            domain_truncated_nodes: number;
+            ip_truncated_nodes: number;
+            domain_connections: number;
+            ip_connections: number;
+            domains: components["schemas"]["LiveTarget"][];
+            destination_ips: components["schemas"]["LiveTarget"][];
+        };
+        LiveMinutePoint: {
+            /** Format: date-time */
+            timestamp: string;
+            sampled_nodes: number;
+            sample_count: number;
+            avg_upload_bps: number | null;
+            avg_download_bps: number | null;
+            avg_active_connections: number | null;
+            peak_node_upload_bps: number | null;
+            peak_node_download_bps: number | null;
+            /** @description 此时间点拥有有效速率样本的节点数。 */
+            rate_nodes?: number;
+            /** @description 本分钟具有有效速率的样本数。 */
+            rate_sample_count?: number;
+        };
+        LiveMinuteReport: {
+            /** Format: date-time */
+            as_of: string;
+            /** Format: date-time */
+            from: string;
+            /** Format: date-time */
+            to: string;
+            retention_days: number;
+            expected_node_count: number;
+            points: components["schemas"]["LiveMinutePoint"][];
+        };
+        FinishedLiveMinute: {
+            /** Format: date-time */
+            minute: string;
+            samples: number;
+            upload_sum: number;
+            download_sum: number;
+            active_sum: number;
+            upload_peak: number;
+            download_peak: number;
+        };
+        HostInterfaceSample: {
+            name: string;
+            /** Format: uuid */
+            boot_id: string;
+            ifindex: number;
+            /** Format: date-time */
+            sampled_at: string;
+            rx_bytes: string;
+            tx_bytes: string;
+        };
+        HostInterfaceDay: {
+            /** Format: date */
+            day: string;
+            rx_bytes: string | null;
+            tx_bytes: string | null;
+            boundary_rx_bytes: string | null;
+            boundary_tx_bytes: string | null;
+            sample_count: number;
+            gap_count: number;
+            covered_seconds: number;
+        };
+        HostInterfaceReport: {
+            node_id: string;
+            /** @enum {string} */
+            source: "host_interface";
+            interfaces: string[];
+            selected_interface: string | null;
+            active_interface: string | null;
+            /** @enum {string} */
+            state: "unavailable" | "baseline" | "fresh" | "stale" | "gap" | "inactive";
+            sampled_at: string | null;
+            received_at: string | null;
+            observed_from: string | null;
+            observed_rx_bytes: string | null;
+            observed_tx_bytes: string | null;
+            rx_bps: number | null;
+            tx_bps: number | null;
+            sample_count: number;
+            gap_count: number;
+            last_gap_at: string | null;
+            last_gap_reason: ("interface_changed" | "boot_changed" | "interface_replaced" | "counter_reset" | "sample_gap") | null;
+            /** Format: date */
+            cycle_from: string;
+            /** Format: date */
+            cycle_to: string;
+            reset_day: number;
+            cycle_rx_bytes: string | null;
+            cycle_tx_bytes: string | null;
+            /** @enum {string} */
+            cycle_coverage: "complete" | "partial" | "unavailable";
+            cycle_covered_seconds: number;
+            cycle_elapsed_seconds: number;
+            /** Format: date */
+            history_from: string;
+            /** Format: date */
+            history_to: string;
+            days: components["schemas"]["HostInterfaceDay"][];
+        };
+        PublicationEntry: {
+            node_id: string;
+            node_name: string;
+            inbound_id: string;
+            tag: string;
+            protocol: string;
+            server: string;
+            port: number;
+            sni: string;
+            credential_generation: number;
+            client_name: string;
+            alpn: string;
+        };
+        PublicationVersion: {
+            revision: number;
+            generation: number;
+            /** @enum {string} */
+            kind: "published" | "withdrawn";
+            published_at: string | null;
+            entries: components["schemas"]["PublicationEntry"][];
+        };
+        PublicationDiff: {
+            added: components["schemas"]["PublicationEntry"][];
+            removed: components["schemas"]["PublicationEntry"][];
+            changed: {
+                before: components["schemas"]["PublicationEntry"];
+                after: components["schemas"]["PublicationEntry"];
+            }[];
+            link_reset: boolean;
+        };
+        SubscriptionPublications: {
+            live_revision: number | null;
+            latest_revision: number;
+            version: components["schemas"]["PublicationVersion"] | null;
+            previous_revision: number | null;
+            next_revision: number | null;
+            diff: components["schemas"]["PublicationDiff"] | null;
+            pending: {
+                node_id: string;
+                node_name: string;
+                inbound_id: string;
+                tag: string;
+                protocol: string;
+                /** @enum {string} */
+                reason: "missing_binding" | "awaiting_verification" | "awaiting_publication" | "awaiting_removal";
+            }[];
+            index_known: boolean;
+        };
+        NodeDisableInput: {
+            version: number;
+            reason: string;
+        };
+        NodeEnableInput: {
+            version: number;
+            reason: string;
+            reconcile_grants?: boolean;
+        };
+        NodeDeleteInput: {
+            version: number;
+            reason: string;
+            force_offline?: boolean;
+        };
+        NodeLifecycleResult: {
+            saved: boolean;
+            version: number;
+            revoked_users: number;
+            reconciled_users: number;
+            operation_ids: string[];
+        };
+        NodeDeleteResult: {
+            deleted: boolean;
+            node_id: string;
+        };
+        NodeReconcileInput: {
+            reason?: string;
+        };
+        GrantReconcileResult: {
+            saved: boolean;
+            node_id: string;
+            reconciled_users: number;
+            operation_ids: string[];
+        };
+        RotateCredentials: {
+            revision: number;
+            reason: string;
+            reset_subscription?: boolean;
+        };
+        /** @description samples 为有效速率样本数，baseline_samples 为只有连接数的样本数。两者之和至少为 1。 */
+        FinishedLiveMinuteV2: {
+            /** Format: date-time */
+            minute: string;
+            samples: number;
+            upload_sum: number;
+            download_sum: number;
+            active_sum: number;
+            upload_peak: number;
+            download_peak: number;
+            baseline_samples?: number;
+            baseline_active_sum?: number;
+        } | {
+            samples?: unknown;
+        } | {
+            baseline_samples: unknown;
+        };
+        NodeBillingHistory: {
+            node_id: string;
+            cycles: components["schemas"]["NodeBillingView"][];
+        };
+        NodeRouteItem: {
+            inbound_id: string;
+            route_label: string;
+            server_override: string;
+            port_override: number;
+        };
+        NodeRoutes: {
+            node_id: string;
+            routes: components["schemas"]["NodeRouteItem"][];
+        };
+        SaveNodeRoutesInput: {
+            routes: components["schemas"]["NodeRouteItem"][];
+        };
+        SaveGroupInput: {
+            id: string;
+            name: string;
+            node_ids: string[];
+        };
+        SaveGroupResult: {
+            id: string;
+            name: string;
+            node_ids: string[];
+            reconciled_users: number;
+            operation_ids: string[];
+        };
+        DeleteGroupResult: {
+            deleted: boolean;
+            id: string;
+        };
+        SubscriptionAccessItem: {
+            at: string;
+            ip: string;
+            user_agent: string;
+            format: string;
+            status: string;
+        };
+        SubscriptionAccessReport: {
+            user_id: string;
+            items: components["schemas"]["SubscriptionAccessItem"][];
+            unique_ips_24h: number;
+            blocked_count: number;
+            leak_warning: boolean;
+        };
+        ResetUserQuota: {
+            version: number;
+            reason: string;
+        };
+        QuotaResetResult: {
+            saved: boolean;
+            version: number;
+            quota_used_bytes: string;
         };
     };
     responses: never;
@@ -2394,6 +3001,77 @@ export interface operations {
             };
             /** @description Service Unavailable */
             503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__groups: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveGroupInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveGroupResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3585,6 +4263,62 @@ export interface operations {
             };
         };
     };
+    post__user_quota_reset: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResetUserQuota"];
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QuotaResetResult"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Origin or CSRF rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description State conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     get__user_audit: {
         parameters: {
             query?: never;
@@ -3758,7 +4492,18 @@ export interface operations {
                 page_size?: number;
                 protocol?: string;
                 /** @description Top 聚合排序方式，默认按字节总量 */
-                rank_by?: "bytes" | "connections";
+                rank_by?: "bytes" | "connections" | "upload" | "download";
+                destination_ip?: string;
+                destination_port?: number;
+                network?: "tcp" | "udp";
+                destination?: string;
+                source?: string;
+                outbound_type?: string;
+                match?: "exact" | "contains";
+                sort?: "started_at" | "bytes" | "upload" | "download";
+                order?: "asc" | "desc";
+                summary_by?: string;
+                trend_by?: "hour" | "day";
             };
             header?: never;
             path?: never;
@@ -4195,6 +4940,830 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    get__traffic_live_minutes: {
+        parameters: {
+            query?: {
+                /** @description 按节点 ID 筛选实时速率与活跃连接 */
+                node?: string;
+                minutes?: number;
+                /** @description 返回窗口的结束时间（不含），按 UTC 分钟对齐 */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveMinuteReport"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Origin or CSRF rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get__traffic_interface: {
+        parameters: {
+            query: {
+                node: string;
+                interface?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HostInterfaceReport"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Origin or CSRF rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 未知节点 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    get_subscription_publications: {
+        parameters: {
+            query?: {
+                /** @description 省略时返回最近一次发布或撤下的版本。 */
+                revision?: number;
+            };
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionPublications"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 用户或版本不存在 */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description 发布版本无效 */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__disable: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeDisableInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeLifecycleResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__enable: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeEnableInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeLifecycleResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__delete: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeDeleteInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeDeleteResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__reconcile: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["NodeReconcileInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GrantReconcileResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__users__id__rotate_credentials: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RotateCredentials"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Accepted"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete__groups__id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteGroupResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__nodes__id__billing__history: {
+        parameters: {
+            query?: {
+                cycles?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeBillingHistory"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__nodes__id__routes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRoutes"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__routes: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveNodeRoutesInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeRoutes"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__users__id__subscription_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SubscriptionAccessReport"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
         };
     };

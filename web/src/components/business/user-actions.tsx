@@ -15,15 +15,41 @@ import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState } from './common'
 import { clearPendingRequest, submitUserRequest, usePendingRequest } from '@/lib/pending-request'
-const createSchema = z.object({ display_name: z.string().trim().min(1, '请输入显示名称').max(40, '名称最多 40 个字符').refine(value => [...value].every(char => char.charCodeAt(0) >= 32), '名称不能包含控制字符'), note: z.string().max(160, '备注最多 160 个字符'), group_ids: z.array(z.string()).min(1, '至少选择一个节点组') })
+const GIB = 1073741824n
+function gibTextToBytes(raw: string): string {
+  const n = Number(raw.trim())
+  if (!Number.isFinite(n) || n <= 0) return '0'
+  return (BigInt(Math.round(n * 100)) * GIB / 100n).toString()
+}
+function localInputToRFC3339(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const d = new Date(trimmed)
+  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+}
+const createSchema = z.object({
+  display_name: z.string().trim().min(1, '请输入显示名称').max(40, '名称最多 40 个字符').refine(value => [...value].every(char => char.charCodeAt(0) >= 32), '名称不能包含控制字符'),
+  note: z.string().max(160, '备注最多 160 个字符'),
+  group_ids: z.array(z.string()).min(1, '至少选择一个节点组'),
+  expires_local: z.string().optional(),
+  quota_gib: z.string().optional(),
+})
 export function CreateUserButton() {
   const [open, setOpen] = useState(false)
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
-  const form = useForm<z.infer<typeof createSchema>>({ resolver: zodResolver(createSchema), defaultValues: { display_name: '', note: '', group_ids: [] } })
+  const form = useForm<z.infer<typeof createSchema>>({ resolver: zodResolver(createSchema), defaultValues: { display_name: '', note: '', group_ids: [], expires_local: '', quota_gib: '0' } })
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
   const mutation = useMutation({ mutationFn: async (data: z.infer<typeof createSchema>) => {
-    return submitUserRequest('create_user', key => api.createUser(data, key))
+    const expires_at = localInputToRFC3339(data.expires_local ?? '')
+    const quota_limit_bytes = gibTextToBytes(data.quota_gib ?? '0')
+    return submitUserRequest('create_user', key => api.createUser({
+      display_name: data.display_name,
+      note: data.note,
+      group_ids: data.group_ids,
+      ...(expires_at ? { expires_at } : {}),
+      ...(quota_limit_bytes !== '0' ? { quota_limit_bytes } : {}),
+    }, key))
   }, onSuccess: async result => {
     setOpen(false); form.reset()
     await client.invalidateQueries({ queryKey: ['users'] }); await client.invalidateQueries({ queryKey: ['overview'] })
@@ -33,6 +59,10 @@ export function CreateUserButton() {
     <form onSubmit={form.handleSubmit(data => mutation.mutate(data))} className="space-y-5" noValidate>
       <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!form.formState.errors.display_name} aria-describedby="name-error" {...form.register('display_name')} /><p id="name-error" className="field-error" role="alert">{form.formState.errors.display_name?.message}</p></div>
       <fieldset><legend className="mb-2 text-sm font-medium">授权节点组</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <Controller name="group_ids" control={form.control} render={({ field }) => <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={field.value.includes(group.id)} onCheckedChange={checked => field.onChange(checked ? [...field.value, group.id] : field.value.filter(id => id !== group.id))} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>} />}<p className="field-error" role="alert">{form.formState.errors.group_ids?.message}</p></fieldset>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="field"><Label htmlFor="user-expires">到期时间 <span className="text-muted-foreground font-normal">留空永不过期</span></Label><Input id="user-expires" type="datetime-local" {...form.register('expires_local')} /></div>
+        <div className="field"><Label htmlFor="user-quota-gib">流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="user-quota-gib" type="number" min="0" step="0.5" placeholder="0" {...form.register('quota_gib')} /></div>
+      </div>
       <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" {...form.register('note')} /><p className="field-error" role="alert">{form.formState.errors.note?.message}</p></div>
       {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
       {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}

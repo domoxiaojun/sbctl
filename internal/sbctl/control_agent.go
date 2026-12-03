@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
+	"net"
 	"net/http"
+	"net/netip"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -17,6 +19,7 @@ const (
 	agentRegistrationLifetime = 15 * time.Minute
 	agentHeartbeatTimeoutSecs = 60
 	maxLiveHistoryPoints      = 60
+	liveFreshnessWindow       = 30 * time.Second
 )
 
 func hashToken(value string) string {
@@ -43,33 +46,59 @@ type LivePoint struct {
 	UploadBps         int64  `json:"upload_bps"`
 	DownloadBps       int64  `json:"download_bps"`
 	ActiveConnections int    `json:"active_connections"`
+	SampledNodes      int    `json:"sampled_nodes"`
+	RateNodes         int    `json:"rate_nodes"`
 }
 
-type NodeLiveState struct {
-	NodeID            string              `json:"node_id"`
-	SampledAt         string              `json:"sampled_at"`
-	UpdatedAt         time.Time           `json:"-"`
+type liveSample struct {
+	RateValid         bool                `json:"rate_valid"`
+	SampledAt         time.Time           `json:"sampled_at"`
 	UploadBps         int64               `json:"upload_bps"`
 	DownloadBps       int64               `json:"download_bps"`
 	ActiveConnections int                 `json:"active_connections"`
 	Inbounds          []LiveRateItem      `json:"inbounds"`
 	Outbounds         []LiveRateItem      `json:"outbounds"`
 	ActiveItems       []TrafficConnection `json:"active_items"`
-	History           []LivePoint         `json:"history"`
-	ConfigEventSeq    int64               `json:"-"`
-	SemanticHash      string              `json:"-"`
-	ConfigExternal    bool                `json:"-"`
+	Targets           *nodeLiveTargets    `json:"targets"`
+}
+
+type NodeLiveState struct {
+	liveSample
+	ReceivedAt        time.Time            `json:"-"`
+	History           []LivePoint          `json:"history"`
+	ConfigEventSeq    int64                `json:"-"`
+	SemanticHash      string               `json:"-"`
+	ConfigExternal    bool                 `json:"-"`
+	prevConnSampledAt time.Time            `json:"-"`
+	prevConnBytes     map[string][2]uint64 `json:"-"`
+	connRates         map[string][2]int64  `json:"-"`
+}
+
+type cachedAgentAuth struct {
+	nodeID            string
+	managementAddress string
+	lastSeen          string
+	expires           time.Time
+}
+
+type cachedLiveFrame struct {
+	seq     uint64
+	builtAt time.Time
+	payload []byte
 }
 
 // AgentHub coordinates zero-polling in-memory command wakeup, receipt delivery,
 // and real-time live traffic streaming across goroutines.
 type AgentHub struct {
-	mu          sync.RWMutex
-	cmdSignals  map[string]chan struct{}
-	receiptWait map[string]chan struct{}
-	liveNodes   map[string]*NodeLiveState
-	liveSubs    map[chan struct{}]struct{}
-	subCount    atomic.Int32
+	mu           sync.RWMutex
+	cmdSignals   map[string]chan struct{}
+	receiptWait  map[string]chan struct{}
+	liveNodes    map[string]*NodeLiveState
+	liveSubs     map[chan struct{}]string
+	exportSignal chan struct{}
+	agentAuth    map[string]cachedAgentAuth
+	liveSeq      uint64
+	liveFrames   map[string]cachedLiveFrame
 }
 
 func NewAgentHub() *AgentHub {
@@ -77,8 +106,99 @@ func NewAgentHub() *AgentHub {
 		cmdSignals:  map[string]chan struct{}{},
 		receiptWait: map[string]chan struct{}{},
 		liveNodes:   map[string]*NodeLiveState{},
-		liveSubs:    map[chan struct{}]struct{}{},
+		liveSubs:    map[chan struct{}]string{},
+		agentAuth:   map[string]cachedAgentAuth{},
+		liveFrames:  map[string]cachedLiveFrame{},
 	}
+}
+
+func (h *AgentHub) lookupAgentAuth(tokenHash string, at time.Time) (cachedAgentAuth, bool) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.agentAuth == nil {
+		return cachedAgentAuth{}, false
+	}
+	entry, ok := h.agentAuth[tokenHash]
+	if !ok || !at.Before(entry.expires) {
+		return cachedAgentAuth{}, false
+	}
+	return entry, true
+}
+
+func (h *AgentHub) storeAgentAuth(tokenHash string, entry cachedAgentAuth) {
+	h.mu.Lock()
+	if h.agentAuth == nil || len(h.agentAuth) > 512 {
+		h.agentAuth = map[string]cachedAgentAuth{}
+	}
+	h.agentAuth[tokenHash] = entry
+	h.mu.Unlock()
+}
+
+func (h *AgentHub) touchAgentAuthLastSeen(tokenHash, lastSeen string) {
+	h.mu.Lock()
+	if h.agentAuth != nil {
+		if entry, ok := h.agentAuth[tokenHash]; ok {
+			entry.lastSeen = lastSeen
+			h.agentAuth[tokenHash] = entry
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *AgentHub) invalidateAgentAuth(nodeID string) {
+	h.mu.Lock()
+	if h.agentAuth != nil {
+		if nodeID == "" {
+			h.agentAuth = map[string]cachedAgentAuth{}
+		} else {
+			for k, entry := range h.agentAuth {
+				if entry.nodeID == nodeID {
+					delete(h.agentAuth, k)
+				}
+			}
+		}
+	}
+	h.mu.Unlock()
+}
+
+func (h *AgentHub) removeNode(nodeID string) {
+	if nodeID == "" {
+		return
+	}
+	h.mu.Lock()
+	for k, entry := range h.agentAuth {
+		if entry.nodeID == nodeID {
+			delete(h.agentAuth, k)
+		}
+	}
+	delete(h.liveNodes, nodeID)
+	delete(h.cmdSignals, nodeID)
+	h.liveFrames = map[string]cachedLiveFrame{}
+	h.liveSeq++
+	h.mu.Unlock()
+}
+
+func (h *AgentHub) LiveFrame(nodeIDs []string) []byte {
+	key := strings.Join(nodeIDs, ",")
+	nowTime := time.Now()
+	h.mu.RLock()
+	seq := h.liveSeq
+	if h.liveFrames != nil {
+		if frame, ok := h.liveFrames[key]; ok && frame.seq == seq && nowTime.Sub(frame.builtAt) < time.Second {
+			h.mu.RUnlock()
+			return frame.payload
+		}
+	}
+	h.mu.RUnlock()
+
+	payload := canonical(h.LiveSnapshot(nodeIDs))
+	h.mu.Lock()
+	if h.liveFrames == nil || len(h.liveFrames) > 64 {
+		h.liveFrames = map[string]cachedLiveFrame{}
+	}
+	h.liveFrames[key] = cachedLiveFrame{seq: seq, builtAt: nowTime, payload: payload}
+	h.mu.Unlock()
+	return payload
 }
 
 func (h *AgentHub) commandChan(nodeID string) chan struct{} {
@@ -124,86 +244,100 @@ func (h *AgentHub) notifyReceipt(cmdID string) {
 	}
 }
 
-func (h *AgentHub) SubscribeLive() (<-chan struct{}, func()) {
+func (h *AgentHub) SubscribeLive(node string) (<-chan struct{}, func()) {
 	ch := make(chan struct{}, 1)
 	h.mu.Lock()
-	h.liveSubs[ch] = struct{}{}
-	h.subCount.Add(1)
+	h.liveSubs[ch] = node
 	h.mu.Unlock()
 	return ch, func() {
 		h.mu.Lock()
 		if _, ok := h.liveSubs[ch]; ok {
 			delete(h.liveSubs, ch)
-			h.subCount.Add(-1)
 		}
 		h.mu.Unlock()
 	}
 }
 
-func (h *AgentHub) Subscribers() int {
-	return int(h.subCount.Load())
+func (h *AgentHub) Subscribers(node string) int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	count := 0
+	for _, filter := range h.liveSubs {
+		if filter == "" || filter == node {
+			count++
+		}
+	}
+	return count
 }
 
 func (h *AgentHub) updateLive(nodeID string, live M, eventSeq int64, semHash string, ext bool) {
-	sampled := str(live["sampled_at"])
-	if sampled == "" {
-		sampled = now()
-	}
-	stamp(sampled)
-	upBps := integer(live["upload_bps"])
-	downBps := integer(live["download_bps"])
-	activeCount := int(integer(live["active_connections"]))
-
-	inbounds := []LiveRateItem{}
-	for _, r := range array(live["inbounds"]) {
-		m := mapping(r)
-		inbounds = append(inbounds, LiveRateItem{Tag: str(m["tag"]), UploadBps: integer(m["upload_bps"]), DownloadBps: integer(m["download_bps"])})
-	}
-	outbounds := []LiveRateItem{}
-	for _, r := range array(live["outbounds"]) {
-		m := mapping(r)
-		outbounds = append(outbounds, LiveRateItem{Tag: str(m["tag"]), UploadBps: integer(m["upload_bps"]), DownloadBps: integer(m["download_bps"])})
-	}
-	activeItems := []TrafficConnection{}
-	if rawItems := live["active_items"]; rawItems != nil {
-		decode(canonical(rawItems), &activeItems)
-		for _, item := range activeItems {
-			counter(item.Upload)
-			counter(item.Download)
-		}
-	}
-
+	received := time.Now().UTC()
+	sample, valid := readLiveSample(live, received)
+	h.applyLive(nodeID, sample, valid, received, eventSeq, semHash, ext)
+}
+func (h *AgentHub) applyLive(nodeID string, sample liveSample, valid bool, received time.Time, eventSeq int64, semHash string, ext bool) {
 	h.mu.Lock()
 	st, ok := h.liveNodes[nodeID]
 	if !ok {
-		st = &NodeLiveState{NodeID: nodeID}
+		st = &NodeLiveState{}
 		h.liveNodes[nodeID] = st
 	}
-	st.SampledAt = sampled
-	st.UpdatedAt = time.Now()
-	st.UploadBps = upBps
-	st.DownloadBps = downBps
-	st.ActiveConnections = activeCount
-	st.Inbounds = inbounds
-	st.Outbounds = outbounds
-	st.ActiveItems = activeItems
 	if eventSeq > 0 {
 		st.ConfigEventSeq = eventSeq
 		st.SemanticHash = semHash
 		st.ConfigExternal = ext
 	}
-	st.History = append(st.History, LivePoint{
-		Timestamp:         sampled,
-		UploadBps:         upBps,
-		DownloadBps:       downBps,
-		ActiveConnections: activeCount,
-	})
+	if !valid || !sample.SampledAt.After(st.SampledAt) {
+		h.mu.Unlock()
+		return
+	}
+	prevSampledAt := st.SampledAt
+	nextConnBytes := make(map[string][2]uint64, len(sample.ActiveItems))
+	var nextConnRates map[string][2]int64
+	if len(sample.ActiveItems) > 0 {
+		elapsed := sample.SampledAt.Sub(prevSampledAt)
+		calcRate := !prevSampledAt.IsZero() && elapsed > 0 && elapsed <= 15*time.Second && sample.RateValid && len(st.prevConnBytes) > 0
+		if calcRate {
+			nextConnRates = make(map[string][2]int64, len(sample.ActiveItems))
+		}
+		for _, item := range sample.ActiveItems {
+			up := uint64(counter(item.Upload))
+			down := uint64(counter(item.Download))
+			nextConnBytes[item.ID] = [2]uint64{up, down}
+			if calcRate {
+				if prev, ok := st.prevConnBytes[item.ID]; ok && up >= prev[0] && down >= prev[1] {
+					upBps := int64(float64(up-prev[0]) / elapsed.Seconds())
+					downBps := int64(float64(down-prev[1]) / elapsed.Seconds())
+					nextConnRates[item.ID] = [2]int64{upBps, downBps}
+				}
+			}
+		}
+	}
+	st.prevConnSampledAt = sample.SampledAt
+	st.prevConnBytes = nextConnBytes
+	st.connRates = nextConnRates
+	st.liveSample = sample
+	st.ReceivedAt = received
+	point := LivePoint{
+		Timestamp:         sample.SampledAt.UTC().Format(time.RFC3339Nano),
+		UploadBps:         sample.UploadBps,
+		DownloadBps:       sample.DownloadBps,
+		ActiveConnections: sample.ActiveConnections,
+		SampledNodes:      1,
+	}
+	if sample.RateValid {
+		point.RateNodes = 1
+	}
+	st.History = append(st.History, point)
 	if len(st.History) > maxLiveHistoryPoints {
 		st.History = append([]LivePoint(nil), st.History[len(st.History)-maxLiveHistoryPoints:]...)
 	}
+	h.liveSeq++
 	subs := make([]chan struct{}, 0, len(h.liveSubs))
-	for ch := range h.liveSubs {
-		subs = append(subs, ch)
+	for ch, filter := range h.liveSubs {
+		if filter == "" || filter == nodeID {
+			subs = append(subs, ch)
+		}
 	}
 	h.mu.Unlock()
 
@@ -215,6 +349,44 @@ func (h *AgentHub) updateLive(nodeID string, live M, eventSeq int64, semHash str
 	}
 }
 
+func readLiveSample(raw M, received time.Time) (liveSample, bool) {
+	var s liveSample
+	if raw["upload_bps"] == nil || raw["download_bps"] == nil || raw["active_connections"] == nil {
+		return s, false
+	}
+	if json.Unmarshal(canonical(raw), &s) != nil || s.SampledAt.IsZero() || s.SampledAt.After(received.Add(5*time.Second)) {
+		return s, false
+	}
+	if s.UploadBps < 0 || s.DownloadBps < 0 || s.ActiveConnections < 0 {
+		return s, false
+	}
+	for _, rates := range [][]LiveRateItem{s.Inbounds, s.Outbounds} {
+		for _, rate := range rates {
+			if rate.UploadBps < 0 || rate.DownloadBps < 0 {
+				return s, false
+			}
+		}
+	}
+	for _, item := range s.ActiveItems {
+		if err := Attempt(func() { counter(item.Upload); counter(item.Download) }); err != nil {
+			return s, false
+		}
+	}
+	if s.Targets != nil && !s.Targets.valid(s.ActiveConnections) {
+		s.Targets = nil
+	}
+	if raw["rate_valid"] == nil {
+		// Pre-window agents only reported numeric rates. Intermediate agents exposed
+		// their measurement window in the per-target snapshot.
+		s.RateValid = raw["targets"] == nil || (s.Targets != nil && s.Targets.WindowMS > 0)
+	}
+	if !s.RateValid {
+		s.UploadBps, s.DownloadBps = 0, 0
+		s.Inbounds, s.Outbounds = nil, nil
+	}
+	return s, true
+}
+
 func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
@@ -224,84 +396,96 @@ func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, bool) {
 	return 0, "", false
 }
 
-func (h *AgentHub) LiveSnapshot(filterNode string) M {
+func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 
-	cutoff := time.Now().Add(-30 * time.Second)
+	asOf := time.Now().UTC()
+	cutoff := asOf.Add(-liveFreshnessWindow)
+	var latestSample time.Time
+	freshNodes, rateNodes := 0, 0
 	var totalUp, totalDown int64
 	totalActive := 0
 	nodes := []M{}
+	type activeCandidate struct {
+		node   string
+		item   *TrafficConnection
+		upBps  int64
+		downBps int64
+		bytes  uint64
+	}
+	var candidates []activeCandidate
+	var targets []*nodeLiveTargets
 	activeItems := []M{}
 	var mergedHistory []LivePoint
 
-	keys := make([]string, 0, len(h.liveNodes))
-	for k := range h.liveNodes {
-		if filterNode == "" || k == filterNode {
-			keys = append(keys, k)
-		}
-	}
-	sort.Strings(keys)
-
-	for _, id := range keys {
+	for _, id := range nodeIDs {
 		st := h.liveNodes[id]
-		fresh := !st.UpdatedAt.Before(cutoff)
+		if st == nil || st.SampledAt.IsZero() {
+			continue
+		}
+		fresh := !st.SampledAt.Before(cutoff) && !st.ReceivedAt.Before(cutoff)
+		if st.SampledAt.After(latestSample) {
+			latestSample = st.SampledAt
+		}
+		inbounds, outbounds := []LiveRateItem{}, []LiveRateItem{}
 		up, down, act := st.UploadBps, st.DownloadBps, st.ActiveConnections
-		if !fresh {
+		if fresh {
+			freshNodes++
+			if st.RateValid {
+				rateNodes++
+			}
+			inbounds = append(inbounds, st.Inbounds...)
+			outbounds = append(outbounds, st.Outbounds...)
+		} else {
 			up, down, act = 0, 0, 0
 		}
 		totalUp += up
 		totalDown += down
 		totalActive += act
 		nodes = append(nodes, M{
-			"node_id":            st.NodeID,
-			"sampled_at":         st.SampledAt,
+			"node_id":            id,
+			"sampled_at":         st.SampledAt.UTC().Format(time.RFC3339Nano),
+			"received_at":        st.ReceivedAt.Format(time.RFC3339Nano),
 			"fresh":              fresh,
+			"rate_valid":         fresh && st.RateValid,
 			"upload_bps":         up,
 			"download_bps":       down,
 			"active_connections": act,
-			"inbounds":           st.Inbounds,
-			"outbounds":          st.Outbounds,
+			"inbounds":           inbounds,
+			"outbounds":          outbounds,
 			"history":            st.History,
 		})
 		if fresh {
-			for _, item := range st.ActiveItems {
-				chain := item.Chain
-				if chain == nil {
-					chain = []string{}
+			if st.Targets != nil {
+				targets = append(targets, st.Targets)
+			}
+			for i := range st.ActiveItems {
+				item := &st.ActiveItems[i]
+				var upBps, downBps int64
+				if st.RateValid {
+					if rate, ok := st.connRates[item.ID]; ok {
+						upBps, downBps = rate[0], rate[1]
+					}
 				}
-				activeItems = append(activeItems, M{
-					"node_id":        id,
-					"connection_id":  item.ID,
-					"inbound_id":     item.InboundID,
-					"inbound":        item.Inbound,
-					"inbound_type":   item.InboundType,
-					"network":        item.Network,
-					"domain":         item.Domain,
-					"destination":    item.Destination,
-					"source":         item.Source,
-					"outbound":       item.Outbound,
-					"outbound_type":  item.OutboundType,
-					"chain":          chain,
-					"rule":           item.Rule,
-					"upload_bytes":   item.Upload,
-					"download_bytes": item.Download,
-					"started_at":     item.StartedAt,
-					"closed_at":      "",
-				})
+				candidates = append(candidates, activeCandidate{id, item, upBps, downBps, uint64(counter(item.Upload)) + uint64(counter(item.Download))})
 			}
 		}
-		if len(keys) == 1 {
+		if len(nodeIDs) == 1 {
 			mergedHistory = append([]LivePoint(nil), st.History...)
 		}
 	}
 
-	if len(keys) > 1 {
+	if len(nodeIDs) > 1 {
 		// Nodes report independently. Use the latest sample per node per five-second bucket.
 		totals := map[int64]LivePoint{}
-		for _, id := range keys {
+		for _, id := range nodeIDs {
+			st := h.liveNodes[id]
+			if st == nil {
+				continue
+			}
 			latest := map[int64]LivePoint{}
-			for _, sample := range h.liveNodes[id].History {
+			for _, sample := range st.History {
 				bucket := stamp(sample.Timestamp).Truncate(5 * time.Second).Unix()
 				latest[bucket] = sample
 			}
@@ -311,6 +495,8 @@ func (h *AgentHub) LiveSnapshot(filterNode string) M {
 				pt.UploadBps += sample.UploadBps
 				pt.DownloadBps += sample.DownloadBps
 				pt.ActiveConnections += sample.ActiveConnections
+				pt.SampledNodes++
+				pt.RateNodes += sample.RateNodes
 				totals[bucket] = pt
 			}
 		}
@@ -322,24 +508,76 @@ func (h *AgentHub) LiveSnapshot(filterNode string) M {
 			mergedHistory = mergedHistory[len(mergedHistory)-maxLiveHistoryPoints:]
 		}
 	}
-	sort.SliceStable(activeItems, func(i, j int) bool {
-		total := func(item M) uint64 {
-			return uint64(counter(item["upload_bytes"])) + uint64(counter(item["download_bytes"]))
+	sort.SliceStable(candidates, func(i, j int) bool {
+		rateI := candidates[i].upBps + candidates[i].downBps
+		rateJ := candidates[j].upBps + candidates[j].downBps
+		if rateI != rateJ {
+			return rateI > rateJ
 		}
-		return total(activeItems[i]) > total(activeItems[j])
+		return candidates[i].bytes > candidates[j].bytes
 	})
-	activeItems = activeItems[:min(len(activeItems), 100)]
+	for _, cand := range candidates[:min(len(candidates), 100)] {
+		item := cand.item
+		chain := item.Chain
+		if chain == nil {
+			chain = []string{}
+		}
+		row := M{
+			"node_id":        cand.node,
+			"connection_id":  item.ID,
+			"inbound_id":     item.InboundID,
+			"inbound":        item.Inbound,
+			"inbound_type":   item.InboundType,
+			"network":        item.Network,
+			"domain":         item.Domain,
+			"destination":    item.Destination,
+			"source":         item.Source,
+			"outbound":       item.Outbound,
+			"outbound_type":  item.OutboundType,
+			"chain":          chain,
+			"rule":           item.Rule,
+			"upload_bytes":   item.Upload,
+			"download_bytes": item.Download,
+			"upload_bps":     cand.upBps,
+			"download_bps":   cand.downBps,
+			"started_at":     item.StartedAt,
+			"closed_at":      "",
+		}
+		if item.DestinationIP != "" {
+			row["destination_ip"] = item.DestinationIP
+		}
+		if item.RequestedDestination != "" {
+			row["requested_destination"] = item.RequestedDestination
+		}
+		if contains([]string{"requested", "routed", "metadata"}, item.DomainSource) {
+			row["domain_source"] = item.DomainSource
+		}
+		if item.DestinationPort > 0 {
+			row["destination_port"] = item.DestinationPort
+		}
+		activeItems = append(activeItems, row)
+	}
+
 	if mergedHistory == nil {
 		mergedHistory = []LivePoint{}
 	}
+	var sampledAt any
+	if !latestSample.IsZero() {
+		sampledAt = latestSample.UTC().Format(time.RFC3339Nano)
+	}
 	return M{
-		"as_of":              now(),
-		"upload_bps":         totalUp,
-		"download_bps":       totalDown,
-		"active_connections": totalActive,
-		"nodes":              nodes,
-		"history":            mergedHistory,
-		"active_items":       activeItems,
+		"as_of":               asOf.Format(time.RFC3339Nano),
+		"sampled_at":          sampledAt,
+		"fresh_node_count":    freshNodes,
+		"rate_node_count":     rateNodes,
+		"expected_node_count": len(nodeIDs),
+		"upload_bps":          totalUp,
+		"download_bps":        totalDown,
+		"active_connections":  totalActive,
+		"nodes":               nodes,
+		"history":             mergedHistory,
+		"active_items":        activeItems,
+		"rankings":            mergeLiveRanks(targets),
 	}
 }
 
@@ -388,6 +626,9 @@ func (c *Control) CreateAgentRegistration(actor, key, nodeID string) M {
 		d.Exec("DELETE FROM agent_registrations WHERE node_id=? OR expires_at<?", nodeID, nowUnix)
 		d.Exec("INSERT INTO agent_registrations(id,node_id,code_hash,expires_at,created_at) VALUES (?,?,?,?,?)", identifier("areg"), nodeID, hashToken(code), nowUnix+agentRegistrationLifetime.Seconds(), now())
 		out = M{"node_id": nodeID, "registration_code": code, "expires_at": time.Now().UTC().Add(agentRegistrationLifetime).Format(time.RFC3339Nano)}
+		if deploy := bootstrapDeploymentFor(d, nodeID); deploy.Draft.ID == nodeID && deploy.ControlURL != "" {
+			out["install_command"] = nodeInstallCommand(deploy.ControlURL, code, deploy.Draft, NodeBootstrapOptions{AnyTLS: deploy.AnyTLS, TrafficInterface: deploy.TrafficInterface}, deploy.Image)
+		}
 		c.remember(d, actor, key, path, reqBody, out, 201, true)
 		audit(d, actor, "create_agent_registration", nodeID, "生成节点单容器注册码")
 	})
@@ -400,6 +641,28 @@ type agentRegisterInput struct {
 	PublicKey        string `json:"public_key"`
 	Version          string `json:"version,omitempty"`
 	Capabilities     M      `json:"capabilities,omitempty"`
+}
+
+func verifyAgentPeerAddress(peer, expectedAddr string) {
+	if peer == "" {
+		return
+	}
+	host := peer
+	if h, _, err := net.SplitHostPort(peer); err == nil {
+		host = h
+	}
+	addr, err := netip.ParseAddr(strings.TrimSpace(host))
+	if err != nil {
+		fail("AGENT_ORIGIN_REJECTED", "Agent 来源地址无效", 403)
+	}
+	unmapped := addr.Unmap()
+	if !unmapped.IsLoopback() && expectedAddr != "" && unmapped.String() != expectedAddr {
+		fail("AGENT_ORIGIN_REJECTED", "Agent 来源地址与节点登记管理地址不符", 403)
+	}
+}
+
+func expireStaleAgentCommands(d *DB, ts float64) {
+	d.Exec("UPDATE agent_commands SET state='failed',error_code='NODE_UNREACHABLE',updated_at=?,lease_until=0 WHERE (state='queued' AND expires_at>0 AND expires_at<?) OR (state='running' AND expires_at>0 AND expires_at<? AND lease_until<?)", now(), ts, ts, ts)
 }
 
 func (c *Control) AgentRegister(input M, source string) M {
@@ -421,6 +684,11 @@ func (c *Control) AgentRegister(input M, source string) M {
 	subjects := reserveAgentRegisterAttempt(c.Settings, req.NodeID, source)
 	agentToken := token(48)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		node := d.One("SELECT id,management_address FROM nodes WHERE id=?", req.NodeID)
+		if node == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		verifyAgentPeerAddress(source, str(node["management_address"]))
 		row := d.One("SELECT id,expires_at,used_at FROM agent_registrations WHERE node_id=? AND code_hash=?", req.NodeID, hashToken(req.RegistrationCode))
 		expires := 0.0
 		var err error
@@ -430,29 +698,51 @@ func (c *Control) AgentRegister(input M, source string) M {
 		if row == nil || err != nil || expires < timestamp() || row["used_at"] != nil {
 			fail("AGENT_REGISTRATION_INVALID", "Agent 注册码无效或已过期", 409)
 		}
-		if d.One("SELECT id FROM nodes WHERE id=?", req.NodeID) == nil {
-			fail("NOT_FOUND", "节点不存在", 404)
-		}
 		d.Exec("DELETE FROM login_failures WHERE subject IN (?,?)", subjects...)
 		d.Exec("UPDATE agent_registrations SET used_at=? WHERE id=?", now(), row["id"])
 		d.Exec("INSERT INTO agents(node_id,token_hash,public_key,version,capabilities_json,last_seen,state) VALUES (?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET token_hash=excluded.token_hash,public_key=excluded.public_key,version=excluded.version,capabilities_json=excluded.capabilities_json,last_seen=excluded.last_seen,state='online'", req.NodeID, hashToken(agentToken), req.PublicKey, req.Version, string(canonical(req.Capabilities)), now(), "online")
+		if deploy := bootstrapDeploymentFor(d, req.NodeID); deploy.Draft.ID == req.NodeID && deploy.InspectionID == "" {
+			id := identifier("njob")
+			input := NodeJobInput{Kind: "inspect", Draft: deploy.Draft}
+			d.Exec("INSERT INTO node_jobs(id,kind,node_id,state,input_json,created_at,updated_at) VALUES (?,'inspect',?,'queued',?,?,?)", id, req.NodeID, encodeNodeInput(c, input), now(), now())
+			d.Exec("UPDATE node_management SET binding_json=json_set(binding_json,'$.bootstrap_inspection_id',?) WHERE node_id=?", id, req.NodeID)
+		}
 		audit(d, "agent", "agent_register", req.NodeID, "节点内置 sing-box 控制通道注册成功")
 	})
+	c.hub().invalidateAgentAuth(req.NodeID)
 	return M{"node_id": req.NodeID, "agent_token": agentToken, "control_path": "/api/v1/agent/poll"}
 }
 
 func (c *Control) authenticateAgent(tok string) (string, string) {
+	return c.authenticateAgentPeer(tok, "")
+}
+
+func (c *Control) authenticateAgentPeer(tok, peer string) (string, string) {
 	if tok == "" || len(tok) > 256 {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据缺失", 401)
 	}
+	tokHash := hashToken(tok)
+	nowTime := time.Now()
+	if cached, ok := c.hub().lookupAgentAuth(tokHash, nowTime); ok {
+		verifyAgentPeerAddress(peer, cached.managementAddress)
+		return cached.nodeID, cached.lastSeen
+	}
 	var row M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row = d.One("SELECT node_id,last_seen FROM agents WHERE token_hash=?", hashToken(tok))
+		row = d.One("SELECT a.node_id,a.last_seen,n.management_address FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
 	})
 	if row == nil || str(row["node_id"]) == "" {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据无效", 401)
 	}
-	return str(row["node_id"]), str(row["last_seen"])
+	entry := cachedAgentAuth{
+		nodeID:            str(row["node_id"]),
+		managementAddress: str(row["management_address"]),
+		lastSeen:          str(row["last_seen"]),
+		expires:           nowTime.Add(10 * time.Second),
+	}
+	c.hub().storeAgentAuth(tokHash, entry)
+	verifyAgentPeerAddress(peer, entry.managementAddress)
+	return entry.nodeID, entry.lastSeen
 }
 
 func (c *Control) AgentPoll(tok string) M {
@@ -460,7 +750,12 @@ func (c *Control) AgentPoll(tok string) M {
 }
 
 func (c *Control) AgentPollWait(ctx context.Context, tok string, wait time.Duration) M {
-	nodeID, lastSeen := c.authenticateAgent(tok)
+	return c.AgentPollWaitPeer(ctx, tok, "", wait)
+}
+
+func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait time.Duration) M {
+	nodeID, lastSeen := c.authenticateAgentPeer(tok, peer)
+	tokHash := hashToken(tok)
 	if wait < 0 {
 		wait = 0
 	}
@@ -477,32 +772,41 @@ func (c *Control) AgentPollWait(ctx context.Context, tok string, wait time.Durat
 		needsHeartbeat := lastHeartbeat.IsZero() || time.Since(lastHeartbeat) >= 15*time.Second
 		var ready bool
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
-			ready = d.One("SELECT id FROM agent_commands WHERE node_id=? AND ((state='queued') OR (state='running' AND lease_until<?)) ORDER BY created_at,id LIMIT 1", nodeID, timestamp()) != nil
+			ts := timestamp()
+			ready = d.One("SELECT id FROM agent_commands WHERE node_id=? AND ((state='queued' AND (expires_at=0 OR expires_at>=?)) OR (state='running' AND lease_until<? AND (expires_at=0 OR expires_at>=?))) ORDER BY created_at,id LIMIT 1", nodeID, ts, ts, ts) != nil
 		})
 		if !ready && !needsHeartbeat {
 			return nil
 		}
 		var cmd M
+		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
-			if d.Value("SELECT node_id FROM agents WHERE node_id=? AND token_hash=?", nodeID, hashToken(tok)) == nil {
+			ts := timestamp()
+			expireStaleAgentCommands(d, ts)
+			if d.Value("SELECT node_id FROM agents WHERE node_id=? AND token_hash=?", nodeID, tokHash) == nil {
 				fail("AGENT_UNAUTHORIZED", "Agent 凭据已变更", 401)
 			}
 			if needsHeartbeat || ready {
-				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", now(), nodeID)
+				stamped = now()
+				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 				lastHeartbeat = time.Now()
 			}
-			row := d.One("SELECT id,action,body_ciphertext FROM agent_commands WHERE node_id=? AND ((state='queued') OR (state='running' AND lease_until<?)) ORDER BY created_at,id LIMIT 1", nodeID, timestamp())
+			row := d.One("SELECT id,action,body_ciphertext FROM agent_commands WHERE node_id=? AND ((state='queued' AND (expires_at=0 OR expires_at>=?)) OR (state='running' AND lease_until<? AND (expires_at=0 OR expires_at>=?))) ORDER BY created_at,id LIMIT 1", nodeID, ts, ts, ts)
 			if row == nil {
 				return
 			}
 			payload := mapping(c.Vault.Decrypt(str(row["body_ciphertext"])))
 			timeout := actionTimeout(mapping(payload["body"]))
-			lease := timestamp() + timeout.Seconds() + 30
-			d.Exec("UPDATE agent_commands SET state='running',lease_until=?,updated_at=? WHERE id=?", lease, now(), row["id"])
-			d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", now(), nodeID)
+			lease := ts + timeout.Seconds() + 30
+			stamped = now()
+			d.Exec("UPDATE agent_commands SET state='running',lease_until=?,updated_at=? WHERE id=?", lease, stamped, row["id"])
+			d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 			lastHeartbeat = time.Now()
 			cmd = M{"id": row["id"], "action": row["action"], "request": payload}
 		})
+		if stamped != "" {
+			c.hub().touchAgentAuthLastSeen(tokHash, stamped)
+		}
 		return cmd
 	}
 
@@ -541,12 +845,17 @@ type agentReceiptInput struct {
 }
 
 func (c *Control) AgentReceipt(tok string, input M) M {
-	nodeID, _ := c.authenticateAgent(tok)
+	return c.AgentReceiptPeer(tok, "", input)
+}
+
+func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
+	nodeID, _ := c.authenticateAgentPeer(tok, peer)
 	var req agentReceiptInput
 	decode(canonical(input), &req)
 	if req.CommandID == "" || len(req.CommandID) > 128 {
 		fail("INVALID_REQUEST", "缺少 Agent 命令 ID", 422)
 	}
+	stamped := now()
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		row := d.One("SELECT state FROM agent_commands WHERE id=? AND node_id=?", req.CommandID, nodeID)
 		if row == nil {
@@ -556,16 +865,17 @@ func (c *Control) AgentReceipt(tok string, input M) M {
 			return
 		}
 		if req.Error != nil {
-			d.Exec("UPDATE agent_commands SET state='failed',error_code=?,response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", str(req.Error["code"]), c.Vault.Encrypt(req.Error), now(), req.CommandID)
+			d.Exec("UPDATE agent_commands SET state='failed',error_code=?,response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", str(req.Error["code"]), c.Vault.Encrypt(req.Error), stamped, req.CommandID)
 		} else {
 			res := req.Result
 			if res == nil {
 				res = M{}
 			}
-			d.Exec("UPDATE agent_commands SET state='done',response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", c.Vault.Encrypt(res), now(), req.CommandID)
+			d.Exec("UPDATE agent_commands SET state='done',response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", c.Vault.Encrypt(res), stamped, req.CommandID)
 		}
-		d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", now(), nodeID)
+		d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 	})
+	c.hub().touchAgentAuthLastSeen(hashToken(tok), stamped)
 	c.hub().notifyReceipt(req.CommandID)
 	return M{"accepted": true, "command_id": req.CommandID}
 }
@@ -573,7 +883,11 @@ func (c *Control) AgentReceipt(tok string, input M) M {
 // AgentTelemetry ingests pushed durable ledger snapshots, closed connection
 // batches, config event sequence metadata and real-time throughput metrics.
 func (c *Control) AgentTelemetry(tok string, input M) M {
-	nodeID, lastSeen := c.authenticateAgent(tok)
+	return c.AgentTelemetryPeer(tok, "", input)
+}
+
+func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
+	nodeID, lastSeen := c.authenticateAgentPeer(tok, peer)
 	if str(input["node_id"]) != "" && str(input["node_id"]) != nodeID {
 		fail("NODE_IDENTITY", "遥测节点身份不匹配", 409)
 	}
@@ -583,58 +897,126 @@ func (c *Control) AgentTelemetry(tok string, input M) M {
 		_ = Attempt(func() { needHeartbeat = time.Since(stamp(lastSeen)) >= 15*time.Second })
 	}
 	if needHeartbeat {
+		stamped := now()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			if ver != "" && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00") {
-				d.Exec("UPDATE agents SET last_seen=?,version=?,state='online' WHERE node_id=?", now(), ver, nodeID)
+				d.Exec("UPDATE agents SET last_seen=?,version=?,state='online' WHERE node_id=?", stamped, ver, nodeID)
 			} else {
-				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", now(), nodeID)
+				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 			}
 		})
+		c.hub().touchAgentAuthLastSeen(hashToken(tok), stamped)
 	}
 
 	t := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	if !exists(t.Path) {
 		t.Initialize()
+		t.setConnectionRetention(c.Settings.connectionRetentionDays())
+	}
+	received := time.Now().UTC()
+	sample, valid := readLiveSample(mapping(input["live"]), received)
+	var measured *liveSample
+	if valid {
+		measured = &sample
 	}
 	var ackedSeq int64
-	if input["snapshot"] != nil {
-		var snap Snapshot
+	var ackMinute string
+	minuteField, ackField := "minute_history", "acked_minute"
+	if input["minute_history_v2"] != nil {
+		minuteField, ackField = "minute_history_v2", "acked_minute_v2"
+	}
+	completeMinutes := finishedMinutes(input[minuteField], received)
+	hasSnap := input["snapshot"] != nil
+	if len(completeMinutes) > 0 && !hasSnap {
+		fail("MINUTE_HISTORY_INVALID", "补报分钟需要对应的节点账本快照", 422)
+	}
+	var snap Snapshot
+	var items []TrafficConnection
+	var afterSeq, nextSeq int64
+	var connGap, hasConns bool
+	if hasSnap {
 		decode(canonical(input["snapshot"]), &snap)
-		t.Ingest(nodeID, snap)
+		validateSnapshotForNode(nodeID, snap)
 		if rawConns := input["connections"]; rawConns != nil {
-			var items []TrafficConnection
+			hasConns = true
 			decode(canonical(rawConns), &items)
-			nextSeq := integer(input["connection_next"])
-			afterSeq := integer(input["connection_after"])
-			connGap := boolean(input["connection_gap"])
-			if len(items) > 0 || nextSeq > afterSeq || connGap {
-				t.IngestConnectionBatch(nodeID, snap.LedgerID, afterSeq, nextSeq, connGap, items)
-				ackedSeq = nextSeq
-			} else {
-				ackedSeq = afterSeq
+			nextSeq = integer(input["connection_next"])
+			afterSeq = integer(input["connection_after"])
+			connGap = boolean(input["connection_gap"])
+			if afterSeq < 0 || nextSeq < afterSeq || nextSeq-afterSeq < int64(len(items)) {
+				fail("STATS_PROTOCOL", "连接明细游标范围无效", 422)
 			}
 		}
 	}
+	rawIface := input["host_interface"]
+	hasIface := rawIface != nil
+	var ifaceSample hostInterfaceSample
+	var ifaceRX, ifaceTX uint64
+	var ifaceValid bool
+	if hasIface {
+		ifaceSample, ifaceRX, ifaceTX, ifaceValid = parseHostInterfaceSample(rawIface, received)
+	}
 
-	c.hub().updateLive(
-		nodeID,
-		mapping(input["live"]),
+	ifaceStatus := ""
+	if hasSnap || valid || hasIface {
+		transaction(t.Path, true, func(d *DB) {
+			if hasSnap {
+				t.ingestSampleTx(d, nodeID, snap, "", measured, received)
+				ackMinute = receiveFinishedMinutesTx(d, nodeID, snap.LedgerID, completeMinutes, received)
+				if hasConns {
+					ackedSeq = ingestConnectionBatchTx(d, nodeID, snap.LedgerID, afterSeq, nextSeq, connGap, items)
+				}
+			} else if valid {
+				recordLiveMinute(d, nodeID, measured, received)
+			}
+			if hasIface {
+				if !ifaceValid {
+					ifaceStatus = "invalid"
+				} else {
+					d.Exec("SAVEPOINT host_iface")
+					if err := Attempt(func() {
+						ifaceStatus = receiveHostInterfaceTx(d, nodeID, ifaceSample, ifaceRX, ifaceTX, received)
+					}); err != nil {
+						d.Exec("ROLLBACK TO host_iface")
+						d.Exec("RELEASE host_iface")
+						ifaceStatus = "storage_error"
+					} else {
+						d.Exec("RELEASE host_iface")
+					}
+				}
+			}
+		})
+		if hasSnap {
+			c.hub().publishTelemetry(t)
+		}
+	}
+
+	c.hub().applyLive(
+		nodeID, sample, valid, received,
 		integer(input["config_event_seq"]),
 		str(input["semantic_hash"]),
 		boolean(input["config_external"]),
 	)
 
-	subs := c.hub().Subscribers()
+	subs := c.hub().Subscribers(nodeID)
 	nextMs := 5000
 	if subs > 0 {
 		nextMs = 1500
 	}
-	return M{
-		"accepted":             true,
-		"acked_connection_seq": ackedSeq,
-		"live_subscribers":     subs,
-		"next_interval_ms":     nextMs,
+	reply := M{
+		"accepted":               true,
+		"acked_connection_seq":   ackedSeq,
+		"minute_history_version": 2,
+		"live_subscribers":       subs,
+		"next_interval_ms":       nextMs,
 	}
+	if ackMinute != "" {
+		reply[ackField] = ackMinute
+	}
+	if hasIface {
+		reply["host_interface_status"] = ifaceStatus
+	}
+	return reply
 }
 
 type AgentTransport struct {
@@ -672,19 +1054,21 @@ func (t AgentTransport) Call(link NodeConnection, body M, stats bool) M {
 	}
 	payload := M{"body": body, "stats": stats}
 	cipher := t.Control.Vault.Encrypt(payload)
-	waitCh, cancelWait := t.Control.hub().registerReceiptWaiter(commandID)
-	defer cancelWait()
-
-	transaction(t.Control.Settings.ControlDB, true, func(d *DB) {
-		d.Exec("DELETE FROM agent_commands WHERE state IN ('done','failed') AND updated_at<?", nowMinus(86400))
-		d.Exec("INSERT INTO agent_commands(id,node_id,action,body_ciphertext,created_at,updated_at) VALUES (?,?,?,?,?,?)", commandID, nodeID, action, cipher, now(), now())
-	})
-	t.Control.hub().notifyCommand(nodeID)
-
 	timeout := t.Timeout
 	if timeout <= 0 {
 		timeout = actionTimeout(body)
 	}
+	expiresAt := timestamp() + timeout.Seconds()
+	waitCh, cancelWait := t.Control.hub().registerReceiptWaiter(commandID)
+	defer cancelWait()
+
+	transaction(t.Control.Settings.ControlDB, true, func(d *DB) {
+		expireStaleAgentCommands(d, timestamp())
+		d.Exec("DELETE FROM agent_commands WHERE state IN ('done','failed') AND updated_at<?", nowMinus(86400))
+		d.Exec("INSERT INTO agent_commands(id,node_id,action,body_ciphertext,created_at,updated_at,expires_at) VALUES (?,?,?,?,?,?,?)", commandID, nodeID, action, cipher, now(), now(), expiresAt)
+	})
+	t.Control.hub().notifyCommand(nodeID)
+
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
 
@@ -746,4 +1130,27 @@ func (t AgentTransport) Call(link NodeConnection, body M, stats bool) M {
 
 func nowMinus(seconds int) string {
 	return time.Now().UTC().Add(-time.Duration(seconds) * time.Second).Format("2006-01-02T15:04:05.000000Z")
+}
+
+// Inventory and overview only need node totals. Building per-connection maps here
+// would make those cheap reads sort the fleet's active connections on every refresh.
+func (h *AgentHub) nodeRates(nodes []M, at time.Time) map[string]M {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	result := make(map[string]M, len(nodes))
+	cutoff := at.Add(-liveFreshnessWindow)
+	for _, n := range nodes {
+		id := str(n["id"])
+		st := h.liveNodes[id]
+		if st == nil || st.SampledAt.IsZero() {
+			continue
+		}
+		fresh := !st.SampledAt.Before(cutoff) && !st.ReceivedAt.Before(cutoff)
+		r := M{"fresh": fresh, "rate_valid": fresh && st.RateValid, "sampled_at": st.SampledAt.UTC().Format(time.RFC3339Nano), "received_at": st.ReceivedAt.Format(time.RFC3339Nano)}
+		if fresh {
+			r["upload_bps"], r["download_bps"], r["active_connections"] = st.UploadBps, st.DownloadBps, st.ActiveConnections
+		}
+		result[id] = r
+	}
+	return result
 }

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { ArrowLeft, Check, ChevronRight, Copy, LoaderCircle, Search, Server, Sparkles, Terminal, RefreshCw, Pencil } from 'lucide-react'
+import { ArrowLeft, Check, ChevronRight, Copy, LoaderCircle, PauseCircle, PlayCircle, Plus, Search, Server, Sparkles, Terminal, RefreshCw, Pencil, Trash2, Users, ArrowLeftRight } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ import { RestartNodeButton } from './node-tasks'
 import { formatTime } from '@/lib/format'
 
 type Draft = Schema['NodeDraft']
+type BootstrapTLS = NonNullable<Schema['NodeEnrollInput']['anytls']>
 type Billing = Schema['NodeBilling']
 type Job = Schema['NodeJob']
 type RecordValue = Record<string, unknown>
@@ -26,11 +27,11 @@ const text = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? St
 const emptyDraft = (): Draft => ({
   id: '',
   name: '',
-  region: '',
-  location: '',
-  group_id: '',
-  group_name: '',
-  connection: { address: '', version: '1.14.4-sbctl.2' },
+  region: 'unassigned',
+  location: '待设置',
+  group_id: 'grp_unassigned',
+  group_name: '待分配',
+  connection: { address: '', version: '1.14.4-sbctl.3' },
   container: '',
   config_dir: '/etc/sing-box',
   public_host: '',
@@ -41,6 +42,9 @@ const defaultBilling = (): Billing => ({
   reset_day: 1,
   accounting_mode: 'both',
   warn_percent: 80,
+  source: 'inbounds',
+  cycle_timezone: 'Asia/Singapore',
+  auto_drain_percent: 0,
 })
 
 function bytesToGibText(bytes: string): string {
@@ -78,20 +82,20 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
   const [gibInput, setGibInput] = useState(() => bytesToGibText(billing.quota_bytes))
   return <div className="space-y-4 rounded-xl border p-4">
     <div>
-      <h3 className="text-sm font-medium">月度流量包与账单设置（可选）</h3>
-      <p className="text-xs text-muted-foreground mt-1">填 0 表示不限制月流量；支持按每月固定账单日自动结算并触发预警。</p>
+      <h3 className="text-sm font-medium">代理入口月配额（可选）</h3>
+      <p className="text-xs text-muted-foreground mt-1">按 sing-box 入口累计字节计算用量，达到阈值时提醒。填 0 可关闭配额提醒。</p>
     </div>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <Field
         name="billing-quota-gib"
-        label="月流量上限 (GiB)"
+        label="代理入口月配额 (GiB)"
         type="number"
         value={gibInput}
         onChange={val => {
           setGibInput(val)
           onChange({ ...billing, quota_bytes: gibTextToBytes(val) })
         }}
-        placeholder="0（不限）或如 1024"
+        placeholder="0 关闭提醒，例如 1024"
         hint="1024 GiB = 1 TiB"
       />
       <Field
@@ -125,6 +129,50 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
         hint="达到百分比时触发告警"
       />
     </div>
+    <div className="grid gap-4 sm:grid-cols-3 pt-2 border-t">
+      <div className="field">
+        <Label>计费数据源</Label>
+        <FilterSelect
+          label="计费数据源"
+          value={billing.source ?? 'inbounds'}
+          onChange={val => onChange({ ...billing, source: val as Billing['source'] })}
+          options={[
+            { value: 'inbounds', label: '代理入口统计（sing-box）' },
+            { value: 'host_interface', label: '宿主机物理网卡（RX/TX）' },
+          ]}
+        />
+      </div>
+      <div className="field">
+        <Label>结算周期时区</Label>
+        <FilterSelect
+          label="结算周期时区"
+          value={billing.cycle_timezone || 'Asia/Singapore'}
+          onChange={val => onChange({ ...billing, cycle_timezone: val })}
+          options={(() => {
+            const base = [
+              { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8)' },
+              { value: 'UTC', label: 'UTC (标准协调时)' },
+              { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
+              { value: 'America/Los_Angeles', label: 'America/Los_Angeles' },
+              { value: 'Europe/London', label: 'Europe/London' },
+            ]
+            const cur = billing.cycle_timezone || 'Asia/Singapore'
+            return base.some(o => o.value === cur) ? base : [{ value: cur, label: cur }, ...base]
+          })()}
+        />
+      </div>
+      <Field
+        name="billing-auto-drain"
+        label="超额自动熔断阈值 (%)"
+        type="number"
+        value={String(billing.auto_drain_percent ?? 0)}
+        onChange={val => {
+          const n = Math.trunc(Number(val) || 0)
+          onChange({ ...billing, auto_drain_percent: n <= 0 ? 0 : Math.min(100, Math.max(50, n)) })
+        }}
+        hint="0 关闭；设 50~100 时达标自动排空凭据，新周期自动恢复"
+      />
+    </div>
   </div>
 }
 
@@ -140,6 +188,41 @@ function OnboardingHelp() {
   return <details className="panel p-5" open={open} onToggle={e => setOpen(e.currentTarget.open)}><summary className="cursor-pointer text-sm font-medium flex items-center gap-2"><Terminal size={16} />单容器零 SSH 部署说明</summary>{open && <div className="mt-5 space-y-3">{query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <><ol className="list-decimal pl-5 space-y-2 text-sm text-muted-foreground">{query.data.instructions.map(item => <li key={item}>{item}</li>)}</ol><p className="text-xs text-muted-foreground">受管 VPS 不再需要开启 SSH 授权、不需要创建双 Linux 账号或安装宿主机客户端 Agent 二进制。所有热重载、配置快照与实时流量均由单容器内嵌监管器完成。</p></>}</div>}</details>
 }
 
+function suggestedID(address: string) {
+  return address.trim() ? 'node_' + address.trim().toLowerCase().replace(/[^a-z0-9]/g, '_') : ''
+}
+
+function InstallCommand({ command }: { command: string }) {
+  const [copyState, setCopyState] = useState('')
+  const copy = async () => {
+    try { await navigator.clipboard.writeText(command); setCopyState('已复制') }
+    catch { setCopyState('请在下方文本框全选复制。') }
+  }
+  return <div className="space-y-2"><Button type="button" variant="outline" onClick={() => { void copy() }}><Copy size={14} />复制部署命令</Button><span role="status" className="ml-2 text-xs">{copyState}</span><details open={copyState.startsWith('请') || undefined}><summary className="cursor-pointer text-sm">查看部署命令</summary><Textarea aria-label="部署命令" readOnly value={command} rows={8} className="font-mono text-xs" /></details></div>
+}
+
+function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrollResult']; onAdopt: (id: string) => void }) {
+  const id = enrolled.node_id
+  const node = useQuery({ queryKey: ['node', id], queryFn: ({ signal }) => api.node(id, signal), refetchInterval: 4000 })
+  const config = useQuery({ queryKey: ['node-config', id], queryFn: ({ signal }) => api.nodeConfig(id, signal), refetchInterval: q => text(asRecord(q.state.data?.binding).bootstrap_inspection_id) ? false : 4000 })
+  const inspectionID = text(asRecord(config.data?.binding).bootstrap_inspection_id)
+  const inspection = useNodeJob(inspectionID)
+  const agent = node.data?.agent_state
+  const inspectReady = inspection.data?.state === 'completed'
+  return <section className="panel p-6 space-y-4" aria-label="单容器部署进度"><h2>部署节点 {id}</h2>
+    <p className="text-sm text-muted-foreground">在已安装 Docker Compose 的目标 VPS 上，用 root 终端粘贴一次。注册码有效期至 {formatTime(enrolled.expires_at, true)}。</p>
+    {enrolled.install_command && <InstallCommand command={enrolled.install_command} />}
+    <details><summary className="cursor-pointer text-sm">查看 compose.yaml</summary><Textarea aria-label="compose.yaml" readOnly value={enrolled.compose_yaml} rows={10} className="font-mono text-xs" /></details>
+    {node.error || config.error || inspection.error ? <p role="alert" className="field-error">{(node.error ?? config.error ?? inspection.error)?.message}</p> : <dl>
+      <KeyValue label="Agent 注册">{!node.data ? '读取中' : agent === 'online' ? '已注册，在线' : agent === 'offline' ? '已注册，当前离线' : '等待容器首次注册'}</KeyValue>
+      <KeyValue label="首次检查">{inspectReady ? '已收到检查回执' : inspection.data?.state === 'failed' ? inspection.data.message : inspectionID ? '检查已排队或正在执行' : '等待注册'}</KeyValue>
+      <KeyValue label="累计采样">{node.data?.quality.sampled_at ? formatTime(node.data.quality.sampled_at, true) : '等待有效采样'}</KeyValue>
+      <KeyValue label="业务入口">{node.data?.protocols.length ? '已登记协议入口，请在节点详情核对授权状态' : '尚未绑定用户入口'}</KeyValue>
+    </dl>}
+    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={{}} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button type="button" variant="outline" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
+  </section>
+}
+
 export function NodeSetupPage() {
   const { nodeId } = useParams({ strict: false }), edit = !!nodeId
   const saved = useQuery({ queryKey: ['node-config', nodeId], queryFn: ({ signal }) => api.nodeConfig(nodeId!, signal), enabled: edit })
@@ -153,48 +236,55 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const [recovered] = useState(() => {
     try {
       const raw = sessionStorage.getItem(recoveryKey)
-      return raw ? JSON.parse(raw) as { mode?: 'enroll' | 'adopt'; controlUrl?: string; draft?: Draft; billing?: Billing; step?: number; jobId?: string; inspectionId?: string; desiredContainer?: string; desiredImage?: string; submitKey?: string; version?: number } : null
+      return raw ? JSON.parse(raw) as { mode?: 'enroll' | 'adopt'; controlUrl?: string; firstTLS?: BootstrapTLS | null; trafficInterface?: string; draft?: Draft; billing?: Billing; step?: number; jobId?: string; inspectionId?: string; submitKey?: string; version?: number } : null
     } catch {
       return null
     }
   })
 
-  const [mode, setMode] = useState<'enroll' | 'adopt'>(edit ? 'adopt' : (recovered?.mode ?? 'adopt'))
+  const [mode, setMode] = useState<'enroll' | 'adopt'>(edit ? 'adopt' : (recovered?.mode ?? 'enroll'))
   const [draft, setDraft] = useState<Draft>(() => {
     const saved = recovered?.draft ?? initial?.draft ?? emptyDraft()
     return { ...saved, connection: { address: saved.connection.address, version: saved.connection.version } }
   })
   const [billing, setBilling] = useState<Billing>(recovered?.billing ?? initial?.billing ?? defaultBilling)
-  const [controlUrl, setControlUrl] = useState(() => recovered?.controlUrl ?? location.origin)
+  const [controlUrl, setControlUrl] = useState(() => recovered?.controlUrl ?? '')
+  const [trafficInterface, setTrafficInterface] = useState(recovered?.trafficInterface ?? '')
+  const [firstTLS, setFirstTLS] = useState<BootstrapTLS | null>(recovered?.firstTLS ?? null)
+  const updateTLS = (value: BootstrapTLS | null) => { setFirstTLS(value); setSubmitKey(crypto.randomUUID()) }
   const [enrolled, setEnrolled] = useState<Schema['NodeEnrollResult'] | null>(null)
-  const [copied, setCopied] = useState(false)
 
   const [step, setStep] = useState(recovered?.step ?? 1)
   const [jobId, setJobId] = useState(recovered?.jobId ?? '')
   const [inspectionId, setInspectionId] = useState(recovered?.inspectionId ?? '')
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
-  const [desiredContainer, setDesiredContainer] = useState(recovered?.desiredContainer ?? '')
-  const [desiredImage, setDesiredImage] = useState(recovered?.desiredImage ?? '')
   const [version] = useState(recovered?.version ?? initial?.version ?? 0)
   const [submitKey, setSubmitKey] = useState(() => recovered?.submitKey ?? crypto.randomUUID())
 
   const client = useQueryClient()
   const discovery = useQuery({ queryKey: ['node-discovery'], queryFn: ({ signal }) => api.nodeDiscovery(signal), enabled: step === 1 })
   const job = useNodeJob(jobId), inspection = useNodeJob(inspectionId)
+  const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: mode === 'enroll' })
+  const onboarding = useQuery({ queryKey: ['node-onboarding'], queryFn: ({ signal }) => api.nodeOnboarding(signal), enabled: mode === 'enroll' })
+  const resolvedControlUrl = controlUrl || onboarding.data?.control_url || location.origin
+  const availableGroups = groups.data ?? []
+  const selectHost = (address: string, name: string) => {
+    setDraft(d => ({ ...d, name, id: mode === 'enroll' ? suggestedID(address) : d.id, connection: { ...d.connection, address } }))
+    setSubmitKey(crypto.randomUUID())
+  }
 
   const enrollMutation = useMutation({
-    mutationFn: () => api.enrollNode({ draft, billing, control_url: controlUrl }, submitKey),
+    mutationFn: () => api.enrollNode({ draft, billing, control_url: resolvedControlUrl, ...(firstTLS && { anytls: firstTLS }), ...(trafficInterface && { traffic_interface: trafficInterface }) }, submitKey),
     onSuccess: result => {
       setEnrolled(result)
-      setSubmitKey(crypto.randomUUID())
       void client.invalidateQueries({ queryKey: ['nodes'] })
       void client.invalidateQueries({ queryKey: ['groups'] })
     },
   })
 
   const submit = useMutation({
-    mutationFn: (kind: 'inspect' | 'configure') => api.submitNodeJob({ kind, draft, inspection_id: inspectionId, expected_version: version, desired_container: desiredContainer, desired_image: desiredImage, billing }, submitKey),
+    mutationFn: (kind: 'inspect' | 'configure') => api.submitNodeJob({ kind, draft, inspection_id: inspectionId, expected_version: version, billing }, submitKey),
     onSuccess: (r, kind) => {
       setJobId(r.job_id)
       if (kind === 'inspect') setInspectionId(r.job_id)
@@ -207,11 +297,11 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
 
   useEffect(() => {
     try {
-      sessionStorage.setItem(recoveryKey, JSON.stringify({ mode, controlUrl, draft, billing, step, jobId, inspectionId, desiredContainer, desiredImage, submitKey, version }))
+      sessionStorage.setItem(recoveryKey, JSON.stringify({ mode, controlUrl, firstTLS, trafficInterface, draft, billing, step, jobId, inspectionId, submitKey, version }))
     } catch {
       /* best effort */
     }
-  }, [recoveryKey, mode, controlUrl, draft, billing, step, jobId, inspectionId, desiredContainer, desiredImage, submitKey, version])
+  }, [recoveryKey, mode, controlUrl, firstTLS, trafficInterface, draft, billing, step, jobId, inspectionId, submitKey, version])
 
   useEffect(() => {
     if (job.data?.state === 'completed' && step === 3) {
@@ -220,13 +310,14 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   }, [job.data?.state, recoveryKey, step])
 
   const update = (key: keyof Draft, value: string) => { setDraft(d => ({ ...d, [key]: value })); setSubmitKey(crypto.randomUUID()) }
-  const connection = (address: string) => { setDraft(d => ({ ...d, connection: { ...d.connection, address } })); setSubmitKey(crypto.randomUUID()) }
+  const connection = (address: string) => { setDraft(d => ({ ...d, id: mode === 'enroll' && (!d.id || d.id === suggestedID(d.connection.address)) ? suggestedID(address) : d.id, connection: { ...d.connection, address } })); setSubmitKey(crypto.randomUUID()) }
   const inspected = asRecord(inspection.data?.result)
 
   const handleEnroll = (e: FormEvent) => {
     e.preventDefault()
     setError('')
     if (!draft.connection.address.trim()) { setError('请输入节点 Tailscale 管理地址'); return }
+    if (trafficInterface && (!/^[A-Za-z0-9_.-]{1,15}$/.test(trafficInterface) || ['.', '..'].includes(trafficInterface))) { setError('请填写单个 Linux 网卡名（最多 15 个字符）。'); return }
     enrollMutation.mutate()
   }
   const review = (e: FormEvent) => {
@@ -251,12 +342,6 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
     }
   }, [job.data, client])
 
-  const copyCompose = async () => {
-    if (!enrolled) return
-    await navigator.clipboard.writeText(enrolled.compose_yaml)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
 
   return <>
     {initial ? <Link to="/nodes/$nodeId" params={{ nodeId: initial.draft.id }} search={{}} className="back-link"><ArrowLeft size={16} />返回节点管理</Link> : <BackLink to="/nodes" label="返回节点列表" />}
@@ -264,56 +349,59 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
 
     {!edit && <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="接入方式">
       <Button type="button" variant={mode === 'adopt' ? 'secondary' : 'outline'} onClick={() => { setMode('adopt'); setError('') }}><Search size={15} />检查与接管在线容器</Button>
-      <Button type="button" variant={mode === 'enroll' ? 'secondary' : 'outline'} onClick={() => { setMode('enroll'); setError('') }}><Sparkles size={15} />单容器快速登记（生成 compose.yaml）</Button>
+      <Button type="button" variant={mode === 'enroll' ? 'secondary' : 'outline'} onClick={() => { setMode('enroll'); setError('') }}><Sparkles size={15} />新 VPS 快速部署</Button>
     </div>}
 
-    {step === 1 && <section className="panel p-6 mb-5">
+    {step === 1 && (mode !== 'enroll' || !enrolled) && <section className="panel p-6 mb-5">
       <div className="flex items-center justify-between gap-3 mb-4">
         <div><h2>从 Tailscale 发现</h2><p className="text-sm text-muted-foreground mt-1">选择主机，或在下方手动填写 Tailscale 管理地址。</p></div>
         <Button variant="outline" aria-label="刷新发现主机" disabled={discovery.isFetching} onClick={() => discovery.refetch()}><RefreshCw className={discovery.isFetching ? 'animate-spin' : ''} /></Button>
       </div>
       {discovery.isPending ? <p role="status" className="text-sm text-muted-foreground">正在读取主机…</p> : discovery.error ? <p role="alert" className="field-error">{discovery.error.message}，仍可手动添加。</p> : <>
         <p className="text-xs text-muted-foreground mb-4">{discovery.data?.message} · {formatTime(discovery.data?.sampled_at)}</p>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{discovery.data?.hosts.map(host => <button key={host.address} type="button" className="rounded-xl border p-4 text-left hover:bg-muted transition-colors disabled:opacity-60" disabled={!!host.node_id && host.node_id !== initial?.draft.id} onClick={() => { connection(host.address); if (!draft.name) update('name', host.name) }}><div className="flex gap-2 items-center"><Server size={16} /><strong className="text-sm truncate">{host.name}</strong></div><div className="text-xs font-mono text-muted-foreground mt-2">{host.address}</div><div className="text-xs mt-2">{host.node_id ? '已登记' : host.online ? 'Tailscale 在线' : 'Tailscale 离线'} · {host.os}</div></button>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{discovery.data?.hosts.map(host => <button key={host.address} type="button" className="rounded-xl border p-4 text-left hover:bg-muted transition-colors disabled:opacity-60" disabled={!!host.node_id && host.node_id !== initial?.draft.id} onClick={() => selectHost(host.address, host.name)}><div className="flex gap-2 items-center"><Server size={16} /><strong className="text-sm truncate">{host.name}</strong></div><div className="text-xs font-mono text-muted-foreground mt-2">{host.address}</div><div className="text-xs mt-2">{host.node_id ? '已登记' : host.online ? 'Tailscale 在线' : 'Tailscale 离线'} · {host.os}</div></button>)}</div>
         {!discovery.data?.hosts.length && <p className="text-sm text-muted-foreground">暂无发现结果，请手动输入管理地址。</p>}
       </>}
     </section>}
 
     {mode === 'enroll' && !edit ? (
       <div className="space-y-5">
-        <form className="panel p-6 space-y-5" onSubmit={handleEnroll}>
-          <h2>节点标识与单容器参数</h2>
+        {!enrolled && <form className="panel p-6 space-y-5" onSubmit={handleEnroll}>
+          <h2>部署到 VPS</h2>
           <div className="grid gap-5 sm:grid-cols-2">
-            <Field name="enroll-id" label="节点 ID" value={draft.id} onChange={v => update('id', v)} required placeholder="node_hk" hint="小写字母开头，可用数字、下划线和短横线。" />
-            <Field name="enroll-name" label="节点名称" value={draft.name} onChange={v => update('name', v)} required placeholder="香港 01" />
-            <Field name="enroll-region" label="地区代码" value={draft.region} onChange={v => update('region', v)} required placeholder="hk" />
-            <Field name="enroll-location" label="位置" value={draft.location} onChange={v => update('location', v)} required placeholder="香港" />
-            <Field name="enroll-group" label="节点组 ID" value={draft.group_id} onChange={v => update('group_id', v)} required placeholder="grp_hk" />
-            <Field name="enroll-group-name" label="节点组名称" value={draft.group_name} onChange={v => update('group_name', v)} required placeholder="香港" />
             <Field name="enroll-address" label="Tailscale 管理地址" value={draft.connection.address} onChange={connection} required placeholder="100.70.0.10" />
-            <Field name="enroll-public-host" label="公网地址或域名（可选）" value={draft.public_host} onChange={v => update('public_host', v)} placeholder="hk.example.com" />
-            <Field name="enroll-config-dir" label="配置目录" value={draft.config_dir} onChange={v => update('config_dir', v)} required hint="映射到容器内 /etc/sing-box" />
-            <Field name="enroll-control-url" label="主控访问地址 (Tailscale URL)" value={controlUrl} onChange={v => { setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} required placeholder="http://100.64.0.1:8080" hint="供远端 sing-box 容器经 Tailscale 访问主控" />
+            <Field name="enroll-name" label="节点名称" value={draft.name} onChange={v => update('name', v)} required placeholder="香港 01" />
+            <div className="field"><Label htmlFor="enroll-group-choice">节点组</Label><select id="enroll-group-choice" className="h-10 rounded-md border bg-background px-3 text-sm" value={draft.group_id} onChange={e => {
+              const id = e.target.value
+              setDraft(d => ({ ...d, group_id: id, group_name: availableGroups.find(g => g.id === id)?.name ?? '待分配' }))
+              setSubmitKey(crypto.randomUUID())
+            }}>{!availableGroups.some(g => g.id === draft.group_id) && <option value={draft.group_id}>{draft.group_name}</option>}{availableGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
           </div>
-          <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(crypto.randomUUID()) }} />
+          <label className="flex items-center gap-2 text-sm"><Checkbox checked={!!firstTLS} onCheckedChange={v => updateTLS(v === true ? { port: 443, certificate_path: '', key_path: '' } : null)} />部署首个 AnyTLS 入口</label>
+          {firstTLS && <fieldset className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2"><legend className="px-1 text-sm font-medium">使用 VPS 上已有的 TLS 证书</legend>
+            <Field name="enroll-anytls-host" label="对外域名" required value={draft.public_host} onChange={v => update('public_host', v)} placeholder="hk.example.com" />
+            <Field name="enroll-anytls-port" label="AnyTLS 端口" type="number" required value={firstTLS.port ? String(firstTLS.port) : ''} onChange={v => updateTLS({ ...firstTLS, port: Number(v) })} />
+            <Field name="enroll-anytls-cert" label="VPS 证书文件路径" required value={firstTLS.certificate_path} onChange={v => updateTLS({ ...firstTLS, certificate_path: v })} placeholder="/etc/letsencrypt/live/hk.example.com/fullchain.pem" />
+            <Field name="enroll-anytls-key" label="VPS 私钥文件路径" required value={firstTLS.key_path} onChange={v => updateTLS({ ...firstTLS, key_path: v })} placeholder="/etc/letsencrypt/live/hk.example.com/privkey.pem" />
+            <p className="text-xs text-muted-foreground sm:col-span-2">证书和私钥在 VPS 上只读挂载。入口初始用户列表为空，确认接管并下发用户授权后才能使用。</p>
+          </fieldset>}
+          <details><summary className="cursor-pointer text-sm font-medium">高级设置</summary><div className="mt-4 grid gap-5 sm:grid-cols-2">
+            <Field name="enroll-id" label="节点 ID" value={draft.id} onChange={v => update('id', v)} required />
+            <Field name="enroll-region" label="地区代码" value={draft.region} onChange={v => update('region', v)} required />
+            <Field name="enroll-location" label="位置" value={draft.location} onChange={v => update('location', v)} required />
+            <Field name="enroll-group" label="节点组 ID" value={draft.group_id} onChange={v => update('group_id', v)} required />
+            <Field name="enroll-group-name" label="节点组名称" value={draft.group_name} onChange={v => update('group_name', v)} required />
+            {!firstTLS && <Field name="enroll-public-host" label="公网地址或域名（可选）" value={draft.public_host} onChange={v => update('public_host', v)} />}
+            <Field name="enroll-interface" label="VPS 公网网卡（可选）" value={trafficInterface} onChange={v => { setTrafficInterface(v); setSubmitKey(crypto.randomUUID()) }} placeholder="例如 ens3" hint="填写这台 VPS 的实际接口名。留空关闭网卡计量，使用前需选用支持网卡上报的节点镜像。" />
+            <Field name="enroll-config-dir" label="配置目录" value={draft.config_dir} onChange={v => update('config_dir', v)} required />
+            <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} required hint="VPS 需要能经 Tailscale 访问此地址。" />
+          </div><div className="mt-4"><BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(crypto.randomUUID()) }} /></div></details>
           {(error || enrollMutation.error) && <p role="alert" className="field-error">{error || enrollMutation.error?.message}</p>}
-          <div className="flex justify-end"><Button type="submit" disabled={enrollMutation.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}登记节点并生成单容器 Compose</Button></div>
-        </form>
-
-        {enrolled && <section className="panel p-6 space-y-4 border-primary/40" aria-label="单容器部署配置">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="flex items-center gap-2"><Check size={18} className="text-primary" />节点 {enrolled.node_id} 已登记，请启动单容器</h2>
-              <p className="text-xs text-muted-foreground mt-1">一次性注册码有效期至 {formatTime(enrolled.expires_at, true)}。请先将 SING_BOX_IMAGE 设为带内嵌 sbctl Agent 的镜像。容器首次启动后会换取持久凭据。</p>
-            </div>
-            <div className="flex gap-2">
-              <Button type="button" variant="outline" onClick={() => { void copyCompose() }}><Copy size={14} />{copied ? '已复制' : '复制 compose.yaml'}</Button>
-              <Button type="button" onClick={() => { setMode('adopt') }}>容器已启动，去检查接管 <ChevronRight size={15} /></Button>
-            </div>
-          </div>
-          <Textarea readOnly value={enrolled.compose_yaml} rows={15} className="font-mono text-xs" />
-          <div className="flex justify-end"><Link to="/nodes/$nodeId" params={{ nodeId: enrolled.node_id }} search={{}} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></div>
-        </section>}
+          <div className="flex justify-end"><Button type="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>
+        </form>}
+        {enrolled && <EnrollmentProgress enrolled={enrolled} onAdopt={inspectionID => {
+          setMode('adopt'); setError(''); setConfirmed(false); setSubmitKey(crypto.randomUUID()); setInspectionId(inspectionID); setJobId(inspectionID); setStep(inspectionID ? 2 : 1)
+        }} />}
 
         <OnboardingHelp />
       </div>
@@ -344,17 +432,14 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
               <h2>实际运行信息</h2>
               <dl className="mt-4">
                 <KeyValue label="容器">{text(inspected.container)}</KeyValue>
-                <KeyValue label="镜像标签"><code className="break-all">{text(inspected.image)}</code></KeyValue>
-                <KeyValue label="实际镜像摘要"><code className="break-all text-xs">{text(inspected.engine_build_id)}</code></KeyValue>
+                <KeyValue label="内核报告的镜像名称"><code className="break-all">{text(inspected.image)}</code></KeyValue>
+                <KeyValue label="内核构建标识"><code className="break-all text-xs">{text(inspected.engine_build_id)}</code></KeyValue>
                 <KeyValue label="内核版本">{text(inspected.version)}</KeyValue>
                 <KeyValue label="保留现有用户">{text(inspected.preserved_users)} 个协议凭据</KeyValue>
                 <KeyValue label="入口">{Array.isArray(inspected.endpoints) ? inspected.endpoints.map(v => { const ep = asRecord(v); return `${text(ep.protocol)} :${text(ep.port)}` }).join(' / ') || '—' : '—'}</KeyValue>
               </dl>
             </div>
-            <div className="grid gap-5 sm:grid-cols-2">
-              <Field name="desired-container" label="接管后的容器名称" value={desiredContainer} onChange={v => { setDesiredContainer(v); setSubmitKey(crypto.randomUUID()); setConfirmed(false) }} hint="留空则保留当前容器名称。" placeholder={text(inspected.container)} />
-              <Field name="desired-image" label="接管后的镜像引用" value={desiredImage} onChange={v => { setDesiredImage(v); setSubmitKey(crypto.randomUUID()); setConfirmed(false) }} hint="留空则保留当前自研镜像。" placeholder={text(inspected.image)} />
-            </div>
+            <p className="text-sm text-muted-foreground">镜像和容器名称由 VPS 上的 Compose 管理。换镜像后在此重新检查并绑定。</p>
             <div>
               <h2 className="mb-4">节点信息</h2>
               <div className="grid gap-5 sm:grid-cols-2">
@@ -374,53 +459,106 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
           </form>}
           {inspection.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>返回修改连接</Button>}
         </div>}
-        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存。单容器热重载与实时流量采集已就绪，可进入详情检查。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={{}} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>重新检查配置</Button>}</section>}
+        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={{}} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>重新检查配置</Button>}</section>}
       </>
     )}
   </>
 }
 
-export function NodeManagementPanel({ nodeId }: { nodeId: string }) {
+export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string; node?: Schema['Node'] }) {
   const client = useQueryClient(), navigate = useNavigate(), config = useQuery({ queryKey: ['node-config', nodeId], queryFn: ({ signal }) => api.nodeConfig(nodeId, signal) })
+  const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), enabled: !propNode })
+  const currentNode = propNode ?? nodeQuery.data
+  const enabled = currentNode?.enabled ?? true
   const [jobId, setJobId] = useState(''), [editOpen, setEditOpen] = useState(false), [draft, setDraft] = useState<Draft | null>(null), [billing, setBilling] = useState<Billing>(defaultBilling)
-  const [metadataKey, setMetadataKey] = useState(() => crypto.randomUUID()), [agentCode, setAgentCode] = useState('')
+  const [metadataKey, setMetadataKey] = useState(() => crypto.randomUUID()), [agentRegistration, setAgentRegistration] = useState<Schema['AgentRegistration'] | null>(null)
+  const [reconcileOpen, setReconcileOpen] = useState(false), [reconcileReason, setReconcileReason] = useState('同步分组用户节点授权'), [reconcileKey, setReconcileKey] = useState(() => crypto.randomUUID()), [reconcileNotice, setReconcileNotice] = useState<Schema['GrantReconcileResult'] | null>(null)
+  const [routesOpen, setRoutesOpen] = useState(false), [routeDrafts, setRouteDrafts] = useState<Schema['NodeRouteItem'][]>([]), [routesKey, setRoutesKey] = useState(() => crypto.randomUUID())
+  const routesQuery = useQuery({ queryKey: ['node-routes', nodeId], queryFn: ({ signal }) => api.nodeRoutes(nodeId, signal), enabled: routesOpen })
+  const [lifecycleOpen, setLifecycleOpen] = useState(false), [lifecycleReason, setLifecycleReason] = useState(''), [reconcileOnEnable, setReconcileOnEnable] = useState(true), [lifecycleKey, setLifecycleKey] = useState(() => crypto.randomUUID())
+  const [deleteOpen, setDeleteOpen] = useState(false), [deleteReason, setDeleteReason] = useState('下线并移除节点'), [deleteConfirm, setDeleteConfirm] = useState(''), [forceOffline, setForceOffline] = useState(false), [deleteKey, setDeleteKey] = useState(() => crypto.randomUUID())
   const job = useNodeJob(jobId)
   const check = useMutation({ mutationFn: () => api.submitNodeJob({ kind: 'check', draft: config.data!.draft, inspection_id: '', expected_version: config.data!.version }, crypto.randomUUID()), onSuccess: r => { setJobId(r.job_id); void client.invalidateQueries({ queryKey: ['node-jobs', nodeId] }) } })
   const save = useMutation({
     mutationFn: () => api.updateNodeMetadata(nodeId, { draft: draft!, version: config.data!.version, billing }, metadataKey),
     onSuccess: async () => {
       setEditOpen(false)
-      await client.invalidateQueries({ queryKey: ['node-config', nodeId] })
-      await client.invalidateQueries({ queryKey: ['node', nodeId] })
-      await client.invalidateQueries({ queryKey: ['nodes'] })
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
+        client.invalidateQueries({ queryKey: ['node', nodeId] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+      ])
     },
   })
-  const registerAgent = useMutation({ mutationFn: () => api.agentRegistration(nodeId, crypto.randomUUID()), onSuccess: result => setAgentCode(result.registration_code) })
+  const reconcile = useMutation({
+    mutationFn: () => api.reconcileNodeGrants(nodeId, { reason: reconcileReason.trim() || undefined }, reconcileKey),
+    onSuccess: async res => {
+      setReconcileOpen(false)
+      setReconcileNotice(res)
+      await Promise.all(['node', 'nodes', 'users', 'operations', 'overview'].map(k => client.invalidateQueries({ queryKey: [k] })))
+    },
+  })
+  const saveRoutes = useMutation({
+    mutationFn: () => api.saveNodeRoutes(nodeId, { routes: routeDrafts }, routesKey),
+    onSuccess: async () => {
+      setRoutesOpen(false)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node-routes', nodeId] }),
+        client.invalidateQueries({ queryKey: ['users'] }),
+        client.invalidateQueries({ queryKey: ['operations'] }),
+      ])
+    },
+  })
+  const toggleLifecycle = useMutation({
+    mutationFn: () => enabled
+      ? api.disableNode(nodeId, { version: config.data!.version, reason: lifecycleReason.trim() }, lifecycleKey)
+      : api.enableNode(nodeId, { version: config.data!.version, reason: lifecycleReason.trim(), reconcile_grants: reconcileOnEnable }, lifecycleKey),
+    onSuccess: async () => {
+      setLifecycleOpen(false)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
+        client.invalidateQueries({ queryKey: ['node', nodeId] }),
+        ...['nodes', 'users', 'operations', 'overview', 'alerts'].map(k => client.invalidateQueries({ queryKey: [k] })),
+      ])
+    },
+  })
+  const removeNode = useMutation({
+    mutationFn: () => api.deleteNode(nodeId, { version: config.data!.version, reason: deleteReason.trim(), force_offline: forceOffline }, deleteKey),
+    onSuccess: async () => {
+      setDeleteOpen(false)
+      client.removeQueries({ queryKey: ['node', nodeId], exact: true })
+      client.removeQueries({ queryKey: ['node-config', nodeId], exact: true })
+      await Promise.all(['nodes', 'groups', 'operations', 'overview', 'alerts'].map(k => client.invalidateQueries({ queryKey: [k] })))
+      await navigate({ to: '/nodes', search: {} })
+    },
+  })
+  const registerAgent = useMutation({ mutationFn: () => api.agentRegistration(nodeId, crypto.randomUUID()), onSuccess: result => setAgentRegistration(result) })
   useEffect(() => { if (job.data && ['completed', 'failed'].includes(job.data.state)) void client.invalidateQueries({ queryKey: ['node-config', nodeId] }) }, [job.data, client, nodeId])
   if (config.isPending || config.error) return <DataState loading={config.isPending} error={config.error} retry={() => config.refetch()} />
   const binding = asRecord(config.data.binding), last = asRecord(config.data.last_check), busy = check.isPending || ['queued', 'running'].includes(job.data?.state ?? '')
 
   return <section className="panel p-5 sm:p-6 space-y-5" aria-label="sing-box 管理">
     <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h2>sing-box 管理</h2><p className="text-sm text-muted-foreground mt-2">经单容器内嵌 Agent 执行无损热重载、健康检查，或编辑节点信息与月配额。</p></div>
+      <div><h2>sing-box 管理</h2><p className="text-sm text-muted-foreground mt-2">查看节点绑定与检查回执，可编辑节点信息、配置月配额及管理节点生命周期。</p></div>
       <div className="flex flex-wrap gap-2">
         <Button variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(crypto.randomUUID()); save.reset(); setEditOpen(true) }}><Pencil size={14} />编辑信息</Button>
+        <Button variant="outline" onClick={async () => { setRoutesKey(crypto.randomUUID()); saveRoutes.reset(); setRoutesOpen(true); const data = await routesQuery.refetch(); if (data.data) setRouteDrafts(data.data.routes) }}><ArrowLeftRight size={14} />订阅路由</Button>
         <Button variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}检查节点</Button>
+        <Button variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason('同步分组用户节点授权'); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步分组授权</Button>
         <Button variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '正在生成…' : '重签容器注册码'}</Button>
         <RestartNodeButton config={config.data} />
+        <Button variant="outline" disabled={busy} onClick={() => { setLifecycleReason(enabled ? '管理员暂停节点维护' : '节点恢复上线启用'); setReconcileOnEnable(true); setLifecycleKey(crypto.randomUUID()); toggleLifecycle.reset(); setLifecycleOpen(true) }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停排空' : '恢复启用'}</Button>
+        {!enabled && <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason('下线并移除节点'); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(crypto.randomUUID()); removeNode.reset(); setDeleteOpen(true) }}><Trash2 size={14} />移除节点</Button>}
         <Button onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: {} })}>更新绑定</Button>
       </div>
     </div>
+    {!enabled && <div className="notice notice-warning" role="status"><p>当前节点已暂停排空，不参与新用户授权与订阅发布；可随时恢复启用或彻底移除（保留历史流量与账单记录）。</p></div>}
+    {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '当前节点所属分组内所有活跃用户均已具备有效访问凭证，无需额外补发。'}</p></div>}
     {registerAgent.error && <p role="alert" className="field-error">{registerAgent.error.message}</p>}
-    {agentCode && <div className="notice space-y-2">
-      <p className="text-sm font-medium">单容器一次性注册码（15 分钟有效）</p>
-      <code className="block break-all text-xs">{agentCode}</code>
-      <p className="text-xs text-muted-foreground">选择带内嵌 sbctl Agent 的镜像，设置以下环境变量完成注册：</p>
-      <pre className="rounded bg-background/70 p-2 font-mono text-xs overflow-x-auto">{`SBCTL_CONTROL_URL=${location.origin}\nSBCTL_NODE_ID=${nodeId}\nSBCTL_REGISTRATION_CODE=${agentCode}`}</pre>
-    </div>}
+    {agentRegistration && <div className="notice space-y-2"><p>单容器注册码有效期至 {formatTime(agentRegistration.expires_at, true)}</p>{agentRegistration.install_command ? <InstallCommand command={agentRegistration.install_command} /> : <code className="block break-all text-xs">{agentRegistration.registration_code}</code>}</div>}
     <dl>
       <KeyValue label="容器名称">{text(binding.container) || '单容器（待首次绑定检查）'}</KeyValue>
-      <KeyValue label="镜像"><code className="break-all">{text(binding.image) || '等待确认镜像'}</code></KeyValue>
+      <KeyValue label="内核报告的镜像名称"><code className="break-all">{text(binding.image) || '等待确认镜像'}</code></KeyValue>
       <KeyValue label="配置目录">{config.data.draft.config_dir}</KeyValue>
       <KeyValue label="节点组">{config.data.draft.group_name || config.data.draft.group_id || '—'}</KeyValue>
       <KeyValue label="最近检查">{formatTime(config.data.checked_at)}</KeyValue>
@@ -429,7 +567,7 @@ export function NodeManagementPanel({ nodeId }: { nodeId: string }) {
     {Array.isArray(last.checks) && <details key={job.data?.state === 'completed' ? jobId : 'saved'} open={job.data?.state === 'completed' || undefined}><summary className="cursor-pointer text-sm min-h-11 flex items-center">查看检查结果（{last.checks.length} 项）</summary><div className="space-y-2"><p className="text-xs text-muted-foreground">{formatTime(text(last.checked_at))}{text(last.template_hash) && ` · 配置 ${text(last.template_hash).slice(0, 12)}`}</p>{last.checks.map((v, i) => { const c = asRecord(v); return <div key={i} className="rounded-lg bg-muted p-3 text-sm"><strong>{c.status === 'not_applicable' ? '不适用' : c.status === 'not_run' ? '未执行' : c.ok ? '通过' : '需处理'} · {text(c.name)}</strong><p className="text-muted-foreground mt-1">{text(c.message)}</p></div> })}</div></details>}
     <Dialog open={editOpen} onOpenChange={setEditOpen}>
       <DialogContent className="sm:max-w-2xl">
-        <DialogHeader><DialogTitle>编辑节点信息与月度配额</DialogTitle><DialogDescription>调整节点标签、所属分组及月度流量计费规则。</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>编辑节点信息与月度配额</DialogTitle><DialogDescription>调整节点标签、所属分组和代理入口月配额。</DialogDescription></DialogHeader>
         {draft && <form className="space-y-4" onSubmit={e => { e.preventDefault(); save.mutate() }}>
           <div className="grid gap-4 sm:grid-cols-2">
             {([['name', '节点名称'], ['region', '地区代码'], ['location', '位置'], ['group_id', '节点组 ID'], ['group_name', '节点组名称']] as const).map(([key, label]) => <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(crypto.randomUUID()) }} required />)}
@@ -437,6 +575,77 @@ export function NodeManagementPanel({ nodeId }: { nodeId: string }) {
           <BillingEditor key={nodeId + String(config.data.version)} billing={billing} onChange={b => { setBilling(b); setMetadataKey(crypto.randomUUID()) }} />
           {save.error && <p role="alert" className="field-error">{save.error.message}</p>}
           <DialogFooter><Button type="button" variant="outline" onClick={() => setEditOpen(false)}>取消</Button><Button type="submit" disabled={save.isPending}>保存信息</Button></DialogFooter>
+        </form>}
+      </DialogContent>
+    </Dialog>
+    <Dialog open={reconcileOpen} onOpenChange={v => { if (!reconcile.isPending) setReconcileOpen(v) }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>同步分组用户授权？</DialogTitle><DialogDescription>检查所属分组「{config.data.draft.group_name || config.data.draft.group_id}」中的全部活跃用户，为缺少此节点或新协议入口凭据的用户批量签发凭证并更新订阅（不会修改或中断现有用户的已有凭证）。</DialogDescription></DialogHeader>
+        <form className="space-y-4" onSubmit={e => { e.preventDefault(); reconcile.mutate() }}>
+          <Field name="reconcile-reason" label="变更说明" value={reconcileReason} onChange={v => { setReconcileReason(v); setReconcileKey(crypto.randomUUID()) }} />
+          {reconcile.error && <p role="alert" className="field-error">{reconcile.error.message}</p>}
+          <DialogFooter><Button type="button" variant="outline" disabled={reconcile.isPending} onClick={() => setReconcileOpen(false)}>取消</Button><Button type="submit" disabled={reconcile.isPending}>{reconcile.isPending && <LoaderCircle className="animate-spin" />}确认同步</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={lifecycleOpen} onOpenChange={v => { if (!toggleLifecycle.isPending) setLifecycleOpen(v) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{enabled ? `暂停并排空「${config.data.draft.name}」？` : `恢复启用「${config.data.draft.name}」？`}</DialogTitle>
+          <DialogDescription>{enabled ? '暂停后将立即从用户订阅移除该节点，并撤销其上的全部活跃凭据；后续新增或同步授权不再纳入此节点。历史流量与账单数据完整保留。' : '恢复后节点将重新进入可授权资源池，可选择立即为同分组活跃用户签发访问凭证。'}</DialogDescription>
+        </DialogHeader>
+        <form className="space-y-4" onSubmit={e => { e.preventDefault(); toggleLifecycle.mutate() }}>
+          <Field name="lifecycle-reason" label={enabled ? '暂停原因' : '恢复原因'} required value={lifecycleReason} onChange={v => { setLifecycleReason(v); setLifecycleKey(crypto.randomUUID()) }} />
+          {!enabled && <label htmlFor="reconcile-on-enable" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="reconcile-on-enable" checked={reconcileOnEnable} onCheckedChange={v => { setReconcileOnEnable(v === true); setLifecycleKey(crypto.randomUUID()) }} className="mt-1" /><span>恢复后立即为同分组活跃用户同步授权</span></label>}
+          {toggleLifecycle.error && <p role="alert" className="field-error">{toggleLifecycle.error.message}</p>}
+          <DialogFooter><Button type="button" variant="outline" disabled={toggleLifecycle.isPending} onClick={() => setLifecycleOpen(false)}>取消</Button><Button type="submit" variant={enabled ? 'destructive' : 'default'} disabled={toggleLifecycle.isPending || !lifecycleReason.trim()}>{toggleLifecycle.isPending && <LoaderCircle className="animate-spin" />}{enabled ? '确认暂停排空' : '确认恢复启用'}</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={deleteOpen} onOpenChange={v => { if (!removeNode.isPending) setDeleteOpen(v) }}>
+      <DialogContent>
+        <DialogHeader><DialogTitle>移除已暂停节点「{config.data.draft.name}」？</DialogTitle><DialogDescription>移除后不可恢复，将清理节点绑定、凭据与控制库任务记录；该节点在统计库中的历史流量与月账单数据会保留用于对账审计。</DialogDescription></DialogHeader>
+        <form className="space-y-4" onSubmit={e => { e.preventDefault(); removeNode.mutate() }}>
+          <Field name="delete-reason" label="移除原因" required value={deleteReason} onChange={v => { setDeleteReason(v); setDeleteKey(crypto.randomUUID()) }} />
+          <Field name="delete-confirm" label="输入“删除”确认" required value={deleteConfirm} onChange={setDeleteConfirm} placeholder="删除" />
+          <label htmlFor="force-offline-delete" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="force-offline-delete" checked={forceOffline} onCheckedChange={v => { setForceOffline(v === true); setDeleteKey(crypto.randomUUID()) }} className="mt-1" /><span>VPS 已永久销毁，强制移除未确认撤销的离线节点</span></label>
+          {removeNode.error && <p role="alert" className="field-error">{removeNode.error.message}</p>}
+          <DialogFooter><Button type="button" variant="outline" disabled={removeNode.isPending} onClick={() => setDeleteOpen(false)}>取消</Button><Button type="submit" variant="destructive" disabled={removeNode.isPending || !deleteReason.trim() || deleteConfirm !== '删除'}>{removeNode.isPending && <LoaderCircle className="animate-spin" />}确认移除</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+    <Dialog open={routesOpen} onOpenChange={v => { if (!saveRoutes.isPending) setRoutesOpen(v) }}>
+      <DialogContent className="sm:max-w-2xl">
+        <DialogHeader><DialogTitle>订阅中转路由与标签覆盖</DialogTitle><DialogDescription>仅调整用户公开订阅里下发的显示名称、中转接入域名/IP 和端口，不修改 VPS 上的 sing-box 真实监听配置。</DialogDescription></DialogHeader>
+        {routesQuery.isPending && !routeDrafts.length ? <DataState loading error={routesQuery.error} retry={() => routesQuery.refetch()} /> : <form className="space-y-4" onSubmit={e => { e.preventDefault(); saveRoutes.mutate() }}>
+          <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
+            {routeDrafts.map((item, idx) => <div key={idx} className="rounded-lg border p-3 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="w-52">
+                  <FilterSelect
+                    label="适用入口"
+                    value={item.inbound_id}
+                    onChange={val => setRouteDrafts(prev => prev.map((r, i) => i === idx ? { ...r, inbound_id: val } : r))}
+                    options={[
+                      { value: '*', label: '全部入口 (*)' },
+                      ...(currentNode?.inbounds ?? []).filter(ib => ib.inbound_id).map(ib => ({ value: ib.inbound_id!, label: `${ib.tag} (${ib.protocol})` })),
+                      ...(item.inbound_id !== '*' && !(currentNode?.inbounds ?? []).some(ib => ib.inbound_id === item.inbound_id) ? [{ value: item.inbound_id, label: item.inbound_id }] : []),
+                    ]}
+                  />
+                </div>
+                <Button type="button" variant="ghost" className="text-destructive" onClick={() => { setRouteDrafts(prev => prev.filter((_, i) => i !== idx)); setRoutesKey(crypto.randomUUID()) }}><Trash2 size={14} />删除</Button>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <Field name={`route-label-${idx}`} label="自定义节点名" value={item.route_label} placeholder="如 香港IEPL-01" onChange={val => { setRouteDrafts(prev => prev.map((r, i) => i === idx ? { ...r, route_label: val } : r)); setRoutesKey(crypto.randomUUID()) }} />
+                <Field name={`route-server-${idx}`} label="中转覆盖地址" value={item.server_override} placeholder="cdn.example.com" onChange={val => { setRouteDrafts(prev => prev.map((r, i) => i === idx ? { ...r, server_override: val } : r)); setRoutesKey(crypto.randomUUID()) }} />
+                <Field name={`route-port-${idx}`} label="覆盖端口 (0 不改)" type="number" value={String(item.port_override)} onChange={val => { const p = Math.min(65535, Math.max(0, Math.trunc(Number(val) || 0))); setRouteDrafts(prev => prev.map((r, i) => i === idx ? { ...r, port_override: p } : r)); setRoutesKey(crypto.randomUUID()) }} />
+              </div>
+            </div>)}
+            {!routeDrafts.length && <p className="text-sm text-muted-foreground">当前未配置路由覆盖，公开订阅默认使用节点直连地址和 &lt;节点ID&gt;-&lt;协议&gt; 命名。</p>}
+          </div>
+          <Button type="button" variant="outline" onClick={() => { setRouteDrafts(prev => [...prev, { inbound_id: '*', route_label: '', server_override: '', port_override: 0 }]); setRoutesKey(crypto.randomUUID()) }}><Plus size={14} />新增覆盖规则</Button>
+          {saveRoutes.error && <p role="alert" className="field-error">{saveRoutes.error.message}</p>}
+          <DialogFooter><Button type="button" variant="outline" disabled={saveRoutes.isPending} onClick={() => setRoutesOpen(false)}>取消</Button><Button type="submit" disabled={saveRoutes.isPending}>{saveRoutes.isPending ? '保存并更新订阅…' : '保存路由并刷新订阅'}</Button></DialogFooter>
         </form>}
       </DialogContent>
     </Dialog>

@@ -15,15 +15,15 @@ func TestUserManagementMetadataArchiveAndSubscription(t *testing.T) {
 	id := str(u["id"])
 	revision := integer(u["revision"])
 	version := int64(0)
-	saved := c.EditUser("admin", "management-edit-01", id, UserMetadata{&version, "新名称", "用户备注"})
-	if digest(saved) != digest(c.EditUser("admin", "management-edit-01", id, UserMetadata{&version, "新名称", "用户备注"})) {
+	saved := c.EditUser("admin", "management-edit-01", id, UserMetadata{Version: &version, DisplayName: "新名称", Note: "用户备注"})
+	if digest(saved) != digest(c.EditUser("admin", "management-edit-01", id, UserMetadata{Version: &version, DisplayName: "新名称", Note: "用户备注"})) {
 		t.Fatal("metadata retry differs")
 	}
 	u = Views{c.Settings}.Users()[0]
 	if u["display_name"] != "新名称" || integer(u["revision"]) != revision || integer(u["metadata_version"]) != 1 {
 		t.Fatal(u)
 	}
-	expectFault(t, "STALE_REVISION", func() { c.EditUser("admin", "management-edit-02", id, UserMetadata{&version, "过时修改", ""}) })
+	expectFault(t, "STALE_REVISION", func() { c.EditUser("admin", "management-edit-02", id, UserMetadata{Version: &version, DisplayName: "过时修改", Note: ""}) })
 	archive := ArchiveUsers{[]UserVersion{{id, 1, revision}}, true}
 	expectFault(t, "ARCHIVE_NOT_READY", func() { c.ArchiveUsers("admin", "management-arch-01", archive) })
 	link := c.SubscriptionLink("admin", "management-link-01", id)

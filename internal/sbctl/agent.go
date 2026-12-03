@@ -69,10 +69,13 @@ func verifyConfigCredentials(settings NodeSettings, req NodeRequest, previous *N
 		matched := false
 		for _, entry := range array(inbound["users"]) {
 			user := mapping(entry)
-			if str(user["name"]) != c.UserID || str(user["password"]) != c.Password {
+			if str(user["name"]) != c.UserID {
 				continue
 			}
-			if c.Protocol == "tuic" && (c.UUID == nil || !strings.EqualFold(str(user["uuid"]), *c.UUID)) {
+			if (c.Protocol == "anytls" || c.Protocol == "tuic" || c.Protocol == "trojan" || c.Protocol == "hysteria2" || c.Protocol == "shadowsocks") && str(user["password"]) != c.Password {
+				continue
+			}
+			if (c.Protocol == "tuic" || c.Protocol == "vless" || c.Protocol == "vmess") && (c.UUID == nil || !strings.EqualFold(str(user["uuid"]), *c.UUID)) {
 				continue
 			}
 			matched = true
@@ -98,7 +101,7 @@ func verifyConfigCredentials(settings NodeSettings, req NodeRequest, previous *N
 	for _, raw := range array(active["inbounds"]) {
 		inbound := mapping(raw)
 		proto := str(inbound["type"])
-		if proto != "anytls" && proto != "tuic" {
+		if !isManagedProtocol(proto) {
 			continue
 		}
 		tag := str(inbound["tag"])
@@ -223,15 +226,38 @@ func (a *Agent) Render(r NodeRequest) []byte {
 		}
 		for _, c := range usersByTag[tag] {
 			for _, fixed := range users {
-				if str(fixed["password"]) == c.Password || (c.Protocol == "tuic" && str(fixed["uuid"]) == str(*c.UUID)) {
+				uuidConflict := (c.Protocol == "tuic" || c.Protocol == "vless" || c.Protocol == "vmess") && c.UUID != nil && strings.EqualFold(str(fixed["uuid"]), *c.UUID)
+				pwConflict := (c.Protocol == "anytls" || c.Protocol == "tuic" || c.Protocol == "trojan" || c.Protocol == "hysteria2" || c.Protocol == "shadowsocks") && c.Password != "" && str(fixed["password"]) == c.Password
+				if uuidConflict || pwConflict {
 					fail("CREDENTIAL_CONFLICT", "凭据与节点保留用户冲突")
 				}
 			}
-			u := M{"name": c.UserID, "password": c.Password}
-			if c.Protocol == "tuic" {
-				u["uuid"] = c.UUID
+			u := M{"name": c.UserID}
+			switch c.Protocol {
+			case "tuic":
+				u["password"] = c.Password
+				if c.UUID != nil {
+					u["uuid"] = c.UUID
+				}
+			case "vless":
+				if c.UUID != nil {
+					u["uuid"] = c.UUID
+				}
+				if ep.Flow != "" {
+					u["flow"] = ep.Flow
+				}
+			case "vmess":
+				if c.UUID != nil {
+					u["uuid"] = c.UUID
+				}
+				u["alterId"] = 0
+			default:
+				u["password"] = c.Password
 			}
 			users = append(users, u)
+		}
+		if len(users) == 0 && ep.Protocol == "shadowsocks" && !strings.HasPrefix(str(i["method"]), "2022-") && str(i["password"]) == "" {
+			i["managed"] = true
 		}
 		i["users"] = users
 	}

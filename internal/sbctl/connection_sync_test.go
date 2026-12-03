@@ -49,3 +49,25 @@ func TestConnectionFeedPagesAndResumes(t *testing.T) {
 		t.Fatalf("pagination failed to persist traffic or gap: total=%v gap=%v", report["total"], report["history_gap"])
 	}
 }
+
+func TestPushedConnectionAcknowledgementSurvivesAgentRewind(t *testing.T) {
+	c := testControl(t)
+	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	tr.Initialize()
+	s := historySnapshot(1, now(), "0", "0")
+	tr.Ingest(s.NodeID, s)
+	row := TrafficConnection{ID: "conn_first", StartedAt: now(), Upload: "1", Download: "2"}
+	tr.IngestConnectionBatch(s.NodeID, s.LedgerID, 0, 1, false, []TrafficConnection{row})
+	if ack := tr.IngestConnectionBatch(s.NodeID, s.LedgerID, 0, 0, true, nil); ack != 1 {
+		t.Fatalf("rewind acknowledged %d", ack)
+	}
+	report := Views{c.Settings}.TrafficConnections(url.Values{"node": {s.NodeID}})
+	if report["history_gap"] != false || integer(report["total"]) != 1 {
+		t.Fatalf("already persisted page changed coverage: %v %v", report["history_gap"], report["total"])
+	}
+	tr.IngestConnectionBatch(s.NodeID, s.LedgerID, 1, 1, true, nil)
+	report = Views{c.Settings}.TrafficConnections(url.Values{"node": {s.NodeID}})
+	if report["history_gap"] != true {
+		t.Fatal("explicit loss at the current cursor was discarded")
+	}
+}

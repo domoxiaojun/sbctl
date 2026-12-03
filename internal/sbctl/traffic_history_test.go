@@ -28,8 +28,8 @@ func TestTrafficHistoryUpgradeDatesAndFilters(t *testing.T) {
 	result := view.TrafficReport(url.Values{"from": {"2026-01-02"}, "to": {"2026-01-02"}, "node": {"node_hk"}, "protocol": {"vmess"}, "q": {"23323"}})
 	node := mapping(array(result["nodes"])[0])
 	row := mapping(array(node["inbounds"])[0])
-	if row["upload_bytes"] != "300" || row["download_bytes"] != "400" || node["inbound_upload_bytes"] != "300" {
-		t.Fatal("UTC+8 day or integer precision", row)
+	if row["upload_bytes"] != "0" || row["download_bytes"] != "0" || mapping(array(result["periods"])[0])["status"] != "partial" {
+		t.Fatal("cross-midnight bytes cannot be assigned to a single day", row)
 	}
 	result = view.TrafficReport(url.Values{"from": {"2026-01-01"}, "to": {"2026-01-01"}})
 	row = mapping(array(mapping(array(result["nodes"])[0])["inbounds"])[0])
@@ -122,8 +122,8 @@ func TestTrafficHistoryGapAndExportRecovery(t *testing.T) {
 	tr.Ingest("node_hk", historySnapshot(2, "2026-01-01T02:00:00Z", "1000", "2000"))
 	tr.Ingest("node_hk", historySnapshot(3, "2026-01-01T02:00:15Z", "1050", "2100"))
 	result := Views{c.Settings}.TrafficReport(url.Values{"from": {"2026-01-01"}, "to": {"2026-01-01"}})
-	if mapping(array(result["nodes"])[0])["inbound_upload_bytes"] != "50" {
-		t.Fatal("unattributable gap must not be assigned to date")
+	if mapping(array(result["nodes"])[0])["inbound_upload_bytes"] != "950" {
+		t.Fatal("monotonic delta within a day must survive a long reporting interval")
 	}
 	if mapping(array(result["periods"])[0])["status"] != "partial" {
 		t.Fatal("gap hidden")
@@ -192,8 +192,11 @@ func TestTrafficTrendFiltersAndMissingDays(t *testing.T) {
 		query := url.Values{"from": {"2026-01-01"}, "to": {"2026-01-03"}, "scope": {scope}, "local_user": {"local"}}
 		report := Views{c.Settings}.TrafficReport(query)
 		points := array(report["trend"])
-		if len(points) != 3 || mapping(points[0])["upload_bytes"] != "100" || mapping(points[1])["upload_bytes"] != "300" {
+		if len(points) != 3 || mapping(points[0])["upload_bytes"] != "100" || mapping(points[1])["upload_bytes"] != "0" {
 			t.Fatal(scope, "daily totals", points)
+		}
+		if mapping(array(report["nodes"])[0])["inbound_upload_bytes"] != "400" {
+			t.Fatal("multi-day total lost the cross-midnight delta")
 		}
 		if mapping(points[2])["upload_bytes"] != nil || mapping(points[2])["status"] != "unavailable" {
 			t.Fatal("missing date fabricated as zero", points)
@@ -224,7 +227,7 @@ func TestTrafficTrendMixedNodeCoverage(t *testing.T) {
 	if mapping(array(report["trend"])[0])["status"] != "complete" {
 		t.Fatal("complete date not recognized")
 	}
-	c.Register(M{"id": "node_other", "name": "未采样节点", "region": "hk", "location": "香港", "connection": M{"address": "100.70.0.11"}, "endpoints": []Endpoint{{"anytls", "anytls-in", "other.test", 443, "other.test", nil, ""}, {"tuic", "tuic-in", "other.test", 443, "other.test", nil, ""}}, "template_hash": strings.Repeat("a", 64), "image_digest": "sha256:" + strings.Repeat("b", 64), "group_id": "grp_hk", "group_name": "香港"})
+	c.Register(M{"id": "node_other", "name": "未采样节点", "region": "hk", "location": "香港", "connection": M{"address": "100.70.0.11"}, "endpoints": []Endpoint{{Protocol: "anytls", Tag: "anytls-in", Server: "other.test", Port: 443, SNI: "other.test"}, {Protocol: "tuic", Tag: "tuic-in", Server: "other.test", Port: 443, SNI: "other.test"}}, "template_hash": strings.Repeat("a", 64), "image_digest": "sha256:" + strings.Repeat("b", 64), "group_id": "grp_hk", "group_name": "香港"})
 	report = Views{c.Settings}.TrafficReport(query)
 	point := mapping(array(report["trend"])[0])
 	if point["status"] != "partial" || point["upload_bytes"] != "100" {

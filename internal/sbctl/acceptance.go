@@ -200,7 +200,7 @@ func acceptanceTrafficReady(report, baseline M, targets []any) bool {
 		ready := false
 		for _, value := range array(node["inbounds"]) {
 			inbound := mapping(value)
-			if !boolean(inbound["active"]) || !contains([]string{"anytls", "tuic"}, str(inbound["protocol"])) {
+			if !boolean(inbound["active"]) || !isManagedProtocol(str(inbound["protocol"])) {
 				continue
 			}
 			prior := M{}

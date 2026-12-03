@@ -9,11 +9,6 @@ import (
 
 type Traffic struct{ Path, Export string }
 
-var connPruneCache = struct {
-	sync.Mutex
-	last map[string]time.Time
-}{last: map[string]time.Time{}}
-
 // SyncNodes pulls every node's ledger export once in parallel, then writes the
 // combined telemetry export once at the end to eliminate N-fold write amplification.
 func SyncNodes(ctx context.Context, t Traffic, transport Transport, nodes []any, parallel int) {
@@ -79,7 +74,7 @@ func (t Traffic) RegisterReplacement(node, previousLedger string, s Snapshot) bo
 	return t.ingest(node, s, previousLedger, true)
 }
 
-func (t Traffic) ingest(node string, s Snapshot, previousLedger string, exportNow bool) bool {
+func validateSnapshotForNode(node string, s Snapshot) {
 	s.Verify()
 	if s.NodeID != node {
 		fail("NODE_IDENTITY", "统计快照与节点身份不匹配")
@@ -97,102 +92,24 @@ func (t Traffic) ingest(node string, s Snapshot, previousLedger string, exportNo
 	for _, u := range s.LocalUsers {
 		times = append(times, u.StartedAt)
 	}
+	for _, u := range s.ManagedUsers {
+		times = append(times, u.StartedAt)
+	}
 	for _, v := range times {
 		if stamp(v).After(time.Now().Add(2 * time.Minute)) {
 			fail("SNAPSHOT_TIME", "统计快照时间无效")
 		}
 	}
+}
+
+func (t Traffic) ingest(node string, s Snapshot, previousLedger string, exportNow bool) bool {
+	return t.ingestSample(node, s, previousLedger, exportNow, nil, time.Time{})
+}
+func (t Traffic) ingestSample(node string, s Snapshot, previousLedger string, exportNow bool, sample *liveSample, received time.Time) bool {
+	validateSnapshotForNode(node, s)
 	changed := false
 	transaction(t.Path, true, func(d *DB) {
-		prev := d.One("SELECT * FROM snapshots WHERE node_id=?", node)
-		replaced := false
-		if previousLedger != "" {
-			if prev == nil {
-				fail("LEDGER_REPLACEMENT_INVALID", "主控没有待替换的旧账本")
-			}
-			old := str(prev["ledger_id"])
-			if old == s.LedgerID && d.One("SELECT 1 FROM ledger_replacements WHERE node_id=? AND ledger_id=? AND replaced_by=?", node, previousLedger, s.LedgerID) != nil {
-				return
-			}
-			if old != previousLedger || d.One("SELECT 1 FROM ledger_replacements WHERE node_id=? AND ledger_id=?", node, s.LedgerID) != nil {
-				fail("LEDGER_CHANGED", "旧账本身份已变化或新身份已退役")
-			}
-			var oldSnapshot Snapshot
-			decode([]byte(str(prev["document"])), &oldSnapshot)
-			if oldSnapshot.SampledAt != nil && stamp(*s.SampledAt).Before(stamp(*oldSnapshot.SampledAt)) {
-				fail("SNAPSHOT_OLD", "新账本采样时间早于旧账本最后采样")
-			}
-			d.Exec("INSERT INTO ledger_replacements VALUES (?,?,?,?,?)", node, old, s.LedgerID, prev["document"], now())
-			replaced = true
-		}
-		if prev != nil && !replaced {
-			if s.LedgerID != str(prev["ledger_id"]) {
-				fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认")
-			}
-			if s.Seq < integer(prev["seq"]) {
-				fail("SNAPSHOT_OLD", "节点快照序号退回，保留历史累计")
-			}
-			if s.Seq == integer(prev["seq"]) && s.Checksum != str(prev["checksum"]) {
-				fail("SNAPSHOT_CONFLICT", "同一快照序号的内容发生变化")
-			}
-			var old Snapshot
-			decode([]byte(str(prev["document"])), &old)
-			if s.SourceEpoch != nil && old.SourceEpoch != nil && *s.SourceEpoch == *old.SourceEpoch && s.ConnectionSeq < old.ConnectionSeq {
-				fail("CONNECTION_SEQUENCE_OLD", "连接生命周期序号回退")
-			}
-			oldInbounds := map[string]LedgerInbound{}
-			for _, in := range old.Inbounds {
-				oldInbounds[in.identity()] = in
-			}
-			currentInbounds := map[string]LedgerInbound{}
-			for _, in := range s.Inbounds {
-				currentInbounds[in.identity()] = in
-			}
-			for tag, in := range oldInbounds {
-				cur, ok := currentInbounds[tag]
-				if !ok || counter(cur.Upload) < counter(in.Upload) || counter(cur.Download) < counter(in.Download) {
-					fail("TOTAL_REGRESSION", "入口累计下降或历史入口缺失，保留历史累计")
-				}
-				if cur.Protocol != in.Protocol || cur.StartedAt != in.StartedAt || cur.historyKey() != in.historyKey() {
-					fail("HISTORY_REGRESSION", "入口统计身份或起点变化")
-				}
-			}
-			currentOutbounds := map[string]LedgerOutbound{}
-			for _, out := range s.Outbounds {
-				currentOutbounds[out.Tag] = out
-			}
-			for _, out := range old.Outbounds {
-				cur, ok := currentOutbounds[out.Tag]
-				if !ok || counter(cur.Upload) < counter(out.Upload) || counter(cur.Download) < counter(out.Download) || cur.StartedAt != out.StartedAt {
-					fail("TOTAL_REGRESSION", "出站累计回退或历史缺失")
-				}
-			}
-			currentLocal := map[string]LedgerLocalUser{}
-			for _, u := range s.LocalUsers {
-				currentLocal[u.Name] = u
-			}
-			for _, u := range old.LocalUsers {
-				cur, ok := currentLocal[u.Name]
-				if !ok || counter(cur.Upload) < counter(u.Upload) || counter(cur.Download) < counter(u.Download) || cur.StartedAt != u.StartedAt {
-					fail("TOTAL_REGRESSION", "本地用户累计回退或历史缺失")
-				}
-			}
-			if !stamp(s.StartedAt).Equal(stamp(old.StartedAt)) || s.Quality.Gaps < old.Quality.Gaps {
-				fail("HISTORY_REGRESSION", "节点统计历史退回")
-			}
-			if old.SampledAt != nil && (s.SampledAt == nil || stamp(*s.SampledAt).Before(stamp(*old.SampledAt))) {
-				fail("SNAPSHOT_OLD", "节点采样时间退回")
-			}
-		}
-		recordTrafficDay(d, node, prev, s)
-		if len(s.Connections) > 0 {
-			storeTrafficConnections(d, t.Path, node, s.Connections)
-		}
-		if prev == nil || replaced || s.Seq > integer(prev["seq"]) {
-			d.Exec("INSERT INTO snapshots VALUES (?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET ledger_id=excluded.ledger_id,seq=excluded.seq,checksum=excluded.checksum,document=excluded.document,synced_at=excluded.synced_at", node, s.LedgerID, s.Seq, s.Checksum, string(canonical(s)), now())
-			changed = true
-		}
-		d.Exec("INSERT INTO observations VALUES (?,NULL,?) ON CONFLICT(node_id) DO UPDATE SET error_code=NULL,checked_at=excluded.checked_at", node, now())
+		changed = t.ingestSampleTx(d, node, s, previousLedger, sample, received)
 	})
 	if exportNow {
 		t.WriteExport()
@@ -200,7 +117,117 @@ func (t Traffic) ingest(node string, s Snapshot, previousLedger string, exportNo
 	return changed
 }
 
-func storeTrafficConnections(d *DB, dbPath, node string, connections []TrafficConnection) {
+func (t Traffic) ingestSampleTx(d *DB, node string, s Snapshot, previousLedger string, sample *liveSample, received time.Time) bool {
+	changed := false
+	prev := d.One("SELECT * FROM snapshots WHERE node_id=?", node)
+	replaced := false
+	if previousLedger != "" {
+		if prev == nil {
+			fail("LEDGER_REPLACEMENT_INVALID", "主控没有待替换的旧账本")
+		}
+		old := str(prev["ledger_id"])
+		if old == s.LedgerID && d.One("SELECT 1 FROM ledger_replacements WHERE node_id=? AND ledger_id=? AND replaced_by=?", node, previousLedger, s.LedgerID) != nil {
+			return false
+		}
+		if old != previousLedger || d.One("SELECT 1 FROM ledger_replacements WHERE node_id=? AND ledger_id=?", node, s.LedgerID) != nil {
+			fail("LEDGER_CHANGED", "旧账本身份已变化或新身份已退役")
+		}
+		var oldSnapshot Snapshot
+		decode([]byte(str(prev["document"])), &oldSnapshot)
+		if oldSnapshot.SampledAt != nil && stamp(*s.SampledAt).Before(stamp(*oldSnapshot.SampledAt)) {
+			fail("SNAPSHOT_OLD", "新账本采样时间早于旧账本最后采样")
+		}
+		d.Exec("INSERT INTO ledger_replacements(node_id,ledger_id,replaced_by,document,registered_at,source_checksum) VALUES (?,?,?,?,?,?)", node, old, s.LedgerID, prev["document"], now(), prev["checksum"])
+		replaced = true
+	}
+	if prev != nil && !replaced {
+		if s.LedgerID != str(prev["ledger_id"]) {
+			fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认")
+		}
+		if s.Seq < integer(prev["seq"]) {
+			fail("SNAPSHOT_OLD", "节点快照序号退回，保留历史累计")
+		}
+		if s.Seq == integer(prev["seq"]) && s.Checksum != str(prev["checksum"]) {
+			fail("SNAPSHOT_CONFLICT", "同一快照序号的内容发生变化")
+		}
+		var old Snapshot
+		decode([]byte(str(prev["document"])), &old)
+		if s.SourceEpoch != nil && old.SourceEpoch != nil && *s.SourceEpoch == *old.SourceEpoch && s.ConnectionSeq < old.ConnectionSeq {
+			fail("CONNECTION_SEQUENCE_OLD", "连接生命周期序号回退")
+		}
+		oldInbounds := map[string]LedgerInbound{}
+		for _, in := range old.Inbounds {
+			oldInbounds[in.identity()] = in
+		}
+		currentInbounds := map[string]LedgerInbound{}
+		for _, in := range s.Inbounds {
+			currentInbounds[in.identity()] = in
+		}
+		for tag, in := range oldInbounds {
+			cur, ok := currentInbounds[tag]
+			if !ok || counter(cur.Upload) < counter(in.Upload) || counter(cur.Download) < counter(in.Download) {
+				fail("TOTAL_REGRESSION", "入口累计下降或历史入口缺失，保留历史累计")
+			}
+			if cur.Protocol != in.Protocol || cur.StartedAt != in.StartedAt || cur.historyKey() != in.historyKey() {
+				fail("HISTORY_REGRESSION", "入口统计身份或起点变化")
+			}
+		}
+		currentOutbounds := map[string]LedgerOutbound{}
+		for _, out := range s.Outbounds {
+			currentOutbounds[out.Tag] = out
+		}
+		for _, out := range old.Outbounds {
+			cur, ok := currentOutbounds[out.Tag]
+			if !ok || counter(cur.Upload) < counter(out.Upload) || counter(cur.Download) < counter(out.Download) || cur.StartedAt != out.StartedAt {
+				fail("TOTAL_REGRESSION", "出站累计回退或历史缺失")
+			}
+		}
+		currentLocal := map[string]LedgerLocalUser{}
+		for _, u := range s.LocalUsers {
+			currentLocal[u.Name] = u
+		}
+		for _, u := range old.LocalUsers {
+			cur, ok := currentLocal[u.Name]
+			if !ok || counter(cur.Upload) < counter(u.Upload) || counter(cur.Download) < counter(u.Download) || cur.StartedAt != u.StartedAt {
+				fail("TOTAL_REGRESSION", "本地用户累计回退或历史缺失")
+			}
+		}
+		currentManaged := map[string]LedgerLocalUser{}
+		for _, u := range s.ManagedUsers {
+			currentManaged[u.Name] = u
+		}
+		for _, u := range old.ManagedUsers {
+			cur, ok := currentManaged[u.Name]
+			if !ok || counter(cur.Upload) < counter(u.Upload) || counter(cur.Download) < counter(u.Download) || cur.StartedAt != u.StartedAt {
+				fail("TOTAL_REGRESSION", "受管用户累计回退或历史缺失")
+			}
+		}
+		if !stamp(s.StartedAt).Equal(stamp(old.StartedAt)) || s.Quality.Gaps < old.Quality.Gaps {
+			fail("HISTORY_REGRESSION", "节点统计历史退回")
+		}
+		if old.SampledAt != nil && (s.SampledAt == nil || stamp(*s.SampledAt).Before(stamp(*old.SampledAt))) {
+			fail("SNAPSHOT_OLD", "节点采样时间退回")
+		}
+	}
+	recordLiveMinute(d, node, sample, received)
+	recordTrafficDay(d, node, prev, s)
+	if len(s.Connections) > 0 {
+		storeTrafficConnections(d, node, s.Connections)
+	}
+	if prev == nil || replaced || s.Seq > integer(prev["seq"]) {
+		d.Exec("INSERT INTO snapshots VALUES (?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET ledger_id=excluded.ledger_id,seq=excluded.seq,checksum=excluded.checksum,document=excluded.document,synced_at=excluded.synced_at", node, s.LedgerID, s.Seq, s.Checksum, string(canonical(connectionFreeSnapshot(s))), now())
+		changed = true
+	}
+	d.Exec("INSERT INTO observations VALUES (?,NULL,?) ON CONFLICT(node_id) DO UPDATE SET error_code=NULL,checked_at=excluded.checked_at", node, now())
+	return changed
+}
+
+func storeTrafficConnections(d *DB, node string, connections []TrafficConnection) {
+	if len(connections) == 0 {
+		return
+	}
+	days := int(integer(d.Value("SELECT coalesce((SELECT value FROM meta WHERE key='connection-retention-days'),90)")))
+	cutoff := connectionCutoff(days, time.Now())
 	seen := map[string]bool{}
 	for _, c := range connections {
 		if c.ID == "" || len(c.ID) > 128 || strings.ContainsAny(c.ID, "\x00\r\n") || seen[c.ID] {
@@ -208,7 +235,11 @@ func storeTrafficConnections(d *DB, dbPath, node string, connections []TrafficCo
 		}
 		seen[c.ID] = true
 		up, down := counter(c.Upload), counter(c.Download)
+		c.normalizeDestination()
 		started := stamp(c.StartedAt)
+		if started.Before(cutoff) {
+			continue
+		}
 		c.StartedAt = connectionTime(started)
 		if c.ClosedAt != "" && stamp(c.ClosedAt).Before(started) {
 			fail("CONNECTION_INVALID", "连接关闭时间早于创建时间")
@@ -217,27 +248,17 @@ func storeTrafficConnections(d *DB, dbPath, node string, connections []TrafficCo
 		if chain == nil {
 			chain = []string{}
 		}
-		d.Exec(`INSERT INTO connections(node_id,connection_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,source,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,source=excluded.source,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=excluded.upload,download=excluded.download,started_at=excluded.started_at,closed_at=excluded.closed_at,observed_at=excluded.observed_at`, node, c.ID, c.InboundID, c.Inbound, c.InboundType, c.Network, c.Domain, c.Destination, c.Source, c.Outbound, c.OutboundType, string(canonical(chain)), c.Rule, up, down, c.StartedAt, c.ClosedAt, now())
+		d.Exec(`INSERT INTO connections(node_id,connection_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,destination_ip=excluded.destination_ip,destination_port=excluded.destination_port,requested_destination=coalesce(nullif(excluded.requested_destination,''),connections.requested_destination),domain_source=coalesce(nullif(excluded.domain_source,''),connections.domain_source),source=excluded.source,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=max(connections.upload,excluded.upload),download=max(connections.download,excluded.download),started_at=excluded.started_at,closed_at=coalesce(nullif(excluded.closed_at,''),connections.closed_at),observed_at=excluded.observed_at`, node, c.ID, c.InboundID, c.Inbound, c.InboundType, c.Network, c.Domain, c.Destination, c.DestinationIP, c.DestinationPort, c.RequestedDestination, c.DomainSource, c.Source, c.Outbound, c.OutboundType, string(canonical(chain)), c.Rule, up, down, c.StartedAt, c.ClosedAt, now())
 	}
-	shouldPrune := false
-	connPruneCache.Lock()
-	if last, ok := connPruneCache.last[dbPath]; !ok || time.Since(last) >= 60*time.Second {
-		connPruneCache.last[dbPath] = time.Now()
-		shouldPrune = true
-	}
-	connPruneCache.Unlock()
-	if shouldPrune {
-		cutoff := connectionTime(time.Now().Add(-90 * 24 * time.Hour))
-		d.Exec("DELETE FROM connections WHERE started_at<?", cutoff)
-	}
+
 }
 
 func (t Traffic) LedgerHistory(node string) []M {
 	validIdentity(node)
 	var rows []M
 	transaction(t.Path, false, func(d *DB) {
-		rows = d.Rows("SELECT ledger_id,replaced_by,registered_at,document FROM ledger_replacements WHERE node_id=? ORDER BY registered_at,ledger_id", node)
+		rows = d.Rows("SELECT ledger_id,replaced_by,registered_at,source_checksum,document FROM ledger_replacements WHERE node_id=? ORDER BY registered_at,ledger_id", node)
 	})
 	for _, row := range rows {
 		row["last_snapshot"] = object([]byte(str(row["document"])))
@@ -267,7 +288,7 @@ func (t Traffic) WriteExport() {
 	nodes := M{}
 	transaction(t.Path, false, func(d *DB) {
 		for _, r := range d.Rows("SELECT * FROM snapshots") {
-			nodes[str(r["node_id"])] = M{"snapshot": object([]byte(str(r["document"]))), "synced_at": r["synced_at"]}
+			nodes[str(r["node_id"])] = M{"snapshot": object([]byte(str(r["document"]))), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
 		}
 		for _, r := range d.Rows("SELECT * FROM observations") {
 			id := str(r["node_id"])

@@ -1,17 +1,27 @@
 package sbctl
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"go.yaml.in/yaml/v3"
+	"net/url"
+	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
+
+var subscriptionFiles = []string{"surge.conf", "mihomo.yaml", "proxies.yaml", "sing-box.json", "v2ray.txt"}
 
 type PublicStore struct{ Root string }
 
 func (p PublicStore) Lock() func() {
 	return fileLock(filepath.Join(filepath.Dir(p.Root), "publication.lock"), 3*time.Second)
+}
+func (p PublicStore) AccessLock() func() {
+	return fileLock(filepath.Join(filepath.Dir(p.Root), "access.lock"), 3*time.Second)
 }
 func (p PublicStore) Current() M {
 	path := filepath.Join(p.Root, "index.json")
@@ -24,25 +34,70 @@ func (p PublicStore) Revoke(key string) {
 	idx := p.Current()
 	delete(idx, key)
 	atomicWrite(filepath.Join(p.Root, "index.json"), canonical(idx), 0644)
-}
-func (p PublicStore) Publish(key string, rev int64, files map[string]string) {
-	if !hashRE.MatchString(key) || rev < 1 || len(files) != 2 || files["surge.conf"] == "" || files["mihomo.yaml"] == "" {
-		fail("PUBLICATION_INVALID", "订阅发布标识或文件无效")
+	if hashRE.MatchString(key) {
+		_ = os.RemoveAll(filepath.Join(p.Root, "data", key))
+		_ = os.Remove(filepath.Join(p.Root, "access", key+".jsonl"))
 	}
+}
+func publicationManifest(files map[string]string) M {
 	manifest := M{}
 	for name, body := range files {
-		if name != "surge.conf" && name != "mihomo.yaml" {
+		manifest[name] = hash([]byte(body))
+	}
+	return manifest
+}
+func (p PublicStore) Publish(key string, rev int64, files map[string]string, meta ...M) {
+	if !hashRE.MatchString(key) || rev < 1 || len(files) < 2 || files["surge.conf"] == "" || files["mihomo.yaml"] == "" {
+		fail("PUBLICATION_INVALID", "订阅发布标识或文件无效")
+	}
+	for name, body := range files {
+		if !contains(subscriptionFiles, name) || body == "" {
 			fail("PUBLICATION_INVALID", "订阅文件名无效")
 		}
-		manifest[name] = hash([]byte(body))
 		atomicWrite(filepath.Join(p.Root, "data", key, fmt.Sprint(rev), name), []byte(body), 0644)
 	}
 	idx := p.Current()
-	idx[key] = M{"revision": rev, "files": manifest}
+	entry := M{"revision": rev, "files": publicationManifest(files)}
+	if len(meta) > 0 && meta[0] != nil {
+		if ui := str(meta[0]["userinfo"]); ui != "" {
+			entry["userinfo"] = ui
+		}
+	}
+	idx[key] = entry
+	atomicWrite(filepath.Join(p.Root, "index.json"), canonical(idx), 0644)
+	if entries, err := os.ReadDir(filepath.Join(p.Root, "data", key)); err == nil {
+		for _, entry := range entries {
+			if !entry.IsDir() {
+				continue
+			}
+			if oldRev, err := strconv.ParseInt(entry.Name(), 10, 64); err == nil && oldRev > 0 && oldRev < rev-1 {
+				_ = os.RemoveAll(filepath.Join(p.Root, "data", key, entry.Name()))
+			}
+		}
+	}
+}
+func (p PublicStore) UpdateUserinfo(key, userinfo string) {
+	if !hashRE.MatchString(key) {
+		return
+	}
+	idx := p.Current()
+	entry := mapping(idx[key])
+	if len(entry) == 0 {
+		return
+	}
+	if str(entry["userinfo"]) == userinfo {
+		return
+	}
+	if userinfo == "" {
+		delete(entry, "userinfo")
+	} else {
+		entry["userinfo"] = userinfo
+	}
+	idx[key] = entry
 	atomicWrite(filepath.Join(p.Root, "index.json"), canonical(idx), 0644)
 }
-func (p PublicStore) Read(t, name string) []byte {
-	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) || !contains([]string{"surge.conf", "mihomo.yaml"}, name) {
+func (p PublicStore) ReadWithMeta(t, name string) ([]byte, M) {
+	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) || !contains(subscriptionFiles, name) {
 		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
 	}
 	key := hash([]byte(t))
@@ -50,59 +105,527 @@ func (p PublicStore) Read(t, name string) []byte {
 	if len(entry) == 0 {
 		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
 	}
+	expectedHash := str(mapping(entry["files"])[name])
+	if expectedHash == "" {
+		fail("NOT_FOUND", "订阅格式未生成或不存在", 404)
+	}
 	rev := integer(entry["revision"])
 	if rev < 1 {
 		fail("PUBLICATION_INVALID", "订阅暂不可用", 503)
 	}
 	b := read(filepath.Join(p.Root, "data", key, fmt.Sprint(rev), name))
-	if len(b) > 1024*1024 || hash(b) != str(mapping(entry["files"])[name]) {
+	if len(b) > 1024*1024 || hash(b) != expectedHash {
 		fail("PUBLICATION_INVALID", "订阅暂不可用", 503)
 	}
+	return b, M{"userinfo": str(entry["userinfo"])}
+}
+func (p PublicStore) Read(t, name string) []byte {
+	b, _ := p.ReadWithMeta(t, name)
 	return b
 }
-func renderSubscriptions(endpoints []M) map[string]string {
+func (p PublicStore) RecordAccess(t, clientIP, ua, format, status string) {
+	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) {
+		return
+	}
+	key := hash([]byte(t))
+	if len(mapping(p.Current()[key])) == 0 {
+		return
+	}
+	unlock := p.AccessLock()
+	defer unlock()
+	accessPath := filepath.Join(p.Root, "access", key+".jsonl")
+	var lines []string
+	if exists(accessPath) {
+		for _, line := range strings.Split(strings.TrimSpace(string(read(accessPath))), "\n") {
+			if strings.TrimSpace(line) != "" {
+				lines = append(lines, line)
+			}
+		}
+	}
+	if len(lines) >= 50 {
+		lines = lines[len(lines)-49:]
+	}
+	rec, err := json.Marshal(M{
+		"at":         now(),
+		"ip":         clientIP,
+		"user_agent": ua,
+		"format":     format,
+		"status":     status,
+	})
+	check(err)
+	lines = append(lines, string(rec))
+	atomicWrite(accessPath, []byte(strings.Join(lines, "\n")+"\n"), 0644)
+}
+func (p PublicStore) ReadAccess(key string) M {
+	if !hashRE.MatchString(key) {
+		return M{"items": []M{}, "unique_ips_24h": 0, "blocked_count": 0, "leak_warning": false}
+	}
+	unlock := p.AccessLock()
+	defer unlock()
+	accessPath := filepath.Join(p.Root, "access", key+".jsonl")
+	if !exists(accessPath) {
+		return M{"items": []M{}, "unique_ips_24h": 0, "blocked_count": 0, "leak_warning": false}
+	}
+	rawLines := strings.Split(strings.TrimSpace(string(read(accessPath))), "\n")
+	items := make([]M, 0, len(rawLines))
+	cutoff := time.Now().UTC().Add(-24 * time.Hour)
+	ips24h := map[string]bool{}
+	var blocked int64
+	for i := len(rawLines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(rawLines[i])
+		if line == "" {
+			continue
+		}
+		var item M
+		if err := json.Unmarshal([]byte(line), &item); err != nil {
+			continue
+		}
+		items = append(items, item)
+		if str(item["status"]) == "blocked_bot" {
+			blocked++
+		}
+		if ip := str(item["ip"]); ip != "" && str(item["status"]) == "delivered" {
+			if ts, err := time.Parse(time.RFC3339Nano, str(item["at"])); err == nil && !ts.Before(cutoff) {
+				ips24h[ip] = true
+			}
+		}
+	}
+	return M{
+		"items":          items,
+		"unique_ips_24h": len(ips24h),
+		"blocked_count":  blocked,
+		"leak_warning":   len(ips24h) >= 5,
+	}
+}
+func hostForURI(server string) string {
+	if strings.Contains(server, ":") && !strings.HasPrefix(server, "[") {
+		return "[" + server + "]"
+	}
+	return server
+}
+func buildSBTLS(sni string, alpn []string) M {
+	tls := M{"enabled": true}
+	if sni != "" {
+		tls["server_name"] = sni
+	}
+	if len(alpn) > 0 {
+		tls["alpn"] = alpn
+	}
+	return tls
+}
+
+func buildSBTransport(trType, trPath, trHost, trSvc string) M {
+	if trType == "" {
+		return nil
+	}
+	tr := M{"type": trType}
+	switch trType {
+	case "ws":
+		if trPath != "" {
+			tr["path"] = trPath
+		}
+		if trHost != "" {
+			tr["headers"] = M{"Host": trHost}
+		}
+	case "grpc":
+		if trSvc != "" {
+			tr["service_name"] = trSvc
+		}
+	case "http":
+		if trPath != "" {
+			tr["path"] = trPath
+		}
+		if trHost != "" {
+			tr["host"] = []string{trHost}
+		}
+	case "httpupgrade":
+		if trPath != "" {
+			tr["path"] = trPath
+		}
+		if trHost != "" {
+			tr["host"] = trHost
+		}
+	}
+	return tr
+}
+
+func applyMihomoTransport(p M, trType, trPath, trHost, trSvc string) {
+	switch trType {
+	case "ws":
+		p["network"] = "ws"
+		opts := M{}
+		if trPath != "" {
+			opts["path"] = trPath
+		}
+		if trHost != "" {
+			opts["headers"] = M{"Host": trHost}
+		}
+		if len(opts) > 0 {
+			p["ws-opts"] = opts
+		}
+	case "httpupgrade":
+		p["network"] = "ws"
+		opts := M{"v2ray-http-upgrade": true}
+		if trPath != "" {
+			opts["path"] = trPath
+		}
+		if trHost != "" {
+			opts["headers"] = M{"Host": trHost}
+		}
+		p["ws-opts"] = opts
+	case "grpc":
+		p["network"] = "grpc"
+		if trSvc != "" {
+			p["grpc-opts"] = M{"grpc-service-name": trSvc}
+		}
+	case "http":
+		p["network"] = "h2"
+		opts := M{}
+		if trPath != "" {
+			opts["path"] = trPath
+		}
+		if trHost != "" {
+			opts["host"] = []string{trHost}
+		}
+		if len(opts) > 0 {
+			p["h2-opts"] = opts
+		}
+	}
+}
+
+func appendTransportParams(q url.Values, trType, trPath, trHost, trSvc string) {
+	if trType == "" {
+		q.Set("type", "tcp")
+		return
+	}
+	q.Set("type", trType)
+	if trPath != "" {
+		q.Set("path", trPath)
+	}
+	if trHost != "" {
+		q.Set("host", trHost)
+	}
+	if trSvc != "" {
+		q.Set("serviceName", trSvc)
+	}
+}
+
+func renderSubscriptions(endpoints []M) (map[string]string, []M) {
 	proxies := []M{}
-	surge, names := []string{}, []string{}
+	sbOutbounds := []M{}
+	uris := []string{}
+	entries := make([]M, 0, len(endpoints))
+	surge := []string{}
 	nameCounts := map[string]int{}
 	for _, e := range endpoints {
 		protocol := str(e["protocol"])
-		name := str(e["node_id"]) + "-" + strings.ToUpper(protocol)
+		name := str(e["route_label"])
+		if name == "" {
+			name = str(e["node_id"]) + "-" + strings.ToUpper(protocol)
+		}
 		nameCounts[name]++
 		if nameCounts[name] > 1 {
 			name += "-" + str(e["inbound_id"])
 		}
-		for _, k := range []string{"server", "sni", "password", "uuid"} {
+		for _, k := range []string{"server", "sni", "uuid", "route_label"} {
 			s := str(e[k])
-			if strings.ContainsAny(s, ",;[]\r\n\x00") {
+			if strings.ContainsAny(s, ",;[]=\r\n\x00") {
 				fail("SUBSCRIPTION_INVALID", "订阅字段包含不支持的分隔符")
 			}
 		}
-		p := M{"name": name, "type": protocol, "server": e["server"], "port": integer(e["port"]), "password": e["password"], "sni": e["sni"], "skip-cert-verify": false, "udp": true}
+		for _, k := range []string{"password", "server_password", "obfs_password", "transport_path", "transport_host", "transport_service_name"} {
+			s := str(e[k])
+			if strings.ContainsAny(s, ",;[]\r\n\x00") {
+				fail("SUBSCRIPTION_INVALID", "订阅凭据或传输字段包含不支持的分隔符")
+			}
+		}
+		server := str(e["server"])
+		port := integer(e["port"])
+		sni := str(e["sni"])
+		password := str(e["password"])
+		uuidStr := str(e["uuid"])
+		alpn := stringsOf(e["alpn"])
+		tlsEnabled := e["tls"] == nil || boolean(e["tls"])
+		flow := str(e["flow"])
+		method := str(e["method"])
+		serverPassword := str(e["server_password"])
+		realityPub := str(e["reality_public_key"])
+		realitySID := str(e["reality_short_id"])
+		obfsType := str(e["obfs_type"])
+		obfsPassword := str(e["obfs_password"])
+		upMbps := integer(e["up_mbps"])
+		downMbps := integer(e["down_mbps"])
+		trType := str(e["transport_type"])
+		trPath := str(e["transport_path"])
+		trHost := str(e["transport_host"])
+		trSvc := str(e["transport_service_name"])
+
+		var p M
+		var sbOutbound M
+		var uri string
 		switch protocol {
 		case "tuic":
-			alpn := stringsOf(e["alpn"])
 			if len(alpn) == 0 {
 				alpn = []string{"h3"}
 			}
 			if !match(`^[A-Za-z0-9./_-]{1,32}$`, alpn[0]) {
 				fail("SUBSCRIPTION_INVALID", "ALPN 字段无效")
 			}
-			merge(p, M{"uuid": e["uuid"], "alpn": alpn, "congestion-controller": "cubic", "udp-relay-mode": "native"})
-			surge = append(surge, fmt.Sprintf("%s = tuic-v5, %s, %d, uuid=%s, password=%s, sni=%s, alpn=%s, skip-cert-verify=false", name, e["server"], integer(e["port"]), e["uuid"], e["password"], e["sni"], alpn[0]))
+			p = M{"name": name, "type": "tuic", "server": server, "port": port, "uuid": uuidStr, "password": password, "sni": sni, "alpn": alpn, "congestion-controller": "cubic", "udp-relay-mode": "native", "skip-cert-verify": false, "udp": true}
+			surge = append(surge, fmt.Sprintf("%s = tuic-v5, %s, %d, uuid=%s, password=%s, sni=%s, alpn=%s, skip-cert-verify=false", name, server, port, uuidStr, password, sni, alpn[0]))
+			sbOutbound = M{
+				"type": "tuic", "tag": name, "server": server, "server_port": port,
+				"uuid": uuidStr, "password": password, "congestion_control": "cubic", "udp_relay_mode": "native",
+				"tls": buildSBTLS(sni, alpn),
+			}
+			uri = fmt.Sprintf("tuic://%s:%s@%s:%d?congestion_control=cubic&udp_relay_mode=native&alpn=%s&sni=%s#%s",
+				url.QueryEscape(uuidStr), url.QueryEscape(password),
+				hostForURI(server), port,
+				url.QueryEscape(alpn[0]), url.QueryEscape(sni), url.PathEscape(name))
 		case "anytls":
-			surge = append(surge, fmt.Sprintf("%s = anytls, %s, %d, password=%s, sni=%s, skip-cert-verify=false", name, e["server"], integer(e["port"]), e["password"], e["sni"]))
+			p = M{"name": name, "type": "anytls", "server": server, "port": port, "password": password, "sni": sni, "skip-cert-verify": false, "udp": true}
+			if len(alpn) > 0 {
+				p["alpn"] = alpn
+			}
+			surge = append(surge, fmt.Sprintf("%s = anytls, %s, %d, password=%s, sni=%s, skip-cert-verify=false", name, server, port, password, sni))
+			sbOutbound = M{
+				"type": "anytls", "tag": name, "server": server, "server_port": port,
+				"password": password, "tls": buildSBTLS(sni, alpn),
+			}
+			uri = fmt.Sprintf("anytls://%s@%s:%d?sni=%s#%s",
+				url.QueryEscape(password), hostForURI(server), port, url.QueryEscape(sni), url.PathEscape(name))
+		case "vless":
+			p = M{"name": name, "type": "vless", "server": server, "port": port, "uuid": uuidStr, "udp": true}
+			if flow != "" {
+				p["flow"] = flow
+			}
+			sbOutbound = M{"type": "vless", "tag": name, "server": server, "server_port": port, "uuid": uuidStr}
+			if flow != "" {
+				sbOutbound["flow"] = flow
+			}
+			q := url.Values{"encryption": {"none"}}
+			if flow != "" {
+				q.Set("flow", flow)
+			}
+			if realityPub != "" {
+				p["tls"] = true
+				p["client-fingerprint"] = "chrome"
+				if sni != "" {
+					p["servername"] = sni
+					q.Set("sni", sni)
+				}
+				ro := M{"public-key": realityPub}
+				if realitySID != "" {
+					ro["short-id"] = realitySID
+					q.Set("sid", realitySID)
+				}
+				p["reality-opts"] = ro
+				sbReality := M{"enabled": true, "public_key": realityPub}
+				if realitySID != "" {
+					sbReality["short_id"] = realitySID
+				}
+				sbOutbound["tls"] = M{
+					"enabled":     true,
+					"server_name": sni,
+					"utls":        M{"enabled": true, "fingerprint": "chrome"},
+					"reality":     sbReality,
+				}
+				q.Set("security", "reality")
+				q.Set("pbk", realityPub)
+				q.Set("fp", "chrome")
+			} else if tlsEnabled {
+				p["tls"] = true
+				p["skip-cert-verify"] = false
+				if sni != "" {
+					p["servername"] = sni
+					q.Set("sni", sni)
+				}
+				if len(alpn) > 0 {
+					p["alpn"] = alpn
+				}
+				sbOutbound["tls"] = buildSBTLS(sni, alpn)
+				q.Set("security", "tls")
+			} else {
+				q.Set("security", "none")
+			}
+			applyMihomoTransport(p, trType, trPath, trHost, trSvc)
+			if sbTr := buildSBTransport(trType, trPath, trHost, trSvc); sbTr != nil {
+				sbOutbound["transport"] = sbTr
+			}
+			appendTransportParams(q, trType, trPath, trHost, trSvc)
+			uri = fmt.Sprintf("vless://%s@%s:%d?%s#%s", url.QueryEscape(uuidStr), hostForURI(server), port, q.Encode(), url.PathEscape(name))
+		case "vmess":
+			p = M{"name": name, "type": "vmess", "server": server, "port": port, "uuid": uuidStr, "alterId": 0, "cipher": "auto", "udp": true}
+			sbOutbound = M{"type": "vmess", "tag": name, "server": server, "server_port": port, "uuid": uuidStr, "security": "auto", "alter_id": 0}
+			surgeLine := fmt.Sprintf("%s = vmess, %s, %d, username=%s, vmess-aead=true", name, server, port, uuidStr)
+			if tlsEnabled {
+				p["tls"] = true
+				p["skip-cert-verify"] = false
+				if sni != "" {
+					p["servername"] = sni
+					surgeLine += fmt.Sprintf(", tls=true, sni=%s, skip-cert-verify=false", sni)
+				} else {
+					surgeLine += ", tls=true, skip-cert-verify=false"
+				}
+				if len(alpn) > 0 {
+					p["alpn"] = alpn
+				}
+				sbOutbound["tls"] = buildSBTLS(sni, alpn)
+			}
+			applyMihomoTransport(p, trType, trPath, trHost, trSvc)
+			if sbTr := buildSBTransport(trType, trPath, trHost, trSvc); sbTr != nil {
+				sbOutbound["transport"] = sbTr
+			}
+			if trType == "ws" {
+				surgeLine += fmt.Sprintf(", ws=true, ws-path=%s", trPath)
+				if trHost != "" {
+					surgeLine += fmt.Sprintf(", ws-headers=Host:%s", trHost)
+				}
+			}
+			surge = append(surge, surgeLine)
+			vmessNet := trType
+			if vmessNet == "" {
+				vmessNet = "tcp"
+			}
+			vmessHost, vmessPath := trHost, trPath
+			if vmessNet == "grpc" {
+				vmessPath = trSvc
+			}
+			tlsFlag := ""
+			if tlsEnabled {
+				tlsFlag = "tls"
+			}
+			vmJSON := canonical(M{"v": "2", "ps": name, "add": server, "port": port, "id": uuidStr, "aid": 0, "scy": "auto", "net": vmessNet, "type": "none", "host": vmessHost, "path": vmessPath, "tls": tlsFlag, "sni": sni})
+			uri = "vmess://" + base64.StdEncoding.EncodeToString(vmJSON)
+		case "trojan":
+			p = M{"name": name, "type": "trojan", "server": server, "port": port, "password": password, "skip-cert-verify": false, "udp": true}
+			if sni != "" {
+				p["sni"] = sni
+			}
+			if len(alpn) > 0 {
+				p["alpn"] = alpn
+			}
+			applyMihomoTransport(p, trType, trPath, trHost, trSvc)
+			surgeLine := fmt.Sprintf("%s = trojan, %s, %d, password=%s", name, server, port, password)
+			if sni != "" {
+				surgeLine += ", sni=" + sni
+			}
+			surgeLine += ", skip-cert-verify=false"
+			if trType == "ws" {
+				surgeLine += fmt.Sprintf(", ws=true, ws-path=%s", trPath)
+				if trHost != "" {
+					surgeLine += fmt.Sprintf(", ws-headers=Host:%s", trHost)
+				}
+			}
+			surge = append(surge, surgeLine)
+			sbOutbound = M{"type": "trojan", "tag": name, "server": server, "server_port": port, "password": password}
+			if tlsEnabled || sni != "" {
+				sbOutbound["tls"] = buildSBTLS(sni, alpn)
+			}
+			if sbTr := buildSBTransport(trType, trPath, trHost, trSvc); sbTr != nil {
+				sbOutbound["transport"] = sbTr
+			}
+			q := url.Values{}
+			if sni != "" {
+				q.Set("sni", sni)
+			}
+			if trType != "" {
+				appendTransportParams(q, trType, trPath, trHost, trSvc)
+			}
+			rawQ := q.Encode()
+			if rawQ != "" {
+				uri = fmt.Sprintf("trojan://%s@%s:%d?%s#%s", url.QueryEscape(password), hostForURI(server), port, rawQ, url.PathEscape(name))
+			} else {
+				uri = fmt.Sprintf("trojan://%s@%s:%d#%s", url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
+			}
+		case "hysteria2":
+			p = M{"name": name, "type": "hysteria2", "server": server, "port": port, "password": password, "sni": sni, "skip-cert-verify": false, "udp": true}
+			if len(alpn) > 0 {
+				p["alpn"] = alpn
+			}
+			if upMbps > 0 {
+				p["up"] = fmt.Sprintf("%d Mbps", upMbps)
+			}
+			if downMbps > 0 {
+				p["down"] = fmt.Sprintf("%d Mbps", downMbps)
+			}
+			if obfsType != "" {
+				p["obfs"] = obfsType
+				if obfsPassword != "" {
+					p["obfs-password"] = obfsPassword
+				}
+			}
+			surgeLine := fmt.Sprintf("%s = hysteria2, %s, %d, password=%s, sni=%s, skip-cert-verify=false", name, server, port, password, sni)
+			if downMbps > 0 {
+				surgeLine += fmt.Sprintf(", download-bandwidth=%d", downMbps)
+			}
+			if obfsType == "salamander" && obfsPassword != "" {
+				surgeLine += fmt.Sprintf(", obfs=salamander, obfs-password=%s", obfsPassword)
+			}
+			surge = append(surge, surgeLine)
+			sbOutbound = M{"type": "hysteria2", "tag": name, "server": server, "server_port": port, "password": password, "tls": buildSBTLS(sni, alpn)}
+			if upMbps > 0 {
+				sbOutbound["up_mbps"] = upMbps
+			}
+			if downMbps > 0 {
+				sbOutbound["down_mbps"] = downMbps
+			}
+			if obfsType != "" {
+				obfsObj := M{"type": obfsType}
+				if obfsPassword != "" {
+					obfsObj["password"] = obfsPassword
+				}
+				sbOutbound["obfs"] = obfsObj
+			}
+			q := url.Values{"sni": {sni}}
+			if obfsType != "" {
+				q.Set("obfs", obfsType)
+				if obfsPassword != "" {
+					q.Set("obfs-password", obfsPassword)
+				}
+			}
+			uri = fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", url.QueryEscape(password), hostForURI(server), port, q.Encode(), url.PathEscape(name))
+		case "shadowsocks":
+			if method == "" {
+				method = "2022-blake3-aes-128-gcm"
+			}
+			clientPass := password
+			if serverPassword != "" {
+				clientPass = serverPassword + ":" + password
+			}
+			p = M{"name": name, "type": "ss", "server": server, "port": port, "cipher": method, "password": clientPass, "udp": true}
+			surge = append(surge, fmt.Sprintf("%s = ss, %s, %d, encrypt-method=%s, password=%s, udp-relay=true", name, server, port, method, clientPass))
+			sbOutbound = M{"type": "shadowsocks", "tag": name, "server": server, "server_port": port, "method": method, "password": clientPass}
+			userInfoEnc := base64.RawURLEncoding.EncodeToString([]byte(method + ":" + clientPass))
+			uri = fmt.Sprintf("ss://%s@%s:%d#%s", userInfoEnc, hostForURI(server), port, url.PathEscape(name))
 		default:
 			fail("SUBSCRIPTION_INVALID", "协议不受支持")
 		}
 		proxies = append(proxies, p)
-		names = append(names, name)
+		sbOutbounds = append(sbOutbounds, sbOutbound)
+		uris = append(uris, uri)
+		entry := pick(e, "node_id", "node_name", "inbound_id", "tag", "protocol", "server", "port", "sni", "credential_generation")
+		entry["client_name"] = name
+		entry["alpn"] = strings.Join(alpn, ", ")
+		entries = append(entries, entry)
 	}
 	if len(proxies) == 0 {
 		fail("NOT_READY", "尚无已验证的订阅节点", 409)
 	}
-	profile := "[General]\nloglevel = notify\n\n[Proxy]\n" + strings.Join(surge, "\n") + "\n\n[Proxy Group]\nSBCTL = select, " + strings.Join(names, ", ") + "\n\n[Rule]\nFINAL,SBCTL\n"
-	m := M{"mixed-port": 7890, "allow-lan": false, "mode": "rule", "log-level": "warning", "proxies": proxies, "proxy-groups": []M{{"name": "SBCTL", "type": "select", "proxies": names}}, "rules": []string{"MATCH,SBCTL"}}
-	y, e := yaml.Marshal(m)
-	check(e)
-	return map[string]string{"surge.conf": profile, "mihomo.yaml": string(y)}
+	surgeList := "# No Surge-compatible nodes available\n"
+	if len(surge) > 0 {
+		surgeList = strings.Join(surge, "\n") + "\n"
+	}
+	proxiesOnly, err := yaml.Marshal(M{"proxies": proxies})
+	check(err)
+	nodelistYAML := string(proxiesOnly)
+	sbJSON := string(canonical(M{"outbounds": sbOutbounds}))
+	v2rayTxt := base64.StdEncoding.EncodeToString([]byte(strings.Join(uris, "\n")))
+	return map[string]string{
+		"surge.conf":    surgeList,
+		"mihomo.yaml":   nodelistYAML,
+		"proxies.yaml":  nodelistYAML,
+		"sing-box.json": sbJSON,
+		"v2ray.txt":     v2rayTxt,
+	}, entries
 }

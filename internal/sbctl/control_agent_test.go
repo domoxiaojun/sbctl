@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -291,6 +292,7 @@ func TestAgentHTTPBoundariesEnrollTelemetryAndLiveSSE(t *testing.T) {
 	snap.Seal()
 
 	telemetryPayload := M{
+		"host_interface":   M{"name": "eth0", "boot_id": ifaceTestBoot, "ifindex": 2, "sampled_at": sampleAt, "rx_bytes": "100", "tx_bytes": "200"},
 		"version":          "1.14.4-sbctl.2",
 		"snapshot":         snap,
 		"connection_after": 0,
@@ -316,6 +318,11 @@ func TestAgentHTTPBoundariesEnrollTelemetryAndLiveSSE(t *testing.T) {
 		t.Fatalf("telemetry failed: %d %s", telW.Code, telW.Body.String())
 	}
 	validate("/api/v1/agent/telemetry", "post", 200, telW.Body.Bytes())
+	iface := req("GET", "/api/v1/traffic/interface?node=node_hk", nil, "127.0.0.1:1000", "", "", "", "", sessionCookie)
+	if iface.Code != 200 || object(iface.Body.Bytes())["state"] != "baseline" {
+		t.Fatalf("interface baseline: %d %s", iface.Code, iface.Body.String())
+	}
+	validate("/api/v1/traffic/interface", "get", 200, iface.Body.Bytes())
 	if integer(object(telW.Body.Bytes())["acked_connection_seq"]) != 2 || integer(object(telW.Body.Bytes())["next_interval_ms"]) != 5000 {
 		t.Fatalf("unexpected telemetry ack: %s", telW.Body.String())
 	}
@@ -449,9 +456,9 @@ func TestNodeBillingCycleClampingModesAndThresholdAlerts(t *testing.T) {
 		state    string
 	}{
 		{"both", "900", "warning"},
-		{"download_only", "600", "normal"},
-		{"upload_only", "300", "normal"},
-		{"max_direction", "600", "normal"},
+		{"download_only", "600", "unknown"},
+		{"upload_only", "300", "unknown"},
+		{"max_direction", "600", "unknown"},
 	} {
 		view := computeNodeBillingView(c.Settings, "node_hk", NodeBilling{QuotaBytes: "1000", ResetDay: 1, AccountingMode: tc.mode, WarnPercent: 80}, time.Now())
 		if str(view["used_bytes"]) != tc.expected || str(view["state"]) != tc.state {
@@ -484,6 +491,64 @@ func TestNodeBillingCycleClampingModesAndThresholdAlerts(t *testing.T) {
 	})
 	if sev != "high" {
 		t.Fatalf("expected high billing alert when quota exceeded, got %q", sev)
+	}
+	c.Settings.TrafficSnapshot = filepath.Join(t.TempDir(), "no-history.json")
+	empty := computeNodeBillingView(c.Settings, "node_hk", NodeBilling{QuotaBytes: "800", ResetDay: 1, AccountingMode: "both", WarnPercent: 80}, time.Now())
+	if empty["state"] != "unknown" || empty["completeness"] != "unavailable" {
+		t.Fatalf("missing quota coverage: %v", empty)
+	}
+	w.Reconcile()
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if d.Value("SELECT state FROM alerts WHERE dedupe_key='billing:node_hk'") != "open" {
+			t.Fatal("missing usage must preserve the previous quota alert")
+		}
+	})
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, trafficZone)
+	end = day.Add(time.Hour)
+	atomicWrite(historyPath(c.Settings.TrafficSnapshot, "node_hk", day.Format(time.DateOnly)), canonical(M{"from": day, "to": end, "inbounds": M{}}), 0644)
+	zero := computeNodeBillingView(c.Settings, "node_hk", NodeBilling{QuotaBytes: "800", ResetDay: 1, AccountingMode: "both", WarnPercent: 80}, end)
+	if zero["state"] != "normal" || zero["completeness"] != "complete" || zero["used_bytes"] != "0" {
+		t.Fatalf("complete measured zero: %v", zero)
+	}
+}
+
+func TestLiveCoverageUsesNodeTimeAndPreservesMeasuredZero(t *testing.T) {
+	h := NewAgentHub()
+	at := time.Now().UTC().Add(-time.Second)
+	sample := func(t time.Time, rate int) M {
+		return M{"sampled_at": t.Format(time.RFC3339Nano), "upload_bps": rate, "download_bps": 0, "active_connections": 0}
+	}
+	ids := []string{"missing", "delayed", "idle"}
+	h.updateLive("missing", M{}, 4, "config", true)
+	h.updateLive("delayed", sample(at.Add(-10*time.Minute), 73), 0, "", false)
+	h.updateLive("idle", sample(at, 0), 0, "", false)
+	full := h.LiveSnapshot(ids)
+	if full["fresh_node_count"] != 1 || full["expected_node_count"] != 3 || integer(full["upload_bps"]) != 0 || full["sampled_at"] != at.Format(time.RFC3339Nano) {
+		t.Fatalf("fleet zero with partial coverage: %v", full)
+	}
+	if seq, _, ext := h.ObservedConfigEvent("missing"); seq != 4 || !ext {
+		t.Fatal("config event was lost without a live sample")
+	}
+	row := mapping(array(h.LiveSnapshot([]string{"idle"})["nodes"])[0])
+	if !boolean(row["fresh"]) || !stamp(str(row["received_at"])).After(at) {
+		t.Fatalf("node clocks: %v", row)
+	}
+	for _, invalid := range []M{sample(at, 99), sample(at.Add(-time.Second), 99), sample(at.Add(time.Hour), 99), {"sampled_at": now(), "upload_bps": 0}, sample(at.Add(time.Millisecond), -1)} {
+		h.updateLive("idle", invalid, 0, "", false)
+	}
+	filtered := h.LiveSnapshot([]string{"idle"})
+	row = mapping(array(filtered["nodes"])[0])
+	if integer(filtered["upload_bps"]) != 0 || len(array(row["history"])) != 1 || stamp(str(row["received_at"])).Before(at) {
+		t.Fatalf("invalid frame updated current sample: %v", filtered)
+	}
+	missing := h.LiveSnapshot([]string{"missing"})
+	if missing["sampled_at"] != nil || missing["fresh_node_count"] != 0 || missing["expected_node_count"] != 1 || len(array(missing["history"])) != 0 {
+		t.Fatalf("missing sample counted as zero: %v", missing)
+	}
+	h.updateLive("missing", sample(at, 2), 0, "", false)
+	history := array(h.LiveSnapshot(ids)["history"])
+	if pt := mapping(history[len(history)-1]); integer(pt["sampled_nodes"]) != 2 || integer(pt["upload_bps"]) != 2 {
+		t.Fatalf("coverage by time bucket: %v", history)
 	}
 }
 

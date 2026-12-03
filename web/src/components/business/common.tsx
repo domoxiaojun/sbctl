@@ -1,11 +1,46 @@
 import { AlertCircle, ArrowLeft, ArrowUpDown, ChevronLeft, ChevronRight, Inbox, RefreshCw, Search, X } from 'lucide-react'
+import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { api } from '@/api/client'
 import type { Filters } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+
+const defaultRegionLabels: Record<string, string> = {
+  sg: '新加坡',
+  jp: '日本',
+  hk: '中国香港',
+  us: '美国',
+  de: '德国',
+  tw: '台湾',
+  kr: '韩国',
+  uk: '英国',
+  fr: '法国',
+  nl: '荷兰',
+  au: '澳大利亚',
+  ca: '加拿大',
+}
+
+function RegionFilterSelect({ value, onChange, extraOptions }: { value: string; onChange: (region: string) => void; extraOptions?: { value: string; label: string }[] }) {
+  const overview = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
+  const map = new Map<string, string>([['sg', '新加坡'], ['jp', '日本'], ['hk', '中国香港'], ['us', '美国'], ['de', '德国']])
+  for (const r of overview.data?.regions ?? []) {
+    if (!r.id) continue
+    map.set(r.id, (r.name && r.name !== r.id ? r.name : defaultRegionLabels[r.id]) ?? r.id)
+  }
+  for (const item of extraOptions ?? []) {
+    if (!item.value) continue
+    map.set(item.value, (item.label && item.label !== item.value ? item.label : defaultRegionLabels[item.value]) ?? item.value)
+  }
+  if (value && value !== 'all' && !map.has(value)) {
+    map.set(value, defaultRegionLabels[value] ?? value)
+  }
+  const options = [{ value: 'all', label: '全部地区' }, ...[...map.entries()].map(([code, label]) => ({ value: code, label }))]
+  return <FilterSelect label="筛选地区" value={value} onChange={onChange} options={options} />
+}
 
 export function PageHeader({ title, description, action }: { title: string; description: string; action?: ReactNode; eyebrow?: string }) {
   return <div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div>{action && <div className="page-actions">{action}</div>}</div>
@@ -28,11 +63,11 @@ export function FilterSelect({ label, value, onChange, options, icon }: { label:
     <SelectContent align="start" alignItemWithTrigger={false}>{options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
   </Select></div>
 }
-export function FilterBar({ placeholder, filters, onChange, statuses = [], regions = false, sort = true }: { placeholder: string; filters: Filters; onChange: (filters: Partial<Filters>) => void; statuses?: [string, string][]; regions?: boolean; sort?: boolean }) {
+export function FilterBar({ placeholder, filters, onChange, statuses = [], regions = false, sort = true }: { placeholder: string; filters: Filters; onChange: (filters: Partial<Filters>) => void; statuses?: [string, string][]; regions?: boolean | { value: string; label: string }[]; sort?: boolean }) {
   const hasFilters = !!(filters.q || filters.status || filters.region)
   return <div className="filter-bar"><div className="search-field"><Search size={17} /><Input className="pl-10 pr-9" aria-label={placeholder} value={filters.q ?? ''} placeholder={placeholder} onChange={event => onChange({ q: event.target.value })} />{filters.q && <button aria-label="清空搜索" onClick={() => onChange({ q: '' })}><X size={14} /></button>}</div><div className="filter-options">
     {statuses.length > 0 && <FilterSelect label="筛选状态" value={filters.status || 'all'} onChange={status => onChange({ status: status === 'all' ? '' : status })} options={[{ value: 'all', label: '全部状态' }, ...statuses.map(([value, label]) => ({ value, label }))]} />}
-    {regions && <FilterSelect label="筛选地区" value={filters.region || 'all'} onChange={region => onChange({ region: region === 'all' ? '' : region })} options={[{ value: 'all', label: '全部地区' }, ...[['sg', '新加坡'], ['jp', '日本'], ['hk', '中国香港'], ['us', '美国'], ['de', '德国']].map(([value, label]) => ({ value, label }))]} />}
+    {regions && <RegionFilterSelect value={filters.region || 'all'} onChange={region => onChange({ region: region === 'all' ? '' : region })} extraOptions={Array.isArray(regions) ? regions : undefined} />}
     {sort && <FilterSelect label="排序方式" icon={<ArrowUpDown size={14} />} value={filters.sort ?? 'name'} onChange={sort => onChange({ sort: sort as Filters['sort'] })} options={[{ value: 'name', label: '名称排序' }, { value: 'bytes', label: '累计用量' }]} />}
     {hasFilters && <Button variant="ghost" className="filter-reset" onClick={() => onChange({ q: '', status: '', region: '' })}><X />重置</Button>}
   </div></div>

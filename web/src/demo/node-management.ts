@@ -1,6 +1,8 @@
 import type { Schema } from '../api/types'
-type NodeState = { nodes: Schema['Node'][]; groups: Schema['Group'][] }
-const defaultBilling = (): Schema['NodeBilling'] => ({ quota_bytes: '0', reset_day: 1, accounting_mode: 'both', warn_percent: 80 })
+type NodeState = { nodes: Schema['Node'][]; groups: Schema['Group'][]; users?: Schema['User'][]; operations?: Schema['Operation'][]; authorizedNodes?: Record<string, string[]> }
+const demoImage = 'ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8'
+const demoInstallCommand = "printf '%s\\n' '演示模式：请在真实主控的快速部署页生成目标 VPS 的部署命令。'"
+const defaultBilling = (): Schema['NodeBilling'] => ({ quota_bytes: '0', reset_day: 1, accounting_mode: 'both', warn_percent: 80, source: 'inbounds', cycle_timezone: 'Asia/Singapore', auto_drain_percent: 0 })
 export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<Storage, 'getItem' | 'setItem'>) {
   const jobs = new Map<string, Schema['NodeJob']>(), configurations = new Map<string, Schema['NodeConfiguration']>(), requests = new Map<string, { input: string; result: unknown }>(), sections = new Map<string, { hash: string; sections: Schema['NodeConfigView']['sections'] }>()
   const storageKey = 'sbctl-demo-node-management-v1'
@@ -8,25 +10,76 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
   const json = (body: unknown, status = 200) => { try { storage?.setItem(storageKey, JSON.stringify({jobs:[...jobs], configurations:[...configurations],requests:[...requests],sections:[...sections]})) } catch { /* synthetic storage unavailable */ }; return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }) }
   const failure = (message: string) => json({ code: 'NODE_INVALID', message }, 409)
   const applyBillingView = (n: Schema['Node'], b: Schema['NodeBilling']) => {
-    const quota = BigInt(b.quota_bytes || '0'), used = BigInt(n.billing.used_bytes || '0')
+    const src = b.source || 'inbounds'
+    const tz = b.cycle_timezone || 'Asia/Singapore'
+    const drainPct = b.auto_drain_percent ?? 0
+    const ifaceUsed = BigInt(n.billing.interface_used_bytes || n.billing.used_bytes || '0')
+    const inboundUsed = BigInt(n.billing.upload_bytes || '0') + BigInt(n.billing.download_bytes || '0')
+    const quota = BigInt(b.quota_bytes || '0')
+    const used = src === 'host_interface' ? ifaceUsed : (inboundUsed > 0n ? inboundUsed : BigInt(n.billing.used_bytes || '0'))
     const pct = quota > 0n ? Math.round(Number(used * 10000n / quota)) / 100 : 0
-    n.billing = { ...n.billing, quota_bytes: quota.toString(), reset_day: b.reset_day, accounting_mode: b.accounting_mode, warn_percent: b.warn_percent, used_percent: pct, state: quota === 0n ? 'unconfigured' : pct >= 100 ? 'exceeded' : pct >= b.warn_percent ? 'warning' : 'normal' }
+    n.billing = {
+      ...n.billing,
+      quota_bytes: quota.toString(),
+      used_bytes: used.toString(),
+      interface_used_bytes: ifaceUsed.toString(),
+      reset_day: b.reset_day,
+      accounting_mode: b.accounting_mode,
+      warn_percent: b.warn_percent,
+      source: src,
+      cycle_timezone: tz,
+      auto_drain_percent: drainPct,
+      auto_drained: n.billing.auto_drained ?? false,
+      used_percent: pct,
+      state: quota === 0n ? 'unconfigured' : pct >= 100 ? 'exceeded' : pct >= b.warn_percent ? 'warning' : n.billing.completeness === 'complete' ? 'normal' : 'unknown',
+    }
   }
   const config = (id: string): Schema['NodeConfiguration'] | null => {
     if (configurations.has(id)) return configurations.get(id)!
     const n = state().nodes.find(n => n.id === id); if (!n) return null
     const group = state().groups.find(g => g.node_ids.includes(id)) ?? state().groups[0]
-    const billing: Schema['NodeBilling'] = { quota_bytes: n.billing.quota_bytes, reset_day: n.billing.reset_day, accounting_mode: n.billing.accounting_mode, warn_percent: n.billing.warn_percent }
+    const billing: Schema['NodeBilling'] = { quota_bytes: n.billing.quota_bytes, reset_day: n.billing.reset_day, accounting_mode: n.billing.accounting_mode, warn_percent: n.billing.warn_percent, source: n.billing.source, cycle_timezone: n.billing.cycle_timezone, auto_drain_percent: n.billing.auto_drain_percent }
     return { protocol_catalog: null, version: 0, billing, draft: { id, name: n.name, region: n.region, location: n.location, public_host: n.public_host, config_dir: '/etc/sing-box', container: 'sing-box', group_id: group.id, group_name: group.name, connection: { address: n.management_address, version: n.version } }, binding: { container: 'sing-box', image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64) }, checked_at: null, last_check: null }
   }
   const editable = (id: string) => {
     if (!sections.has(id)) sections.set(id, { hash: 'c'.repeat(64), sections: { log: { level: 'info', timestamp: true }, dns: { servers: [{ type: 'local', tag: 'local' }] }, ntp: {}, route: { rules: [{ inbound: ['anytls-in', 'tuic-in'], action: 'sniff' }], final: 'direct' } } })
     return sections.get(id)!
   }
+  const reconcileDemoUsers = (id: string) => {
+    const cur = state(), n = cur.nodes.find(x => x.id === id)
+    if (!n || n.enabled === false) return []
+    const coveredGroups = new Set(cur.groups.filter(g => g.node_ids.includes(id)).map(g => g.id))
+    const opIDs: string[] = []
+    const stamp = new Date().toISOString()
+    for (const u of cur.users ?? []) {
+      if (u.status === 'disabled') continue
+      if (!u.group_ids.some(gid => coveredGroups.has(gid))) continue
+      const auth = cur.authorizedNodes?.[u.id] ?? cur.groups.filter(g => u.group_ids.includes(g.id)).flatMap(g => g.node_ids)
+      if (auth.includes(id)) continue
+      cur.authorizedNodes ??= {}
+      cur.authorizedNodes[u.id] = [...new Set([...auth, id])]
+      u.revision++
+      u.node_count = cur.authorizedNodes[u.id].length
+      n.users_count++
+      const opId = `op-${crypto.randomUUID()}`
+      opIDs.push(opId)
+      cur.operations?.unshift({
+        id: opId,
+        kind: 'update_grants',
+        subject: u.display_name,
+        user_id: u.id,
+        state: 'queued',
+        created_at: stamp,
+        targets: [{ node_id: n.id, name: n.name, state: 'queued', message: '等待应用授权' }],
+        subscription_state: u.subscription_state,
+      })
+    }
+    return opIDs
+  }
   return async (req: Request, path: string): Promise<Response | null> => {
-    if (!(path.startsWith('/node-') || path === '/nodes/enroll' || /^\/nodes\/[^/]+\/(config|metadata|jobs|agent-registration)$/.test(path))) return null
+    if (!(path.startsWith('/node-') || path === '/nodes/enroll' || /^\/nodes\/[^/]+\/(config|metadata|jobs|agent-registration|disable|enable|delete|reconcile)$/.test(path))) return null
     if (path === '/node-discovery') return json({ available: true, sampled_at: new Date().toISOString(), message: '演示主机发现', hosts: [{ name: '香港新节点', address: '100.70.0.99', online: true, os: 'linux', node_id: '' }, { name: '暂离线主机', address: '100.70.0.98', online: false, os: 'linux', node_id: '' }] } satisfies Schema['NodeDiscovery'])
-    if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['在控制台填写节点信息并生成一次性注册码与单容器 compose.yaml 配置', '在受管 VPS 准备 /etc/sing-box/config.json 并设置 SING_BOX_IMAGE 为带内嵌 Agent 的单容器镜像（无需 SSH 或宿主机二进制）', '容器启动后自动经 Tailscale 完成注册、进程内热重载接管与实时流量上报'], release: '1.14.4-sbctl.2' } satisfies Schema['NodeOnboarding'])
+    if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['选择 Tailscale VPS 和节点组后生成部署命令。', '在目标 Linux VPS 执行一次命令，随后查看注册、检查与采样。'], release: '1.14.4-sbctl.3' } satisfies Schema['NodeOnboarding'])
     const body = req.method === 'GET' ? null : await req.json().catch(() => null)
     const key = req.headers.get('Idempotency-Key'), input = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({path,body}))))).map(v => v.toString(16).padStart(2, '0')).join('')
     if (key && requests.has(key)) { const old = requests.get(key)!; return old.input === input ? json(old.result, path === '/node-jobs' ? 202 : (path.endsWith('/agent-registration') || path === '/nodes/enroll') ? 201 : 200) : failure('请求标识内容不一致') }
@@ -34,23 +87,27 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       if (!key) return failure('缺少请求标识')
       const enroll = body as Schema['NodeEnrollInput'], d = enroll.draft, bill = enroll.billing ?? defaultBilling()
       if (state().nodes.some(n => n.id === d.id || n.management_address === d.connection.address)) return failure('该节点 ID 或管理地址已登记')
+      if (enroll.traffic_interface && (!/^[A-Za-z0-9_.-]{1,15}$/.test(enroll.traffic_interface) || ['.', '..'].includes(enroll.traffic_interface))) return failure('网卡名无效')
       const regCode = `DEMO_REG_${crypto.randomUUID().replaceAll('-', '')}`
-      const compose_yaml = `services:\n  sing-box:\n    image: \${SING_BOX_IMAGE:?set an image with the embedded sbctl Agent}\n    container_name: ${d.container || 'sing-box'}\n    network_mode: host\n    restart: unless-stopped\n    environment:\n      SBCTL_CONTROL_URL: ${enroll.control_url || 'http://100.64.0.1:8080'}\n      SBCTL_NODE_ID: ${d.id}\n      SBCTL_REGISTRATION_CODE: ${regCode}\n    volumes:\n      - ${d.config_dir || '/etc/sing-box'}:/etc/sing-box\n      - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl\n    command: ["-c", "/etc/sing-box/config.json", "run"]\n`
+      const compose_yaml = `services:\n  sing-box:\n    image: ${demoImage}\n    container_name: ${d.container || 'sing-box'}\n    network_mode: host\n    restart: unless-stopped\n    environment:\n      SBCTL_CONTROL_URL: ${enroll.control_url || 'http://100.64.0.1:8080'}\n      SBCTL_NODE_ID: ${d.id}\n      SBCTL_REGISTRATION_CODE: ${regCode}\n${enroll.traffic_interface ? `      SBCTL_TRAFFIC_INTERFACE: ${JSON.stringify(enroll.traffic_interface)}\n` : ''}    volumes:\n      - ${d.config_dir || '/etc/sing-box'}:/etc/sing-box\n      - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl\n    command: ["-c", "/etc/sing-box/config.json", "run"]\n`
       const created: Schema['Node'] = {
         ...state().nodes[0], id: d.id, name: d.name, region: d.region, location: d.location,
-        management_address: d.connection.address, public_host: d.public_host, users_count: 0, revision: 0,
+        management_address: d.connection.address, public_host: d.public_host, enabled: true, users_count: 0, revision: 0,
         status: 'offline', agent_state: 'unregistered', agent_version: '', agent_last_seen: null,
         config_event_seq: 0, config_semantic_hash: '', config_sync_state: 'unknown', config_sync_at: null, config_sync_error: null, config_external_drift: false,
         quality: { freshness: 'unknown', integrity_state: 'ok', has_historical_gap: false, gap_count: 0, started_at: new Date().toISOString(), sampled_at: null, synced_at: null },
         protocols: [], inbounds: [], outbounds: [], local_users: [], total_inbounds: 0,
         inbound_upload_bytes: '0', inbound_download_bytes: '0', outbound_upload_bytes: '0', outbound_download_bytes: '0',
-        upload_bps: 0, download_bps: 0, active_connections: 0, live_fresh: false,
+        upload_bps: 0, download_bps: 0, active_connections: 0, live_fresh: false, live_rate_valid: false, live_sampled_at: null, live_received_at: null,
       }
       created.billing = { ...created.billing, upload_bytes: '0', download_bytes: '0', used_bytes: '0', completeness: 'unavailable' }
       applyBillingView(created, bill)
       state().nodes.unshift(created)
+      const existingGroup = state().groups.find(g => g.id === d.group_id)
+      if (existingGroup) { if (!existingGroup.node_ids.includes(d.id)) existingGroup.node_ids.push(d.id) }
+      else state().groups.push({ id: d.group_id, name: d.group_name, node_ids: [d.id] })
       configurations.set(d.id, { protocol_catalog: null, version: 0, billing: bill, draft: d, binding: {}, checked_at: null, last_check: null })
-      const result: Schema['NodeEnrollResult'] = { node_id: d.id, registration_code: regCode, expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), compose_yaml }
+      const result: Schema['NodeEnrollResult'] = { node_id: d.id, registration_code: regCode, expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), compose_yaml, install_command: demoInstallCommand }
       requests.set(key, { input, result })
       return json(result, 201)
     }
@@ -61,6 +118,71 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       const result: Schema['AgentRegistration'] = { node_id: id, registration_code: `DEMO_REG_${crypto.randomUUID().replaceAll('-', '')}`, expires_at: new Date(Date.now() + 15 * 60_000).toISOString() }
       requests.set(key, { input, result })
       return json(result, 201)
+    }
+    if (req.method === 'POST' && /^\/nodes\/[^/]+\/disable$/.test(path)) {
+      if (!key) return failure('缺少请求标识')
+      const id = path.split('/')[2], saved = config(id), n = state().nodes.find(x => x.id === id)
+      if (!saved || !n) return json({ code: 'NOT_FOUND', message: '节点不存在' }, 404)
+      if (saved.version !== body?.version) return json({ code: 'STALE_REVISION', message: '节点信息已变化，请刷新后重试' }, 409)
+      if (!n.enabled) return json({ code: 'ALREADY_DISABLED', message: '节点已处于暂停排空状态' }, 409)
+      if (!body?.reason?.trim()) return json({ code: 'INVALID_REQUEST', message: '请填写暂停原因' }, 422)
+      let revokedUsers = 0
+      n.enabled = false
+      n.users_count = 0
+      const authMap = state().authorizedNodes
+      for (const u of state().users ?? []) {
+        if (u.status === 'disabled') continue
+        const before = authMap?.[u.id] ?? state().groups.filter(g => u.group_ids.includes(g.id)).flatMap(g => g.node_ids)
+        if (before.includes(id)) {
+          revokedUsers++
+          if (authMap) authMap[u.id] = before.filter(x => x !== id)
+          else { state().authorizedNodes ??= {}; state().authorizedNodes![u.id] = before.filter(x => x !== id) }
+          u.node_count = state().authorizedNodes![u.id].length
+        }
+      }
+      saved.version++
+      configurations.set(id, saved)
+      const result: Schema['NodeLifecycleResult'] = { saved: true, version: saved.version, revoked_users: revokedUsers, reconciled_users: 0, operation_ids: [] }
+      requests.set(key, { input, result }); return json(result)
+    }
+    if (req.method === 'POST' && /^\/nodes\/[^/]+\/enable$/.test(path)) {
+      if (!key) return failure('缺少请求标识')
+      const id = path.split('/')[2], saved = config(id), n = state().nodes.find(x => x.id === id)
+      if (!saved || !n) return json({ code: 'NOT_FOUND', message: '节点不存在' }, 404)
+      if (saved.version !== body?.version) return json({ code: 'STALE_REVISION', message: '节点信息已变化，请刷新后重试' }, 409)
+      if (n.enabled) return json({ code: 'NOT_DISABLED', message: '节点当前已处于启用状态' }, 409)
+      if (!body?.reason?.trim()) return json({ code: 'INVALID_REQUEST', message: '请填写启用原因' }, 422)
+      n.enabled = true
+      n.billing.auto_drained = false
+      saved.version++
+      configurations.set(id, saved)
+      const opIDs = body.reconcile_grants ? reconcileDemoUsers(id) : []
+      const result: Schema['NodeLifecycleResult'] = { saved: true, version: saved.version, revoked_users: 0, reconciled_users: opIDs.length, operation_ids: opIDs }
+      requests.set(key, { input, result }); return json(result)
+    }
+    if (req.method === 'POST' && /^\/nodes\/[^/]+\/reconcile$/.test(path)) {
+      if (!key) return failure('缺少请求标识')
+      const id = path.split('/')[2], n = state().nodes.find(x => x.id === id)
+      if (!n) return json({ code: 'NOT_FOUND', message: '节点不存在' }, 404)
+      if (!n.enabled) return json({ code: 'NODE_DISABLED', message: '节点已暂停，请先恢复启用后再同步授权' }, 409)
+      const opIDs = reconcileDemoUsers(id)
+      const result: Schema['GrantReconcileResult'] = { saved: true, node_id: id, reconciled_users: opIDs.length, operation_ids: opIDs }
+      requests.set(key, { input, result }); return json(result)
+    }
+    if (req.method === 'POST' && /^\/nodes\/[^/]+\/delete$/.test(path)) {
+      if (!key) return failure('缺少请求标识')
+      const id = path.split('/')[2], saved = config(id), n = state().nodes.find(x => x.id === id)
+      if (!saved || !n) return json({ code: 'NOT_FOUND', message: '节点不存在' }, 404)
+      if (saved.version !== body?.version) return json({ code: 'STALE_REVISION', message: '节点信息已变化，请刷新后重试' }, 409)
+      if (n.enabled) return json({ code: 'DELETE_NOT_READY', message: '请先暂停并排空节点，再移除节点' }, 409)
+      if (!body?.reason?.trim()) return json({ code: 'INVALID_REQUEST', message: '请填写移除原因' }, 422)
+      const hasPending = (state().operations ?? []).some(op => !['completed', 'superseded'].includes(op.state) && op.targets.some(t => t.node_id === id && t.state !== 'verified'))
+      if (hasPending && !body.force_offline) return json({ code: 'NODE_REVOKE_PENDING', message: '节点仍有未确认的凭据撤销任务；若 VPS 已永久销毁，请勾选强制移除离线节点' }, 409)
+      state().nodes = state().nodes.filter(x => x.id !== id)
+      for (const g of state().groups) g.node_ids = g.node_ids.filter(x => x !== id)
+      configurations.delete(id); sections.delete(id)
+      const result: Schema['NodeDeleteResult'] = { deleted: true, node_id: id }
+      requests.set(key, { input, result }); return json(result)
     }
     if (/^\/nodes\/[^/]+\/jobs$/.test(path)) return json([...jobs.values()].filter(j => j.node_id === path.split('/')[2]).reverse().slice(0,20).map(j=>({...j,result:null})))
     if (/^\/nodes\/[^/]+\/config$/.test(path)) { const value = config(path.split('/')[2]);return value ? json(value) : failure('节点不存在') }
@@ -73,8 +195,9 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       const result = { saved: true, version: saved.version };if (key) requests.set(key,{input,result});return json(result)
     }
     if (path === '/node-jobs' && req.method === 'POST') {
+      if (body?.desired_container || body?.desired_image) return json({ code: 'COMPOSE_CHANGE_REQUIRED', message: '镜像和容器名称由 VPS 上的 Compose 管理' }, 422)
       const submission = body as Schema['NodeJobInput'], d = submission.draft, id = `njob_${crypto.randomUUID().replaceAll('-','')}`, stamp = new Date().toISOString()
-      const result: Record<string, unknown> = submission.kind === 'inspect' ? { container: d.container || 'sing-box', config_dir: d.config_dir, image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64), can_adopt: true, preserved_users: 1, version: 'sing-box 1.14.4-sbctl.2', impact: '演示接管：内嵌监管器支持进程内零停机热重载。', endpoints: [{protocol:'anytls',port:5443},{protocol:'tuic',port:4443}] } : submission.kind === 'check' ? { ready: true, checks: [{name:'运行绑定',ok:true,message:'演示单容器内嵌监管器与配置一致'}] } : { node_id: d.id, container: submission.desired_container || d.container || 'sing-box', config_dir:d.config_dir, image:submission.desired_image || 'ghcr.io/domoxiaojun/sing-box:latest', ready:true }
+      const result: Record<string, unknown> = submission.kind === 'inspect' ? { container: d.container || 'sing-box', config_dir: d.config_dir, image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64), can_adopt: true, preserved_users: 1, version: 'sing-box 1.14.4-sbctl.3', impact: '演示接管：内嵌监管器支持进程内零停机热重载。', endpoints: [{protocol:'anytls',port:5443},{protocol:'tuic',port:4443}] } : submission.kind === 'check' ? { ready: true, checks: [{name:'运行绑定',ok:true,message:'演示单容器内嵌监管器与配置一致'}] } : { node_id: d.id, container: d.container || 'sing-box', config_dir:d.config_dir, image:'sing-box:1.14.4-sbctl.3', ready:true }
       if (submission.kind === 'config' || submission.kind === 'config_change') {
         const saved=config(d.id), n=state().nodes.find(n=>n.id===d.id)
         if(!saved || !n)return failure('节点不存在')
@@ -93,7 +216,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       if (['protocols','protocol_change','config_change','restart'].includes(submission.kind)) {
         const saved=config(d.id), n=state().nodes.find(n=>n.id===d.id)
         if(!saved || !n)return failure('节点不存在')
-        const catalog: Schema['ProtocolCatalog']=saved.protocol_catalog ?? {node_id:d.id,hash:'b'.repeat(64),checked_at:stamp,items:n.inbounds.filter(i=>i.active).map(i=>({tag:i.tag,protocol:i.protocol,listen:'::',port:i.port,enabled:true,managed:['anytls','tuic'].includes(i.protocol),user_count:1,tls:i.protocol!=='direct',method:i.protocol==='shadowsocks'?'aes-128-gcm':'',target_host:i.protocol==='direct'?'example.test':'',target_port:i.protocol==='direct'?443:0}))}
+        const catalog: Schema['ProtocolCatalog']=saved.protocol_catalog ?? {node_id:d.id,hash:'b'.repeat(64),checked_at:stamp,items:n.inbounds.filter(i=>i.active).map(i=>({tag:i.tag,protocol:i.protocol,listen:'::',port:i.port,enabled:true,managed:['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol),user_count:1,tls:i.protocol!=='direct',method:i.protocol==='shadowsocks'?'aes-128-gcm':'',target_host:i.protocol==='direct'?'example.test':'',target_port:i.protocol==='direct'?443:0}))}
         if(submission.kind==='protocol_change') {
           const change=submission.protocol_change!, existing=catalog.items.find(i=>i.tag===change.tag)
           if(catalog.hash!==change.base_hash || saved.version!==submission.expected_version)return failure('协议配置已变化，请重新读取')
@@ -124,8 +247,8 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
         const bill = submission.billing ?? config(d.id)?.billing ?? defaultBilling()
         configurations.set(d.id,{protocol_catalog:null,version:submission.expected_version+1,billing:bill,draft:d,binding:result,checked_at:stamp,last_check:result})
         const existing = state().nodes.find(n => n.id === d.id)
-        if (existing) { Object.assign(existing,{name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host}); applyBillingView(existing, bill) }
-        else { const created = {...state().nodes[0],id:d.id,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host,users_count:0,status:'online' as const}; applyBillingView(created, bill); state().nodes.unshift(created) }
+        if (existing) { Object.assign(existing,{enabled:true,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host}); applyBillingView(existing, bill) }
+        else { const created = {...state().nodes[0],enabled:true,id:d.id,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host,users_count:0,status:'online' as const}; applyBillingView(created, bill); state().nodes.unshift(created) }
       }
       if (submission.kind === 'check') { const saved = config(d.id);if (saved) configurations.set(d.id,{...saved,checked_at:stamp,last_check:result}) }
       if (submission.kind === 'configure') d.container = String(result.container)

@@ -1,0 +1,53 @@
+package sbctl
+
+import (
+	"net/url"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestConnPerformanceFixture(t *testing.T) {
+	path := filepath.Join(os.Getenv("BENCH_DB"), "traffic.db")
+	tr := Traffic{Path: path}
+	v := Views{Settings{TrafficDB: path}}
+	now := time.Now().In(trafficZone)
+	if os.Getenv("UPGRADE") == "1" {
+		tr.Initialize()
+		return
+	}
+	if os.Getenv("SEED_DATA") == "1" {
+		tr.Initialize()
+		transaction(path, true, func(d *DB) {
+			d.Exec(`WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<89999) INSERT INTO connections(node_id,connection_id,domain,destination,rule,outbound,network,inbound_type,inbound_tag,source,upload,download,started_at,observed_at) SELECT printf('node_%02d',x%20), printf('conn_%d',x),printf('example-%d.test',x%317),printf('192.0.%d.%d:443',(x/240)%9,x%240),printf('rule-%d',x%9),printf('out-%d',x%4),'tcp','anytls','local','192.0.2.1:19191',x*3,x*7,strftime('%Y-%m-%dT%H:%M:%S.000000000Z','now','-88 days',printf('+%d seconds',x*8448/100)),strftime('%Y-%m-%dT%H:%M:%S.000000000Z','now') FROM n`)
+		})
+		return
+	}
+	q := url.Values{"from": {now.AddDate(0, 0, -89).Format(time.DateOnly)}, "to": {now.Format(time.DateOnly)}}
+	rounds := 5
+	if os.Getenv("COLD") == "1" {
+		rounds = 1
+	}
+	if os.Getenv("SELECTIVE") == "1" {
+		q.Set("domain", "example-214.test")
+		q.Set("match", "exact")
+	}
+	for i := 0; i < rounds; i++ {
+		if i > 0 {
+			transaction(path, true, func(d *DB) {
+				d.Exec("INSERT INTO connections(node_id,connection_id,domain,started_at,observed_at,upload,download) VALUES('node_hot','hot','hot.example',?,?,1,2) ON CONFLICT(node_id,connection_id) DO UPDATE SET upload=connections.upload+1", connectionTime(time.Now()), now.UTC().Format(time.RFC3339Nano))
+			})
+		}
+		out := v.TrafficConnections(q)
+		if os.Getenv("SELECTIVE") == "1" {
+			if integer(out["total"]) < 200 || len(array(mapping(out["summary"])["domains"])) != 1 {
+				t.Fatal("invalid domain count")
+			}
+			continue
+		}
+		if integer(out["total"]) < 90000 || len(array(mapping(out["summary"])["domains"])) != 20 {
+			t.Fatal("invalid result")
+		}
+	}
+}

@@ -81,7 +81,19 @@ func ControllerMain(args []string) int {
 			emit(M{"version": Version, "go": runtime.Version()})
 			return
 		case "help", "--help", "-h":
-			fmt.Println("sbctl serve [--listen :8080] [--parallel 4] | subscriptions [--listen :8080] | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			fmt.Println("sbctl serve [--listen :8080] [--parallel 4] | subscriptions [--listen :8080] | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			return
+		case "restore":
+			f := argsFor(cmd, rest)
+			from := f.String("from", "", "")
+			dest := f.String("to", "", "")
+			key := f.String("key-file", "", "")
+			parsed(f, rest, 0)
+			if *from == "" || *dest == "" || *key == "" {
+				fail("CLI_USAGE", "需要 --from、--to 和 --key-file")
+			}
+			restored := restoreController(*from, *dest, *key)
+			emit(M{"restored": true, "control_db": restored.ControlDB})
 			return
 		case "export-openapi":
 			if len(rest) != 1 {
@@ -101,6 +113,15 @@ func ControllerMain(args []string) int {
 		}
 		s := LoadSettings()
 		switch cmd {
+		case "backup":
+			f := argsFor(cmd, rest)
+			parent := f.String("directory", "", "")
+			keep := f.Int("keep", 0, "")
+			parsed(f, rest, 0)
+			if *parent == "" {
+				fail("CLI_USAGE", "需要 --directory 备份目录")
+			}
+			emit(M{"directory": controllerBackup(s, *parent, *keep)})
 		case "initialize":
 			f := argsFor(cmd, rest)
 			name := f.String("login-name", "admin", "")
@@ -199,7 +220,11 @@ func ControllerMain(args []string) int {
 				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 				t.Initialize()
+				t.setConnectionRetention(s.connectionRetentionDays())
+				go t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
 				_ = c.Doctor()
+				stopTelemetryExport := c.hub().startTelemetryExport(ctx, t, 2*time.Second)
+				defer stopTelemetryExport()
 				if *embeddedWorker {
 					w := NewWorker(c, nil)
 					w.ExportInventory()
@@ -215,6 +240,8 @@ func ControllerMain(args []string) int {
 				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 				t.Initialize()
+				t.setConnectionRetention(s.connectionRetentionDays())
+				go t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
 				tr := AgentTransport{Control: c}
 				for {
 					var nodes []any

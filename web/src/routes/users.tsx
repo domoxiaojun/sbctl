@@ -1,21 +1,41 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { ArrowUpRight, Check, Copy, Link2 } from 'lucide-react'
+import { ArrowUpRight, EyeOff, Link2 } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
-import type { User } from '@/api/types'
+import type { Schema, User } from '@/api/types'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { BackLink, DataState, FilterBar, KeyValue, PageHeader, Pagination, useFilters } from '@/components/business/common'
 import { CreateUserButton, DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { UserGrantsButton } from '@/components/business/user-grants'
+import { SubscriptionLinkCard } from '@/components/business/subscription-link-card'
+import { SubscriptionPublications } from '@/components/business/subscription-publications'
 import { StatusBadge } from '@/components/business/status'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { EditUserButton, DeleteUsersButton, ArchiveUsersButton, ResetSubscriptionButton, UserGroupNames, UserAudit } from '@/components/business/user-management'
+import { EditUserButton, DeleteUsersButton, ArchiveUsersButton, ResetSubscriptionButton, ResetUserQuotaButton, RotateCredentialsButton, UserGroupNames, UserAudit } from '@/components/business/user-management'
 import { FilterSelect } from '@/components/business/common'
-import { formatTime } from '@/lib/format'
-const userLink = (u: User) => <Link to="/users/$userId" params={{ userId: u.id }} search={{}} className="entity-link"><div className="avatar user-avatar">{u.display_name.slice(0, 1)}</div><div><strong>{u.display_name}</strong><small>{u.note || '未添加备注'}</small></div></Link>
+import { formatBytes, formatTime } from '@/lib/format'
+function UserQuotaSummary({ user }: { user: User }) {
+  const [renderTime] = useState(() => Date.now())
+  const hasQuota = Boolean(user.quota_limit_bytes && user.quota_limit_bytes !== '0')
+  const hasUsage = Boolean(user.quota_used_bytes && user.quota_used_bytes !== '0')
+  const expired = user.expires_at ? Date.parse(user.expires_at) <= renderTime : false
+  if (!hasQuota && !hasUsage && !user.expires_at) return null
+  const quotaClass = user.quota_state === 'exceeded'
+    ? 'text-destructive border-destructive/30'
+    : user.quota_state === 'warning'
+      ? 'border-amber-500/40 text-amber-700 dark:text-amber-400'
+      : ''
+  return <div className="flex flex-wrap gap-1.5 mt-1">
+    {hasQuota
+      ? <span className={`protocol-tag ${quotaClass}`}>已用 {formatBytes(user.quota_used_bytes)} / {formatBytes(user.quota_limit_bytes)} ({user.quota_used_percent.toFixed(1)}%){user.quota_state === 'exceeded' ? ' · 超额' : ''}</span>
+      : hasUsage && <span className="protocol-tag">已用 {formatBytes(user.quota_used_bytes)}</span>}
+    {user.expires_at && <span className={`protocol-tag ${expired ? 'text-destructive border-destructive/30' : ''}`}>{expired ? '已到期' : `到期 ${formatTime(user.expires_at)}`}</span>}
+  </div>
+}
+const userLink = (u: User) => <Link to="/users/$userId" params={{ userId: u.id }} search={{}} className="entity-link"><div className="avatar user-avatar">{u.display_name.slice(0, 1)}</div><div><strong>{u.display_name}</strong><small>{u.note || '未添加备注'}</small><UserQuotaSummary user={u} /></div></Link>
 const baseColumns: DisplayColumn<User>[] = [{ id: 'name', label: '用户', render: userLink }, { id: 'status', label: '授权状态', render: u => <div className="flex flex-wrap gap-2"><StatusBadge status={u.status} />{u.archived && <span className="protocol-tag">已归档</span>}</div> }, { id: 'nodes', label: '授权节点', render: u => <span>{u.node_count} 个</span> }, { id: 'subscription', label: '订阅', render: u => <StatusBadge status={u.subscription_state} /> }, { id: 'groups', label: '授权组', render: u => <UserGroupNames user={u} /> }, { id: 'actions', label: '管理操作', render: u => <UserRowActions user={u} /> }]
 export function UsersPage() {
   const { filters, update } = useFilters(), [selected, setSelected] = useState<string[]>([])
@@ -29,28 +49,62 @@ export function UsersPage() {
 }
 function UserRowActions({ user }: { user: User }) {
   const [subscriptionOpen, setSubscriptionOpen] = useState(false)
-  return <div className="flex flex-wrap gap-2 max-w-lg"><EditUserButton user={user} />{user.archived ? <><ArchiveUsersButton users={[user]} restore /><DeleteUsersButton users={[user]} /></> : user.status === 'disabled' ? <><EnableUserButton user={user} />{user.subscription_state === 'revoked' && <ArchiveUsersButton users={[user]} />}</> : <><UserGrantsButton user={user} /><DisableUserButton user={user} /><Button variant="outline" onClick={() => setSubscriptionOpen(true)}><Link2 size={14} />订阅管理</Button></>}<Link to="/users/$userId" params={{ userId: user.id }} search={{}} className="workspace-link">管理详情<ArrowUpRight size={14} /></Link><Dialog open={subscriptionOpen} onOpenChange={setSubscriptionOpen}><DialogContent><DialogHeader><DialogTitle>{user.display_name} · 订阅管理</DialogTitle></DialogHeader><SubscriptionPanel key={user.subscription_generation} user={user} /></DialogContent></Dialog></div>
+  return <div className="flex flex-wrap gap-2 max-w-lg"><EditUserButton user={user} />{user.archived ? <><ArchiveUsersButton users={[user]} restore /><DeleteUsersButton users={[user]} /></> : user.status === 'disabled' ? <><EnableUserButton user={user} />{user.subscription_state === 'revoked' && <ArchiveUsersButton users={[user]} />}</> : <><UserGrantsButton user={user} /><DisableUserButton user={user} /><Button variant="outline" onClick={() => setSubscriptionOpen(true)}><Link2 size={14} />订阅管理</Button></>}<Link to="/users/$userId" params={{ userId: user.id }} search={{}} className="workspace-link">管理详情<ArrowUpRight size={14} /></Link><Dialog open={subscriptionOpen} onOpenChange={setSubscriptionOpen}><DialogContent className="sm:max-w-lg"><DialogHeader><DialogTitle>{user.display_name} · 订阅管理</DialogTitle></DialogHeader>{subscriptionOpen && <SubscriptionPanel key={`${user.id}:${user.revision}:${user.subscription_generation}`} user={user} />}</DialogContent></Dialog></div>
 }
 function SubscriptionPanel({ user }: { user: User }) {
-  const [links, setLinks] = useState<{ label: string; url: string }[]>([])
-  const [copied, setCopied] = useState(''), [copyError, setCopyError] = useState('')
+  const [links, setLinks] = useState<Schema['SubscriptionLink'] | null>(null)
   const subscription = useQuery({ queryKey: ['subscription', user.id, user.revision], queryFn: ({ signal }) => api.subscription(user.id, signal), refetchInterval: q => q.state.data && ['pending', 'revoke_pending'].includes(q.state.data.state) ? 2000 : false })
   const reveal = useMutation({ gcTime: 0, mutationFn: () => api.subscriptionLink(user.id, crypto.randomUUID()), onSuccess: result => {
-    setLinks([{ label: 'Surge', url: result.url }, ...(result.mihomo_url ? [{ label: 'Mihomo', url: result.mihomo_url }] : [])]); reveal.reset()
+    setLinks(result)
+    reveal.reset()
   } })
-  return <section className="panel p-6"><div className="flex justify-between items-center"><h2>订阅交付</h2><Link2 size={18} className="text-muted-foreground" /></div>{subscription.isPending || subscription.error ? <DataState loading={subscription.isPending} error={subscription.error} retry={() => subscription.refetch()} /> : <>
-    <div className="flex items-center gap-3 mt-6"><StatusBadge status={subscription.data.state} /><span className="text-sm text-muted-foreground">{subscription.data.published_nodes}/{subscription.data.total_nodes} 个节点已发布</span></div>
-    <p className="text-sm text-muted-foreground leading-relaxed my-5">订阅链接包含访问凭证，仅交付给对应用户。禁用用户后，节点撤销与链接吊销分别追踪。</p>
+  const canReveal = user.status === 'active' && subscription.data?.state === 'published'
+  return <section className="panel min-w-0 p-6"><div className="flex justify-between items-center"><h2>订阅交付</h2><Link2 size={18} className="text-muted-foreground" /></div>{subscription.isPending || subscription.error ? <DataState loading={subscription.isPending} error={subscription.error} retry={() => subscription.refetch()} /> : <>
+    <div className="flex items-center gap-3 mt-6"><StatusBadge status={subscription.data.state} /><span className="text-sm text-muted-foreground">{subscription.data.published_nodes_known === false ? '已发布节点数待核对' : `已发布 ${subscription.data.published_nodes} 个节点`} · 授权涉及 {subscription.data.total_nodes} 个节点</span></div>
+    <p className="text-sm text-muted-foreground leading-relaxed my-5">订阅链接和二维码包含访问凭证，请仅交付给对应用户；各格式均仅输出纯节点列表（不含分流规则或策略组）。</p>
     {isDemo && <p className="text-xs text-muted-foreground mb-4">演示链接使用无效域名，不能用于代理连接。</p>}
-    <div className="flex flex-wrap gap-2"><ResetSubscriptionButton user={user} /><Button variant="outline" disabled={subscription.data.state !== 'published' || user.status === 'disabled' || reveal.isPending} onClick={() => reveal.mutate()}><Link2 size={15} />{reveal.isPending ? '正在获取…' : '获取订阅链接'}</Button></div>
-    {user.status !== 'disabled' && subscription.data.state === 'published' && links.map(link => <div key={link.label} className="subscription-box mt-4"><strong className="text-sm">{link.label}</strong><p className="break-all font-mono text-xs select-all mt-2">{link.url}</p><div className="flex gap-2 mt-3"><Button variant="outline" onClick={async () => { try { await navigator.clipboard.writeText(link.url); setCopied(link.label); setCopyError('') } catch { setCopyError('无法访问剪贴板，请选中链接手动复制。') } }}>{copied === link.label ? <Check /> : <Copy />}{copied === link.label ? '已复制' : `复制 ${link.label} 链接`}</Button><Button variant="ghost" onClick={() => { setLinks([]); setCopied('') }}>隐藏</Button></div></div>)}
-    {reveal.error && <p className="field-error mt-3" role="alert">{reveal.error.message}</p>}{copyError && <p role="alert" className="field-error">{copyError}</p>}
+    <div className="flex flex-wrap gap-2">
+      {canReveal && links
+        ? <Button variant="outline" onClick={() => setLinks(null)}><EyeOff size={15} />隐藏订阅链接</Button>
+        : <Button variant="outline" disabled={!canReveal || reveal.isPending} onClick={() => reveal.mutate()}><Link2 size={15} />{reveal.isPending ? '正在获取…' : '获取订阅链接'}</Button>}
+      <ResetSubscriptionButton user={user} />
+    </div>
+    {canReveal && links && <div className="space-y-3">
+      {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
+      <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
+      {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
+      {(links.proxies_url || links.singbox_url || links.v2ray_url) && <details className="rounded-lg border px-3 py-2">
+        <summary className="cursor-pointer text-xs text-muted-foreground">更多客户端专属节点列表格式（Proxies / sing-box / V2Ray）</summary>
+        <div className="space-y-2 pt-2">
+          {links.proxies_url && <SubscriptionLinkCard format="Sub-Store Proxies" url={links.proxies_url} />}
+          {links.singbox_url && <SubscriptionLinkCard format="sing-box Outbounds JSON" url={links.singbox_url} />}
+          {links.v2ray_url && <SubscriptionLinkCard format="V2Ray URI List (Base64)" url={links.v2ray_url} />}
+        </div>
+      </details>}
+    </div>}
+    {reveal.error && <p className="field-error mt-3" role="alert">{reveal.error.message}</p>}
+    <SubscriptionPublications userId={user.id} />
   </>}</section>
+}
+function UserSubscriptionAccess({ user }: { user: User }) {
+  const access = useQuery({ queryKey: ['user-sub-access', user.id], queryFn: ({ signal }) => api.userSubscriptionAccess(user.id, signal) })
+  return <section className="panel p-5 mt-5">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2>订阅拉取与防泄露审计</h2>
+      {access.data && <div className="flex flex-wrap gap-2 text-xs">
+        <span className="protocol-tag">24h 独立 IP：{access.data.unique_ips_24h}</span>
+        {access.data.blocked_count > 0 && <span className="protocol-tag">已拦截爬虫 {access.data.blocked_count} 次</span>}
+        {access.data.leak_warning && <span className="protocol-tag text-destructive border-destructive/30">疑似多端泄露</span>}
+      </div>}
+    </div>
+    {access.data?.leak_warning && <div className="notice notice-warning mt-3"><p>最近 24 小时内检测到来自 {access.data.unique_ips_24h} 个不同 IP 的订阅拉取请求，若非本人多网络切换，建议重置订阅链接。</p></div>}
+    {access.isPending || access.error ? <div className="mt-3"><DataState loading={access.isPending} error={access.error} retry={() => access.refetch()} /></div> : access.data.items.length ? <ul className="divide-y mt-3">{access.data.items.slice(0, 10).map((item, i) => <li className="py-2.5 text-sm" key={i}><div className="flex flex-wrap justify-between gap-2"><div><code className="text-xs mr-2">{item.ip || '未知 IP'}</code><span className="protocol-tag">{item.format}</span>{item.status === 'blocked_bot' && <span className="protocol-tag ml-1 text-destructive">爬虫拦截</span>}</div><time className="text-xs text-muted-foreground">{formatTime(item.at, true)}</time></div><p className="text-xs text-muted-foreground mt-1 break-all">{item.user_agent || '无 User-Agent'}</p></li>)}</ul> : <p className="text-sm text-muted-foreground mt-3">暂无公开订阅拉取记录。</p>}
+  </section>
 }
 export function UserDetail() {
   const navigate = useNavigate()
   const { userId = '' } = useParams({ strict: false }), query = useQuery({ queryKey: ['user', userId], queryFn: ({ signal }) => api.user(userId, signal), refetchInterval: q => q.state.data?.subscription_state === 'pending' || q.state.data?.subscription_state === 'revoke_pending' ? 2000 : false })
   if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
   const user = query.data
-  return <><BackLink to="/users" label="返回用户列表" /><PageHeader title={user.display_name} description={user.note || '独立身份与节点授权'} action={<><StatusBadge status={user.status} /><EditUserButton user={user} />{user.archived ? <><ArchiveUsersButton users={[user]} restore /><DeleteUsersButton users={[user]} onDone={() => navigate({ to: "/users", search: { archived: "true" } })} /></> : user.status === 'disabled' ? <><EnableUserButton user={user} />{user.subscription_state === 'revoked' && <ArchiveUsersButton users={[user]} />}</> : <><UserGrantsButton user={user} /><DisableUserButton user={user} /></>}</>} /><div className="detail-grid"><section className="panel p-6"><h2>用户信息</h2><dl className="mt-5"><KeyValue label="永久身份"><code className="break-all">{user.id}</code></KeyValue><KeyValue label="创建时间">{formatTime(user.created_at)}</KeyValue><KeyValue label="授权节点">{user.node_count} 个</KeyValue><KeyValue label="授权组"><UserGroupNames user={user} /></KeyValue><KeyValue label="列表状态">{user.archived ? '已归档' : '未归档'}</KeyValue><KeyValue label="授权版本">revision {user.revision}</KeyValue></dl></section><SubscriptionPanel key={`${user.id}:${user.revision}:${user.subscription_generation}`} user={user} /></div><UserAudit user={user} /><p className="page-note">禁用会保留历史流量。重新启用必须使用新凭证，已撤销凭证不会恢复。</p></>
+  return <><BackLink to="/users" label="返回用户列表" /><PageHeader title={user.display_name} description={user.note || '独立身份与节点授权'} action={<><StatusBadge status={user.status} /><EditUserButton user={user} />{!user.archived && <ResetUserQuotaButton user={user} />}{user.archived ? <><ArchiveUsersButton users={[user]} restore /><DeleteUsersButton users={[user]} onDone={() => navigate({ to: "/users", search: { archived: "true" } })} /></> : user.status === 'disabled' ? <><EnableUserButton user={user} />{user.subscription_state === 'revoked' && <ArchiveUsersButton users={[user]} />}</> : <><UserGrantsButton user={user} /><RotateCredentialsButton user={user} /><DisableUserButton user={user} /></>}</>} /><div className="detail-grid"><section className="panel p-6"><h2>用户信息</h2><dl className="mt-5"><KeyValue label="永久身份"><code className="break-all">{user.id}</code></KeyValue><KeyValue label="创建时间">{formatTime(user.created_at)}</KeyValue><KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue><KeyValue label="流量配额">{user.quota_limit_bytes && user.quota_limit_bytes !== '0' ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue><KeyValue label="已用流量">{user.quota_limit_bytes && user.quota_limit_bytes !== '0' ? `${formatBytes(user.quota_used_bytes)} / ${formatBytes(user.quota_limit_bytes)} (${user.quota_used_percent.toFixed(2)}%)` : formatBytes(user.quota_used_bytes)}<span className="block text-xs text-muted-foreground mt-0.5">上行 {formatBytes(user.quota_upload_bytes)} · 下行 {formatBytes(user.quota_download_bytes)}{user.quota_state === 'exceeded' ? ' · 已超额' : user.quota_state === 'warning' ? ' · 接近配额上限' : ''}</span></KeyValue><KeyValue label="授权节点">{user.node_count} 个</KeyValue><KeyValue label="授权组"><UserGroupNames user={user} /></KeyValue><KeyValue label="列表状态">{user.archived ? '已归档' : '未归档'}</KeyValue><KeyValue label="授权版本">revision {user.revision}</KeyValue></dl></section><SubscriptionPanel key={`${user.id}:${user.revision}:${user.subscription_generation}`} user={user} /></div><UserSubscriptionAccess user={user} /><UserAudit user={user} /><p className="page-note">禁用会保留历史流量。重新启用必须使用新凭证，已撤销凭证不会恢复。</p></>
 }

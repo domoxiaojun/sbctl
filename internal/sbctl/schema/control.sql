@@ -43,6 +43,11 @@ CREATE TABLE IF NOT EXISTS subscriptions (
  user_id TEXT PRIMARY KEY REFERENCES users(id), token_hash TEXT UNIQUE NOT NULL, token_ciphertext TEXT NOT NULL,
  generation INTEGER NOT NULL, state TEXT NOT NULL, publish_revision INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS subscription_publications (
+ user_id TEXT NOT NULL REFERENCES subscriptions(user_id) ON DELETE CASCADE,
+ revision INTEGER NOT NULL, generation INTEGER NOT NULL, kind TEXT NOT NULL,
+ published_at TEXT, entries_json TEXT NOT NULL, PRIMARY KEY(user_id,revision)
+);
 CREATE TABLE IF NOT EXISTS operations (
  id TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT REFERENCES users(id), subject TEXT NOT NULL,
  state TEXT NOT NULL, priority INTEGER NOT NULL, created_at TEXT NOT NULL
@@ -88,7 +93,14 @@ CREATE TABLE IF NOT EXISTS node_jobs (
  lease_owner TEXT, lease_until REAL NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS user_management (
- user_id TEXT PRIMARY KEY REFERENCES users(id), version INTEGER NOT NULL DEFAULT 0, archived_at TEXT
+ user_id TEXT PRIMARY KEY REFERENCES users(id), version INTEGER NOT NULL DEFAULT 0, archived_at TEXT,
+ expires_at TEXT, quota_limit_bytes TEXT NOT NULL DEFAULT '0'
+);
+CREATE TABLE IF NOT EXISTS user_quota_baselines (
+ user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ upload_offset TEXT NOT NULL DEFAULT '0',
+ download_offset TEXT NOT NULL DEFAULT '0',
+ reset_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS node_catalog (
  node_id TEXT PRIMARY KEY REFERENCES nodes(id), catalog_json TEXT NOT NULL, checked_at TEXT NOT NULL
@@ -117,11 +129,55 @@ CREATE TABLE IF NOT EXISTS agent_commands (
  id TEXT PRIMARY KEY, node_id TEXT NOT NULL REFERENCES nodes(id), action TEXT NOT NULL,
  body_ciphertext TEXT NOT NULL, state TEXT NOT NULL DEFAULT 'queued', response_ciphertext TEXT,
  error_code TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
- lease_until REAL NOT NULL DEFAULT 0
+ lease_until REAL NOT NULL DEFAULT 0, expires_at REAL NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS agent_commands_ready ON agent_commands(node_id,state,created_at);
 CREATE TABLE IF NOT EXISTS node_billing (
  node_id TEXT PRIMARY KEY REFERENCES nodes(id), quota_bytes INTEGER NOT NULL DEFAULT 0,
  reset_day INTEGER NOT NULL DEFAULT 1, accounting_mode TEXT NOT NULL DEFAULT 'both',
- warn_percent INTEGER NOT NULL DEFAULT 80, updated_at TEXT NOT NULL
+ warn_percent INTEGER NOT NULL DEFAULT 80, source TEXT NOT NULL DEFAULT 'inbounds',
+ cycle_timezone TEXT NOT NULL DEFAULT 'Asia/Singapore', auto_drain_percent INTEGER NOT NULL DEFAULT 0,
+ auto_drained INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS node_subscription_routes (
+ node_id TEXT NOT NULL REFERENCES nodes(id),
+ inbound_id TEXT NOT NULL DEFAULT '*',
+ route_label TEXT NOT NULL DEFAULT '',
+ server_override TEXT NOT NULL DEFAULT '',
+ port_override INTEGER NOT NULL DEFAULT 0,
+ updated_at TEXT NOT NULL,
+ PRIMARY KEY(node_id,inbound_id)
+);
+CREATE INDEX IF NOT EXISTS node_subscription_routes_node ON node_subscription_routes(node_id);
+
+-- Each alert transition and its notification are committed by the same writer.
+CREATE TABLE IF NOT EXISTS alert_webhook_incidents (
+ alert_id TEXT PRIMARY KEY, started_at INTEGER NOT NULL DEFAULT (unixepoch())
+);
+CREATE TABLE IF NOT EXISTS alert_webhook_events (
+ seq INTEGER PRIMARY KEY, event_id TEXT UNIQUE NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+ alert_id TEXT NOT NULL, category TEXT NOT NULL, node_id TEXT, severity TEXT NOT NULL,
+ state TEXT NOT NULL, started_at INTEGER NOT NULL, occurred_at INTEGER NOT NULL DEFAULT (unixepoch()),
+ attempts INTEGER NOT NULL DEFAULT 0, available_at INTEGER NOT NULL DEFAULT 0, lease TEXT NOT NULL DEFAULT '', last_error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS alert_webhook_order ON alert_webhook_events(alert_id,seq);
+CREATE VIEW IF NOT EXISTS alert_webhook_current AS
+ SELECT a.id AS alert_id, substr(a.dedupe_key,1,instr(a.dedupe_key,':')-1) AS category,
+        a.node_id,a.severity,CASE WHEN a.state='resolved' THEN 'resolved' ELSE 'open' END AS state,i.started_at
+ FROM alerts a JOIN alert_webhook_incidents i ON i.alert_id=a.id;
+CREATE TRIGGER IF NOT EXISTS alert_webhook_new AFTER INSERT ON alerts
+ WHEN NEW.state='open' AND EXISTS(SELECT 1 FROM meta WHERE key='alert-webhook-route')
+ BEGIN
+  INSERT INTO alert_webhook_incidents(alert_id) VALUES(NEW.id);
+  INSERT INTO alert_webhook_events(alert_id,category,node_id,severity,state,started_at)
+   SELECT * FROM alert_webhook_current WHERE alert_id=NEW.id;
+ END;
+CREATE TRIGGER IF NOT EXISTS alert_webhook_changed AFTER UPDATE OF state,severity ON alerts
+ WHEN ((OLD.state='resolved' AND NEW.state='open') OR (OLD.state<>'resolved' AND NEW.state='resolved') OR (NEW.state='open' AND OLD.severity<>NEW.severity))
+ AND EXISTS(SELECT 1 FROM meta WHERE key='alert-webhook-route')
+ BEGIN
+  INSERT INTO alert_webhook_incidents(alert_id) SELECT NEW.id WHERE NOT EXISTS(SELECT 1 FROM alert_webhook_incidents WHERE alert_id=NEW.id);
+  INSERT INTO alert_webhook_events(alert_id,category,node_id,severity,state,started_at)
+   SELECT * FROM alert_webhook_current WHERE alert_id=NEW.id;
+  DELETE FROM alert_webhook_incidents WHERE alert_id=NEW.id AND NEW.state='resolved';
+ END;

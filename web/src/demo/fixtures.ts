@@ -25,9 +25,10 @@ export function fixtures(now: number) {
       location: region.name,
       management_address: `100.64.10.${index}`,
       public_host: `${id}.example.invalid`,
+      enabled: true,
       protocols: ['AnyTLS', 'TUIC v5'],
       status,
-      version: '1.14.4-sbctl.2',
+      version: '1.14.4-sbctl.3',
       revision: 24 + i,
       users_count: 0,
       local_users: [],
@@ -44,15 +45,23 @@ export function fixtures(now: number) {
       download_bps: downBps,
       active_connections: activeConns,
       live_fresh: liveFresh,
+      live_rate_valid: liveFresh,
+      live_sampled_at: liveFresh ? time(2) : null,
+      live_received_at: liveFresh ? time(1) : null,
       billing: {
         quota_bytes: quotaBytes,
         used_bytes: usedBytes,
         upload_bytes: (BigInt(usedBytes) / 4n).toString(),
         download_bytes: (BigInt(usedBytes) * 3n / 4n).toString(),
+        interface_used_bytes: (BigInt(usedBytes) * 102n / 100n).toString(),
         used_percent: usedPercent,
         reset_day: 1,
         accounting_mode: 'both',
         warn_percent: 80,
+        source: 'inbounds',
+        cycle_timezone: 'Asia/Singapore',
+        auto_drain_percent: 0,
+        auto_drained: false,
         cycle_from: '2026-11-01',
         cycle_to: '2026-11-30',
         state: billingState,
@@ -65,7 +74,7 @@ export function fixtures(now: number) {
       config_external_drift: false,
       config_sync_at: new Date(now).toISOString(),
       agent_state,
-      agent_version: agent_state === 'unregistered' ? '' : '1.14.4-sbctl.2',
+      agent_version: agent_state === 'unregistered' ? '' : '1.14.4-sbctl.3',
       agent_last_seen: agent_state === 'unregistered' ? null : time(status === 'offline' ? 600 : 5),
       inbounds: [
         { tag: 'anytls-in', protocol: 'anytls', port: 5443, active: true, started_at: new Date(now).toISOString(), upload_bytes: '0', download_bytes: '0' },
@@ -82,7 +91,13 @@ export function fixtures(now: number) {
     targetNodes.forEach(node => {
       node.users_count += i === 11 ? 0 : 1
     })
-    return { metadata_version: 0, archived: false, archived_at: null, subscription_generation: 1, id: `usr-${i + 1}`, display_name, note: ['个人使用', '团队成员', '测试设备'][i % 3], status: i === 11 ? 'disabled' : 'active', revision: 1, group_ids: [group.id], node_count: i === 11 ? 0 : targetNodes.length, subscription_state: i === 11 ? 'revoked' : 'published', created_at: time(86400 * (20 - i)), quality: quality(i === 7, i === 3) }
+    const quotaLimit = i === 4 ? (107374182400n).toString() : '0'
+    const quotaUpload = i === 4 ? (20n * 1073741824n).toString() : '0'
+    const quotaDownload = i === 4 ? (62n * 1073741824n).toString() : '0'
+    const quotaUsed = (BigInt(quotaUpload) + BigInt(quotaDownload)).toString()
+    const quotaUsedPercent = quotaLimit !== '0' ? Math.round(Number(BigInt(quotaUsed) * 10000n / BigInt(quotaLimit))) / 100 : 0
+    const quotaState: Schema['User']['quota_state'] = quotaLimit === '0' ? 'unconfigured' : BigInt(quotaUsed) >= BigInt(quotaLimit) ? 'exceeded' : BigInt(quotaUsed) * 100n >= BigInt(quotaLimit) * 80n ? 'warning' : 'normal'
+    return { metadata_version: 0, archived: false, archived_at: null, expires_at: i === 4 ? new Date(now + 14 * 86400_000).toISOString() : null, quota_limit_bytes: quotaLimit, quota_upload_bytes: quotaUpload, quota_download_bytes: quotaDownload, quota_used_bytes: quotaUsed, quota_used_percent: quotaUsedPercent, quota_state: quotaState, subscription_generation: 1, id: `usr-${i + 1}`, display_name, note: ['个人使用', '团队成员', '测试设备'][i % 3], status: i === 11 ? 'disabled' : 'active', revision: 1, group_ids: [group.id], node_count: i === 11 ? 0 : targetNodes.length, subscription_state: i === 11 ? 'revoked' : 'published', created_at: time(86400 * (20 - i)), quality: quality(i === 7, i === 3) }
   })
   const operations: Schema['Operation'][] = [{ id: 'op-demo-001', kind: 'disable_user', subject: '远山', user_id: 'usr-12', state: 'partial', created_at: time(300), targets: nodes.slice(0, 5).map((n, i) => ({ node_id: i === 4 ? 'hk-04' : n.id, name: i === 4 ? '中国香港 04' : n.name, state: i === 4 ? 'unreachable' : 'verified', message: i === 4 ? '等待管理链路恢复' : '旧凭证已撤销' })), subscription_state: 'revoked' }, { id: 'op-demo-002', kind: 'rotate_credentials', subject: 'Mia', user_id: 'usr-3', state: 'completed', created_at: time(2200), targets: nodes.slice(0, 6).map(n => ({ node_id: n.id, name: n.name, state: 'verified', message: '新凭证已验证' })), subscription_state: 'published' }, { id: 'op-demo-003', kind: 'create_user', subject: '周同学', user_id: 'usr-11', state: 'completed', created_at: time(3600), targets: nodes.slice(0, 6).map(n => ({ node_id: n.id, name: n.name, state: 'verified', message: '配置已应用并验证' })), subscription_state: 'published' }]
   const alerts: Schema['Alert'][] = [{ id: 'al-1', title: '远山仍有节点待撤销', description: '中国香港 04 的管理链路不可达，恢复后将优先执行撤销。', severity: 'high', state: 'open', node_id: 'hk-04', created_at: time(300) }, { id: 'al-2', title: '美国 03 管理链路失联', description: '保留最后已记录累计，当前节点状态需要确认。', severity: 'medium', state: 'open', node_id: 'us-03', created_at: time(1800) }, { id: 'al-3', title: '日本 05 存在历史统计缺口', description: '一次重启前的尾部流量无法量化，恢复采样不会清除此标记。', severity: 'info', state: 'open', node_id: 'jp-05', created_at: time(7200) }]

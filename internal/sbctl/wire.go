@@ -20,7 +20,7 @@ type Credential struct {
 
 func (c Credential) authenticationFingerprint() string {
 	s := c.Password
-	if c.Protocol == "tuic" && c.UUID != nil {
+	if (c.Protocol == "tuic" || c.Protocol == "vless" || c.Protocol == "vmess") && c.UUID != nil {
 		s = *c.UUID
 	}
 	return hash([]byte(c.Protocol + ":" + s))
@@ -38,11 +38,14 @@ func (c *Credential) Validate() {
 	if c.InboundID != "" {
 		validIdentity(c.InboundID)
 	}
-	if c.Generation < 1 || c.Generation > 1000000 || c.ExternalSeq < 0 || utf8.RuneCountInString(c.Password) < 1 || utf8.RuneCountInString(c.Password) > 1024 {
+	if c.Generation < 1 || c.Generation > 1000000 || c.ExternalSeq < 0 || utf8.RuneCountInString(c.Password) > 1024 {
 		fail("CREDENTIAL_INVALID", "凭据字段无效")
 	}
 	switch c.Protocol {
 	case "tuic":
+		if utf8.RuneCountInString(c.Password) < 1 {
+			fail("CREDENTIAL_INVALID", "TUIC 需要密码")
+		}
 		if c.UUID == nil {
 			fail("CREDENTIAL_INVALID", "TUIC 需要 UUID")
 		}
@@ -52,9 +55,25 @@ func (c *Credential) Validate() {
 		}
 		s := u.String()
 		c.UUID = &s
-	case "anytls":
+	case "vless", "vmess":
+		if c.UUID == nil {
+			fail("CREDENTIAL_INVALID", "需要 UUID")
+		}
+		u, e := uuid.Parse(*c.UUID)
+		if e != nil {
+			fail("CREDENTIAL_INVALID", "UUID 无效")
+		}
+		s := u.String()
+		c.UUID = &s
+		if c.Password != "" {
+			fail("CREDENTIAL_INVALID", "VLESS/VMess 不接受密码字段")
+		}
+	case "anytls", "trojan", "hysteria2", "shadowsocks":
+		if utf8.RuneCountInString(c.Password) < 1 {
+			fail("CREDENTIAL_INVALID", "凭据需要密码")
+		}
 		if c.UUID != nil {
-			fail("CREDENTIAL_INVALID", "AnyTLS 不接受 UUID")
+			fail("CREDENTIAL_INVALID", "该协议不接受 UUID")
 		}
 	default:
 		fail("CREDENTIAL_INVALID", "不支持的凭据协议")
@@ -208,23 +227,27 @@ type LedgerLocalUser struct {
 // native sing-box statistics socket. It intentionally contains routing
 // metadata and byte counters, never credentials or payload data.
 type TrafficConnection struct {
-	Sequence     uint64   `json:"sequence,omitempty"`
-	ID           string   `json:"id"`
-	InboundID    string   `json:"inbound_id,omitempty"`
-	Inbound      string   `json:"inbound,omitempty"`
-	InboundType  string   `json:"inbound_type,omitempty"`
-	Network      string   `json:"network,omitempty"`
-	Domain       string   `json:"domain,omitempty"`
-	Destination  string   `json:"destination,omitempty"`
-	Source       string   `json:"source,omitempty"`
-	Outbound     string   `json:"outbound,omitempty"`
-	OutboundType string   `json:"outbound_type,omitempty"`
-	Chain        []string `json:"chain,omitempty"`
-	Rule         string   `json:"rule,omitempty"`
-	Upload       string   `json:"upload_bytes"`
-	Download     string   `json:"download_bytes"`
-	StartedAt    string   `json:"started_at"`
-	ClosedAt     string   `json:"closed_at,omitempty"`
+	Sequence             uint64   `json:"sequence,omitempty"`
+	ID                   string   `json:"id"`
+	InboundID            string   `json:"inbound_id,omitempty"`
+	Inbound              string   `json:"inbound,omitempty"`
+	InboundType          string   `json:"inbound_type,omitempty"`
+	Network              string   `json:"network,omitempty"`
+	Domain               string   `json:"domain,omitempty"`
+	Destination          string   `json:"destination,omitempty"`
+	DestinationIP        string   `json:"destination_ip,omitempty"`
+	DestinationPort      int      `json:"destination_port,omitempty"`
+	RequestedDestination string   `json:"requested_destination,omitempty"`
+	DomainSource         string   `json:"domain_source,omitempty"`
+	Source               string   `json:"source,omitempty"`
+	Outbound             string   `json:"outbound,omitempty"`
+	OutboundType         string   `json:"outbound_type,omitempty"`
+	Chain                []string `json:"chain,omitempty"`
+	Rule                 string   `json:"rule,omitempty"`
+	Upload               string   `json:"upload_bytes"`
+	Download             string   `json:"download_bytes"`
+	StartedAt            string   `json:"started_at"`
+	ClosedAt             string   `json:"closed_at,omitempty"`
 }
 type DataQuality struct {
 	Integrity string `json:"integrity_state"`
@@ -243,6 +266,7 @@ type Snapshot struct {
 	Inbounds       []LedgerInbound     `json:"inbounds,omitempty"`
 	Outbounds      []LedgerOutbound    `json:"outbounds,omitempty"`
 	LocalUsers     []LedgerLocalUser   `json:"local_users,omitempty"`
+	ManagedUsers   []LedgerLocalUser   `json:"managed_users,omitempty"`
 	Connections    []TrafficConnection `json:"connections,omitempty"`
 	ConnectionSeq  uint64              `json:"connection_sequence,omitempty"`
 	ConnectionFeed bool                `json:"connection_feed,omitempty"`
@@ -257,7 +281,7 @@ func (s *Snapshot) Seal()               { s.Checksum = s.ComputedHash() }
 func (s Snapshot) Verify() {
 	validIdentity(s.NodeID)
 	validIdentity(s.LedgerID)
-	if s.SchemaVersion != 1 || s.Seq < 1 || len(s.Inbounds) > 4096 || len(s.LocalUsers) > 10000 || len(s.Connections) > 100000 || s.TotalInbounds < 0 || s.TotalInbounds > 4096 || !contains([]string{"ok", "counter_error", "state_lost"}, s.Quality.Integrity) || s.Quality.Gaps < 0 {
+	if s.SchemaVersion != 1 || s.Seq < 1 || len(s.Inbounds) > 4096 || len(s.LocalUsers) > 10000 || len(s.ManagedUsers) > 10000 || len(s.Connections) > 100000 || s.TotalInbounds < 0 || s.TotalInbounds > 4096 || !contains([]string{"ok", "counter_error", "state_lost"}, s.Quality.Integrity) || s.Quality.Gaps < 0 {
 		fail("SNAPSHOT_INVALID", "快照字段无效")
 	}
 	if s.Checksum != s.ComputedHash() {
@@ -308,6 +332,16 @@ func (s Snapshot) Verify() {
 		counter(u.Upload)
 		counter(u.Download)
 	}
+	seenManaged := map[string]bool{}
+	for _, u := range s.ManagedUsers {
+		if !validStatName(u.Name) || seenManaged[u.Name] {
+			fail("DUPLICATE_COUNTER", "受管用户名称无效或重复")
+		}
+		seenManaged[u.Name] = true
+		stamp(u.StartedAt)
+		counter(u.Upload)
+		counter(u.Download)
+	}
 	seenConnections := map[string]bool{}
 	for _, c := range s.Connections {
 		if c.ID == "" || len(c.ID) > 128 || strings.ContainsAny(c.ID, "\x00\r\n") {
@@ -337,9 +371,11 @@ func nullable(s string) *string {
 }
 
 type CreateUser struct {
-	DisplayName string   `json:"display_name"`
-	Note        string   `json:"note"`
-	GroupIDs    []string `json:"group_ids"`
+	DisplayName     string   `json:"display_name"`
+	Note            string   `json:"note"`
+	GroupIDs        []string `json:"group_ids"`
+	ExpiresAt       *string  `json:"expires_at,omitempty"`
+	QuotaLimitBytes string   `json:"quota_limit_bytes,omitempty"`
 }
 
 func (c *CreateUser) Validate() {
@@ -358,6 +394,9 @@ func (c *CreateUser) Validate() {
 	for _, g := range c.GroupIDs {
 		validIdentity(g)
 	}
+	expStr, quota := validateUserMetaFields(c.ExpiresAt, c.QuotaLimitBytes)
+	c.ExpiresAt = expStr
+	c.QuotaLimitBytes = quota
 }
 
 type DisableUser struct {

@@ -155,7 +155,7 @@ for (const width of [375, 1440]) test(`统计日趋势与排行联动 ${width}px
  await page.getByRole('button',{name:`查看 ${calendarDate()} 流量`}).click()
  await expect(page.getByRole('button',{name:'选择统计日期：今天'})).toBeVisible()
  await expect(page).toHaveURL(/\/usage\?.*protocol=vmess/)
- await expect(page.getByText('vmess',{exact:true}).filter({visible:true})).toBeVisible()
+ await expect(page.getByRole('region', { name: '用量明细' }).getByText('vmess',{exact:true}).filter({visible:true})).toBeVisible()
  await page.getByRole('button',{name:'高级筛选',exact:true}).click()
  await page.getByRole('combobox',{name:'筛选记录状态'}).click()
  await page.getByRole('option',{name:'已移除记录',exact:true}).click()
@@ -272,4 +272,115 @@ test('连接明细按节点与协议查询', async ({ page }) => {
  await expect(details.getByRole('row').filter({ hasText: 'anytls-in' })).toBeVisible()
  await expect(details.getByRole('row').filter({ hasText: 'tuic-in' })).toHaveCount(0)
  await expect(details.getByText('热门域名')).toBeVisible()
+})
+
+test('实时监控按有效节点计数，缺样与测得零流量分别显示', async ({ page }) => {
+  const seed = fixtures(Date.now())
+  let reporting = false
+  let rateNodes = 0
+  await page.route('**/api/v1/**', async route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test' } })
+    if (url.pathname.endsWith('/traffic')) return route.fulfill({ json: demoTraffic(seed, url.searchParams, Date.now()) })
+    if (url.pathname.endsWith('/live')) {
+      const now = Date.now()
+      const history = reporting ? [6_000, 4_000, 2_000, 0].map(offset => ({ timestamp: new Date(now - offset).toISOString(), upload_bps: 0, download_bps: 0, active_connections: 1, sampled_nodes: 1, rate_nodes: offset === 4_000 ? 0 : rateNodes })) : []
+      return route.fulfill({ json: { as_of: new Date(now).toISOString(), sampled_at: history.at(-1)?.timestamp ?? null, fresh_node_count: reporting ? 1 : 0, rate_node_count: rateNodes, expected_node_count: 3, upload_bps: 0, download_bps: 0, active_connections: reporting ? 1 : 0, nodes: [], history, active_items: [] } })
+    }
+    return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'test' } })
+  })
+  await page.goto('http://127.0.0.1:14186/usage')
+  const panel = page.getByRole('region', { name: '实时速率与活跃连接' })
+  await expect(panel).toContainText('采样覆盖 0/3 台')
+  await expect(panel).toContainText('暂无实时采样')
+  await expect(panel).not.toContainText('0 B/s')
+  reporting = true
+  await expect(panel).toContainText('采样覆盖 1/3 台', { timeout: 10_000 })
+  await expect(panel).toContainText('等待下一次速率采样')
+  await expect(panel.getByRole('button', { name: '1 活跃连接' })).toBeVisible()
+  await expect(panel).not.toContainText('0 B/s')
+  await expect(panel.getByRole('img', { name: '实时上下行速率脉冲曲线' })).toHaveCount(0)
+  rateNodes = 1
+  await expect(panel).toContainText('0 B/s')
+  await expect(panel.getByRole('img', { name: '实时上下行速率脉冲曲线' }).locator('g')).toHaveCount(2)
+})
+
+test('首次采样时总览、节点和分钟报表保留连接数，账期显示待归属上界', async ({ page }) => {
+  const seed = fixtures(Date.now()), node = seed.nodes[0]
+  seed.nodes = [node]
+  Object.assign(node, { live_fresh: true, live_rate_valid: false, upload_bps: 0, download_bps: 0, active_connections: 2 })
+  Object.assign(node.billing, { completeness: 'partial', state: 'unknown', quota_bytes: '83886080', used_bytes: '0', used_percent: 0, boundary_upload_bytes: '104857600', boundary_download_bytes: '0' })
+  await page.addInitScript(data => sessionStorage.setItem('sbctl-f0-synthetic-state-v1', JSON.stringify({ ...data, requests: {}, signedIn: true })), seed)
+  await page.goto('/')
+  const card = page.locator('.metric-card').filter({ hasText: '实时总吞吐' })
+  await expect(card).toContainText('等待下一次速率采样')
+  await expect(card).toContainText('2 活跃连接')
+  await expect(card).not.toContainText('0 B/s')
+  await page.goto(`/nodes/${node.id}`)
+  await expect(page.getByText('等待下一次速率采样', { exact: true })).toBeVisible()
+  await expect(page.getByText(/跨账期归属待定/)).toContainText('100.00 MiB')
+  await page.goto(`/usage?node=${node.id}&minute_range=60`)
+  const minutes = page.getByRole('region', { name: '分钟回看' })
+  await expect(minutes).toContainText('0/60 分钟有采样')
+  await minutes.getByRole('combobox', { name: '分钟趋势指标' }).click()
+  await page.getByRole('option', { name: '平均活跃连接数' }).click()
+  await expect(minutes).toContainText('56/60 分钟有采样')
+})
+
+for (const width of [375, 1440]) test(`实时目标钻取、连接筛选和分钟回看 ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 950 })
+  await page.goto('/usage')
+  const live = page.getByRole('region', { name: '实时活跃目标排行' })
+  const history = page.getByRole('region', { name: '连接明细' })
+  await expect(live.getByRole('button', { name: '查看 example-1.com 的历史连接' })).toBeVisible()
+  await history.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(page).toHaveURL(/conn_page=2/)
+  await live.getByRole('button', { name: '查看 example-1.com 的历史连接' }).click()
+  await expect(history.getByRole('button', { name: '移除域名条件' })).toBeVisible()
+  await expect(page).not.toHaveURL(/conn_page=2/)
+  await history.getByRole('combobox', { name: '连接筛选维度' }).click()
+  await page.getByRole('option', { name: '目标端口', exact: true }).click()
+  await history.getByRole('textbox', { name: '精确筛选值' }).fill('443')
+  await history.getByRole('button', { name: '添加条件' }).click()
+  await history.getByRole('combobox', { name: '历史排行维度' }).click()
+  await page.getByRole('option', { name: '目标 IP', exact: true }).click()
+  await history.getByRole('combobox', { name: '历史排行指标' }).click()
+  await page.getByRole('option', { name: '下载', exact: true }).click()
+  await expect(history.getByRole('button', { name: '筛选目标 IP 192.0.2.10' })).toBeVisible()
+  const [rankFile] = await Promise.all([page.waitForEvent('download'), history.getByRole('button', { name: '导出排行前 1 项' }).click()])
+  expect(rankFile.suggestedFilename()).toBe('sbctl-history-rank-destination_ips-download.csv')
+  await page.reload()
+  await expect(history.getByRole('button', { name: '移除目标端口条件' })).toBeVisible()
+  await expect(history.getByRole('combobox', { name: '历史排行指标' })).toContainText('下载')
+  await history.getByRole('button', { name: '清除连接条件' }).click()
+  await expect(history.getByRole('button', { name: '移除域名条件' })).toHaveCount(0)
+  const minutes = page.getByRole('region', { name: '分钟回看' })
+  await minutes.getByRole('button', { name: '查看分钟趋势' }).click()
+  await expect(minutes.getByRole('img', { name: '持久化分钟趋势' })).toBeVisible()
+  await minutes.getByRole('button', { name: '6 小时', exact: true }).click()
+  await minutes.getByRole('button', { name: '更早', exact: true }).click()
+  await expect(page).toHaveURL(/minute_to=/)
+  await minutes.getByRole('button', { name: '回到最近' }).click()
+  await expect(page).not.toHaveURL(/minute_to=/)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('历史日期的筛选器包含旧账本协议', async ({ page }) => {
+  const seed = fixtures(Date.now()), node = seed.nodes[0], day = calendarDate(Date.now() - 86_400_000)
+  const archived = { ...node.inbounds[0], tag: 'retired-historical', protocol: 'vmess', active: false, upload_bytes: '1048576000' }
+  await page.route('**/api/v1/**', async route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test' } })
+    if (url.pathname.endsWith('/traffic')) {
+      const historical = url.searchParams.get('from') === day
+      const nodes = historical ? [{ ...node, inbounds: [...node.inbounds, archived] }] : [node]
+      return route.fulfill({ json: demoTraffic({ nodes }, url.searchParams, Date.now()) })
+    }
+    return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'test' } })
+  })
+  await page.goto(`http://127.0.0.1:14186/usage?node=${node.id}&protocol=tuic&from=${day}&to=${day}`)
+  await page.getByRole('combobox', { name: '筛选协议' }).click()
+  await page.getByRole('option', { name: 'VMESS' }).click()
+  await expect(page.getByRole('region', { name: '用量明细' })).toContainText('retired-historical')
+  await expect(page.getByLabel('筛选结果汇总')).toContainText('100.00 MiB')
 })

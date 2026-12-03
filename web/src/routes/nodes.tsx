@@ -1,8 +1,15 @@
-import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ArrowUpRight, Server, Plus } from 'lucide-react'
+import { ArrowUpRight, Layers, Plus, Server, Trash2 } from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
 import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeManagementPanel } from '@/components/business/node-management'
+import { NodeInterfaceTraffic } from '@/components/business/node-interface'
 import { NodeTasks } from '@/components/business/node-tasks'
 import { NodeProtocols } from '@/components/business/node-protocols'
 import { NodeConfigSections } from '@/components/business/node-config'
@@ -23,17 +30,18 @@ function ProtocolSummary({ node }: { node: Node }) {
 function LiveRateSummary({ node }: { node: Node }) {
   if (!node.live_fresh) return <span className="text-xs text-muted-foreground">暂无实时采样</span>
   return <div className="space-y-0.5 tabular-nums text-xs">
-    <div>↓ <strong>{formatRate(node.download_bps)}</strong> · ↑ {formatRate(node.upload_bps)}</div>
+    <div>{node.live_rate_valid === false ? '等待下一次速率采样' : <>↓ <strong>{formatRate(node.download_bps)}</strong> · ↑ {formatRate(node.upload_bps)}</>}</div>
     <div className="text-muted-foreground">{node.active_connections} 活跃连接</div>
   </div>
 }
 
 function NodeStatusSummary({ node }: { node: Node }) {
-  const management = node.agent_state === 'online' ? '管理通道在线' : node.agent_state === 'offline' ? '管理通道失联' : '管理通道未登记'
+  const management = !node.enabled ? '已暂停排空 · 不参与新授权' : node.agent_state === 'online' ? '管理通道在线' : node.agent_state === 'offline' ? '管理通道失联' : '管理通道未登记'
   return <div className="space-y-1.5"><NodeStatusBadge node={node} /><p className="text-xs text-muted-foreground">{management}</p><DataFreshness quality={node.quality} compact /></div>
 }
 
 function NodeStatusBadge({ node }: { node: Node }) {
+  if (!node.enabled) return <StatusBadge status="paused" />
   return <StatusBadge status={node.status === 'offline' && node.agent_state === 'unregistered' ? 'unregistered' : node.status} />
 }
 
@@ -42,18 +50,108 @@ function BillingBar({ node }: { node: Node }) {
   if (b.state === 'unconfigured' || b.quota_bytes === '0') {
     return <span className="text-xs text-muted-foreground">未设月配额</span>
   }
+  if (b.completeness === 'unavailable') return <div className="space-y-1"><span className="text-xs text-muted-foreground">用量未知 · 本周期暂无记录</span>{b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30 ml-1">已自动熔断</span>}</div>
+  const partial = b.completeness === 'partial'
   const barWidth = Math.min(100, Math.max(0, b.used_percent))
   const tone = b.state === 'exceeded' ? 'bg-destructive' : b.state === 'warning' ? 'bg-amber-500' : 'bg-primary'
+  const tzNote = b.cycle_timezone && b.cycle_timezone !== 'Asia/Singapore' ? ` · ${b.cycle_timezone}` : ''
   return <div className="space-y-1.5 min-w-36">
     <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-      <span>{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
-      <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-amber-600 dark:text-amber-400' : ''}>{b.used_percent.toFixed(1)}%</strong>
+      <span>{partial && '至少 '}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
+      <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-amber-600 dark:text-amber-400' : ''}>{partial && '≥ '}{b.used_percent.toFixed(1)}%</strong>
     </div>
     <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
       <div className={`h-full rounded-full transition-all ${tone}`} style={{ width: `${barWidth}%` }} />
     </div>
-    <p className="text-[11px] text-muted-foreground">每月 {b.reset_day} 日重置 · {accountingModeNames[b.accounting_mode]}</p>
+    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+      <span>{partial && '记录不完整 · '}每月 {b.reset_day} 日重置 · {accountingModeNames[b.accounting_mode]}{tzNote}</span>
+      {b.source === 'host_interface' && <span className="protocol-tag">网卡口径</span>}
+      {b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30">已自动熔断</span>}
+    </div>
+    {(BigInt(b.boundary_upload_bytes ?? '0') > 0n || BigInt(b.boundary_download_bytes ?? '0') > 0n) && <p className="text-xs text-muted-foreground">跨账期归属待定，上传最多 {formatBytes(b.boundary_upload_bytes ?? '0')}，下载最多 {formatBytes(b.boundary_download_bytes ?? '0')}。配额提醒按已确认用量计算。</p>}
   </div>
+}
+
+function GroupManagerButton({ nodes }: { nodes: Node[] }) {
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [groupId, setGroupId] = useState('')
+  const [groupName, setGroupName] = useState('')
+  const [selectedNodes, setSelectedNodes] = useState<string[]>([])
+  const [isNew, setIsNew] = useState(true)
+  const [saveKey, setSaveKey] = useState(() => crypto.randomUUID())
+  const [notice, setNotice] = useState('')
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
+  const allNodesQuery = useQuery({ queryKey: ['nodes', { page: 1, page_size: 50 }], queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 50 }, signal), enabled: open })
+  const nodePool = allNodesQuery.data?.items.length ? allNodesQuery.data.items : nodes
+
+  const invalidate = async () => {
+    await Promise.all(['groups', 'nodes', 'users', 'operations', 'overview'].map(k => client.invalidateQueries({ queryKey: [k] })))
+  }
+  const saveGroup = useMutation({
+    mutationFn: () => api.saveGroup({ id: groupId.trim(), name: groupName.trim(), node_ids: selectedNodes }, saveKey),
+    onSuccess: async res => {
+      setIsNew(false)
+      setNotice(`分组「${res.name}」已保存，自动同步 ${res.reconciled_users} 位关联用户授权。`)
+      await invalidate()
+    },
+  })
+  const removeGroup = useMutation({
+    mutationFn: (id: string) => api.deleteGroup(id),
+    onSuccess: async () => {
+      setNotice('空闲分组已删除。')
+      setIsNew(true)
+      setGroupId('')
+      setGroupName('')
+      setSelectedNodes([])
+      await invalidate()
+    },
+  })
+
+  return <>
+    <Button variant="outline" onClick={() => { setOpen(true); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(crypto.randomUUID()) }}><Layers size={15} />分组编排</Button>
+    <Dialog open={open} onOpenChange={v => { if (!saveGroup.isPending && !removeGroup.isPending) setOpen(v) }}>
+      <DialogContent className="sm:max-w-3xl">
+        <DialogHeader><DialogTitle>多节点组编排与自动同步</DialogTitle><DialogDescription>调整各节点组的节点成员。分组节点增减后将自动为授权用户补发或撤销凭据，并刷新公开订阅。</DialogDescription></DialogHeader>
+        {groupsQuery.isPending || groupsQuery.error ? <DataState loading={groupsQuery.isPending} error={groupsQuery.error} retry={() => groupsQuery.refetch()} /> : <div className="grid gap-5 md:grid-cols-5">
+          <div className="md:col-span-2 space-y-2 border-r pr-4">
+            <div className="flex items-center justify-between mb-2">
+              <strong className="text-sm">现有分组</strong>
+              <Button type="button" size="sm" variant="outline" onClick={() => { setIsNew(true); setGroupId(''); setGroupName(''); setSelectedNodes([]); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(crypto.randomUUID()) }}><Plus size={13} />新建</Button>
+            </div>
+            <div className="space-y-1.5 max-h-72 overflow-y-auto">
+              {groupsQuery.data.map(g => <button key={g.id} type="button" className={`w-full text-left rounded-lg border px-3 py-2 text-sm transition-colors ${!isNew && groupId === g.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'}`} onClick={() => { setIsNew(false); setGroupId(g.id); setGroupName(g.name); setSelectedNodes(g.node_ids); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(crypto.randomUUID()) }}>
+                <div className="font-medium">{g.name}</div>
+                <div className="text-xs text-muted-foreground">{g.id} · {g.node_ids.length} 个节点</div>
+              </button>)}
+            </div>
+          </div>
+          <form className="md:col-span-3 space-y-4" onSubmit={e => { e.preventDefault(); saveGroup.mutate() }}>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="field"><Label htmlFor="grp-id">分组 ID</Label><Input id="grp-id" readOnly={!isNew} value={groupId} placeholder="例如：grp_vip" onChange={e => { setGroupId(e.target.value); setSaveKey(crypto.randomUUID()) }} required /></div>
+              <div className="field"><Label htmlFor="grp-name">分组名称</Label><Input id="grp-name" value={groupName} placeholder="例如：VIP 专线" onChange={e => { setGroupName(e.target.value); setSaveKey(crypto.randomUUID()) }} required /></div>
+            </div>
+            <div>
+              <Label className="mb-2 block">包含节点（已选 {selectedNodes.length} 个）</Label>
+              <div className="grid gap-2 sm:grid-cols-2 max-h-48 overflow-y-auto rounded-lg border p-3">
+                {nodePool.map(n => <label key={n.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                  <Checkbox checked={selectedNodes.includes(n.id)} onCheckedChange={checked => { setSelectedNodes(prev => checked === true ? [...prev, n.id] : prev.filter(x => x !== n.id)); setSaveKey(crypto.randomUUID()) }} />
+                  <span className="truncate">{n.name} <small className="text-muted-foreground">({n.id})</small></span>
+                </label>)}
+              </div>
+            </div>
+            {notice && <p role="status" className="text-xs text-primary">{notice}</p>}
+            {(saveGroup.error || removeGroup.error) && <p role="alert" className="field-error">{(saveGroup.error ?? removeGroup.error)?.message}</p>}
+            <DialogFooter className="gap-2">
+              {!isNew && groupId && <Button type="button" variant="outline" className="text-destructive mr-auto" disabled={removeGroup.isPending || saveGroup.isPending} onClick={() => removeGroup.mutate(groupId)}><Trash2 size={14} />删除分组</Button>}
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>关闭</Button>
+              <Button type="submit" disabled={saveGroup.isPending || !groupId.trim() || !groupName.trim()}>{saveGroup.isPending ? '保存并同步…' : '保存分组并同步'}</Button>
+            </DialogFooter>
+          </form>
+        </div>}
+      </DialogContent>
+    </Dialog>
+  </>
 }
 
 const columns: DisplayColumn<Node>[] = [
@@ -61,7 +159,7 @@ const columns: DisplayColumn<Node>[] = [
   { id: 'name', label: '节点', render: nodeLink },
   { id: 'status', label: '运行状态', render: n => <NodeStatusSummary node={n} /> },
   { id: 'live', label: '实时速率', render: n => <LiveRateSummary node={n} /> },
-  { id: 'billing', label: '月流量进度', render: n => <BillingBar node={n} /> },
+  { id: 'billing', label: '代理入口月用量', render: n => <BillingBar node={n} /> },
   { id: 'protocol', label: '协议与分流', render: n => <ProtocolSummary node={n} /> },
   { id: 'users', label: '授权用户', render: n => <span className="tabular-nums">{n.users_count} 位</span> },
   { id: 'detail', label: '', render: n => <Link to="/nodes/$nodeId" params={{ nodeId: n.id }} search={{}} aria-label={`查看${n.name}`} className="icon-link"><ArrowUpRight size={16} /></Link> },
@@ -69,10 +167,11 @@ const columns: DisplayColumn<Node>[] = [
 
 export function NodesPage() {
   const { filters, update } = useFilters(), query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), refetchInterval: 5_000 })
+  const regionOptions = (query.data?.items ?? []).map(n => ({ value: n.region, label: n.location || n.region }))
   return <>
-    <PageHeader title="节点与协议" description="零 SSH 单容器管理：统一查看自研 sing-box 热重载配置、实时速率、月流量账单与协议入口。" action={<Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={{}}><Plus size={16} />添加节点</Link>} />
+    <PageHeader title="节点与协议" description="零 SSH 单容器管理：统一查看自研 sing-box 热重载配置、实时速率、月流量账单与协议入口。" action={<div className="flex flex-wrap items-center gap-2"><GroupManagerButton nodes={query.data?.items ?? []} /><Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={{}}><Plus size={16} />添加节点</Link></div>} />
     <section className="panel">
-      <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions sort={false} />
+      <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={false} />
       <NodeBatch nodes={query.error ? [] : query.data?.items ?? []} scope={JSON.stringify(filters)}>
         {query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
           <div className="desktop-table"><DataTable data={query.data.items} columns={columns} rowId={n => n.id} /></div>
@@ -96,6 +195,8 @@ export function NodesPage() {
 
 export function NodeDetail() {
   const { nodeId = '' } = useParams({ strict: false }), query = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const historyQuery = useQuery({ queryKey: ['node-billing-history', nodeId], queryFn: ({ signal }) => api.nodeBillingHistory(nodeId, 6, signal), enabled: historyOpen })
   if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
   const n = query.data
   const b = n.billing
@@ -103,7 +204,7 @@ export function NodeDetail() {
     <BackLink to="/nodes" label="返回节点列表" />
     <PageHeader title={n.name} description="在此通过内嵌控制通道管理 sing-box、配置月流量账单并查看协议入口。" action={<NodeStatusBadge node={n} />} />
     <div className="detail-grid mb-5">
-      <NodeManagementPanel nodeId={nodeId} />
+      <NodeManagementPanel nodeId={nodeId} node={n} />
       <section className="panel p-5 sm:p-6 space-y-5">
         <div>
           <h2>节点资料与实时状态</h2>
@@ -121,25 +222,40 @@ export function NodeDetail() {
             <KeyValue label="已应用版本">revision {n.revision}</KeyValue>
             <KeyValue label="配置同步">{n.config_sync_state === 'synced' ? '已同步' : n.config_sync_state === 'pending_restart' ? '外部修改待热重载' : n.config_sync_state === 'pending_sync' ? '正在同步外部修改' : n.config_sync_state === 'unknown' ? '等待首次同步' : '需处理'}</KeyValue>
             {n.config_sync_error && <KeyValue label="同步错误"><code>{n.config_sync_error}</code></KeyValue>}
+            {n.live_sampled_at && <KeyValue label="实时采样时间">{formatTime(n.live_sampled_at, true)}</KeyValue>}
+            {n.live_received_at && <KeyValue label="主控接收时间">{formatTime(n.live_received_at, true)}</KeyValue>}
             <KeyValue label="授权用户">{n.users_count} 位</KeyValue>
           </dl>
         </div>
         <div className="border-t pt-4">
           <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-medium">月流量计费周期</h3>
+            <h3 className="text-sm font-medium">{b.source === 'host_interface' ? '宿主机网卡月用量' : '代理入口月用量'}</h3>
             <Link to="/usage" search={{ node: n.id }} className="text-xs text-primary inline-flex items-center gap-1">流量明细 <ArrowUpRight size={13} /></Link>
           </div>
           {b.state === 'unconfigured' || b.quota_bytes === '0' ? (
-            <p className="text-xs text-muted-foreground">尚未设置月流量配额，可在左侧点击“编辑信息”设置每月流量上限与账单重置日。</p>
+            <p className="text-xs text-muted-foreground">尚未设置月流量配额，可在左侧点击“编辑信息”设置每月流量上限、数据源与自动熔断策略。</p>
           ) : (
             <div className="space-y-2">
               <BillingBar node={n} />
-              <p className="text-xs text-muted-foreground tabular-nums">本周期：{b.cycle_from} 至 {b.cycle_to} · 上传 {formatBytes(b.upload_bytes)} / 下载 {formatBytes(b.download_bytes)}</p>
+              <p className="text-xs text-muted-foreground tabular-nums">本周期：{b.cycle_from} 至 {b.cycle_to}（{b.cycle_timezone}）{b.completeness !== 'unavailable' && <> · 上传 {formatBytes(b.upload_bytes)} / 下载 {formatBytes(b.download_bytes)}</>}</p>
+              {BigInt(b.interface_used_bytes || '0') > 0n && <p className="text-xs text-muted-foreground tabular-nums">双轨比对 · 物理网卡本周期统计：{formatBytes(b.interface_used_bytes)}{b.auto_drain_percent >= 50 ? ` · 自动熔断阈值 ${b.auto_drain_percent}%` : ''}</p>}
             </div>
           )}
+          <details className="mt-3" open={historyOpen} onToggle={e => setHistoryOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer text-xs text-muted-foreground">查看近 6 周期历史账单</summary>
+            {historyOpen && <div className="mt-2 space-y-1.5">
+              {historyQuery.isPending || historyQuery.error ? <DataState loading={historyQuery.isPending} error={historyQuery.error} retry={() => historyQuery.refetch()} /> : historyQuery.data.cycles.map((c, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs tabular-nums">
+                  <span>{c.cycle_from} ~ {c.cycle_to}{idx === 0 && '（当期）'}</span>
+                  <span>{formatBytes(c.used_bytes)} {c.quota_bytes !== '0' ? `/ ${formatBytes(c.quota_bytes)} (${c.used_percent.toFixed(1)}%)` : ''}</span>
+                </div>
+              ))}
+            </div>}
+          </details>
         </div>
       </section>
     </div>
+    <NodeInterfaceTraffic key={`iface-${nodeId}`} nodeId={nodeId} />
     <NodeProtocols key={nodeId} node={n} />
     <NodeConfigSections key={`config-${nodeId}`} nodeId={nodeId} />
     <NodeTasks nodeId={nodeId} />

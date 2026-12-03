@@ -32,7 +32,7 @@ func trendPoint(report M, date string) M {
 	return nil
 }
 
-func TestTrafficHourlyTrendMatchesDailyTotals(t *testing.T) {
+func TestTrafficHourlyTrendKeepsBoundaryTrafficInWiderTotals(t *testing.T) {
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -45,8 +45,8 @@ func TestTrafficHourlyTrendMatchesDailyTotals(t *testing.T) {
 		t.Fatalf("expected 24 hourly points, got granularity=%v points=%d", hourly["granularity"], len(array(hourly["trend"])))
 	}
 	midnight, one, two := trendPoint(hourly, "2026-01-02T00:00"), trendPoint(hourly, "2026-01-02T01:00"), trendPoint(hourly, "2026-01-02T02:00")
-	if midnight["status"] != "complete" {
-		t.Fatalf("a fully sampled hour must be complete: %v", midnight)
+	if midnight["status"] != "partial" {
+		t.Fatalf("an hour touched by a cross-hour increase is partial: %v", midnight)
 	}
 	if one["status"] != "partial" {
 		t.Fatalf("an hour that stops early must be partial: %v", one)
@@ -65,11 +65,11 @@ func TestTrafficHourlyTrendMatchesDailyTotals(t *testing.T) {
 			sum.Add(sum, bytesInt(p["upload_bytes"]))
 		}
 	}
-	if day == nil || sum.String() != str(day["upload_bytes"]) || sum.Sign() == 0 {
-		t.Fatalf("hourly buckets must add up to the day: hours=%s day=%v", sum, day)
+	if day == nil || sum.String() != "2300" || str(day["upload_bytes"]) != "2400" {
+		t.Fatalf("the day must count an internal cross-hour interval exactly once: hours=%s day=%v", sum, day)
 	}
-	// 21 samples end inside 00:00-00:59 and each adds 100 bytes.
-	if str(midnight["upload_bytes"]) != "2100" || str(midnight["download_bytes"]) != "2100" {
+	// Twenty complete 100-byte intervals lie inside 00:00-00:59.
+	if str(midnight["upload_bytes"]) != "2000" || str(midnight["download_bytes"]) != "2000" {
 		t.Fatalf("unexpected bytes for the first hour: %v", midnight)
 	}
 	previous := view.TrafficReport(url.Values{"from": {"2026-01-01"}, "to": {"2026-01-01"}, "granularity": {"hour"}})

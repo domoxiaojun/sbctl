@@ -1,5 +1,9 @@
 public_base_url = "https://subscription.example.invalid"
 allowed_origins = ["https://admin.example.invalid"]
+# 填写节点经 Tailscale 可到达的主控地址，添加 VPS 时将自动使用。
+# agent_control_url = "http://100.64.0.1:18100"
+# 新登记的镜像可改为同仓库配套发布的固定 digest，既有登记及其重签沿用原镜像。
+# agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8"
 control_db = "/data/control/control.db"
 traffic_db = "/data/traffic/traffic.db"
 traffic_snapshot = "/data/telemetry/traffic.json"
@@ -17,3 +21,7 @@ sync_seconds = 15
 # 仅在反代会追加 X-Forwarded-For 时启用，例如 nginx：
 #   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 # trusted_proxies = ["172.18.0.1"]
+# 可选。由主控 worker 向此 HTTPS 接收端发送精简的告警和恢复事件。
+# alert_webhook_url = "https://notify.example.invalid/sbctl"
+# 主控已结束连接明细按建立时间滚动保留 1–90 天，默认 90 天。
+connection_retention_days = 90

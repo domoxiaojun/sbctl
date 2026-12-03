@@ -63,4 +63,110 @@ describe('F0 演示交互契约（不代表后端验收）', () => {
   it('新增返回 202，重复请求复用同一操作，改内容拒绝', async () => { const service = createDemoService(); const body = { display_name: '测试用户', note: '', group_ids: ['sg'] }; const first = await service(request('/users', 'POST', body, 'same-key')); expect(first.status).toBe(202); const result = await first.json(); expect(await (await service(request('/users', 'POST', body, 'same-key'))).json()).toEqual(result); expect((await service(request('/users', 'POST', { ...body, display_name: '不同用户' }, 'same-key'))).status).toBe(409); const op = await (await service(request(`/operations/${result.operation_id}`))).json(); expect(op.state).toBe('queued'); expect(op.targets.every((t: { state: string }) => t.state === 'queued')).toBe(true) })
   it('刷新后找回原任务，验证完成后状态前进', async () => { const map = new Map<string, string>(); const storage = { getItem: (key: string) => map.get(key) ?? null, setItem: (key: string, value: string) => { map.set(key, value) } }; let now = Date.now(); const first = createDemoService(storage, () => now); const body = { display_name: '恢复测试', note: '', group_ids: ['sg'] }; const accepted = await (await first(request('/users', 'POST', body, 'recover-key'))).json(); now += 5000; const reloaded = createDemoService(storage, () => now); expect(await (await reloaded(request('/requests/recover-key'))).json()).toEqual(accepted); const op = await (await reloaded(request(`/operations/${accepted.operation_id}`))).json(); expect(op.state).toBe('completed'); expect(op.targets).toHaveLength(6) })
   it('禁用保留身份，旧 revision 不能覆盖新状态，失联不能标全部完成', async () => { let now = Date.now(); const service = createDemoService(undefined, () => now); const old = await (await service(request('/users/usr-1'))).json(); const accepted = await (await service(request('/users/usr-1/disable', 'POST', { revision: old.revision, reason: '测试' }, 'disable-key'))).json(); const user = await (await service(request('/users/usr-1'))).json(); expect(user.status).toBe('disabled'); expect(user.id).toBe(old.id); expect((await service(request('/users/usr-1/disable', 'POST', { revision: old.revision, reason: '旧表单' }, 'stale-key'))).status).toBe(409); now += 5000; const op = await (await service(request(`/operations/${accepted.operation_id}`))).json(); expect(op.state).toBe('partial'); expect(op.targets.some((t: { state: string }) => t.state === 'unreachable')).toBe(true) })
+  it('用户一键轮换凭证重置链接并在执行后收敛', async () => {
+    let now = Date.now()
+    const service = createDemoService(undefined, () => now)
+    const old = await (await service(request('/users/usr-3'))).json()
+    const oldLink = await (await service(request('/users/usr-3/subscription-link', 'POST', undefined, 'rot-old-link-00001'))).json()
+    const accepted = await (await service(request('/users/usr-3/rotate-credentials', 'POST', { revision: old.revision, reason: '轮换密钥', reset_subscription: true }, 'rot-key-000000001'))).json()
+    expect(await (await service(request('/users/usr-3/rotate-credentials', 'POST', { revision: old.revision, reason: '轮换密钥', reset_subscription: true }, 'rot-key-000000001'))).json()).toEqual(accepted)
+    now += 5000
+    const user = await (await service(request('/users/usr-3'))).json()
+    expect(user.status).toBe('active')
+    expect(user.subscription_generation).toBe(old.subscription_generation + 1)
+    const newLink = await (await service(request('/users/usr-3/subscription-link', 'POST', undefined, 'rot-new-link-00001'))).json()
+    expect(newLink.url).not.toBe(oldLink.url)
+    const op = await (await service(request(`/operations/${accepted.operation_id}`))).json()
+    expect(op.kind).toBe('rotate_credentials')
+    expect(op.state).toBe('completed')
+  })
+  it('节点支持暂停排空、恢复同步与下线移除', async () => {
+    const now = Date.now()
+    const service = createDemoService(undefined, () => now)
+    const node = await (await service(request('/nodes/sg-01'))).json()
+    const cfg = await (await service(request('/nodes/sg-01/config'))).json()
+    expect(node.enabled).toBe(true)
+    expect((await service(request('/nodes/sg-01/delete', 'POST', { version: cfg.version, reason: '未暂停' }, 'node-del-early-001'))).status).toBe(409)
+    const dis = await (await service(request('/nodes/sg-01/disable', 'POST', { version: cfg.version, reason: '暂停维护' }, 'node-dis-00000001'))).json()
+    expect((await (await service(request('/nodes/sg-01'))).json()).enabled).toBe(false)
+    const ena = await (await service(request('/nodes/sg-01/enable', 'POST', { version: dis.version, reason: '恢复上线', reconcile_grants: true }, 'node-ena-00000001'))).json()
+    expect(ena.reconciled_users).toBeGreaterThan(0)
+    expect((await (await service(request('/nodes/sg-01'))).json()).enabled).toBe(true)
+    const dis2 = await (await service(request('/nodes/sg-01/disable', 'POST', { version: ena.version, reason: '下线' }, 'node-dis-00000002'))).json()
+    const del = await (await service(request('/nodes/sg-01/delete', 'POST', { version: dis2.version, reason: '销毁清理', force_offline: true }, 'node-del-00000001'))).json()
+    expect(del.deleted).toBe(true)
+    expect((await service(request('/nodes/sg-01'))).status).toBe(404)
+  })
+  it('Phase 3 与 4：节点计费历史、中转路由、多分组编排、用户有效期配额与五合一订阅链接', async () => {
+    const now = Date.now()
+    const service = createDemoService(undefined, () => now)
+    const history = await (await service(request('/nodes/sg-01/billing/history?cycles=6'))).json()
+    expect(history.node_id).toBe('sg-01')
+    expect(history.cycles).toHaveLength(6)
+    expect(history.cycles[0].source).toBeTruthy()
+
+    const routesRes = await (await service(request('/nodes/sg-01/routes', 'POST', {
+      routes: [{ inbound_id: '*', route_label: '狮城专线', server_override: 'sg.transit.invalid', port_override: 8443 }],
+    }, 'node-routes-00001'))).json()
+    expect(routesRes.routes).toHaveLength(1)
+    const routesGot = await (await service(request('/nodes/sg-01/routes'))).json()
+    expect(routesGot.routes[0].server_override).toBe('sg.transit.invalid')
+
+    const savedGroup = await (await service(request('/groups', 'POST', {
+      id: 'grp_custom',
+      name: '自建专线组',
+      node_ids: ['sg-01', 'jp-01'],
+    }, 'save-group-00001'))).json()
+    expect(savedGroup.node_ids).toEqual(['jp-01', 'sg-01'])
+    expect((await service(request('/groups/sg', 'DELETE'))).status).toBe(409)
+    const deletedCustom = await (await service(request('/groups/grp_custom', 'DELETE'))).json()
+    expect(deletedCustom.deleted).toBe(true)
+
+    const link = await (await service(request('/users/usr-1/subscription-link', 'POST', undefined, 'five-in-one-00001'))).json()
+    expect(link.adaptive_url).toBeTruthy()
+    expect(link.proxies_url).toContain('/proxies.yaml')
+    expect(link.singbox_url).toContain('/sing-box.json')
+    expect(link.v2ray_url).toContain('/v2ray.txt')
+
+    const access = await (await service(request('/users/usr-1/subscription-access'))).json()
+    expect(access.user_id).toBe('usr-1')
+    expect(Array.isArray(access.items)).toBe(true)
+
+    const pastISO = new Date(now - 60_000).toISOString()
+    const u = await (await service(request('/users/usr-12'))).json()
+    await service(request('/users/usr-12/metadata', 'POST', {
+      version: u.metadata_version,
+      display_name: u.display_name,
+      note: u.note,
+      expires_at: pastISO,
+      quota_limit_bytes: '1073741824',
+    }, 'meta-exp-00000001'))
+    const blockedEnable = await service(request('/users/usr-12/enable', 'POST', { revision: u.revision, reason: '尝试启用过期账号' }, 'ena-exp-00000001'))
+    expect(blockedEnable.status).toBe(409)
+
+    const quotaLimit = (10n * 1073741824n).toString()
+    const u4 = await (await service(request('/users/usr-5'))).json()
+    expect(u4.quota_state).toBe('warning')
+    expect(u4.quota_used_percent).toBe(82)
+    await service(request('/users/usr-5/metadata', 'POST', {
+      version: u4.metadata_version,
+      display_name: u4.display_name,
+      note: u4.note,
+      expires_at: u4.expires_at,
+      quota_limit_bytes: quotaLimit,
+    }, 'meta-quota-exceed-01'))
+    const u4Dis = await (await service(request('/users/usr-5'))).json()
+    expect(u4Dis.quota_state).toBe('exceeded')
+    await service(request('/users/usr-5/disable', 'POST', { revision: u4Dis.revision, reason: '模拟超额停用' }, 'dis-quota-000001'))
+    const blockedQuota = await service(request('/users/usr-5/enable', 'POST', { revision: u4Dis.revision + 1, reason: '超额时尝试恢复' }, 'ena-quota-blk-01'))
+    expect(blockedQuota.status).toBe(409)
+    expect((await blockedQuota.json()).code).toBe('USER_QUOTA_EXCEEDED')
+    const resetRes = await (await service(request('/users/usr-5/quota-reset', 'POST', { version: u4Dis.metadata_version, reason: '重置配额测试' }, 'quota-reset-0001'))).json()
+    expect(resetRes).toMatchObject({ saved: true, quota_used_bytes: '0' })
+    const u4Reset = await (await service(request('/users/usr-5'))).json()
+    expect(u4Reset.quota_state).toBe('normal')
+    expect(u4Reset.quota_used_bytes).toBe('0')
+    const enabledAfterReset = await service(request('/users/usr-5/enable', 'POST', { revision: u4Reset.revision, reason: '重置后启用' }, 'ena-quota-ok-001'))
+    expect(enabledAfterReset.status).toBe(202)
+  })
 })
