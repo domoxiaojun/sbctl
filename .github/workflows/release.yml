@@ -90,7 +90,38 @@ jobs:
           test "v$(docker run --rm --network none sbctl:candidate version | jq -r .version)" = "$GITHUB_REF_NAME"
           sub_tmp="$(mktemp -d)"
           ctrl_tmp="$(mktemp -d)"
-          trap 'docker rm -f sbctl-smoke sbctl-serve-smoke >/dev/null 2>&1 || true; rm -rf "$sub_tmp" "$ctrl_tmp" || true' EXIT
+          cleanup_smoke() {
+            local rc=$?
+            if [ "$rc" -ne 0 ]; then
+              {
+                echo "=== docker ps -a ==="
+                docker ps -a || true
+                echo "=== docker logs sbctl-smoke ==="
+                docker logs sbctl-smoke 2>&1 || true
+                echo "=== docker logs sbctl-serve-smoke ==="
+                docker logs sbctl-serve-smoke 2>&1 || true
+              } >&2
+            fi
+            docker rm -f sbctl-smoke sbctl-serve-smoke >/dev/null 2>&1 || true
+            rm -rf "$sub_tmp" "$ctrl_tmp" || true
+          }
+          trap cleanup_smoke EXIT
+          wait_healthz() {
+            local name="$1" url="$2" resp=""
+            for _ in $(seq 1 30); do
+              if resp="$(curl --fail --silent --max-time 2 "$url" 2>/dev/null)" && [ -n "$resp" ]; then
+                jq -e --arg version "${GITHUB_REF_NAME#v}" '.status == "ok" and .version == $version' <<< "$resp" >/dev/null
+                return 0
+              fi
+              if [ "$(docker inspect -f '{{.State.Running}}' "$name" 2>/dev/null || echo false)" != "true" ]; then
+                echo "Container $name exited prematurely" >&2
+                return 1
+              fi
+              sleep 0.5
+            done
+            echo "Timed out waiting for $url" >&2
+            return 1
+          }
 
           sub_tok="smoke-sub-token-0123456789abcdef0123456789"
           sub_key="$(printf '%s' "$sub_tok" | sha256sum | awk '{print $1}')"
@@ -109,7 +140,7 @@ jobs:
             -e SBCTL_ACCESS_DIR=/data/subscription-access \
             -e SBCTL_TRUSTED_PROXIES="127.0.0.1,::1,172.16.0.0/12,192.168.0.0/16,10.0.0.0/8" \
             sbctl:candidate subscriptions --listen :8080
-          curl --retry 10 --retry-delay 1 --retry-connrefused --fail --silent http://127.0.0.1:18081/healthz | jq -e --arg version "${GITHUB_REF_NAME#v}" '.status == "ok" and .version == $version'
+          wait_healthz sbctl-smoke http://127.0.0.1:18081/healthz
           sub_body="$(curl --fail --silent -H 'X-Forwarded-For: 203.0.113.5' "http://127.0.0.1:18081/s/$sub_tok/mihomo.yaml")"
           grep -q 'name: smoke' <<< "$sub_body"
           jq -e 'select(.ip == "203.0.113.5" and .format == "mihomo.yaml")' "$sub_tmp/access/$sub_key.jsonl" >/dev/null
@@ -155,7 +186,7 @@ jobs:
             -v "$ctrl_tmp/inventory:/data/inventory" \
             -v "$ctrl_tmp/discovery:/data/discovery:ro" \
             sbctl:candidate serve --listen :8080
-          curl --retry 10 --retry-delay 1 --retry-connrefused --fail --silent http://127.0.0.1:18080/healthz | jq -e --arg version "${GITHUB_REF_NAME#v}" '.status == "ok" and .version == $version'
+          wait_healthz sbctl-serve-smoke http://127.0.0.1:18080/healthz
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/)" = 200
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:

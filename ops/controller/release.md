@@ -13,15 +13,15 @@
 
 工作流只在 `domoxiaojun/sbctl` 的版本标签运行；所有 Actions 固定提交，发布权限限制在相应 job。构建上下文仅包含指定程序和 `web/dist`，不包含配置、密钥、数据库、运维快照或源码。不要移动已发布版本标签；失败需修改代码时使用新的补丁版本。
 
-## v0.12.2 正式版与迁移
+## v0.12.3 正式版与迁移
 
-`v0.12.2` 为核心缺陷与规模化稳定性补丁版，重点解决订阅端 `:ro` 审计写入故障、Agent 并发锁与长写事务竞争、节点同步/停机状态保护、控制历史有界裁剪及管理控制台状态一致性问题：
+`v0.12.3` 为核心缺陷与规模化稳定性补丁版，重点解决订阅端 `:ro` 审计写入故障、Agent 并发锁与长写事务竞争、节点同步/停机状态保护、控制历史有界裁剪及管理控制台状态一致性问题；原 `v0.12.2` 标签（Run `47083316530`）因 `Smoke-test candidate runtime` 对宿主机 `docker-proxy` 容器初始化窗口期内的空响应未做轮询重试而提前退出且未执行 `publish`，按不可变标签规则由 `v0.12.3` 补丁版正式发布：
 
 - **订阅审计独立目录与受信任代理还原（P0）**：保留订阅发布目录 `/data/subscriptions` `:ro` 挂载，在 [compose.yaml](compose.yaml) 新增 `/opt/sbctl/data/subscription-access`（`subscriptions` 容器 `10003:10003` 挂载并注入 `SBCTL_ACCESS_DIR=/data/subscription-access` 与 `SBCTL_TRUSTED_PROXIES`，`api` 容器以 `:ro` 无锁读取），`RecordAccess` 异常降级不阻塞 `200` 订阅分发；[sbctl-subscriptions.nginx.conf](sbctl-subscriptions.nginx.conf) 关闭包含原始 token 路径的 Nginx 访问日志并透传 `X-Forwarded-For`。升级现有 Compose 主机时需提前创建宿主机 `/opt/sbctl/data/subscription-access` 并授权属主 `10003:10003`（`chown 10003:10003`）。
 - **后端并发与稳定性加固**：`AgentHub` 单节点活跃长轮询取消旧会话、代理鉴权 `authGen` CAS 防脏写与断连释放认领命令、放行超时后延迟回执并限制 `liveSubs`（64）；`Worker` 停机等待 `WaitGroup`、`Reconcile` 拆分为短事务、`syncNodeConfig` 保留已禁用或自动排空节点状态、定期裁剪过期操作/工单/`revocations`/审计；支持超过 `2 MiB` 的 `telemetry.json`（上限 64 MiB）并缓存、主机网卡统计剔除历史全局 `gaps` 污染并与计费时区对齐。
 - **前端状态一致性与 CI 升级**：统一处理任意 4xx 释放挂起锁、Live SSE 后台暂停与指数退避重连、共享 `node_jobs` 状态与 401/登出自动清理、兼容数字/布尔 URL 查询参数与超 50 节点分组完整分页；CI 发布流水线启用全量 8 个 Playwright E2E 与 `--read-only` 双模式容器冒烟验证。
 
-- 主控固定镜像引用（`v0.12.2` / `latest`）：待 `Release sbctl` 完成后回填。
+- 主控固定镜像引用（`v0.12.3` / `latest`）：待 `Release sbctl` 完成后回填。
 
 ## v0.12.1 正式版与迁移
 
