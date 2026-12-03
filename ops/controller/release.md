@@ -21,7 +21,7 @@
 - **后端并发与稳定性加固**：`AgentHub` 单节点活跃长轮询取消旧会话、代理鉴权 `authGen` CAS 防脏写与断连释放认领命令、放行超时后延迟回执并限制 `liveSubs`（64）；`Worker` 停机等待 `WaitGroup`、`Reconcile` 拆分为短事务、`syncNodeConfig` 保留已禁用或自动排空节点状态、定期裁剪过期操作/工单/`revocations`/审计；支持超过 `2 MiB` 的 `telemetry.json`（上限 64 MiB）并缓存、主机网卡统计剔除历史全局 `gaps` 污染并与计费时区对齐。
 - **前端状态一致性与 CI 升级**：统一处理任意 4xx 释放挂起锁、Live SSE 后台暂停与指数退避重连、共享 `node_jobs` 状态与 401/登出自动清理、兼容数字/布尔 URL 查询参数与超 50 节点分组完整分页；CI 发布流水线启用全量 8 个 Playwright E2E 与 `--read-only` 双模式容器冒烟验证。
 
-- 主控固定镜像引用（`v0.12.3` / `latest`）：待 `Release sbctl` 完成后回填。
+- 主控固定镜像引用（`v0.12.3` / `latest`）：`ghcr.io/domoxiaojun/sbctl@sha256:6d2e85239829af9a4f5ec223ccc1d94b07afb54ad290423ce37f3ba59dcba2ac`（GitHub Actions `Release sbctl` Run `47085284830`、`CI` Run `47085283865`、`Compose onboarding` Run `47085283944` 全部通过；匿名 GHCR OCI index 核验含 `linux/amd64` 与 `linux/arm64`）。
 
 ## v0.12.1 正式版与迁移
 
