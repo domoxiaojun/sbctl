@@ -1,6 +1,6 @@
 # 用户、节点与协议管理
 
-从 0.12.0 起，主控与配套节点（`v1.14.4-sbctl.3`）完整支持七协议核心矩阵（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2、Shadowsocks）、纯节点列表五合一订阅与授权用户配额闭环。
+从 0.12.1 起，主控与配套节点（`v1.14.4-sbctl.3`）完整支持七协议核心矩阵（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2、Shadowsocks）、纯节点列表五合一订阅与授权用户配额闭环。
 
 ## 用户与授权
 

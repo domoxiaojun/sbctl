@@ -801,10 +801,10 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 
 主控 `make check`、节点统计与 Agent 的竞争检测、前端 29 项单测、7 项定向 Chromium 回归、OpenAPI 类型一致性和生产构建通过。三节点 AnyTLS/TUIC 联调验证了非零吞吐、进程重启和断线后的完整分钟回传。两仓改动均在本地，尚未发布或部署。
 
-## 2026-12-03 发布 v0.12.0：七协议核心矩阵、纯节点列表订阅与授权用户配额闭环
+## 2026-12-03 发布 v0.12.1：七协议核心矩阵、纯节点列表订阅与授权用户配额闭环
 
 - [x] ✅ 1. 在 `sing-box` 完成 `sbctlstats` / `DurableLedger` 受管用户（`ManagedUsers`）统计隔离、`sbctlagent` 七协议矩阵与 X25519 Reality 公钥推导，发布标签 `v1.14.4-sbctl.3`（提交 `7fe8bab`），GitHub Actions `47064968878` 验证通过后发布双架构镜像 `ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`。
 - [x] ✅ 2. 在 `sbctl` 完成七协议核心矩阵（`anytls`、`tuic`、`vless`、`vmess`、`trojan`、`hysteria2`、`shadowsocks`）凭据签发、Agent 渲染校验与协议模板管理。
 - [x] ✅ 3. 改造五合一订阅格式（`surge.conf`、`mihomo.yaml`、`proxies.yaml`、`sing-box.json`、`v2ray.txt`）为纯 Nodelist 输出，附带 `Profile-Update-Interval: 24` 与实时 `Subscription-Userinfo`。
 - [x] ✅ 4. 完成授权用户配额闭环：`user_quota_baselines` 基线表与幂等迁移、`ManagedUsers` 跨节点与替换账本聚合、节流同步（不递增 `publish_revision`）、80% 预警告警、100% 自动禁用与 `USER_QUOTA_EXCEEDED` 重启拦截、`POST /api/v1/users/{id}/quota-reset` 接口与前端控制面板联动（按要求跳过安全加固项）。
-- [ ] 5. 完成 `v0.12.0` 全量检查、提交推送主分支与 `v0.12.0` 标签，并在 GitHub Actions 完成双架构构建发布与匿名 GHCR 摘要核验。
+- [ ] 5. 修复 `Compose onboarding` 虚拟网卡源地址（`cdf3287`，Run `47067142241` 通过）与 `management.spec.ts` 生产详情页时序竞态，切发补丁版本 `v0.12.1` 完成全量检查、标签推送、GitHub Actions 双架构构建发布与匿名 GHCR 摘要核验。

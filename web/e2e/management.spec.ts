@@ -1,6 +1,7 @@
 import { test, expect } from '@playwright/test'
 import { fixtures } from '../src/demo/fixtures'
 import { createNodeManagementDemo } from '../src/demo/node-management'
+import { demoHostInterface } from '../src/demo/traffic'
 
 for (const width of [375, 1440]) test(`删除已归档用户：确认、批量及刷新 ${width}px`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 1000 })
@@ -85,6 +86,7 @@ test('生产管理页面显示版本冲突并重试原节点任务', async ({ pa
     if (path === '/session') return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test-csrf' } })
     if (path === `/nodes/${node.id}`) return route.fulfill({ json: node })
     if (path === '/groups') return route.fulfill({ json: data.groups })
+    if (path === '/traffic/interface') return route.fulfill({ json: demoHostInterface(node, new URL(r.url()).searchParams.get('interface'), Date.now()) })
     if (path === `/nodes/${node.id}/jobs`) return route.fulfill({ json: [job] })
     if (path === `/node-jobs/${job.id}/retry`) {
       expect(r.headers()['x-csrf-token']).toBe('test-csrf'); retries++; job.state = 'completed'; job.message = '检查恢复成功'
@@ -98,8 +100,14 @@ test('生产管理页面显示版本冲突并重试原节点任务', async ({ pa
     return response ? route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() }) : route.fulfill({ status: 404, json: {} })
   })
   await page.goto(`http://127.0.0.1:14186/nodes/${node.id}`)
+  await expect(page.getByRole('heading', { name: 'sing-box 管理', exact: true })).toBeVisible()
+  await expect(page.getByRole('region', { name: 'VPS 网卡计量' })).toContainText('采样新鲜')
   const region = page.getByRole('region', { name: '协议入口', exact: true })
-  await region.getByRole('button', { name: '读取协议配置', exact: true }).click()
+  await Promise.all([
+    page.waitForResponse(res => res.url().endsWith('/api/v1/node-jobs') && res.request().method() === 'POST'),
+    region.getByRole('button', { name: '读取协议配置', exact: true }).click(),
+  ])
+  await expect(region.getByRole('button', { name: '新增协议入口', exact: true })).toBeEnabled()
   await region.getByRole('button', { name: '编辑', exact: true }).filter({ visible: true }).first().click()
   await page.getByLabel('监听端口', { exact: true }).fill('24000')
   await page.getByRole('button', { name: '确认编辑', exact: true }).click()

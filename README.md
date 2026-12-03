@@ -107,7 +107,7 @@ pnpm e2e
 - [开发方案审查记录](docs/development-plan-review.md)
 - [执行计划](plan.md)
 
-主控正式版 **v0.12.0** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.3` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
+主控正式版 **v0.12.1** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.3` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
 
 节点可通过一次性注册码启用主动 Agent。Agent 经 Tailscale 长轮询接收固定操作并回传结果。管理通道失联时，节点任务等待 Agent 重连。配置接管、统计采集和代理拨测分别记录，接管或生成订阅不会自动创建系统拨测账号。
 

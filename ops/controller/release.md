@@ -13,9 +13,9 @@
 
 工作流只在 `domoxiaojun/sbctl` 的版本标签运行；所有 Actions 固定提交，发布权限限制在相应 job。构建上下文仅包含指定程序和 `web/dist`，不包含配置、密钥、数据库、运维快照或源码。不要移动已发布版本标签；失败需修改代码时使用新的补丁版本。
 
-## v0.12.0 正式版与迁移
+## v0.12.1 正式版与迁移
 
-`v0.12.0` 发布主控正式版（同步更新 `v0.12.0` 与 `latest` 双架构 GHCR 镜像、Linux amd64/arm64 静态程序包与 GitHub Release），内置七协议核心矩阵（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2、Shadowsocks）、五格式纯节点列表订阅、以及授权用户配额闭环（跨节点与替换账本累计、80% 预警、100% 自动禁用与吊销、`quota-reset` 重置）。
+`v0.12.1` 发布主控正式版（同步更新 `v0.12.1` 与 `latest` 双架构 GHCR 镜像、Linux amd64/arm64 静态程序包与 GitHub Release），内置七协议核心矩阵（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2、Shadowsocks）、五格式纯节点列表订阅、以及授权用户配额闭环（跨节点与替换账本累计、80% 预警、100% 自动禁用与吊销、`quota-reset` 重置）。原 `v0.12.0` 标签因 amd64 浏览器回归测试 `e2e/management.spec.ts` 偶发时序竞态未执行 publish，按不可变标签规则由 `v0.12.1` 补丁版正式发布。
 
 1. 确认每个试点节点使用支持七协议统计与受管用户计量的内嵌 Agent 镜像 `v1.14.4-sbctl.3`，固定引用为 `ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`（GitHub Actions `47064968878` 已验证 linux/amd64 与 linux/arm64）。使用 `v1.14.4-sbctl.2` 的节点缺少受管用户配额统计与七协议扩展字段；仍使用 `v1.14.4-sbctl.1` 的节点继续使用 v0.11.1 主控。
 
