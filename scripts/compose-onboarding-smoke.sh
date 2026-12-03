@@ -3,7 +3,12 @@
 # private test addresses. No tailnet identity or production host is involved.
 set -euo pipefail
 umask 077
-fail() { printf '%s\n' "$*" >&2; exit 1; }
+fail() {
+  printf '%s\n' "$*" >&2
+  [[ -n ${container:-} ]] && sudo -n docker logs "$container" >&2 || true
+  [[ -n ${work:-} && -f "$work/controller.log" ]] && tail -n 50 "$work/controller.log" >&2 || true
+  exit 1
+}
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == Linux && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || fail 'Requires a disposable GitHub-hosted Linux runner.'
 controller=${1:?controller binary required}
 base=http://100.64.35.1:18891
@@ -32,7 +37,6 @@ trap cleanup EXIT
 sudo -n ip link add tailscale0 type dummy
 interface_created=true
 sudo -n ip addr add 100.64.35.1/32 dev tailscale0
-sudo -n ip addr add 100.64.35.2/32 dev tailscale0
 sudo -n ip link set tailscale0 up
 export SBCTL_CONFIG="$work/server.toml"
 cat > "$SBCTL_CONFIG" <<TOML
@@ -59,7 +63,7 @@ http+=(-H "X-CSRF-Token: $csrf")
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=compose.test.invalid \
   -addext subjectAltName=DNS:compose.test.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
 jq -n --arg container "$container" --arg cfg "$config" --arg cert "$work/cert.pem" --arg key "$work/key.pem" \
-  '{draft:{id:"node_compose",name:"Compose",region:"test",location:"test",group_id:"grp_test",group_name:"CI",connection:{address:"100.64.35.2"},config_dir:$cfg,container:$container,public_host:"compose.test.invalid"},anytls:{port:24403,certificate_path:$cert,key_path:$key}}' > "$work/request.json"
+  '{draft:{id:"node_compose",name:"Compose",region:"test",location:"test",group_id:"grp_test",group_name:"CI",connection:{address:"100.64.35.1"},config_dir:$cfg,container:$container,public_host:"compose.test.invalid"},anytls:{port:24403,certificate_path:$cert,key_path:$key}}' > "$work/request.json"
 "${http[@]}" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" --json @"$work/request.json" "$base/api/v1/nodes/enroll" | jq -er '.install_command' > "$work/install.sh"
 sudo -n sh "$work/install.sh"
 container_id=$(docker container inspect --format '{{.Id}}' "$container")
