@@ -128,6 +128,50 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 	syncBackupDir(parent)
 }
 
+func listControllerBackups(parent string, vault *Vault) []M {
+	out := []M{}
+	if parent == "" || !exists(parent) {
+		return out
+	}
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return out
+	}
+	for _, e := range entries {
+		if !e.IsDir() || !match("^sbctl-[0-9]{8}T[0-9]{6}Z-[0-9]+$", e.Name()) {
+			continue
+		}
+		dir := filepath.Join(parent, e.Name())
+		manifestPath := filepath.Join(dir, "manifest.enc")
+		if !exists(manifestPath) {
+			continue
+		}
+		var manifest backupManifest
+		if err := Attempt(func() { decode(canonical(vault.Decrypt(string(read(manifestPath)))), &manifest) }); err != nil || manifest.Kind != "sbctl-controller-backup-v1" {
+			continue
+		}
+		var totalSize int64
+		for _, fname := range []string{"control.db", "traffic.db", "manifest.enc"} {
+			if st, statErr := os.Stat(filepath.Join(dir, fname)); statErr == nil {
+				totalSize += st.Size()
+			}
+		}
+		out = append(out, M{
+			"name":           e.Name(),
+			"path":           dir,
+			"created_at":     manifest.CreatedAt,
+			"version":        manifest.Version,
+			"audit_sequence": manifest.AuditSequence,
+			"size_bytes":     totalSize,
+		})
+	}
+	sort.Slice(out, func(i, j int) bool { return str(out[i]["created_at"]) > str(out[j]["created_at"]) })
+	if len(out) > 30 {
+		out = out[:30]
+	}
+	return out
+}
+
 type backupManifest struct {
 	AuditSequence int64             `json:"audit_sequence"`
 	Kind          string            `json:"kind"`

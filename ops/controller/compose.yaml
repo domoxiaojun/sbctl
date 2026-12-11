@@ -14,10 +14,18 @@ x-common: &common
 services:
   api:
     <<: *common
-    ports: [127.0.0.1:18100:8080, 100.70.0.9:18100:8080]
+    network_mode: host
+    stop_grace_period: 30s
+    command: [serve, --listen, "127.0.0.1:18100", --agent-listen, "${SBCTL_AGENT_LISTEN:-${SBCTL_TAILSCALE_IP:?set SBCTL_TAILSCALE_IP in .env}:18100}"]
     environment:
       SBCTL_CONFIG: /opt/sbctl/config/server.toml
       SBCTL_ACCESS_DIR: /data/subscription-access
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18100/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     volumes:
       - /opt/sbctl/config/server.toml:/opt/sbctl/config/server.toml:ro
       - /opt/sbctl/config/master.key:/run/secrets/master.key:ro
@@ -28,11 +36,18 @@ services:
       - /opt/sbctl/data/telemetry:/data/telemetry
       - /opt/sbctl/data/inventory:/data/inventory
       - /opt/sbctl/data/discovery:/data/discovery:ro
+      - ${SBCTL_BACKUP_DIR:-/opt/sbctl/backups/controller}:/data/backups
   subscriptions:
     <<: *common
+    network_mode: host
     user: 10003:10003
-    command: [subscriptions, --listen, ":8080"]
-    ports: [127.0.0.1:18101:8080]
+    command: [subscriptions, --listen, "127.0.0.1:18101"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18101/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     environment:
       SBCTL_PUBLIC_DIR: /data/subscriptions
       SBCTL_ACCESS_DIR: /data/subscription-access

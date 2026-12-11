@@ -180,6 +180,67 @@ func reserveAgentRegisterAttempt(s Settings, nodeID, client string) []any {
 	}
 	return subjects
 }
+
+// reserveSensitiveAuthAttempt bounds authenticated password / TOTP checks per
+// source IP and account-wide so a stolen session rotating IPs cannot brute-force
+// 6-digit TOTP codes or the current administrator password.
+func reserveSensitiveAuthAttempt(s Settings, adminID, action, client string) []any {
+	source := loginSource(client)
+	budgets := []struct {
+		subject string
+		limit   int64
+	}{
+		{hash([]byte("auth-pair:" + action + "\x00" + adminID + "\x00" + source)), 10},
+		{hash([]byte("auth-account:" + action + "\x00" + adminID)), 20},
+	}
+	subjects := make([]any, 0, len(budgets))
+	ts := timestamp()
+	transaction(s.ControlDB, true, func(d *DB) {
+		d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
+		for _, b := range budgets {
+			if integer(d.Value("SELECT count(*) FROM login_failures WHERE subject=?", b.subject)) >= b.limit {
+				fail("AUTH_RATE_LIMIT", "安全校验尝试过多，请稍后再试", 429)
+			}
+		}
+		for _, b := range budgets {
+			d.Exec("INSERT INTO login_failures VALUES (?,?)", b.subject, ts)
+		}
+	})
+	for _, b := range budgets {
+		subjects = append(subjects, b.subject)
+	}
+	return subjects
+}
+
+func checkAccountTOTPLimit(s Settings, adminID string) string {
+	subj := hash([]byte("totp-account:" + adminID))
+	ts := timestamp()
+	transaction(s.ControlDB, false, func(d *DB) {
+		if integer(d.Value("SELECT count(*) FROM login_failures WHERE subject=? AND attempted_at>=?", subj, ts-loginWindow)) >= 15 {
+			fail("LOGIN_RATE_LIMIT", "两步验证尝试过多，请稍后再试", 429)
+		}
+	})
+	return subj
+}
+
+func recordAccountTOTPFailure(s Settings, subj string) {
+	ts := timestamp()
+	transaction(s.ControlDB, true, func(d *DB) {
+		d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
+		d.Exec("INSERT INTO login_failures VALUES (?,?)", subj, ts)
+	})
+}
+
+func clearFailureSubjects(d *DB, subjects ...any) {
+	if len(subjects) == 0 {
+		return
+	}
+	ph := make([]string, len(subjects))
+	for i := range subjects {
+		ph[i] = "?"
+	}
+	d.Exec("DELETE FROM login_failures WHERE subject IN ("+strings.Join(ph, ",")+")", subjects...)
+}
 func CreateAdmin(s Settings, name, display, password string) string {
 	if utf8.RuneCountInString(password) < 12 || utf8.RuneCountInString(password) > 1024 || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 80 {
 		fail("ADMIN_INVALID", "管理员密码至少需要 12 个字符")

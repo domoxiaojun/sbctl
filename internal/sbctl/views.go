@@ -28,6 +28,21 @@ func clean(m M) M {
 	return r
 }
 func totalOf(r M) *big.Int {
+	if r["quota_used_bytes"] != nil {
+		if v, ok := new(big.Int).SetString(str(r["quota_used_bytes"]), 10); ok {
+			return v
+		}
+		return new(big.Int)
+	}
+	if r["inbound_upload_bytes"] != nil || r["inbound_download_bytes"] != nil {
+		n := new(big.Int)
+		for _, k := range []string{"inbound_upload_bytes", "inbound_download_bytes"} {
+			if v, ok := new(big.Int).SetString(str(r[k]), 10); ok {
+				n.Add(n, v)
+			}
+		}
+		return n
+	}
 	n := new(big.Int)
 	for _, k := range []string{"upload_bytes", "download_bytes"} {
 		v, ok := new(big.Int).SetString(str(r[k]), 10)

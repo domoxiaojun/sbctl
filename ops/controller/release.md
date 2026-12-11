@@ -13,6 +13,16 @@
 
 工作流只在 `domoxiaojun/sbctl` 的版本标签运行；所有 Actions 固定提交，发布权限限制在相应 job。构建上下文仅包含指定程序和 `web/dist`，不包含配置、密钥、数据库、运维快照或源码。不要移动已发布版本标签；失败需修改代码时使用新的补丁版本。
 
+## v0.13.0 正式版与迁移
+
+`v0.13.0` 为生产就绪与安全/性能加固正式版，在保留单主控二进制 + 单容器零 SSH 轻量化架构的前提下，落地运维闭环、网络隔离、安全防线与多节点 SQLite 性能优化：
+
+- **网络与部署隔离（`--agent-listen` + `network_mode: host`）**：新增 `--agent-listen` / `agent_listen` / `SBCTL_AGENT_LISTEN` 支持；启用后管理端口（`127.0.0.1:18100`）切换为 `AdminOnlyAPI`（对 `/api/v1/agent/*` 全方法返回 `404`），专用 Agent 端口（`${SBCTL_TAILSCALE_IP}:18100`）运行 `AgentAPI` 强制直连源 IP 校验并拒绝任何转发头。同步更新 [compose.yaml](compose.yaml)、[bootstrap-controller.sh](bootstrap-controller.sh)、[backup-docker.sh](backup-docker.sh)、[nginx-site.example.conf](nginx-site.example.conf) 与 [Caddyfile.example](Caddyfile.example)（对 `/s/*` 关闭访问日志）。
+  - **存量主控升级提示**：切换至新版 [compose.yaml](compose.yaml) 前，请在 `/opt/sbctl/.env` 中配置 `SBCTL_TAILSCALE_IP=<主控 Tailscale IPv4>`，将 `trusted_proxies` 收敛为本机回环 `["127.0.0.1", "::1"]`，并确认宿主机防火墙仅允许 `tailscale0` 访问 `18100`、公网仅开放 `443`。
+- **生产运维与账号安全闭环**：新增 `/readyz` 与 `/api/v1/system/{health,backup}`、Web 确认 `LEDGER_CHANGED` 账本换代与 TLS 证书到期检测（带 `net.Dialer.Control` 防 SSRF 阻断内网/本机/CGNAT/未指定地址与并发超时）、批量创建用户（`POST /api/v1/users/batch`）、管理员改密/注销其他会话与 RFC 6238 TOTP 两步验证（含 `sbctl reset-totp`、严格单调 `last_step` 防重放、60 秒有界内存短期幂等且不落库敏感秘密、敏感认证接口限流），以及并发同键 `Idempotency-Key` 串行锁与公开订阅防爬虫落盘/日志清洗。
+- **多节点性能与数据卫生**：`Worker.Claim`、`ClaimNodeJob` 与 `alertWebhook.step` 改用只读预检 + `AgentHub.WorkSignal` 内存唤醒以消除空闲 SQLite `BEGIN IMMEDIATE` 写锁风暴；`Worker.Reconcile` 增加完整只读发布指纹跳过与磁盘发布目录缺失自愈；`SyncConfigSnapshots` 跳过离线 Agent；`DeleteNode` 清除 `control.db` 残留元数据及 `traffic.db` 运行时临时表并保留历史账本以维持用户累计配额准确；后台自动清理过期 `sessions`、`login_failures`、`idempotency`、`agent_registrations` 与终态 `agent_commands`。
+- 配套节点镜像继续使用已验证的 `v1.14.4-sbctl.3`（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。
+
 ## v0.12.3 正式版与迁移
 
 `v0.12.3` 为核心缺陷与规模化稳定性补丁版，重点解决订阅端 `:ro` 审计写入故障、Agent 并发锁与长写事务竞争、节点同步/停机状态保护、控制历史有界裁剪及管理控制台状态一致性问题；原 `v0.12.2` 标签（Run `47083316530`）因 `Smoke-test candidate runtime` 对宿主机 `docker-proxy` 容器初始化窗口期内的空响应未做轮询重试而提前退出且未执行 `publish`，按不可变标签规则由 `v0.12.3` 补丁版正式发布：

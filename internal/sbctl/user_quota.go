@@ -1,10 +1,13 @@
 package sbctl
 
 import (
+	"encoding/json"
 	"fmt"
 	"math"
 	"math/big"
+	"os"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -55,44 +58,139 @@ func nonNegativeBigInt(v *big.Int) *big.Int {
 	return new(big.Int).Set(v)
 }
 
-func rawManagedUserTotals(trafficDB string) map[string]rawManagedTraffic {
-	totals := map[string]rawManagedTraffic{}
-	if strings.TrimSpace(trafficDB) == "" || !exists(trafficDB) {
-		return totals
-	}
-	accumulate := func(doc string) {
-		if strings.TrimSpace(doc) == "" {
-			return
-		}
-		var s Snapshot
-		decode([]byte(doc), &s)
-		for _, u := range s.ManagedUsers {
-			if !strings.HasPrefix(u.Name, "usr_") {
-				continue
-			}
-			cur, ok := totals[u.Name]
-			if !ok {
-				cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
-			}
-			cur.Upload.Add(cur.Upload, bytesInt(u.Upload))
-			cur.Download.Add(cur.Download, bytesInt(u.Download))
-			totals[u.Name] = cur
+type managedUserTotalsEntry struct {
+	inode    uint64
+	sig      string
+	lastUsed time.Time
+	totals   map[string]rawManagedTraffic
+}
+
+var managedUserTotalsCache = struct {
+	sync.Mutex
+	entries map[string]managedUserTotalsEntry
+}{entries: map[string]managedUserTotalsEntry{}}
+
+func cloneManagedUserTotals(src map[string]rawManagedTraffic) map[string]rawManagedTraffic {
+	out := make(map[string]rawManagedTraffic, len(src))
+	for k, v := range src {
+		out[k] = rawManagedTraffic{
+			Upload:   nonNegativeBigInt(v.Upload),
+			Download: nonNegativeBigInt(v.Download),
 		}
 	}
-	_ = Attempt(func() {
+	return out
+}
+
+func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, error) {
+	if strings.TrimSpace(trafficDB) == "" {
+		return map[string]rawManagedTraffic{}, nil
+	}
+	var totals map[string]rawManagedTraffic
+	missing := false
+	err := Attempt(func() {
+		info, statErr := os.Stat(trafficDB)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				missing = true
+				return
+			}
+			check(statErr)
+		}
+		ino := inode(info)
 		readTrafficDB(trafficDB, func(d *DB) {
-			if d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_replacements'") != nil {
+			hasRep := d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_replacements'") != nil
+			hasSnap := d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshots'") != nil
+			var repMeta, snapMeta []M
+			if hasRep {
+				repMeta = d.Rows("SELECT node_id,ledger_id,source_checksum,registered_at,length(document) AS doc_len FROM ledger_replacements ORDER BY node_id,ledger_id")
+			}
+			if hasSnap {
+				snapMeta = d.Rows("SELECT node_id,ledger_id,seq,checksum,synced_at,length(document) AS doc_len FROM snapshots ORDER BY node_id")
+			}
+			sig := digest(M{"r": repMeta, "s": snapMeta})
+
+			managedUserTotalsCache.Lock()
+			entry, ok := managedUserTotalsCache.entries[trafficDB]
+			if ok && entry.inode == ino && entry.sig == sig {
+				entry.lastUsed = time.Now()
+				managedUserTotalsCache.entries[trafficDB] = entry
+				totals = cloneManagedUserTotals(entry.totals)
+				managedUserTotalsCache.Unlock()
+				return
+			}
+			managedUserTotalsCache.Unlock()
+
+			computed := map[string]rawManagedTraffic{}
+			accumulate := func(doc string) {
+				if strings.TrimSpace(doc) == "" {
+					return
+				}
+				var partial struct {
+					ManagedUsers []LedgerLocalUser `json:"managed_users"`
+				}
+				check(json.Unmarshal([]byte(doc), &partial))
+				for _, u := range partial.ManagedUsers {
+					if !strings.HasPrefix(u.Name, "usr_") {
+						continue
+					}
+					cur, ok := computed[u.Name]
+					if !ok {
+						cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
+					}
+					cur.Upload.Add(cur.Upload, bytesInt(u.Upload))
+					cur.Download.Add(cur.Download, bytesInt(u.Download))
+					computed[u.Name] = cur
+				}
+			}
+			if hasRep {
 				for _, row := range d.Rows("SELECT document FROM ledger_replacements") {
 					accumulate(str(row["document"]))
 				}
 			}
-			if d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshots'") != nil {
+			if hasSnap {
 				for _, row := range d.Rows("SELECT document FROM snapshots") {
 					accumulate(str(row["document"]))
 				}
 			}
+
+			managedUserTotalsCache.Lock()
+			if len(managedUserTotalsCache.entries) >= 16 {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, cand := range managedUserTotalsCache.entries {
+					if oldestKey == "" || cand.lastUsed.Before(oldestTime) {
+						oldestKey, oldestTime = k, cand.lastUsed
+					}
+				}
+				if oldestKey != "" {
+					delete(managedUserTotalsCache.entries, oldestKey)
+				}
+			}
+			managedUserTotalsCache.entries[trafficDB] = managedUserTotalsEntry{
+				inode:    ino,
+				sig:      sig,
+				lastUsed: time.Now(),
+				totals:   cloneManagedUserTotals(computed),
+			}
+			managedUserTotalsCache.Unlock()
+			totals = computed
 		})
 	})
+	if err != nil {
+		return nil, err
+	}
+	if missing {
+		return map[string]rawManagedTraffic{}, nil
+	}
+	return totals, nil
+}
+
+func rawManagedUserTotals(trafficDB string) map[string]rawManagedTraffic {
+	totals, err := loadManagedUserTotals(trafficDB)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "managed_user_totals:", PublicFault(err).Code)
+		return map[string]rawManagedTraffic{}
+	}
 	return totals
 }
 
@@ -262,7 +360,10 @@ func shouldSyncUserinfo(d *DB, userID, liveUserinfo, nextUserinfo string) bool {
 
 func (c *Control) ResetUserQuota(actor, key, id string, req ResetUserQuota) M {
 	req.Validate()
-	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
+	rawTotals, err := loadManagedUserTotals(c.Settings.TrafficDB)
+	if err != nil {
+		fail("TRAFFIC_UNAVAILABLE", "流量统计库暂不可用，无法安全重置用户配额，请稍后重试", 503)
+	}
 	path := "/users/" + id + "/quota-reset"
 	var out M
 	var status string

@@ -82,20 +82,28 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
     if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['选择 Tailscale VPS 和节点组后生成部署命令。', '在目标 Linux VPS 执行一次命令，随后查看注册、检查与采样。'], release: '1.14.4-sbctl.3' } satisfies Schema['NodeOnboarding'])
     const body = req.method === 'GET' ? null : await req.json().catch(() => null)
     const key = req.headers.get('Idempotency-Key'), input = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({path,body}))))).map(v => v.toString(16).padStart(2, '0')).join('')
-    if (key && requests.has(key)) { const old = requests.get(key)!; return old.input === input ? json(old.result, path === '/node-jobs' ? 202 : (path.endsWith('/agent-registration') || path === '/nodes/enroll') ? 201 : 200) : failure('请求标识内容不一致') }
+    if (key && requests.has(key)) { const old = requests.get(key)!; return old.input === input ? json(old.result, (path === '/node-jobs' || /^\/node-jobs\/[^/]+\/retry$/.test(path)) ? 202 : (path.endsWith('/agent-registration') || path === '/nodes/enroll') ? 201 : 200) : failure('请求标识内容不一致') }
     if (req.method === 'POST' && path === '/nodes/enroll') {
       if (!key) return failure('缺少请求标识')
       const enroll = body as Schema['NodeEnrollInput'], d = enroll.draft, bill = enroll.billing ?? defaultBilling()
       if (state().nodes.some(n => n.id === d.id || n.management_address === d.connection.address)) return failure('该节点 ID 或管理地址已登记')
       if (enroll.traffic_interface && (!/^[A-Za-z0-9_.-]{1,15}$/.test(enroll.traffic_interface) || ['.', '..'].includes(enroll.traffic_interface))) return failure('网卡名无效')
       const regCode = `DEMO_REG_${crypto.randomUUID().replaceAll('-', '')}`
-      const compose_yaml = `services:\n  sing-box:\n    image: ${demoImage}\n    container_name: ${d.container || 'sing-box'}\n    network_mode: host\n    restart: unless-stopped\n    environment:\n      SBCTL_CONTROL_URL: ${enroll.control_url || 'http://100.64.0.1:8080'}\n      SBCTL_NODE_ID: ${d.id}\n      SBCTL_REGISTRATION_CODE: ${regCode}\n${enroll.traffic_interface ? `      SBCTL_TRAFFIC_INTERFACE: ${JSON.stringify(enroll.traffic_interface)}\n` : ''}    volumes:\n      - ${d.config_dir || '/etc/sing-box'}:/etc/sing-box\n      - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl\n    command: ["-c", "/etc/sing-box/config.json", "run"]\n`
+      const anytlsTlsMounts = enroll.anytls
+        ? (enroll.anytls.mount_dir
+          ? (enroll.anytls.certificate_path.startsWith('/etc/letsencrypt/') && enroll.anytls.key_path.startsWith('/etc/letsencrypt/')
+            ? '      - /etc/letsencrypt:/etc/letsencrypt:ro\n'
+            : `      - ${enroll.anytls.certificate_path.replace(/\/[^/]+$/, '')}:/run/sbctl-tls:ro\n`)
+          : `      - ${enroll.anytls.certificate_path}:/run/sbctl-tls/cert.pem:ro\n      - ${enroll.anytls.key_path}:/run/sbctl-tls/key.pem:ro\n`)
+        : ''
+      const compose_yaml = `services:\n  sing-box:\n    image: ${demoImage}\n    container_name: ${d.container || 'sing-box'}\n    network_mode: host\n    restart: unless-stopped\n    environment:\n      SBCTL_CONTROL_URL: ${enroll.control_url || 'http://100.64.0.1:8080'}\n      SBCTL_NODE_ID: ${d.id}\n      SBCTL_REGISTRATION_CODE: ${regCode}\n${enroll.traffic_interface ? `      SBCTL_TRAFFIC_INTERFACE: ${JSON.stringify(enroll.traffic_interface)}\n` : ''}    volumes:\n      - ${d.config_dir || '/etc/sing-box'}:/etc/sing-box\n      - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl\n${anytlsTlsMounts}    command: ["-c", "/etc/sing-box/config.json", "run"]\n`
+      const stamp = new Date().toISOString()
       const created: Schema['Node'] = {
         ...state().nodes[0], id: d.id, name: d.name, region: d.region, location: d.location,
         management_address: d.connection.address, public_host: d.public_host, enabled: true, users_count: 0, revision: 0,
         status: 'offline', agent_state: 'unregistered', agent_version: '', agent_last_seen: null,
         config_event_seq: 0, config_semantic_hash: '', config_sync_state: 'unknown', config_sync_at: null, config_sync_error: null, config_external_drift: false,
-        quality: { freshness: 'unknown', integrity_state: 'ok', has_historical_gap: false, gap_count: 0, started_at: new Date().toISOString(), sampled_at: null, synced_at: null },
+        quality: { freshness: 'unknown', integrity_state: 'ok', has_historical_gap: false, gap_count: 0, started_at: stamp, sampled_at: null, synced_at: null },
         protocols: [], inbounds: [], outbounds: [], local_users: [], total_inbounds: 0,
         inbound_upload_bytes: '0', inbound_download_bytes: '0', outbound_upload_bytes: '0', outbound_download_bytes: '0',
         upload_bps: 0, download_bps: 0, active_connections: 0, live_fresh: false, live_rate_valid: false, live_sampled_at: null, live_received_at: null,
@@ -106,7 +114,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       const existingGroup = state().groups.find(g => g.id === d.group_id)
       if (existingGroup) { if (!existingGroup.node_ids.includes(d.id)) existingGroup.node_ids.push(d.id) }
       else state().groups.push({ id: d.group_id, name: d.group_name, node_ids: [d.id] })
-      configurations.set(d.id, { protocol_catalog: null, version: 0, billing: bill, draft: d, binding: {}, checked_at: null, last_check: null })
+      configurations.set(d.id, { protocol_catalog: null, version: 0, billing: bill, draft: d, binding: { bootstrap_anytls: enroll.anytls ?? null, bootstrap_presets: enroll.presets ?? [] }, checked_at: null, last_check: null })
       const result: Schema['NodeEnrollResult'] = { node_id: d.id, registration_code: regCode, expires_at: new Date(Date.now() + 15 * 60_000).toISOString(), compose_yaml, install_command: demoInstallCommand }
       requests.set(key, { input, result })
       return json(result, 201)
@@ -189,6 +197,16 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
     if (/^\/nodes\/[^/]+\/metadata$/.test(path)) {
       const id = path.split('/')[2], saved = config(id);if (!saved || saved.version !== body.version) return failure('节点配置已变化')
       const draft = body.draft as Schema['NodeDraft'];const n = state().nodes.find(n => n.id === id)!
+      const nodeGroups = state().groups.filter(g => g.node_ids.includes(id))
+      if (nodeGroups.length > 1 && !nodeGroups.some(g => g.id === draft.group_id)) {
+        return json({ code: 'GROUP_IN_USE', message: '该节点已归属多个分组，请通过「分组编排」调整组成员关系' }, 409)
+      }
+      if (nodeGroups.length <= 1 && draft.group_id && draft.group_id !== saved.draft.group_id) {
+        const g = state().groups.find(x => x.id === draft.group_id)
+        for (const x of state().groups) x.node_ids = x.node_ids.filter(nid => nid !== id)
+        if (g) g.node_ids.push(id)
+        else state().groups.push({ id: draft.group_id, name: draft.group_name, node_ids: [id] })
+      }
       Object.assign(n, { name: draft.name, region: draft.region, location: draft.location });saved.draft = draft;saved.version++
       if (body.billing) { saved.billing = body.billing as Schema['NodeBilling']; applyBillingView(n, saved.billing) }
       configurations.set(id,saved)
@@ -254,6 +272,17 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       if (submission.kind === 'configure') d.container = String(result.container)
       jobs.set(id,{id,kind:submission.kind,node_id:d.id,state:'completed',result,error_code:null,message:'演示操作已完成',created_at:stamp,updated_at:stamp})
       const response={job_id:id};if(key)requests.set(key,{input,result:response});return json(response,202)
+    }
+    if (/^\/node-jobs\/[^/]+\/retry$/.test(path) && req.method === 'POST') {
+      if (!key) return json({ code: 'KEY_REQUIRED', message: '请求标识无效' }, 400)
+      const id = path.split('/')[2], job = jobs.get(id)
+      if (!job) return json({ code: 'NOT_FOUND', message: '节点任务不存在' }, 404)
+      if (job.state !== 'failed') return json({ code: 'JOB_NOT_FAILED', message: '仅可重试失败状态的节点任务' }, 409)
+      job.state = 'completed'; job.error_code = null; job.message = '演示操作已完成'; job.updated_at = new Date().toISOString()
+      jobs.set(id, job)
+      const result = { job_id: id }
+      requests.set(key, { input, result })
+      return json(result, 202)
     }
     if (/^\/node-jobs\/[^/]+$/.test(path)) { const job=jobs.get(path.split('/')[2]);return job?json(job):failure('节点任务不存在') }
     return failure('演示操作不可用')

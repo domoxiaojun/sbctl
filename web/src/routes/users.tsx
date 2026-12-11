@@ -1,7 +1,7 @@
-import { useCallback, useMemo, useState } from 'react'
-import { useQuery, useMutation } from '@tanstack/react-query'
+import { useCallback, useMemo, useState, type FormEvent } from 'react'
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
-import { ArrowUpRight, EyeOff, Link2 } from 'lucide-react'
+import { ArrowUpRight, EyeOff, Link2, LoaderCircle, Users as UsersIcon } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
@@ -13,10 +13,118 @@ import { SubscriptionPublications } from '@/components/business/subscription-pub
 import { StatusBadge } from '@/components/business/status'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Textarea } from '@/components/ui/textarea'
 import { EditUserButton, DeleteUsersButton, ArchiveUsersButton, ResetSubscriptionButton, ResetUserQuotaButton, RotateCredentialsButton, UserGroupNames, UserAudit } from '@/components/business/user-management'
 import { FilterSelect } from '@/components/business/common'
 import { formatBytes, formatTime } from '@/lib/format'
+
+const GIB = 1073741824n
+function batchGibToBytes(raw: string): string {
+  const n = Number(raw.trim())
+  if (!Number.isFinite(n) || n <= 0) return '0'
+  return (BigInt(Math.round(n * 100)) * GIB / 100n).toString()
+}
+function parseBatchUserLines(text: string): { display_name: string; note: string }[] {
+  return text
+    .split(/\r?\n/)
+    .map(line => line.trim())
+    .filter(Boolean)
+    .map(line => {
+      const sep = line.indexOf('|')
+      if (sep < 0) return { display_name: line, note: '' }
+      return { display_name: line.slice(0, sep).trim(), note: line.slice(sep + 1).trim() }
+    })
+}
+function BatchCreateUsersButton() {
+  const [open, setOpen] = useState(false)
+  const [lines, setLines] = useState('')
+  const [groupIDs, setGroupIDs] = useState<string[]>([])
+  const [expiresLocal, setExpiresLocal] = useState('')
+  const [quotaGib, setQuotaGib] = useState('0')
+  const [formError, setFormError] = useState('')
+  const [submitKey, setSubmitKey] = useState(() => crypto.randomUUID())
+  const client = useQueryClient(), navigate = useNavigate()
+  const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
+  const parsed = useMemo(() => parseBatchUserLines(lines), [lines])
+  const mutation = useMutation({
+    mutationFn: () => {
+      const expiresDate = expiresLocal.trim() ? new Date(expiresLocal.trim()) : null
+      const expires_at = expiresDate && !Number.isNaN(expiresDate.getTime()) ? expiresDate.toISOString() : undefined
+      const quota_limit_bytes = batchGibToBytes(quotaGib)
+      return api.batchCreateUsers({
+        users: parsed,
+        group_ids: groupIDs,
+        ...(expires_at ? { expires_at } : {}),
+        ...(quota_limit_bytes !== '0' ? { quota_limit_bytes } : {}),
+      }, submitKey)
+    },
+    onSuccess: async result => {
+      setOpen(false)
+      setLines('')
+      setGroupIDs([])
+      setExpiresLocal('')
+      setQuotaGib('0')
+      setFormError('')
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['users'] }),
+        client.invalidateQueries({ queryKey: ['operations'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+      await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } })
+    },
+  })
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    setFormError('')
+    if (parsed.length < 1 || parsed.length > 50) { setFormError('请输入 1 至 50 位有效用户（每行一位）。'); return }
+    if (parsed.some(u => !u.display_name || [...u.display_name].length > 40)) { setFormError('每位用户名称须为 1 至 40 个字符。'); return }
+    if (!groupIDs.length) { setFormError('请至少选择一个授权节点组。'); return }
+    mutation.mutate()
+  }
+  return <>
+    <Button variant="outline" onClick={() => { mutation.reset(); setFormError(''); setSubmitKey(crypto.randomUUID()); setOpen(true) }}><UsersIcon size={16} />批量添加</Button>
+    <Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}>
+      <DialogContent className="sm:max-w-lg" showCloseButton={!mutation.isPending}>
+        <DialogHeader>
+          <DialogTitle>批量添加用户（单次最多 50 位）</DialogTitle>
+          <DialogDescription>所有用户聚合生成单个节点下发任务，只触发一次容器配置变更。{isDemo ? '当前操作仅作用于演示数据。' : ''}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={handleSubmit} className="space-y-4">
+          <div className="field">
+            <Label htmlFor="batch-users-lines">用户列表（每行一位，可用 <code>名称 | 备注</code>）</Label>
+            <Textarea id="batch-users-lines" rows={6} placeholder={'陈同学 | 手机+电脑\n小林 | 测试设备\nAlex'} value={lines} onChange={e => { setLines(e.target.value); setSubmitKey(crypto.randomUUID()) }} />
+            <p className="text-xs text-muted-foreground">已解析 {parsed.length} 位用户（1 ~ 50）</p>
+          </div>
+          <fieldset>
+            <legend className="mb-2 text-sm font-medium">统一授权节点组</legend>
+            {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : (
+              <div className="group-options">
+                {groups.data?.map(group => (
+                  <label key={group.id} htmlFor={`batch-grant-${group.id}`}>
+                    <Checkbox id={`batch-grant-${group.id}`} checked={groupIDs.includes(group.id)} onCheckedChange={checked => { setGroupIDs(prev => checked === true ? [...prev, group.id] : prev.filter(x => x !== group.id)); setSubmitKey(crypto.randomUUID()) }} />
+                    <span>{group.name}<small>{group.node_ids.length} 个节点</small></span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="field"><Label htmlFor="batch-expires">统一到期时间 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="batch-expires" type="datetime-local" value={expiresLocal} onChange={e => { setExpiresLocal(e.target.value); setSubmitKey(crypto.randomUUID()) }} /></div>
+            <div className="field"><Label htmlFor="batch-quota-gib">统一流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="batch-quota-gib" type="number" min="0" step="0.5" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setSubmitKey(crypto.randomUUID()) }} /></div>
+          </div>
+          {(formError || mutation.error) && <p role="alert" className="field-error">{formError || mutation.error?.message}</p>}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
+            <Button type="submit" disabled={mutation.isPending || !groups.data?.length}>{mutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <UsersIcon size={15} />}批量创建并下发</Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </>
+}
 function UserQuotaSummary({ user }: { user: User }) {
   const [renderTime] = useState(() => Date.now())
   const hasQuota = Boolean(user.quota_limit_bytes && user.quota_limit_bytes !== '0')
@@ -45,7 +153,7 @@ export function UsersPage() {
   const toggle = useCallback((id: string, checked: boolean) => setSelected(old => checked ? [...old, id] : old.filter(v => v !== id)), [])
   const eligibleIDs = eligible.map(u => u.id).join('\n')
   const columns = useMemo<DisplayColumn<User>[]>(() => [{ id: 'select', label: '选择', render: u => <Checkbox aria-label={`选择 ${u.display_name} ${u.id}`} disabled={!eligibleIDs.split('\n').includes(u.id)} checked={selected.includes(u.id)} onCheckedChange={v => toggle(u.id, v === true)} /> }, ...baseColumns], [selected, eligibleIDs, toggle])
-  return <><PageHeader eyebrow="ACCESS MANAGEMENT" title="用户与授权" description="为每位用户分配独立访问权限，保留完整的变更记录。" action={<CreateUserButton />} /><section className="panel"><FilterBar placeholder="搜索用户名称…" filters={filters} onChange={update} statuses={[[ 'active', '已启用' ], ['provisioning', '配置中'], ['disabled', '已禁用']]} sort={false} /><div className="border-t px-5 py-3 flex flex-wrap items-center gap-3"><div className="w-40"><FilterSelect label="用户归档范围" value={filters.archived ?? 'false'} onChange={v => { setSelected([]); void update({ archived: v as 'false' | 'true' | 'all' }) }} options={[{ value: 'false', label: '未归档用户' }, { value: 'true', label: '已归档用户' }, { value: 'all', label: '全部用户' }]} /></div><Button variant="ghost" disabled={!eligible.length} onClick={() => setSelected(chosen.length === eligible.length ? [] : eligible.map(u => u.id))}>{chosen.length === eligible.length && chosen.length ? '取消本页选择' : '选择本页可归档用户'}</Button>{chosen.length > 0 && <><ArchiveUsersButton users={chosen} restore={filters.archived === 'true'} onDone={() => setSelected([])} />{chosen.every(u => u.archived) && <DeleteUsersButton users={chosen} onDone={() => setSelected([])} />}</>}<span className="text-xs text-muted-foreground">归档仅收起列表记录；待撤销用户须先完成节点处理。</span></div>{query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <><div className="desktop-table"><DataTable data={query.data.items} columns={columns} rowId={u => u.id} /></div><div className="mobile-cards">{query.data.items.map(u => <article className="mobile-record" key={u.id}><div className="flex justify-between gap-2 items-center">{userLink(u)}<StatusBadge status={u.status} /></div><div className="record-metrics"><span>节点 <strong>{u.node_count} 个</strong></span></div><div className="flex flex-wrap items-center gap-2 mb-3"><StatusBadge status={u.subscription_state} /><UserGroupNames user={u} />{u.archived && <span className="protocol-tag">已归档</span>}</div><div className="flex items-center gap-3"><Checkbox aria-label={`选择 ${u.display_name} ${u.id}`} disabled={!eligible.some(e => e.id === u.id)} checked={selected.includes(u.id)} onCheckedChange={v => toggle(u.id, v === true)} /><UserRowActions user={u} /></div></article>)}{!query.data.items.length && <DataState />}</div><Pagination data={query.data} onChange={update} /></>}</section></>
+  return <><PageHeader eyebrow="ACCESS MANAGEMENT" title="用户与授权" description="为每位用户分配独立访问权限，保留完整的变更记录。" action={<div className="flex flex-wrap items-center gap-2"><CreateUserButton /><BatchCreateUsersButton /></div>} /><section className="panel"><FilterBar placeholder="搜索用户名称…" filters={filters} onChange={update} statuses={[[ 'active', '已启用' ], ['provisioning', '配置中'], ['disabled', '已禁用']]} sort={false} /><div className="border-t px-5 py-3 flex flex-wrap items-center gap-3"><div className="w-40"><FilterSelect label="用户归档范围" value={filters.archived ?? 'false'} onChange={v => { setSelected([]); void update({ archived: v as 'false' | 'true' | 'all' }) }} options={[{ value: 'false', label: '未归档用户' }, { value: 'true', label: '已归档用户' }, { value: 'all', label: '全部用户' }]} /></div><Button variant="ghost" disabled={!eligible.length} onClick={() => setSelected(chosen.length === eligible.length ? [] : eligible.map(u => u.id))}>{chosen.length === eligible.length && chosen.length ? '取消本页选择' : '选择本页可归档用户'}</Button>{chosen.length > 0 && <><ArchiveUsersButton users={chosen} restore={filters.archived === 'true'} onDone={() => setSelected([])} />{chosen.every(u => u.archived) && <DeleteUsersButton users={chosen} onDone={() => setSelected([])} />}</>}<span className="text-xs text-muted-foreground">归档仅收起列表记录；待撤销用户须先完成节点处理。</span></div>{query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <><div className="desktop-table"><DataTable data={query.data.items} columns={columns} rowId={u => u.id} /></div><div className="mobile-cards">{query.data.items.map(u => <article className="mobile-record" key={u.id}><div className="flex justify-between gap-2 items-center">{userLink(u)}<StatusBadge status={u.status} /></div><div className="record-metrics"><span>节点 <strong>{u.node_count} 个</strong></span></div><div className="flex flex-wrap items-center gap-2 mb-3"><StatusBadge status={u.subscription_state} /><UserGroupNames user={u} />{u.archived && <span className="protocol-tag">已归档</span>}</div><div className="flex items-center gap-3"><Checkbox aria-label={`选择 ${u.display_name} ${u.id}`} disabled={!eligible.some(e => e.id === u.id)} checked={selected.includes(u.id)} onCheckedChange={v => toggle(u.id, v === true)} /><UserRowActions user={u} /></div></article>)}{!query.data.items.length && <DataState />}</div><Pagination data={query.data} onChange={update} /></>}</section></>
 }
 function UserRowActions({ user }: { user: User }) {
   const [subscriptionOpen, setSubscriptionOpen] = useState(false)

@@ -2,6 +2,7 @@ package sbctl
 
 import (
 	"bytes"
+	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,6 +12,17 @@ import (
 
 	"github.com/pelletier/go-toml/v2"
 )
+
+//go:embed schema/node.sql
+var nodeSchemaBytes []byte
+
+//go:embed schema/ledger.sql
+var ledgerSchemaBytes []byte
+
+func init() {
+	extraSchemas["node"] = nodeSchemaBytes
+	extraSchemas["ledger"] = ledgerSchemaBytes
+}
 
 type NodeSettings struct {
 	NodeID        string     `toml:"node_id" json:"node_id"`
@@ -31,9 +43,32 @@ type NodeSettings struct {
 	ProbeUDPPort  int        `toml:"probe_udp_port" json:"probe_udp_port"`
 }
 
-func containerName(s string) bool { return match(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`, s) }
 func imageReference(s string) bool {
 	return match(`^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{0,254}$`, s) && !strings.Contains(s, "..")
+}
+
+func verifyManagedEndpoints(s NodeSettings, engine Engine, expectedHash string) M {
+	before := engine.Runtime()
+	if !before.Running || before.ConfigHash != expectedHash {
+		fail("RUNTIME_BINDING", "运行配置与待验证配置不符", 503)
+	}
+	active, raw := currentConfig(s)
+	if hash(raw) != expectedHash {
+		fail("RUNTIME_BINDING", "运行配置与待验证配置不符", 503)
+	}
+	endpoints := normalizeEndpoints(s.Endpoints)
+	checks := make([]M, 0, len(endpoints))
+	for _, ep := range endpoints {
+		in := findInbound(active, ep.Tag)
+		if in == nil || str(in["type"]) != ep.Protocol || int(integer(in["listen_port"])) != ep.Port {
+			fail("PROBE_FAILED", fmt.Sprintf("活动配置缺少入口 %s 或端口不一致", ep.Tag), 503)
+		}
+		checks = append(checks, M{"inbound_id": ep.InboundID, "tag": ep.Tag, "protocol": ep.Protocol, "port": ep.Port, "ok": true})
+	}
+	if !before.Stable(engine.Runtime()) {
+		fail("RUNTIME_CHANGED", "协议验证期间运行配置变化", 503)
+	}
+	return M{"status": "passed", "template_hash": s.TemplateHash, "endpoints_hash": digest(endpoints), "runtime_epoch": before.Epoch(), "config_hash": before.ConfigHash, "checked_at": now(), "endpoints": checks}
 }
 
 func LoadNodeSettings() NodeSettings {

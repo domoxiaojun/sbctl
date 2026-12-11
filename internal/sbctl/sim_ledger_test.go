@@ -161,3 +161,42 @@ func (l Ledger) Snapshot() Snapshot {
 	return s
 }
 func (l Ledger) WriteExport() { atomicWrite(l.Export, canonical(l.Snapshot()), 0640) }
+
+func recordConnectionInbounds(manifest *StatisticsManifest, rows []TrafficConnection) {
+	if manifest == nil {
+		return
+	}
+	byTag := map[string]string{}
+	for _, in := range manifest.Inbounds {
+		byTag[in.Tag] = in.InboundID
+	}
+	for i := range rows {
+		rows[i].InboundID = byTag[rows[i].Inbound]
+	}
+}
+
+func (l Ledger) connectionPage(after int64) (p connectionPage) {
+	transaction(l.Path, false, func(d *DB) {
+		m := meta(d)
+		p = connectionPage{NodeID: str(m["node_id"]), LedgerID: str(m["ledger_id"]), Next: after, Gap: m["connection_gap"] == "1", Items: []TrafficConnection{}}
+		rows := d.Rows("SELECT * FROM connections WHERE seq>? ORDER BY seq LIMIT ?", after, connectionPageSize+1)
+		p.More = len(rows) > connectionPageSize
+		for _, row := range rows[:min(len(rows), connectionPageSize)] {
+			var chain []string
+			decode([]byte(str(row["chain_json"])), &chain)
+			p.Items = append(p.Items, TrafficConnection{
+				ID: str(row["connection_id"]), InboundID: str(row["inbound_id"]), Inbound: str(row["inbound_tag"]), InboundType: str(row["inbound_type"]),
+				Network: str(row["network"]), Domain: str(row["domain"]), Destination: str(row["destination"]), Source: str(row["source"]), Outbound: str(row["outbound"]),
+				OutboundType: str(row["outbound_type"]), Chain: chain, Rule: str(row["rule"]),
+				Upload: str(row["upload"]), Download: str(row["download"]), StartedAt: str(row["started_at"]), ClosedAt: str(row["closed_at"]),
+			})
+			seq := integer(row["seq"])
+			p.Gap = p.Gap || seq != p.Next+1
+			p.Next = seq
+		}
+		if len(rows) == 0 && integer(d.Value("SELECT seq FROM sqlite_sequence WHERE name='connections'")) > after {
+			p.Gap = true
+		}
+	})
+	return p
+}

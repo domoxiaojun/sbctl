@@ -68,7 +68,7 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
   return <div className="filter-bar"><div className="search-field"><Search size={17} /><Input className="pl-10 pr-9" aria-label={placeholder} value={filters.q ?? ''} placeholder={placeholder} onChange={event => onChange({ q: event.target.value })} />{filters.q && <button aria-label="清空搜索" onClick={() => onChange({ q: '' })}><X size={14} /></button>}</div><div className="filter-options">
     {statuses.length > 0 && <FilterSelect label="筛选状态" value={filters.status || 'all'} onChange={status => onChange({ status: status === 'all' ? '' : status })} options={[{ value: 'all', label: '全部状态' }, ...statuses.map(([value, label]) => ({ value, label }))]} />}
     {regions && <RegionFilterSelect value={filters.region || 'all'} onChange={region => onChange({ region: region === 'all' ? '' : region })} extraOptions={Array.isArray(regions) ? regions : undefined} />}
-    {sort && <FilterSelect label="排序方式" icon={<ArrowUpDown size={14} />} value={filters.sort ?? 'name'} onChange={sort => onChange({ sort: sort as Filters['sort'] })} options={[{ value: 'name', label: '名称排序' }, { value: 'bytes', label: '累计用量' }]} />}
+    {sort && <FilterSelect label="排序方式" icon={<ArrowUpDown size={14} />} value={filters.sort ?? 'created'} onChange={sort => onChange({ sort: sort as Filters['sort'] })} options={[{ value: 'created', label: '创建时间' }, { value: 'name', label: '名称排序' }, { value: 'bytes', label: '累计用量' }]} />}
     {hasFilters && <Button variant="ghost" className="filter-reset" onClick={() => onChange({ q: '', status: '', region: '' })}><X />重置</Button>}
   </div></div>
 }

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
@@ -24,7 +25,7 @@ import (
 type M = map[string]any
 
 const MaxDocument = 2 * 1024 * 1024
-const Version = "0.12.3"
+const Version = "0.13.0"
 
 type Fault struct {
 	Code    string `json:"code"`

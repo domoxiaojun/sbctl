@@ -911,6 +911,210 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/session/security": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Admin Security Status */
+        get: operations["get__session__security"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Change Admin Password */
+        post: operations["post__session__password"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/revoke-others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke Other Admin Sessions */
+        post: operations["post__session__revoke_others"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/totp/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Setup Admin TOTP */
+        post: operations["post__session__totp__setup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/totp/enable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enable Admin TOTP */
+        post: operations["post__session__totp__enable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/session/totp/disable": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Disable Admin TOTP */
+        post: operations["post__session__totp__disable"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/health": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** System Health */
+        get: operations["get__system__health"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Controller Backup */
+        post: operations["post__system__backup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/ledger": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Node Ledger Status */
+        get: operations["get__nodes__id__ledger"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/ledger/replace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace Node Ledger */
+        post: operations["post__nodes__id__ledger__replace"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/tls-check": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Check Node TLS Certificates */
+        post: operations["post__nodes__id__tls_check"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Batch Create Users */
+        post: operations["post__users__batch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1002,6 +1206,8 @@ export interface components {
             login_name: string;
             /** Password */
             password: string;
+            /** TOTP Code */
+            totp_code?: string;
         };
         /** Node */
         Node: {
@@ -1086,7 +1292,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "create_user" | "disable_user" | "enable_user" | "rotate_credentials" | "publish" | "update_grants";
+            kind: "create_user" | "batch_create_users" | "disable_user" | "enable_user" | "rotate_credentials" | "publish" | "update_grants";
             /** Subject */
             subject: string;
             /** User Id */
@@ -1740,12 +1946,14 @@ export interface components {
             draft: components["schemas"]["NodeDraft"];
             billing?: components["schemas"]["NodeBilling"];
             control_url?: string;
-            /** @description 可选，在新节点生成首个 TLS 入口。证书与私钥在 VPS 上，只传文件路径。 */
+            /** @description 可选，在新节点生成首个 TLS 入口或为多协议预设提供共享 TLS 证书目录。仅启用预设协议时端口可为 0。 */
             anytls?: {
                 port: number;
                 certificate_path: string;
                 key_path: string;
+                mount_dir?: boolean;
             };
+            presets?: components["schemas"]["BootstrapInboundPreset"][];
             /** @description 可选 Linux 网卡名，留空仅采集代理流量。 */
             traffic_interface?: string;
         };
@@ -2113,6 +2321,180 @@ export interface components {
             saved: boolean;
             version: number;
             quota_used_bytes: string;
+        };
+        BootstrapInboundPreset: {
+            /** @enum {string} */
+            protocol: "vless_reality" | "shadowsocks_2022" | "tuic" | "hysteria2" | "trojan" | "vmess";
+            tag?: string;
+            port: number;
+            handshake_server?: string;
+            handshake_port?: number;
+            method?: string;
+            up_mbps?: number;
+            down_mbps?: number;
+            transport_type?: string;
+            transport_path?: string;
+            private_key?: string;
+            short_id?: string;
+            server_password?: string;
+        };
+        AdminSecurity: {
+            admin_id: string;
+            login_name: string;
+            display_name: string;
+            totp_enabled: boolean;
+            recovery_remaining: number;
+            active_sessions: number;
+            other_sessions: number;
+            updated_at: string | null;
+        };
+        ChangePasswordInput: {
+            current_password: string;
+            new_password: string;
+        };
+        ChangePasswordResult: {
+            saved: boolean;
+            revoked_other_sessions: number;
+        };
+        RevokeOtherSessionsResult: {
+            revoked_sessions: number;
+        };
+        TOTPSetupInput: {
+            current_password: string;
+        };
+        TOTPSetupResult: {
+            secret: string;
+            otpauth_url: string;
+            issuer: string;
+            account: string;
+        };
+        TOTPEnableInput: {
+            code: string;
+        };
+        TOTPEnableResult: {
+            enabled: boolean;
+            recovery_codes: string[];
+        };
+        TOTPDisableInput: {
+            current_password: string;
+            code: string;
+        };
+        TOTPDisableResult: {
+            enabled: boolean;
+        };
+        SystemBackupItem: {
+            name: string;
+            path: string;
+            created_at: string;
+            version: string;
+            audit_sequence: number;
+            size_bytes: number;
+        };
+        SystemHealth: {
+            version: string;
+            sqlite: string;
+            journal: string;
+            uptime_seconds: number;
+            worker_running: boolean;
+            worker_alive: boolean;
+            worker_last_beat?: string;
+            counts: {
+                nodes: number;
+                users: number;
+                operations: number;
+            };
+            storage: {
+                control_db_bytes: number;
+                traffic_db_bytes: number;
+            };
+            agents: {
+                total: number;
+                online: number;
+                offline: number;
+                unregistered: number;
+            };
+            open_alerts: number;
+            alert_webhook: {
+                pending: number;
+                retrying: number;
+                oldest_event_unix: number | null;
+                configured: boolean;
+            };
+            backup_dir: string;
+            backups: components["schemas"]["SystemBackupItem"][];
+        };
+        SystemBackupResult: {
+            directory: string;
+            created_at: string;
+            backups: components["schemas"]["SystemBackupItem"][];
+        };
+        PendingLedgerReplacement: {
+            previous_ledger_id: string;
+            new_ledger_id: string;
+            detected_at: string;
+            sampled_at: string | null;
+        };
+        NodeLedgerHistoryItem: {
+            ledger_id: string;
+            replaced_by: string;
+            registered_at: string;
+            source_checksum: string;
+        };
+        NodeTLSCheckEntry: {
+            inbound_id: string;
+            tag: string;
+            protocol: string;
+            server: string;
+            port: number;
+            sni: string;
+            /** @enum {string} */
+            status: "ok" | "expiring" | "expired" | "error" | "udp_skipped";
+            trusted?: boolean;
+            not_after?: string;
+            days_remaining?: number;
+            issuer?: string;
+            error?: string;
+        };
+        NodeTLSCheck: {
+            node_id: string;
+            checked_at: string;
+            /** @enum {string} */
+            status: "ok" | "expiring" | "expired" | "error";
+            entries: components["schemas"]["NodeTLSCheckEntry"][];
+        };
+        NodeLedgerStatus: {
+            node_id: string;
+            current_ledger_id: string;
+            observation_error: string | null;
+            pending_replacement: components["schemas"]["PendingLedgerReplacement"] | null;
+            history: components["schemas"]["NodeLedgerHistoryItem"][];
+            tls_check: components["schemas"]["NodeTLSCheck"] | null;
+        };
+        ReplaceNodeLedgerInput: {
+            previous_ledger_id: string;
+            ledger_id: string;
+        };
+        ReplaceNodeLedgerResult: {
+            node_id: string;
+            previous_ledger_id: string;
+            ledger_id: string;
+            replaced: boolean;
+        };
+        BatchUserItem: {
+            display_name: string;
+            /** @default  */
+            note: string;
+        };
+        BatchCreateUsersInput: {
+            users: components["schemas"]["BatchUserItem"][];
+            group_ids: string[];
+            expires_at?: string | null;
+            quota_limit_bytes?: string;
+        };
+        BatchCreateUsersResult: {
+            operation_id: string;
+            user_ids: string[];
+            count: number;
         };
     };
     responses: never;
@@ -3631,7 +4013,9 @@ export interface operations {
     post__node_job_retry: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };
@@ -5758,6 +6142,546 @@ export interface operations {
             };
             /** @description Not Found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__session__security: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminSecurity"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__session__password: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangePasswordInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangePasswordResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__session__revoke_others: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeOtherSessionsResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__session__totp__setup: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TOTPSetupInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TOTPSetupResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__session__totp__enable: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TOTPEnableInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TOTPEnableResult"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__session__totp__disable: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TOTPDisableInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TOTPDisableResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__system__health: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemHealth"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__system__backup: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemBackupResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__nodes__id__ledger: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeLedgerStatus"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__ledger__replace: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplaceNodeLedgerInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReplaceNodeLedgerResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__tls_check: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeTLSCheck"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__users__batch: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchCreateUsersInput"];
+            };
+        };
+        responses: {
+            /** @description Accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchCreateUsersResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unprocessable Content */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };

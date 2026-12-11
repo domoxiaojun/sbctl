@@ -37,6 +37,8 @@ type NodeJobInput struct {
 	Billing          *NodeBilling    `json:"billing,omitempty"`
 }
 
+func containerName(s string) bool { return match(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`, s) }
+
 func (d *NodeDraft) Validate() {
 	d.Connection = parseConnection(d.Connection)
 	if d.ConfigDir == "" {
@@ -82,6 +84,30 @@ func (c *Control) NodeJob(id string) M {
 	delete(r, "result_json")
 	r["result"] = result
 	return r
+}
+func (c *Control) RetryNodeJob(actor, key, id string) M {
+	validIdentity(id)
+	path := "/node-jobs/" + id + "/retry"
+	reqBody := M{"job_id": id}
+	var out M
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if out = c.replay(d, actor, key, path, reqBody); out != nil {
+			return
+		}
+		row := d.One("SELECT state FROM node_jobs WHERE id=?", id)
+		if row == nil {
+			fail("NOT_FOUND", "节点任务不存在", 404)
+		}
+		if str(row["state"]) != "failed" {
+			fail("JOB_NOT_FAILED", "仅可重试失败状态的节点任务", 409)
+		}
+		d.Exec("UPDATE node_jobs SET state='queued',lease_until=0,error_code=NULL,message=NULL,updated_at=? WHERE id=?", now(), id)
+		out = M{"job_id": id}
+		c.remember(d, actor, key, path, reqBody, out, 202, false)
+		audit(d, actor, "retry_node_job", id, "重试原节点任务")
+	})
+	c.hub().NotifyWork()
+	return out
 }
 func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 	input.Draft.Validate()
@@ -185,6 +211,7 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 	for _, user := range affected {
 		c.RefreshSubscription(user)
 	}
+	c.hub().NotifyWork()
 	return out
 }
 func (c *Control) NodeConfig(id string) M {
@@ -196,8 +223,10 @@ func (c *Control) NodeConfig(id string) M {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
 		g := d.One("SELECT g.id,g.name FROM groups g JOIN group_nodes gn ON gn.group_id=g.id WHERE gn.node_id=? ORDER BY g.id LIMIT 1", id)
-		row["group_id"] = g["id"]
-		row["group_name"] = g["name"]
+		if g != nil {
+			row["group_id"] = g["id"]
+			row["group_name"] = g["name"]
+		}
 		if bm, ok := loadNodeBillingMap(d)[id]; ok {
 			billingCfg = bm
 		}
@@ -205,6 +234,16 @@ func (c *Control) NodeConfig(id string) M {
 	binding := M{}
 	if row["binding_json"] != nil {
 		binding = object([]byte(str(row["binding_json"])))
+		if rawPresets := binding["bootstrap_presets"]; rawPresets != nil {
+			redacted := make([]any, 0)
+			for _, item := range array(rawPresets) {
+				m := mapping(item)
+				delete(m, "private_key")
+				delete(m, "server_password")
+				redacted = append(redacted, m)
+			}
+			binding["bootstrap_presets"] = redacted
+		}
 	}
 	connection := parseConnection(object([]byte(str(row["connection_json"]))))
 	draft := NodeDraft{ID: str(row["id"]), Name: str(row["name"]), Region: str(row["region"]), Location: str(row["location"]), GroupID: str(row["group_id"]), GroupName: str(row["group_name"]), Connection: connection, Container: str(binding["container"]), ConfigDir: str(binding["config_dir"]), PublicHost: str(row["public_host"])}
@@ -263,17 +302,14 @@ func renderSingleContainerCompose(controlURL, nodeID, code string, draft NodeDra
         target: /etc/sing-box
       - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl
 %s    command: ["-c", "/etc/sing-box/config.json", "run"]
-`, pinnedNodeImage(image), strconv.Quote(container), strconv.Quote(controlURL), strconv.Quote(nodeID), strconv.Quote(code), iface, strconv.Quote(strings.ReplaceAll(draft.ConfigDir, "$", "$$")), options.AnyTLS.mounts())
+`, pinnedDigestImage(image), strconv.Quote(container), strconv.Quote(controlURL), strconv.Quote(nodeID), strconv.Quote(code), iface, strconv.Quote(strings.ReplaceAll(draft.ConfigDir, "$", "$$")), options.AnyTLS.mounts())
 }
 
 func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBilling, controlURL string, options NodeBootstrapOptions) M {
-	tls := options.AnyTLS
-	if options.TrafficInterface != "" && !validInterfaceName(options.TrafficInterface) {
-		fail("INVALID_REQUEST", "网卡名须为 1 至 15 个有效字符", 422)
-	}
 	draft.Validate()
 	validateNodeLabels(draft)
-	tls.validate(draft)
+	resolved := prepareBootstrapOptions(draft, options)
+	tls := resolved.AnyTLS
 	if billing != nil {
 		billing.NormalizeAndValidate()
 	}
@@ -295,14 +331,17 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 	if options.TrafficInterface != "" {
 		reqBody["traffic_interface"] = options.TrafficInterface
 	}
-	if tls != nil {
-		reqBody["anytls"] = tls
+	if options.AnyTLS != nil {
+		reqBody["anytls"] = options.AnyTLS
+	}
+	if len(options.Presets) > 0 {
+		reqBody["presets"] = options.Presets
 	}
 	var out M
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if out = c.replay(d, actor, key, path, reqBody); out != nil {
 			if out["install_command"] == nil {
-				out["install_command"] = nodeInstallCommand(baseURL, str(out["registration_code"]), draft, options, bootstrapImage)
+				out["install_command"] = nodeInstallCommand(baseURL, str(out["registration_code"]), draft, resolved, bootstrapImage)
 			}
 			return
 		}
@@ -318,8 +357,8 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, draft.PublicHost, string(canonical(draft.Connection)), "[]", zeros, "sha256:"+zeros, now())
 		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, draft.ID)
-		image := pinnedNodeImage(c.Settings.AgentImage)
-		binding := M{"bootstrap_image": image, "bootstrap_interface": options.TrafficInterface, "bootstrap_draft": draft, "bootstrap_control_url": baseURL, "bootstrap_anytls": tls, "config_dir": draft.ConfigDir}
+		image := pinnedNodeImageWithPrefixes(c.Settings.AgentImage, c.Settings.AllowedAgentImagePrefixes)
+		binding := M{"bootstrap_image": image, "bootstrap_interface": resolved.TrafficInterface, "bootstrap_draft": draft, "bootstrap_control_url": baseURL, "bootstrap_anytls": tls, "bootstrap_presets": resolved.Presets, "config_dir": draft.ConfigDir}
 		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,?)", draft.ID, string(canonical(binding)))
 		if billing != nil {
 			saveNodeBilling(d, draft.ID, billing)
@@ -331,8 +370,8 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			"node_id":           draft.ID,
 			"registration_code": code,
 			"expires_at":        time.Now().UTC().Add(agentRegistrationLifetime).Format(time.RFC3339Nano),
-			"compose_yaml":      renderSingleContainerCompose(baseURL, draft.ID, code, draft, options, image),
-			"install_command":   nodeInstallCommand(baseURL, code, draft, options, image),
+			"compose_yaml":      renderSingleContainerCompose(baseURL, draft.ID, code, draft, resolved, image),
+			"install_command":   nodeInstallCommand(baseURL, code, draft, resolved, image),
 		}
 		c.remember(d, actor, key, path, reqBody, out, 201, true)
 		audit(d, actor, "enroll_node", draft.ID, "登记单容器节点并签发注册码")
@@ -370,11 +409,13 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", id)) > 0 {
 			fail("NODE_BUSY", "节点接管任务进行中，请稍后编辑", 409)
 		}
-		checkGroupChange(d, id, draft.GroupID)
+		preserveGroups := checkGroupChange(d, id, draft.GroupID)
 		d.Exec("UPDATE nodes SET name=?,region=?,location=? WHERE id=?", draft.Name, draft.Region, draft.Location, id)
-		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
-		d.Exec("DELETE FROM group_nodes WHERE node_id=?", id)
-		d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, id)
+		if !preserveGroups {
+			d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
+			d.Exec("DELETE FROM group_nodes WHERE node_id=?", id)
+			d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, id)
+		}
 		if bill != nil {
 			saveNodeBilling(d, id, bill)
 		}
@@ -389,8 +430,16 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 func (w *Worker) ClaimNodeJob() M {
 	var job M
 	ts := timestamp()
+	const claimJobSQL = "SELECT j.* FROM node_jobs j WHERE j.state IN ('queued','running') AND j.lease_until<? AND NOT EXISTS(SELECT 1 FROM node_jobs other WHERE other.id<>j.id AND other.node_id=j.node_id AND j.node_id<>'' AND other.state='running' AND other.lease_until>=?) AND (j.kind NOT IN ('configure','protocol_change','config_change','restart') OR NOT EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=j.node_id AND o.state<>'done' AND o.lease_until>=?)) ORDER BY j.created_at,j.id LIMIT 1"
+	hasCandidate := false
+	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+		hasCandidate = d.One(claimJobSQL, ts, ts, ts) != nil
+	})
+	if !hasCandidate {
+		return nil
+	}
 	transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-		job = d.One("SELECT j.* FROM node_jobs j WHERE j.state IN ('queued','running') AND j.lease_until<? AND NOT EXISTS(SELECT 1 FROM node_jobs other WHERE other.id<>j.id AND other.node_id=j.node_id AND j.node_id<>'' AND other.state='running' AND other.lease_until>=?) AND (j.kind NOT IN ('configure','protocol_change','config_change','restart') OR NOT EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=j.node_id AND o.state<>'done' AND o.lease_until>=?)) ORDER BY j.created_at,j.id LIMIT 1", ts, ts, ts)
+		job = d.One(claimJobSQL, ts, ts, ts)
 		if job != nil {
 			d.Exec("UPDATE node_jobs SET state='running',lease_owner=?,lease_until=?,updated_at=? WHERE id=?", w.Owner, ts+360, now(), job["id"])
 		}
@@ -534,14 +583,20 @@ func (w *Worker) RunNodeJob(job M) {
 				if publicHost == "" && len(eps) > 0 {
 					publicHost = eps[0].Server
 				}
+				preserveGroups := false
+				if n != nil {
+					preserveGroups = checkGroupChange(d, draft.ID, draft.GroupID)
+				}
 				if n == nil {
 					d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)", draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, publicHost, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), now())
 				} else {
 					d.Exec("UPDATE nodes SET name=?,region=?,location=?,management_address=?,public_host=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?", draft.Name, draft.Region, draft.Location, draft.Connection.Address, publicHost, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
 				}
-				d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
-				d.Exec("DELETE FROM group_nodes WHERE node_id=?", draft.ID)
-				d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, draft.ID)
+				if !preserveGroups {
+					d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
+					d.Exec("DELETE FROM group_nodes WHERE node_id=?", draft.ID)
+					d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, draft.ID)
+				}
 				d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at,check_json) VALUES (?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=excluded.binding_json,checked_at=excluded.checked_at,check_json=excluded.check_json", draft.ID, input.ExpectedVersion+1, string(canonical(result)), now(), string(canonical(result)))
 				if input.Billing != nil {
 					saveNodeBilling(d, draft.ID, input.Billing)
@@ -656,12 +711,23 @@ func (c *Control) Onboarding() M {
 	}
 }
 
-func checkGroupChange(d *DB, node, group string) {
-	old := str(d.Value("SELECT group_id FROM group_nodes WHERE node_id=? LIMIT 1", node))
-	if old == group {
-		return
+func checkGroupChange(d *DB, node, group string) bool {
+	rows := d.Rows("SELECT group_id FROM group_nodes WHERE node_id=? ORDER BY group_id", node)
+	current := make([]string, 0, len(rows))
+	for _, row := range rows {
+		current = append(current, str(row["group_id"]))
+	}
+	if len(current) > 1 {
+		if contains(current, group) {
+			return true
+		}
+		fail("GROUP_IN_USE", "该节点已归属多个分组，请通过「分组编排」调整组成员关系", 409)
+	}
+	if len(current) == 1 && current[0] == group {
+		return true
 	}
 	if integer(d.Value("SELECT count(*) FROM credentials WHERE node_id=? AND revoked=0", node)) > 0 || integer(d.Value("SELECT count(*) FROM grants g JOIN users u ON u.id=g.user_id WHERE g.group_id=? AND u.status<>'disabled'", group)) > 0 {
 		fail("GROUP_IN_USE", "节点或目标分组仍有启用的用户；请先处理授权，再调整分组", 409)
 	}
+	return false
 }

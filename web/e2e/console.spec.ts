@@ -145,7 +145,7 @@ test('侧栏折叠提示与日夜主题持久化、跟随系统', async ({ page 
   await expect(page.locator('html')).toHaveClass(/dark/)
   await page.reload()
   await expect(page.locator('html')).toHaveClass(/dark/)
-  await page.getByRole('link', { name: '界面设置', exact: true }).click()
+  await page.getByRole('link', { name: '系统与安全', exact: true }).click()
   await page.getByRole('button', { name: '跟随系统', exact: true }).click()
   await expect(page.locator('html')).not.toHaveClass(/dark/)
   await page.emulateMedia({ colorScheme: 'dark' })

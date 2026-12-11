@@ -2,26 +2,35 @@ public_base_url = "https://subscription.example.invalid"
 allowed_origins = ["https://admin.example.invalid"]
 # 填写节点经 Tailscale 可到达的主控地址，添加 VPS 时将自动使用。
 # agent_control_url = "http://100.64.0.1:18100"
-# 新登记的镜像可改为同仓库配套发布的固定 digest，既有登记及其重签沿用原镜像。
+# 可选：为 /api/v1/agent/* 单独绑定内网监听地址（直连校验对端 CIDR，忽略 X-Forwarded-For）。
+# agent_listen = "100.64.0.1:18100"
+# 默认使用官方双架构摘要；如使用镜像加速或自建仓库，请在下方 allowed_agent_image_prefixes 放行对应前缀。
 # agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8"
+# allowed_agent_image_prefixes = ["ghcr.io/domoxiaojun/sing-box", "registry.example.invalid/sbctl/sing-box"]
 control_db = "/data/control/control.db"
 traffic_db = "/data/traffic/traffic.db"
 traffic_snapshot = "/data/telemetry/traffic.json"
 public_dir = "/data/publication/subscriptions"
+public_access_dir = "/data/subscription-access"
+backup_dir = "/data/backups"
 inventory_file = "/data/inventory/nodes.json"
+discovery_file = "/data/discovery/tailscale.json"
 key_file = "/run/secrets/master.key"
-ssh_dir = "/run/secrets/ssh"
 web_dir = "/opt/sbctl/web"
 secure_cookie = true
 session_seconds = 28800
 max_users = 100
 stale_seconds = 180
 sync_seconds = 15
-# 主控位于反代之后时，填写反代到达 API 的来源地址或网段，登录限流才能区分真实客户端。
+# Agent 控制接口仅允许来自以下受控网段（默认 Tailscale IPv4/IPv6 + 回环）
+# agent_allowed_cidrs = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"]
+# 主控位于反代之后时，填写反代到达 API 的来源地址或网段（使用 host 网络模式时仅为本机回环，勿放行整段 Docker 网桥）。
 # 仅在反代会追加 X-Forwarded-For 时启用，例如 nginx：
 #   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-# trusted_proxies = ["172.18.0.1"]
-# 可选。由主控 worker 向此 HTTPS 接收端发送精简的告警和恢复事件。
+# trusted_proxies = ["127.0.0.1", "::1"]
+# 可选。由主控 worker 向此 HTTPS 接收端发送精简的告警和恢复事件（支持 json / slack / telegram / bark）。
 # alert_webhook_url = "https://notify.example.invalid/sbctl"
+# alert_webhook_format = "json"
+# alert_webhook_chat_id = ""
 # 主控已结束连接明细按建立时间滚动保留 1–90 天，默认 90 天。
 connection_retention_days = 90

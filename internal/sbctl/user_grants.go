@@ -1,6 +1,8 @@
 package sbctl
 
 import (
+	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -153,7 +155,9 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 		audit(d, actor, "update_grants", user, req.Reason)
 	})
 	// Publication failure must not roll back or block already durable revocations.
+	c.hub().invalidatePublish(user)
 	c.RefreshSubscription(user)
+	c.hub().NotifyWork()
 	return result
 }
 
@@ -203,17 +207,35 @@ func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuota
 	}
 	mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", uid)
 	var qView UserQuotaView
+	totalsOK := false
 	if len(usage) > 0 && usage[0] != nil {
 		var ok bool
 		qView, ok = usage[0][uid]
 		if !ok {
 			qView = computeUserQuotaView(rawManagedTraffic{}, loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
 		}
+		totalsOK = true
 	} else {
-		raw := rawManagedUserTotals(c.Settings.TrafficDB)[uid]
-		qView = computeUserQuotaView(raw, loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
+		rawTotals, err := loadManagedUserTotals(c.Settings.TrafficDB)
+		if err == nil {
+			qView = computeUserQuotaView(rawTotals[uid], loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
+			totalsOK = true
+		}
 	}
-	userinfo := buildSubscriptionUserinfo(qView, mgmt)
+	var userinfo string
+	if totalsOK {
+		userinfo = buildSubscriptionUserinfo(qView, mgmt)
+	} else {
+		// Preserve previously published upload/download counters if traffic.db is temporarily unreadable.
+		prevUp, prevDown, _, _ := parseSubscriptionUserinfo(str(live["userinfo"]))
+		var preserved rawManagedTraffic
+		if prevUp != "" || prevDown != "" {
+			_ = Attempt(func() {
+				preserved = rawManagedTraffic{Upload: bytesInt(prevUp), Download: bytesInt(prevDown)}
+			})
+		}
+		userinfo = buildSubscriptionUserinfo(computeUserQuotaView(preserved, userQuotaBaseline{}, str(mgmt["quota_limit_bytes"])), mgmt)
+	}
 
 	files, entries := renderSubscriptions(eps)
 	filesDigest := digest(M{"files": files})
@@ -221,7 +243,8 @@ func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuota
 	rev := integer(u["publish_revision"])
 	liveRev := integer(live["revision"])
 	liveFilesMatch := digest(live["files"]) == digest(publicationManifest(files))
-	needsPublish := u["state"] != "published" || liveRev != rev || !liveFilesMatch
+	pubDirOK := liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", str(u["token_hash"]), fmt.Sprint(liveRev)))
+	needsPublish := u["state"] != "published" || liveRev != rev || !liveFilesMatch || !pubDirOK
 	if !needsPublish && d.Value("SELECT 1 FROM subscription_publications WHERE user_id=? AND revision=?", uid, rev) == nil {
 		// Adopt a legacy release only if all public file digests match. A mismatch needs a new release.
 		needsPublish = !liveFilesMatch
@@ -256,16 +279,19 @@ func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuota
 }
 
 func (c *Control) RefreshSubscription(user string) {
-	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
+	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	err := Attempt(func() {
 		unlock := c.Public.Lock()
 		defer unlock()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			u := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", user)
 			if u != nil {
-				mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", user)
-				base := loadUserQuotaBaselines(d, user)[user]
-				usage := map[string]UserQuotaView{user: computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))}
+				var usage map[string]UserQuotaView
+				if totalsErr == nil {
+					mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", user)
+					base := loadUserQuotaBaselines(d, user)[user]
+					usage = map[string]UserQuotaView{user: computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))}
+				}
 				c.publishUser(d, u, c.Public.Current(), usage)
 			}
 		})

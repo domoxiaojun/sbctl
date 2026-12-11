@@ -13,8 +13,10 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-//go:embed schema/*.sql
+//go:embed schema/control.sql schema/traffic.sql
 var schemas embed.FS
+
+var extraSchemas = map[string][]byte{}
 
 const schemaVersion = "3"
 
@@ -70,6 +72,8 @@ type pooledHandle struct {
 	inode    uint64
 	verified bool
 	lastUsed time.Time
+	active   int
+	closed   bool
 	writeDB  *sql.DB
 	readDB   *sql.DB
 }
@@ -115,46 +119,52 @@ func openRawDB(path, mode string, maxConns int) *sql.DB {
 	return openPoolDB(path, mode, maxConns, writePragmas(path)...)
 }
 
-func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn) {
+func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
 	info, err := os.Stat(path)
 	if err != nil {
 		check(err)
 	}
 	ino := inode(info)
 	nowTime := time.Now()
-	readMode := "rw"
-	if !write {
-		if f, err := os.OpenFile(path, os.O_RDWR, 0); err != nil {
-			readMode = "ro"
-		} else {
-			_ = f.Close()
-		}
-	}
 
+	var toClose []*pooledHandle
 	h, db := func() (*pooledHandle, *sql.DB) {
 		dbPool.Lock()
 		defer dbPool.Unlock()
 		h, ok := dbPool.entries[path]
 		if ok && h.inode != ino {
-			h.close()
 			delete(dbPool.entries, path)
+			h.closed = true
+			if h.active == 0 {
+				toClose = append(toClose, h)
+			}
 			ok = false
 		}
 		if !ok {
 			for len(dbPool.entries) >= maxPooledDatabases {
-				var oldestKey string
-				var oldestTime time.Time
+				var oldestIdleKey, oldestKey string
+				var oldestIdleTime, oldestTime time.Time
 				for k, cand := range dbPool.entries {
+					if cand.active == 0 && (oldestIdleKey == "" || cand.lastUsed.Before(oldestIdleTime)) {
+						oldestIdleKey, oldestIdleTime = k, cand.lastUsed
+					}
 					if oldestKey == "" || cand.lastUsed.Before(oldestTime) {
 						oldestKey, oldestTime = k, cand.lastUsed
 					}
 				}
-				if oldestKey == "" {
+				evictKey := oldestIdleKey
+				if evictKey == "" {
+					evictKey = oldestKey
+				}
+				if evictKey == "" {
 					break
 				}
-				evicted := dbPool.entries[oldestKey]
-				delete(dbPool.entries, oldestKey)
-				evicted.close()
+				evicted := dbPool.entries[evictKey]
+				delete(dbPool.entries, evictKey)
+				evicted.closed = true
+				if evicted.active == 0 {
+					toClose = append(toClose, evicted)
+				}
 			}
 			h = &pooledHandle{
 				path:     path,
@@ -165,30 +175,70 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn) {
 		} else {
 			h.lastUsed = nowTime
 		}
+		var chosen *sql.DB
 		if write {
 			if h.writeDB == nil {
 				h.writeDB = openPoolDB(path, "rw", 1, writePragmas(path)...)
 			}
-			return h, h.writeDB
+			chosen = h.writeDB
+		} else {
+			if h.readDB == nil {
+				readMode := "rw"
+				if f, err := os.OpenFile(path, os.O_RDWR, 0); err != nil {
+					readMode = "ro"
+				} else {
+					_ = f.Close()
+				}
+				h.readDB = openPoolDB(path, readMode, 8, "query_only(1)")
+			}
+			chosen = h.readDB
 		}
-		if h.readDB == nil {
-			h.readDB = openPoolDB(path, readMode, 8, "query_only(1)")
-		}
-		return h, h.readDB
+		h.active++
+		return h, chosen
 	}()
 
+	for _, old := range toClose {
+		old.close()
+	}
+
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			var closeNow *pooledHandle
+			dbPool.Lock()
+			h.active--
+			if h.closed && h.active == 0 {
+				closeNow = h
+			}
+			dbPool.Unlock()
+			if closeNow != nil {
+				closeNow.close()
+			}
+		})
+	}
+
 	conn, e := db.Conn(context.Background())
-	check(e)
-	return h, conn
+	if e != nil {
+		release()
+		check(e)
+	}
+	return h, conn, release
 }
 
 func invalidatePooledDB(path string) {
+	var closeNow *pooledHandle
 	dbPool.Lock()
 	if h, ok := dbPool.entries[path]; ok {
 		delete(dbPool.entries, path)
-		h.close()
+		h.closed = true
+		if h.active == 0 {
+			closeNow = h
+		}
 	}
 	dbPool.Unlock()
+	if closeNow != nil {
+		closeNow.close()
+	}
 }
 
 func connectMode(path, mode string) (*sql.DB, *sql.Conn) {
@@ -202,8 +252,11 @@ func connectMode(path, mode string) (*sql.DB, *sql.Conn) {
 }
 
 func transaction(path string, write bool, fn func(*DB)) {
-	h, conn := pooledDB(path, write)
-	defer conn.Close()
+	h, conn, release := pooledDB(path, write)
+	defer func() {
+		_ = conn.Close()
+		release()
+	}()
 	d := &DB{conn}
 
 	dbPool.Lock()
@@ -211,7 +264,6 @@ func transaction(path string, write bool, fn func(*DB)) {
 	dbPool.Unlock()
 	if !verified {
 		if str(d.Value("SELECT value FROM meta WHERE key='schema_version'")) != schemaVersion {
-			conn.Close()
 			invalidatePooledDB(path)
 			fail("SCHEMA_MISMATCH", "数据库版本不兼容", 503)
 		}
@@ -317,6 +369,16 @@ var schemaMigrations = map[string][]schemaMigration{
 )`)
 			},
 		},
+		{
+			metaKey: "migration:admin-totp",
+			apply: func(d *DB) {
+				d.Exec(`CREATE TABLE IF NOT EXISTS admin_totp (
+ admin_id TEXT PRIMARY KEY REFERENCES admins(id) ON DELETE CASCADE,
+ secret_ciphertext TEXT NOT NULL, recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
+ enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+)`)
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {
@@ -352,8 +414,12 @@ func initialize(path, kind string) {
 	if existing != nil && str(existing) != schemaVersion && str(existing) != "2" {
 		fail("SCHEMA_MISMATCH", "旧数据版本不兼容，请使用新的数据目录", 503)
 	}
-	schema, e := schemas.ReadFile("schema/" + kind + ".sql")
-	check(e)
+	schema, ok := extraSchemas[kind]
+	if !ok {
+		var e error
+		schema, e = schemas.ReadFile("schema/" + kind + ".sql")
+		check(e)
+	}
 	d.Exec("BEGIN IMMEDIATE")
 	defer conn.ExecContext(context.Background(), "ROLLBACK")
 	if kind == "control" && str(existing) == "2" {
@@ -371,16 +437,6 @@ func initialize(path, kind string) {
 	}
 	if kind == "control" && str(existing) == "2" {
 		migrateCredentials(d)
-	}
-	if kind == "ledger" && str(existing) == "2" {
-		d.Exec("ALTER TABLE series_totals ADD COLUMN tag TEXT NOT NULL DEFAULT ''")
-		d.Exec("ALTER TABLE series_totals ADD COLUMN history_tag TEXT NOT NULL DEFAULT ''")
-		for _, row := range d.Rows("SELECT key,protocol FROM series_totals WHERE scope='inbound'") {
-			tag := str(row["key"])
-			id := legacyInboundID(Endpoint{Protocol: str(row["protocol"]), Tag: tag})
-			d.Exec("UPDATE series_cursors SET key=? WHERE scope='inbound' AND key=?", id, tag)
-			d.Exec("UPDATE series_totals SET key=?,tag=?,history_tag=? WHERE scope='inbound' AND key=?", id, tag, tag, tag)
-		}
 	}
 	d.Exec("INSERT OR IGNORE INTO meta VALUES ('schema_version',?)", schemaVersion)
 	if existing != nil && str(existing) == "2" {

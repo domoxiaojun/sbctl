@@ -4,6 +4,20 @@
 
 ## 创建恢复点
 
+### 方式一：容器在线备份脚本（推荐 Compose 部署）
+
+仓库提供了 [backup-docker.sh](backup-docker.sh)，可在不停止容器服务的情况下调用容器内 `sbctl backup` 并将一致性快照写入宿主机 `/opt/sbctl/backups/controller`（映射自容器内 `/data/backups`）；附带 `--verify` 参数还会立即启动临时容器对最新备份执行真实隔离 `restore` + `doctor` 恢复演练：
+
+```sh
+sudo bash ops/controller/backup-docker.sh --verify
+```
+
+### 方式二：控制台 Web 触发
+
+管理员可在控制台「系统与安全」页面点击「立即创建备份」（调用 `POST /api/v1/system/backup`），在配置的 `backup_dir` 目录中创建带时间戳的一致性快照并实时列出历史备份。
+
+### 方式三：宿主机二进制直接备份
+
 ```sh
 SBCTL_CONFIG=/opt/sbctl/config/server.host.toml /opt/sbctl/bin/sbctl backup --directory /opt/sbctl/backups/controller
 ```

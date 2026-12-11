@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/netip"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -101,12 +103,21 @@ type AgentHub struct {
 	pollSessions map[string]*pollSession
 	receiptWait  map[string]chan struct{}
 	liveNodes    map[string]*NodeLiveState
-	liveSubs     map[chan struct{}]string
-	exportSignal chan struct{}
-	agentAuth    map[string]cachedAgentAuth
-	authGen      uint64
-	liveSeq      uint64
-	liveFrames   map[string]cachedLiveFrame
+	liveSubs            map[chan struct{}]string
+	exportSignal        chan struct{}
+	workSignal          chan struct{}
+	publishFingerprints map[string]string
+	agentAuth           map[string]cachedAgentAuth
+	idempMu             sync.Mutex
+	idempLocks          map[string]*idempLockEntry
+	ephemeralIdemp      map[string]ephemeralIdempEntry
+	authGen             uint64
+	liveSeq             uint64
+	liveFrames          map[string]cachedLiveFrame
+	startedAt           time.Time
+	workerRunning       atomic.Bool
+	workerStartedUnix   atomic.Int64
+	workerHeartbeatUnix atomic.Int64
 }
 
 func NewAgentHub() *AgentHub {
@@ -115,10 +126,96 @@ func NewAgentHub() *AgentHub {
 		pollSessions: map[string]*pollSession{},
 		receiptWait:  map[string]chan struct{}{},
 		liveNodes:    map[string]*NodeLiveState{},
-		liveSubs:     map[chan struct{}]string{},
-		agentAuth:    map[string]cachedAgentAuth{},
+		liveSubs:            map[chan struct{}]string{},
+		workSignal:          make(chan struct{}, 1),
+		publishFingerprints: map[string]string{},
+		agentAuth:           map[string]cachedAgentAuth{},
+		idempLocks:          map[string]*idempLockEntry{},
+		ephemeralIdemp:      map[string]ephemeralIdempEntry{},
 		liveFrames:   map[string]cachedLiveFrame{},
+		startedAt:    time.Now().UTC(),
 	}
+}
+
+func (h *AgentHub) startWorker() {
+	nowUnix := time.Now().Unix()
+	h.workerStartedUnix.Store(nowUnix)
+	h.workerHeartbeatUnix.Store(nowUnix)
+	h.workerRunning.Store(true)
+}
+
+func (h *AgentHub) beatWorker() {
+	h.workerHeartbeatUnix.Store(time.Now().Unix())
+}
+
+func (h *AgentHub) stopWorker() {
+	h.workerRunning.Store(false)
+}
+
+func (h *AgentHub) NotifyWork() {
+	if h == nil || h.workSignal == nil {
+		return
+	}
+	select {
+	case h.workSignal <- struct{}{}:
+	default:
+	}
+}
+
+func (h *AgentHub) WorkSignal() <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	return h.workSignal
+}
+
+func (h *AgentHub) shouldSkipPublish(uid, fp string) bool {
+	if h == nil || fp == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.publishFingerprints[uid] == fp
+}
+
+func (h *AgentHub) rememberPublish(uid, fp string) {
+	if h == nil || fp == "" {
+		return
+	}
+	h.mu.Lock()
+	if h.publishFingerprints == nil {
+		h.publishFingerprints = map[string]string{}
+	}
+	h.publishFingerprints[uid] = fp
+	h.mu.Unlock()
+}
+
+func (h *AgentHub) invalidatePublish(uid string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	if uid == "" {
+		clear(h.publishFingerprints)
+	} else {
+		delete(h.publishFingerprints, uid)
+	}
+	h.mu.Unlock()
+}
+
+func (h *AgentHub) workerStatus() (running, alive bool, lastBeat string, uptimeSecs int64) {
+	if !h.startedAt.IsZero() {
+		uptimeSecs = max(int64(0), int64(time.Since(h.startedAt).Seconds()))
+	}
+	running = h.workerRunning.Load()
+	last := h.workerHeartbeatUnix.Load()
+	if last > 0 {
+		lastBeat = time.Unix(last, 0).UTC().Format(time.RFC3339)
+		alive = !running || time.Now().Unix()-last <= 30
+	} else {
+		alive = !running
+	}
+	return running, alive, lastBeat, uptimeSecs
 }
 
 func (h *AgentHub) currentAuthGen() uint64 {
@@ -744,7 +841,7 @@ func (c *Control) CreateAgentRegistration(actor, key, nodeID string) M {
 		d.Exec("INSERT INTO agent_registrations(id,node_id,code_hash,expires_at,created_at) VALUES (?,?,?,?,?)", identifier("areg"), nodeID, hashToken(code), nowUnix+agentRegistrationLifetime.Seconds(), now())
 		out = M{"node_id": nodeID, "registration_code": code, "expires_at": time.Now().UTC().Add(agentRegistrationLifetime).Format(time.RFC3339Nano)}
 		if deploy := bootstrapDeploymentFor(d, nodeID); deploy.Draft.ID == nodeID && deploy.ControlURL != "" {
-			out["install_command"] = nodeInstallCommand(deploy.ControlURL, code, deploy.Draft, NodeBootstrapOptions{AnyTLS: deploy.AnyTLS, TrafficInterface: deploy.TrafficInterface}, deploy.Image)
+			out["install_command"] = nodeInstallCommand(deploy.ControlURL, code, deploy.Draft, NodeBootstrapOptions{AnyTLS: deploy.AnyTLS, TrafficInterface: deploy.TrafficInterface, Presets: deploy.Presets}, deploy.Image)
 		}
 		c.remember(d, actor, key, path, reqBody, out, 201, true)
 		audit(d, actor, "create_agent_registration", nodeID, "生成节点单容器注册码")
@@ -827,6 +924,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 		audit(d, "agent", "agent_register", req.NodeID, "节点内置 sing-box 控制通道注册成功")
 	})
 	c.hub().invalidateAgentAuth(req.NodeID)
+	c.hub().NotifyWork()
 	return M{"node_id": req.NodeID, "agent_token": agentToken, "control_path": "/api/v1/agent/poll"}
 }
 
@@ -1100,33 +1198,52 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 
 	ifaceStatus := ""
 	if hasSnap || valid || hasIface {
-		transaction(t.Path, true, func(d *DB) {
-			if hasSnap {
-				t.ingestSampleTx(d, nodeID, snap, "", measured, received)
-				ackMinute = receiveFinishedMinutesTx(d, nodeID, snap.LedgerID, completeMinutes, received)
-				if hasConns {
-					ackedSeq = ingestConnectionBatchTx(d, nodeID, snap.LedgerID, afterSeq, nextSeq, connGap, items)
+		ingestErr := Attempt(func() {
+			transaction(t.Path, true, func(d *DB) {
+				if hasSnap {
+					t.ingestSampleTx(d, nodeID, snap, "", measured, received)
+					ackMinute = receiveFinishedMinutesTx(d, nodeID, snap.LedgerID, completeMinutes, received)
+					if hasConns {
+						ackedSeq = ingestConnectionBatchTx(d, nodeID, snap.LedgerID, afterSeq, nextSeq, connGap, items)
+					}
+				} else if valid {
+					recordLiveMinute(d, nodeID, measured, received)
 				}
-			} else if valid {
-				recordLiveMinute(d, nodeID, measured, received)
-			}
-			if hasIface {
-				if !ifaceValid {
-					ifaceStatus = "invalid"
-				} else {
-					d.Exec("SAVEPOINT host_iface")
-					if err := Attempt(func() {
-						ifaceStatus = receiveHostInterfaceTx(d, nodeID, ifaceSample, ifaceRX, ifaceTX, received)
-					}); err != nil {
-						d.Exec("ROLLBACK TO host_iface")
-						d.Exec("RELEASE host_iface")
-						ifaceStatus = "storage_error"
+				if hasIface {
+					if !ifaceValid {
+						ifaceStatus = "invalid"
 					} else {
-						d.Exec("RELEASE host_iface")
+						d.Exec("SAVEPOINT host_iface")
+						if err := Attempt(func() {
+							ifaceStatus = receiveHostInterfaceTx(d, nodeID, ifaceSample, ifaceRX, ifaceTX, received)
+						}); err != nil {
+							d.Exec("ROLLBACK TO host_iface")
+							d.Exec("RELEASE host_iface")
+							ifaceStatus = "storage_error"
+						} else {
+							d.Exec("RELEASE host_iface")
+						}
 					}
 				}
-			}
+			})
 		})
+		if ingestErr != nil {
+			if hasSnap && PublicFault(ingestErr).Code == "LEDGER_CHANGED" {
+				var oldLedger string
+				transaction(t.Path, false, func(d *DB) {
+					oldLedger = str(d.Value("SELECT ledger_id FROM snapshots WHERE node_id=?", nodeID))
+				})
+				if oldLedger != "" && oldLedger != snap.LedgerID {
+					t.RecordPendingLedger(nodeID, oldLedger, snap)
+				}
+				t.failed(nodeID, "LEDGER_CHANGED", true)
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					alert(d, "telemetry:"+nodeID, "节点账本已更换，等待确认续接", fmt.Sprintf("检测到新账本 %s（原 %s），请在节点详情确认换代以继续累计统计", snap.LedgerID, oldLedger), "high", nodeID)
+				})
+				fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认", 409)
+			}
+			panic(ingestErr)
+		}
 		if hasSnap {
 			c.hub().publishTelemetry(t)
 		}

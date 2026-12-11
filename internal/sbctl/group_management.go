@@ -288,8 +288,8 @@ func (c *Control) SaveNodeRoutes(actor, key, nodeID string, req SaveNodeRoutesIn
 		seenInbounds[item.InboundID] = true
 		item.RouteLabel = strings.TrimSpace(item.RouteLabel)
 		item.ServerOverride = strings.TrimSpace(item.ServerOverride)
-		if utf8.RuneCountInString(item.RouteLabel) > 60 || strings.ContainsAny(item.RouteLabel, ",;[]\r\n\x00") {
-			fail("INVALID_REQUEST", "自定义节点名称最多 60 字且不能包含 , ; [ ] 或控制字符", 422)
+		if utf8.RuneCountInString(item.RouteLabel) > 60 || strings.ContainsAny(item.RouteLabel, ",;[]=\r\n\x00") {
+			fail("INVALID_REQUEST", "自定义节点名称最多 60 字且不能包含 , ; [ ] = 或控制字符", 422)
 		}
 		for _, r := range item.RouteLabel {
 			if r < 32 || r == 127 {

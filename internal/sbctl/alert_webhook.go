@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -53,11 +54,19 @@ func (h *alertWebhook) configure() {
 func (h *alertWebhook) step(ctx context.Context) bool {
 	var event M
 	lease := identifier("notice")
-	transaction(h.dbPath, true, func(d *DB) {
-		event = d.One(`SELECT e.* FROM alert_webhook_events e WHERE e.available_at<=unixepoch()
+	const eventSQL = `SELECT e.* FROM alert_webhook_events e WHERE e.available_at<=unixepoch()
    AND EXISTS(SELECT 1 FROM meta WHERE key='alert-webhook-route' AND value=?)
    AND NOT EXISTS(SELECT 1 FROM alert_webhook_events earlier WHERE earlier.alert_id=e.alert_id AND earlier.seq<e.seq)
-   ORDER BY e.seq LIMIT 1`, h.route)
+   ORDER BY e.seq LIMIT 1`
+	hasCandidate := false
+	transaction(h.dbPath, false, func(d *DB) {
+		hasCandidate = d.One(eventSQL, h.route) != nil
+	})
+	if !hasCandidate {
+		return false
+	}
+	transaction(h.dbPath, true, func(d *DB) {
+		event = d.One(eventSQL, h.route)
 		if event != nil {
 			d.Exec("UPDATE alert_webhook_events SET lease=?,available_at=unixepoch()+30,attempts=attempts+1 WHERE event_id=?", lease, event["event_id"])
 		}
@@ -81,7 +90,7 @@ func (h *alertWebhook) step(ctx context.Context) bool {
 func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 	// Allowlist fields before they cross the operator-configured delivery boundary.
 	kind := str(event["category"])
-	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain"}, kind) {
+	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "tls-expiry"}, kind) {
 		kind = "other"
 	}
 	severity := str(event["severity"])
@@ -133,6 +142,7 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 		return "DELIVERY_FAILED"
 	}
 	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Sprintf("HTTP_%d", response.StatusCode)
 	}

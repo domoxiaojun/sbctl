@@ -1,0 +1,27 @@
+# Automatic HTTPS reverse proxy template for Caddy v2.
+# Replace panel.example.com before enabling.
+panel.example.com {
+    # Block public access to internal node Agent control endpoints.
+    @agent path /api/v1/agent/*
+    respond @agent 403
+
+    # Real-time SSE live traffic stream (no response buffering).
+    @sse path /api/v1/traffic/live/stream
+    handle @sse {
+        reverse_proxy 127.0.0.1:18100 {
+            flush_interval -1
+        }
+    }
+
+    # Read-only subscription distribution (keep original /s/<token>/... path, suppress secret access logs).
+    @sub_secret path /s/*
+    log_skip @sub_secret
+    handle @sub_secret {
+        reverse_proxy 127.0.0.1:18101
+    }
+
+    # Management web console and API.
+    handle {
+        reverse_proxy 127.0.0.1:18100
+    }
+}

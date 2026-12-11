@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -24,8 +25,16 @@ func NewWorker(c *Control, t Transport) *Worker {
 func (w *Worker) Claim() M {
 	var out M
 	ts := timestamp()
+	const claimSQL = "SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','restart','verify_inbounds') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1"
+	hasCandidate := false
+	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+		hasCandidate = d.One(claimSQL, ts, ts, ts, ts) != nil
+	})
+	if !hasCandidate {
+		return nil
+	}
 	transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-		r := d.One("SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','restart','verify_inbounds') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1", ts, ts, ts, ts)
+		r := d.One(claimSQL, ts, ts, ts, ts)
 		if r == nil {
 			return
 		}
@@ -142,35 +151,55 @@ func (w *Worker) Deliver(task M) {
 					d.Exec("UPDATE credentials SET verified_revision=? WHERE id=? AND revoked=0 AND user_id IN (SELECT id FROM users WHERE status<>'disabled')", req.NodeRevision, c.CredentialID)
 				}
 				op := d.One("SELECT id,kind,user_id FROM operations WHERE id=?", task["operation_id"])
-				disabled := str(d.Value("SELECT status FROM users WHERE id=?", op["user_id"])) == "disabled"
-				present := false
+				presentSet := map[string]bool{}
 				for _, c := range req.Users {
-					present = present || c.UserID == str(op["user_id"])
+					presentSet[c.UserID] = true
 				}
-				goal := !disabled && present
-				if op["kind"] == "disable_user" {
-					goal = disabled && !present
-				}
-				if op["kind"] == "update_grants" || op["kind"] == "rotate_credentials" {
-					wanted := integer(d.Value("SELECT count(*) FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", op["user_id"], req.NodeID)) > 0
-					goal = !disabled && present == wanted
-				}
-				if op["kind"] == "retire_inbound" {
-					goal = req.Retirement != ""
-					for _, credential := range req.Users {
-						goal = goal && credential.InboundID != req.Retirement
+				var goal bool
+				var present bool
+				if op["kind"] == "batch_create_users" {
+					var batchUIDs []string
+					if raw := str(d.Value("SELECT value FROM meta WHERE key=?", "batch-users:"+str(op["id"]))); raw != "" {
+						decode([]byte(raw), &batchUIDs)
 					}
-					if goal {
-						d.Exec("UPDATE operations SET state='completed' WHERE id=?", task["operation_id"])
+					goal = len(batchUIDs) > 0
+					for _, uid := range batchUIDs {
+						if str(d.Value("SELECT status FROM users WHERE id=?", uid)) == "disabled" {
+							continue
+						}
+						if d.One("SELECT 1 FROM credentials WHERE user_id=? AND node_id=? AND revoked=0 LIMIT 1", uid, req.NodeID) != nil && !presentSet[uid] {
+							goal = false
+							break
+						}
 					}
-				}
-				if op["kind"] == "retire_node" {
-					goal = len(req.Users) == 0 && integer(d.Value("SELECT enabled FROM nodes WHERE id=?", req.NodeID)) == 0
-					nextOpState := "superseded"
-					if goal {
-						nextOpState = "completed"
+				} else {
+					disabled := str(d.Value("SELECT status FROM users WHERE id=?", op["user_id"])) == "disabled"
+					present = presentSet[str(op["user_id"])]
+					goal = !disabled && present
+					if op["kind"] == "disable_user" {
+						goal = disabled && !present
 					}
-					d.Exec("UPDATE operations SET state=? WHERE id=?", nextOpState, task["operation_id"])
+					if op["kind"] == "update_grants" || op["kind"] == "rotate_credentials" {
+						wanted := integer(d.Value("SELECT count(*) FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", op["user_id"], req.NodeID)) > 0
+						goal = !disabled && present == wanted
+					}
+					if op["kind"] == "retire_inbound" {
+						goal = req.Retirement != ""
+						for _, credential := range req.Users {
+							goal = goal && credential.InboundID != req.Retirement
+						}
+						if goal {
+							d.Exec("UPDATE operations SET state='completed' WHERE id=?", task["operation_id"])
+						}
+					}
+					if op["kind"] == "retire_node" {
+						goal = len(req.Users) == 0 && integer(d.Value("SELECT enabled FROM nodes WHERE id=?", req.NodeID)) == 0
+						nextOpState := "superseded"
+						if goal {
+							nextOpState = "completed"
+						}
+						d.Exec("UPDATE operations SET state=? WHERE id=?", nextOpState, task["operation_id"])
+					}
 				}
 				goal = goal && operationCurrent(d, op)
 				state, message, done = "superseded", "用户后续变更已替代本次授权目标", true
@@ -289,7 +318,11 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	last := time.Time{}
 	lastConfigSync := time.Time{}
 	lastPrune := time.Time{}
+	hub := w.Control.hub()
+	hub.startWorker()
+	defer hub.stopWorker()
 	for {
+		hub.beatWorker()
 		claimed := false
 		err := Attempt(func() {
 			for running < parallel {
@@ -327,7 +360,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				lastPrune = time.Now()
 			}
 		})
-		delay := 250 * time.Millisecond
+		delay := time.Second
 		if claimed {
 			delay = 50 * time.Millisecond
 		}
@@ -353,6 +386,8 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				}
 			}
 			return
+		case <-w.Control.hub().WorkSignal():
+			timer.Stop()
 		case job := <-finished:
 			timer.Stop()
 			settle(job)
@@ -375,7 +410,10 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 }
 func (w *Worker) Reconcile() {
 	c := w.Control
-	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
+	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
+	if totalsErr != nil {
+		fmt.Fprintln(os.Stderr, "reconcile_user_quota:", PublicFault(totalsErr).Code)
+	}
 	var expiredUsers []string
 	var quotaExceeded []struct {
 		id   string
@@ -385,14 +423,23 @@ func (w *Worker) Reconcile() {
 		id   string
 		view UserQuotaView
 	}
-	quotaViews := map[string]UserQuotaView{}
+	var quotaViews map[string]UserQuotaView
+	if totalsErr == nil {
+		quotaViews = map[string]UserQuotaView{}
+	}
 	nowISO := now()
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		baselines := loadUserQuotaBaselines(d, "")
+		var baselines map[string]userQuotaBaseline
+		if totalsErr == nil {
+			baselines = loadUserQuotaBaselines(d, "")
+		}
 		for _, r := range d.Rows("SELECT u.id,u.status,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u LEFT JOIN user_management m ON m.user_id=u.id") {
 			uid := str(r["id"])
-			q := computeUserQuotaView(rawTotals[uid], baselines[uid], str(r["quota_limit_bytes"]))
-			quotaViews[uid] = q
+			var q UserQuotaView
+			if totalsErr == nil {
+				q = computeUserQuotaView(rawTotals[uid], baselines[uid], str(r["quota_limit_bytes"]))
+				quotaViews[uid] = q
+			}
 			if str(r["status"]) == "disabled" {
 				continue
 			}
@@ -402,6 +449,9 @@ func (w *Worker) Reconcile() {
 					expiredUsers = append(expiredUsers, uid)
 					expired = true
 				}
+			}
+			if totalsErr != nil {
+				continue
 			}
 			if !expired && q.State == "exceeded" {
 				quotaExceeded = append(quotaExceeded, struct {
@@ -427,7 +477,9 @@ func (w *Worker) Reconcile() {
 	for _, r := range pending {
 		c.RevokeSubscription(str(r["user_id"]))
 	}
-	nodeViews := Views{c.Settings}.Nodes()
+	v := Views{c.Settings}
+	telemetryNodes := v.Telemetry()
+	nodeViews := v.Nodes()
 	var toDrain []M
 	var toResume []string
 	var openQuotaAlerts map[string]bool
@@ -459,11 +511,78 @@ func (w *Worker) Reconcile() {
 		var index M
 		indexErr := Attempt(func() { index = c.Public.Current() })
 		var usersToPublish []M
+		var globalPubSig string
+		credsByUser := map[string][]M{}
+		grantsByUser := map[string][]string{}
+		openSubAlerts := map[string]bool{}
+		mgmtByUser := map[string]M{}
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			usersToPublish = d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'")
+			if indexErr == nil && len(usersToPublish) > 0 {
+				globalPubSig = digest(M{
+					"nodes":       d.Rows("SELECT id,name,region,location,enabled,public_host,endpoints_json,applied_revision FROM nodes ORDER BY id"),
+					"group_nodes": d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
+					"routes":      d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
+					"probes":      d.Rows("SELECT key,value FROM meta WHERE key LIKE 'inbound-probe:%' ORDER BY key"),
+				})
+				for _, cr := range d.Rows("SELECT id,user_id,node_id,inbound_id,protocol,generation,verified_revision FROM credentials WHERE revoked=0 ORDER BY id") {
+					uid := str(cr["user_id"])
+					credsByUser[uid] = append(credsByUser[uid], cr)
+				}
+				for _, gr := range d.Rows("SELECT user_id,group_id FROM grants ORDER BY user_id,group_id") {
+					uid := str(gr["user_id"])
+					grantsByUser[uid] = append(grantsByUser[uid], str(gr["group_id"]))
+				}
+				for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'subscription:%' AND state<>'resolved'") {
+					openSubAlerts[str(a["dedupe_key"])] = true
+				}
+				for _, m := range d.Rows("SELECT user_id,expires_at,COALESCE(quota_limit_bytes,'0') AS quota_limit_bytes FROM user_management") {
+					mgmtByUser[str(m["user_id"])] = m
+				}
+			}
 		})
+		hub := c.hub()
 		for _, u := range usersToPublish {
 			uid := str(u["id"])
+			fp := ""
+			if indexErr == nil {
+				tokenHash := str(u["token_hash"])
+				pubRev := integer(u["publish_revision"])
+				qSig := M{"available": false}
+				if quotaViews != nil {
+					if qv, ok := quotaViews[uid]; ok {
+						qSig = M{
+							"available": true,
+							"up":        nonNegativeBigInt(qv.Upload).String(),
+							"down":      nonNegativeBigInt(qv.Download).String(),
+							"limit":     nonNegativeBigInt(qv.Limit).String(),
+						}
+					}
+				}
+				fp = digest(M{
+					"global":       globalPubSig,
+					"display_name": u["display_name"],
+					"status":       u["status"],
+					"revision":     u["revision"],
+					"sub_state":    u["state"],
+					"generation":   u["generation"],
+					"token_hash":   tokenHash,
+					"pub_rev":      pubRev,
+					"mgmt":         mgmtByUser[uid],
+					"grants":       grantsByUser[uid],
+					"creds":        credsByUser[uid],
+					"quota":        qSig,
+					"live":         index[tokenHash],
+				})
+				if str(u["state"]) == "published" && !openSubAlerts["subscription:"+uid] && hub.shouldSkipPublish(uid, fp) {
+					liveEntry := mapping(index[tokenHash])
+					liveRev := integer(liveEntry["revision"])
+					if liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", tokenHash, fmt.Sprint(liveRev))) {
+						continue
+					}
+				}
+			}
+			publishedOK := false
 			transaction(c.Settings.ControlDB, true, func(d *DB) {
 				row := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", uid)
 				if row == nil {
@@ -473,13 +592,28 @@ func (w *Worker) Reconcile() {
 				if err := Attempt(func() { check(indexErr); c.publishUser(d, row, index, quotaViews) }); err != nil {
 					d.Exec("ROLLBACK TO publish_user")
 					alert(d, "subscription:"+uid, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
+				} else {
+					publishedOK = true
 				}
 				d.Exec("RELEASE publish_user")
 			})
+			if publishedOK && fp != "" && str(u["state"]) == "published" {
+				uiSynced := true
+				if quotaViews != nil {
+					if qv, ok := quotaViews[uid]; ok {
+						uiSynced = str(mapping(index[str(u["token_hash"])])["userinfo"]) == buildSubscriptionUserinfo(qv, mgmtByUser[uid])
+					}
+				}
+				if uiSynced {
+					hub.rememberPublish(uid, fp)
+				}
+			} else if !publishedOK {
+				hub.invalidatePublish(uid)
+			}
 		}
 	}()
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		for _, op := range d.Rows("SELECT o.*,s.state AS subscription_state FROM operations o JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded')") {
+		for _, op := range d.Rows("SELECT o.*,COALESCE(s.state,'') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded') AND o.kind NOT IN ('retire_inbound','retire_node')") {
 			states := []string{}
 			for _, r := range d.Rows("SELECT state FROM operation_targets WHERE operation_id=?", op["id"]) {
 				states = append(states, str(r["state"]))
@@ -495,15 +629,39 @@ func (w *Worker) Reconcile() {
 				}
 				return true
 			}
-			expected := "published"
-			if op["kind"] == "disable_user" || d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", op["user_id"]) == nil {
-				expected = "revoked"
+			subsReady := false
+			if op["kind"] == "batch_create_users" {
+				var batchUIDs []string
+				if raw := str(d.Value("SELECT value FROM meta WHERE key=?", "batch-users:"+str(op["id"]))); raw != "" {
+					decode([]byte(raw), &batchUIDs)
+				}
+				subsReady = len(batchUIDs) > 0
+				for _, uid := range batchUIDs {
+					uRow := d.One("SELECT u.status,s.state AS sub_state FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=?", uid)
+					if uRow == nil || str(uRow["status"]) == "disabled" {
+						continue
+					}
+					wanted := "published"
+					if d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", uid) == nil {
+						wanted = "revoked"
+					}
+					if str(uRow["sub_state"]) != wanted {
+						subsReady = false
+						break
+					}
+				}
+			} else {
+				expected := "published"
+				if op["kind"] == "disable_user" || d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", op["user_id"]) == nil {
+					expected = "revoked"
+				}
+				subsReady = op["subscription_state"] == expected
 			}
 			state := "running"
 			switch {
-			case (all("verified", "superseded") || len(states) == 0) && (contains(states, "superseded") || !operationCurrent(d, op)):
+			case (all("verified", "superseded") || len(states) == 0) && (contains(states, "superseded") || (op["kind"] != "batch_create_users" && !operationCurrent(d, op))):
 				state = "superseded"
-			case (all("verified") || len(states) == 0) && op["subscription_state"] == expected:
+			case (all("verified") || len(states) == 0) && subsReady:
 				state = "completed"
 			case contains(states, "failed") || contains(states, "revoke_blocked"):
 				state = "failed"
@@ -528,7 +686,9 @@ func (w *Worker) Reconcile() {
 			}
 			q := mapping(n["quality"])
 			if q["freshness"] != "current" || q["integrity_state"] != "ok" {
-				alert(d, "telemetry:"+id, "节点统计需关注", "统计尚未就绪、过期或累计异常；已记录历史保留", "medium", id)
+				if str(mapping(telemetryNodes[id])["error_code"]) != "LEDGER_CHANGED" {
+					alert(d, "telemetry:"+id, "节点统计需关注", "统计尚未就绪、过期或累计异常；已记录历史保留", "medium", id)
+				}
 			} else {
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "telemetry:"+id)
 			}
@@ -583,6 +743,12 @@ func (w *Worker) pruneControlHistoryWithLimits(maxRevocations, maxNodeJobs, maxN
 				}
 			}
 			d.Exec("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id),0)-? FROM audit)", maxAudit)
+			ts := timestamp()
+			d.Exec("DELETE FROM sessions WHERE expires_at<?", ts)
+			d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
+			d.Exec("DELETE FROM idempotency WHERE created_at<?", nowMinus(7*86400))
+			d.Exec("DELETE FROM agent_registrations WHERE expires_at<? OR (used_at IS NOT NULL AND used_at<?)", ts, nowMinus(86400))
+			d.Exec("DELETE FROM agent_commands WHERE state IN ('completed','failed','expired') AND updated_at<?", nowMinus(86400))
 		})
 	}); err != nil {
 		fmt.Fprintln(os.Stderr, "prune_control_history:", PublicFault(err).Code)

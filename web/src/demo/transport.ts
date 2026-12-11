@@ -4,13 +4,21 @@ import { fixtures } from './fixtures'
 import { demoHostInterface, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
 import { createNodeManagementDemo } from './node-management'
 
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; security?: DemoSecurityState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
-export function paginate<T extends { id?: string; user_id?: string | null; title?: string; name?: string; display_name?: string; subject?: string; status?: string; state?: string; region?: string; upload_bytes?: string; download_bytes?: string; created_at?: string }>(items: T[], f: Filters) {
+function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
+  if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
+  if (r.inbound_upload_bytes !== undefined || r.inbound_download_bytes !== undefined) {
+    return BigInt(r.inbound_upload_bytes ?? 0) + BigInt(r.inbound_download_bytes ?? 0)
+  }
+  return BigInt(r.upload_bytes ?? 0) + BigInt(r.download_bytes ?? 0)
+}
+export function paginate<T extends { id?: string; user_id?: string | null; title?: string; name?: string; display_name?: string; subject?: string; status?: string; state?: string; region?: string; quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string; created_at?: string }>(items: T[], f: Filters) {
   const filtered = items.filter(row => (!f.q || `${row.name ?? row.display_name ?? row.subject ?? row.title ?? ''} ${row.id ?? ''}`.toLowerCase().includes(f.q.toLowerCase())) && (!f.status || (row.status ?? row.state) === f.status) && (!f.region || row.region === f.region))
   filtered.sort((a, b) => {
     if (f.sort === 'bytes') {
-      const x = BigInt(a.upload_bytes ?? 0) + BigInt(a.download_bytes ?? 0), y = BigInt(b.upload_bytes ?? 0) + BigInt(b.download_bytes ?? 0)
+      const x = rowTotalBytes(a), y = rowTotalBytes(b)
       if (x !== y) return x > y ? -1 : 1
     }
     if (f.sort === 'created' && a.created_at !== b.created_at) return (b.created_at ?? '').localeCompare(a.created_at ?? '')
@@ -42,6 +50,33 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const n of state.nodes) {n.enabled??=true;n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
+  state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.13.0', audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.nodeLedgers ??= {
+    'jp-05': {
+      node_id: 'jp-05',
+      current_ledger_id: 'ledger_jp05_v1',
+      observation_error: 'LEDGER_CHANGED',
+      pending_replacement: { previous_ledger_id: 'ledger_jp05_v1', new_ledger_id: 'ledger_jp05_v2', detected_at: new Date(now() - 900_000).toISOString(), sampled_at: new Date(now() - 120_000).toISOString() },
+      history: [{ ledger_id: 'ledger_jp05_v0', replaced_by: 'ledger_jp05_v1', registered_at: new Date(now() - 14 * 86400_000).toISOString(), source_checksum: 'sha256:demo0' }],
+      tls_check: {
+        node_id: 'jp-05',
+        checked_at: new Date(now() - 1800_000).toISOString(),
+        status: 'expiring',
+        entries: [
+          { inbound_id: 'inb_jp05_anytls', tag: 'anytls-in', protocol: 'anytls', server: 'jp-05.example.invalid', port: 5443, sni: 'jp-05.example.invalid', status: 'expiring', trusted: true, days_remaining: 9, not_after: new Date(now() + 9 * 86400_000).toISOString(), issuer: "Let's Encrypt R11" },
+          { inbound_id: 'inb_jp05_tuic', tag: 'tuic-in', protocol: 'tuic', server: 'jp-05.example.invalid', port: 4443, sni: 'jp-05.example.invalid', status: 'udp_skipped', error: 'QUIC/UDP 入口跳过 TCP TLS 握手探测' },
+        ],
+      },
+    },
+  }
+  const getOrInitLedger = (nodeId: string): Schema['NodeLedgerStatus'] => {
+    state.nodeLedgers ??= {}
+    if (!state.nodeLedgers[nodeId]) {
+      state.nodeLedgers[nodeId] = { node_id: nodeId, current_ledger_id: `ledger_${nodeId.replaceAll('-', '')}_v1`, observation_error: null, pending_replacement: null, history: [], tls_check: null }
+    }
+    return state.nodeLedgers[nodeId]
+  }
   const nodeManagement = createNodeManagementDemo(() => state, storage)
   const save = () => { try { storage?.setItem(storageKey, JSON.stringify(state)) } catch { /* In-memory demo still works. */ } }
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' } })
@@ -63,6 +98,12 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         op.state = op.targets.some(t => t.state === 'unreachable') ? 'partial' : 'completed'
         op.subscription_state = op.kind === 'disable_user' ? 'revoked' : 'published'
         if (user) { user.subscription_state = op.subscription_state; if (['create_user', 'enable_user', 'update_grants', 'rotate_credentials'].includes(op.kind)) user.status = 'active'; recordPublication(user) }
+        if (op.kind === 'batch_create_users') {
+          for (const uid of state.batchUserIds?.[op.id] ?? []) {
+            const bu = state.users.find(x => x.id === uid)
+            if (bu) { bu.subscription_state = 'published'; bu.status = 'active'; recordPublication(bu) }
+          }
+        }
       }
     }
     save()
@@ -74,20 +115,126 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     const body = req.body && req.headers.get('content-type')?.includes('json') ? await req.json() : undefined
     if (p === '/session') {
       if (method === 'DELETE') { state.signedIn = false; save(); return new Response(null, { status: 204 }) }
-      if (method === 'POST') state.signedIn = true
+      if (method === 'POST') {
+        const sec = state.security!
+        if (sec.totpEnabled) {
+          const code = String(body?.totp_code ?? '').trim()
+          if (!code) return fail('TOTP_REQUIRED', '账号已启用两步验证，请输入动态验证码或备用恢复码', 401)
+          const normalized = code.toUpperCase().replaceAll('-', '').replaceAll(' ', '')
+          const recoveryIdx = sec.recoveryCodes.findIndex(rc => rc.replaceAll('-', '') === normalized)
+          if (recoveryIdx >= 0) {
+            sec.recoveryCodes.splice(recoveryIdx, 1)
+          } else if (!/^\d{6}$/.test(code)) {
+            return fail('TOTP_INVALID', '动态验证码或备用恢复码无效', 401)
+          }
+        }
+        state.signedIn = true
+      }
       if (!state.signedIn) return fail('UNAUTHENTICATED', '请登录管理后台。', 401)
       save(); return json({ admin_id: 'demo-admin', display_name: '管理员', csrf_token: 'synthetic-csrf' } satisfies Schema['Session'])
     }
     if (!state.signedIn) return fail('UNAUTHENTICATED', '请重新登录。', 401)
-    if (method !== 'GET' && req.headers.get('X-CSRF-Token') !== 'synthetic-csrf') return fail('CSRF_FAILED', '请求校验失败。', 403)
+    if (method !== 'GET' && req.headers.get('X-CSRF-Token') !== 'synthetic-csrf') return fail('CSRF_REJECTED', '请求校验失败。', 403)
     const managed = await nodeManagement(nodeRequest, p)
     if (managed) { save(); return managed }
     const key = req.headers.get('Idempotency-Key')
     if (method === 'POST' && !p.endsWith('/grants/preview') && !key) return fail('KEY_REQUIRED', '缺少请求标识。')
     const signature = JSON.stringify({ method, path: p, body })
-    if(key && state.managementRequests?.[key]){const previous=state.managementRequests[key];return previous.signature===signature ? json(previous.result) : fail('HASH_CONFLICT','请求标识对应其他内容',409)}
+    if(key && state.managementRequests?.[key]){const previous=state.managementRequests[key];return previous.signature===signature ? json(previous.result, previous.status ?? 200) : fail('HASH_CONFLICT','请求标识对应其他内容',409)}
     if (key && state.requests[key]) return state.requests[key].signature === signature ? json({ operation_id: state.requests[key].operation_id }, 202) : fail('HASH_CONFLICT', '同一请求标识不能用于不同操作。', 409)
     const f: Filters = { q: url.searchParams.get('q') ?? '', status: url.searchParams.get('status') ?? '', region: url.searchParams.get('region') ?? '', page: Number(url.searchParams.get('page') ?? 1), page_size: Number(url.searchParams.get('page_size') ?? 8), archived: (url.searchParams.get('archived') ?? 'false') as Filters['archived'], sort: (url.searchParams.get('sort') ?? 'name') as Filters['sort'] }
+    if (p === '/session/security' && method === 'GET') {
+      const sec = state.security!
+      return json({ admin_id: 'demo-admin', login_name: 'admin', display_name: '管理员', totp_enabled: sec.totpEnabled, recovery_remaining: sec.totpEnabled ? sec.recoveryCodes.length : 0, active_sessions: 1 + sec.otherSessions, other_sessions: sec.otherSessions, updated_at: sec.updatedAt } satisfies Schema['AdminSecurity'])
+    }
+    if (p === '/session/password' && method === 'POST') {
+      const sec = state.security!
+      const cur = String(body?.current_password ?? ''), next = String(body?.new_password ?? '')
+      if ([...next].length < 12 || [...next].length > 1024) return fail('INVALID_REQUEST', '新密码长度须为 12 到 1024 个字符', 422)
+      if (next === cur) return fail('INVALID_REQUEST', '新密码不能与当前密码相同', 422)
+      if (cur !== sec.password && cur !== 'demo') return fail('INVALID_PASSWORD', '当前密码不正确', 401)
+      sec.password = next
+      const revoked = sec.otherSessions
+      sec.otherSessions = 0
+      const result: Schema['ChangePasswordResult'] = { saved: true, revoked_other_sessions: revoked }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/session/revoke-others' && method === 'POST') {
+      const sec = state.security!
+      const revoked = sec.otherSessions
+      sec.otherSessions = 0
+      const result: Schema['RevokeOtherSessionsResult'] = { revoked_sessions: revoked }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/session/totp/setup' && method === 'POST') {
+      const sec = state.security!
+      const cur = String(body?.current_password ?? '')
+      if (cur !== sec.password && cur !== 'demo') return fail('INVALID_PASSWORD', '当前密码不正确', 401)
+      if (sec.totpEnabled) return fail('TOTP_ALREADY_ENABLED', '已开启两步验证，如需重置请先关闭', 409)
+      const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP'
+      sec.totpPendingSecret = secret
+      const otpauth_url = `otpauth://totp/sbctl:admin?secret=${secret}&issuer=sbctl&algorithm=SHA1&digits=6&period=30`
+      const result: Schema['TOTPSetupResult'] = { secret, otpauth_url, issuer: 'sbctl', account: 'admin' }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/session/totp/enable' && method === 'POST') {
+      const sec = state.security!
+      if (!sec.totpPendingSecret) return fail('TOTP_NOT_INITIALIZED', '请先生成两步验证密钥', 409)
+      if (sec.totpEnabled) return fail('TOTP_ALREADY_ENABLED', '两步验证已处于开启状态', 409)
+      const code = String(body?.code ?? '').trim()
+      if (!/^\d{6}$/.test(code)) return fail('TOTP_INVALID', '动态验证码无效，请核对设备时间后重试', 422)
+      const recovery_codes = Array.from({ length: 8 }, (_, idx) => `DM${String(idx + 1).padStart(2, '0')}-9A${String(10 + idx)}F`)
+      sec.totpEnabled = true
+      sec.totpPendingSecret = undefined
+      sec.recoveryCodes = recovery_codes
+      sec.updatedAt = new Date(now()).toISOString()
+      const result: Schema['TOTPEnableResult'] = { enabled: true, recovery_codes }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/session/totp/disable' && method === 'POST') {
+      const sec = state.security!
+      const cur = String(body?.current_password ?? ''), code = String(body?.code ?? '').trim()
+      if (cur !== sec.password && cur !== 'demo') return fail('INVALID_PASSWORD', '当前密码不正确', 401)
+      if (!sec.totpEnabled) return fail('TOTP_NOT_ENABLED', '当前账号未启用两步验证', 409)
+      const normalized = code.toUpperCase().replaceAll('-', '').replaceAll(' ', '')
+      if (!/^\d{6}$/.test(code) && !sec.recoveryCodes.some(rc => rc.replaceAll('-', '') === normalized)) return fail('TOTP_INVALID', '动态验证码或备用恢复码无效', 422)
+      sec.totpEnabled = false
+      sec.recoveryCodes = []
+      sec.updatedAt = null
+      const result: Schema['TOTPDisableResult'] = { enabled: false }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/system/health' && method === 'GET') {
+      const online = state.nodes.filter(n => n.agent_state === 'online').length
+      const offline = state.nodes.filter(n => n.agent_state === 'offline').length
+      const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
+      const result: Schema['SystemHealth'] = {
+        version: '0.13.0',
+        sqlite: '3.49.1',
+        journal: 'wal',
+        uptime_seconds: 86_420,
+        worker_running: true,
+        worker_alive: true,
+        worker_last_beat: new Date(now() - 4_000).toISOString(),
+        counts: { nodes: state.nodes.length, users: state.users.length, operations: state.operations.length },
+        storage: { control_db_bytes: 1_572_864, traffic_db_bytes: 4_718_592 },
+        agents: { total: state.nodes.length, online, offline, unregistered },
+        open_alerts: state.alerts.filter(a => a.state === 'open').length,
+        alert_webhook: { pending: 0, retrying: 0, oldest_event_unix: null, configured: false },
+        backup_dir: '/data/backups',
+        backups: state.backups ?? [],
+      }
+      return json(result)
+    }
+    if (p === '/system/backup' && method === 'POST') {
+      const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+      const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
+      const dir = `/data/backups/${name}`
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.13.0', audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
+      const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
+    }
     if (p === '/overview') {
       const reporting = state.nodes.filter(n => n.live_fresh)
       const measured = reporting.filter(n => n.live_rate_valid !== false)
@@ -159,6 +306,11 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         if (!state.nodes.some(n => n.id === id)) return fail('NOT_FOUND', '节点不存在', 404)
         return json({ node_id: id, routes: state.nodeRoutes?.[id] ?? [] } satisfies Schema['NodeRoutes'])
       }
+      if (/^\/nodes\/[^/]+\/ledger$/.test(p)) {
+        const id = p.split('/')[2]
+        if (!state.nodes.some(n => n.id === id)) return fail('NOT_FOUND', '节点不存在', 404)
+        save(); return json(getOrInitLedger(id))
+      }
       if (/^\/users\/[^/]+\/subscription-access$/.test(p)) {
         const id = p.split('/')[2]
         if (!state.users.some(u => u.id === id)) return fail('NOT_FOUND', '用户不存在', 404)
@@ -217,10 +369,91 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       state.managementRequests??={};state.managementRequests[key!]={signature,result};save();return json(result)
     }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/ledger\/replace$/.test(p)) {
+      const id = p.split('/')[2]
+      if (!state.nodes.some(n => n.id === id)) return fail('NOT_FOUND', '节点不存在', 404)
+      const prev = String(body?.previous_ledger_id ?? ''), next = String(body?.ledger_id ?? '')
+      if (!prev || !next || prev === next) return fail('LEDGER_REPLACEMENT_INVALID', '新旧账本身份无效', 422)
+      const ledger = getOrInitLedger(id)
+      if (!ledger.pending_replacement || ledger.pending_replacement.previous_ledger_id !== prev || ledger.pending_replacement.new_ledger_id !== next) {
+        return fail('LEDGER_REPLACEMENT_INVALID', '缺少匹配的待替换账本', 409)
+      }
+      ledger.history.unshift({ ledger_id: prev, replaced_by: next, registered_at: new Date(now()).toISOString(), source_checksum: `sha256:${next.slice(0, 8)}` })
+      ledger.current_ledger_id = next
+      ledger.observation_error = null
+      ledger.pending_replacement = null
+      const result: Schema['ReplaceNodeLedgerResult'] = { node_id: id, previous_ledger_id: prev, ledger_id: next, replaced: true }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/tls-check$/.test(p)) {
+      const id = p.split('/')[2]
+      const node = state.nodes.find(n => n.id === id)
+      if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+      const checkedAt = new Date(now()).toISOString()
+      const entries: Schema['NodeTLSCheckEntry'][] = node.inbounds.map((inb, idx) => (
+        inb.protocol === 'tuic' || inb.protocol === 'hysteria2'
+          ? { inbound_id: inb.inbound_id ?? `inb_${id}_${idx}`, tag: inb.tag, protocol: inb.protocol, server: node.public_host, port: inb.port, sni: node.public_host, status: 'udp_skipped', error: 'QUIC/UDP 入口跳过 TCP TLS 握手探测' }
+          : { inbound_id: inb.inbound_id ?? `inb_${id}_${idx}`, tag: inb.tag, protocol: inb.protocol, server: node.public_host, port: inb.port, sni: node.public_host, status: 'ok', trusted: true, days_remaining: 68, not_after: new Date(now() + 68 * 86400_000).toISOString(), issuer: "Let's Encrypt R11" }
+      ))
+      const result: Schema['NodeTLSCheck'] = { node_id: id, checked_at: checkedAt, status: 'ok', entries }
+      getOrInitLedger(id).tls_check = result
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'POST' && p === '/users/batch') {
+      const items = Array.isArray(body?.users) ? body.users : []
+      const groupIDs = Array.isArray(body?.group_ids) ? [...new Set<string>(body.group_ids)] : []
+      if (items.length < 1 || items.length > 50 || !groupIDs.length || !groupIDs.every((id: string) => state.groups.some(g => g.id === id))) {
+        return fail('INVALID_REQUEST', '请填写 1 至 50 位用户并选择有效节点组。', 422)
+      }
+      const targetIDs = [...new Set(state.groups.filter(g => groupIDs.includes(g.id)).flatMap(g => g.node_ids))]
+      if (!targetIDs.length) return fail('GRANT_EMPTY', '所选节点组没有可管理节点。', 409)
+      const createdAt = new Date(now()).toISOString()
+      const createdIDs: string[] = []
+      for (const raw of items as { display_name?: string; note?: string }[]) {
+        const displayName = String(raw.display_name ?? '').trim()
+        if (!displayName) return fail('INVALID_REQUEST', '批量创建中的用户名不能为空。', 422)
+        const u: Schema['User'] = {
+          ...state.users[0],
+          metadata_version: 0, archived: false, archived_at: null,
+          expires_at: body.expires_at || null,
+          quota_limit_bytes: body.quota_limit_bytes || '0',
+          quota_upload_bytes: '0', quota_download_bytes: '0', quota_used_bytes: '0', quota_used_percent: 0, quota_state: 'unconfigured',
+          subscription_generation: 1, id: `usr-${crypto.randomUUID()}`,
+          display_name: displayName, note: String(raw.note ?? ''),
+          status: 'provisioning', revision: 1, group_ids: groupIDs,
+          node_count: targetIDs.length, subscription_state: 'pending', created_at: createdAt,
+          quality: { ...state.users[0].quality, started_at: createdAt, has_historical_gap: false, gap_count: 0 },
+        }
+        recomputeUserQuota(u)
+        state.users.unshift(u)
+        createdIDs.push(u.id)
+        recordPublication(u)
+      }
+      const opID = `op-${crypto.randomUUID()}`
+      const op: Schema['Operation'] = {
+        id: opID, kind: 'batch_create_users', subject: `批量创建 ${createdIDs.length} 位用户`, user_id: null,
+        state: 'queued', created_at: createdAt,
+        targets: state.nodes.filter(n => targetIDs.includes(n.id)).map(n => ({ node_id: n.id, name: n.name, state: 'queued', message: '已接收，等待执行' })),
+        subscription_state: 'pending',
+      }
+      state.batchUserIds ??= {}; state.batchUserIds[opID] = createdIDs
+      state.operations.unshift(op)
+      const result: Schema['BatchCreateUsersResult'] = { operation_id: opID, user_ids: createdIDs, count: createdIDs.length }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 202 }
+      state.requests[key!] = { signature, operation_id: opID }; save()
+      return json(result, 202)
+    }
     if (method === 'POST' && /^\/nodes\/[^/]+\/routes$/.test(p)) {
       const id = p.split('/')[2]
       if (!state.nodes.some(n => n.id === id)) return fail('NOT_FOUND', '节点不存在', 404)
-      const routes: Schema['NodeRouteItem'][] = Array.isArray(body?.routes) ? body.routes.filter((r: Schema['NodeRouteItem']) => r.route_label || r.server_override || r.port_override) : []
+      const rawRoutes: Schema['NodeRouteItem'][] = Array.isArray(body?.routes) ? body.routes : []
+      for (const r of rawRoutes) {
+        const label = String(r.route_label ?? '').trim()
+        if ([...label].length > 60 || /[,;[\]=\r\n\0]/.test(label)) {
+          return fail('INVALID_REQUEST', '自定义节点名称最多 60 字且不能包含 , ; [ ] = 或控制字符', 422)
+        }
+      }
+      const routes: Schema['NodeRouteItem'][] = rawRoutes.filter((r: Schema['NodeRouteItem']) => r.route_label || r.server_override || r.port_override)
       state.nodeRoutes ??= {}; state.nodeRoutes[id] = routes
       const result: Schema['NodeRoutes'] = { node_id: id, routes }
       state.managementRequests ??= {}; if (key) state.managementRequests[key] = { signature, result }

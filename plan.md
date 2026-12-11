@@ -816,3 +816,10 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 - [x] ✅ 3. 修复超过 2 MiB 的 `telemetry.json` 读取上限并增加 mtime/inode 缓存，修复主机网卡历史 `gaps` 跨周期污染及自定义计费时区对齐，优化前端 4xx 释放挂起锁、SSE 退避恢复、任务存储与超 50 节点分组分页，并清理冗余脚本 `scripts/update-node-contract.mjs`。
 - [x] ✅ 4. 补全前后端稳定性回归测试（`internal/sbctl/stability_hardening_test.go`、`web/tests/stability.test.ts`）并将 `.github/workflows/release.yml` 升级为全量 8-spec Playwright E2E 与 `--read-only` 双模式容器冒烟测试。
 - [x] ✅ 5. 修复 `release.yml` `Smoke-test candidate runtime` 就绪轮询与容器日志诊断（原 `v0.12.2` 标签 Run `47083316530` 未触发 `publish`），运行本地全量门禁与 72 项 Chromium 回归并切发补丁版本 `v0.12.3`（提交 `15d53a1`）；GitHub Actions `CI`（`47085283865`）、`Compose onboarding`（`47085283944`）与 `Release sbctl`（`47085284830`）全部通过，匿名 GHCR 摘要确认 `:v0.12.3` 与 `:latest` 均指向 `ghcr.io/domoxiaojun/sbctl@sha256:6d2e85239829af9a4f5ec223ccc1d94b07afb54ad290423ce37f3ba59dcba2ac`（含 `linux/amd64` 与 `linux/arm64`），并已发布 GitHub Release `v0.12.3`。
+
+## 发布 v0.13.0：生产就绪闭环、网络隔离与安全/性能加固
+
+- [x] ✅ 1. 落地生产运维与安全闭环：冷启动/备份脚本（`bootstrap-controller.sh`、`backup-docker.sh`）、Nginx/Caddy 反代模板、`/readyz` 与 `/api/v1/system/{health,backup}`、零 SSH 多协议首启与 TLS 目录挂载（`mount_dir`）、Web 确认账本换代、TLS 证书到期检测、批量新增用户（`POST /api/v1/users/batch`）与管理员密码/会话/TOTP 管理（含 `sbctl reset-totp`）。
+- [x] ✅ 2. 落地 P0 部署隔离与安全加固：新增 `--agent-listen`、`AgentAPI` 直连校验（拒收代理头）与 `AdminOnlyAPI` 路由隔离、`compose.yaml` `network_mode: host` 绑定 `127.0.0.1:18100` 与 `${SBCTL_TAILSCALE_IP}:18100`、Caddy `/s/*` 屏蔽访问日志；TOTP 严格单调 `last_step` 防重放、有界内存短期幂等（不落 SQLite 7 天表）与敏感认证限流；TLS 探测 `dialer.Control` 防 SSRF 与并发超时；同键并发幂等锁与订阅防爬虫落盘/清洗。
+- [x] ✅ 3. 落地 P1 多节点性能与数据卫生及 P2 轻量化清理：只读预检 + `AgentHub.WorkSignal` 消除空闲 SQLite 写锁风暴、`Reconcile` 指纹跳过与磁盘目录自愈、离线 Agent 跳过配置拉取、`DeleteNode` 清理 `control.db` 残留 meta 与 `traffic.db` 运行时表并保留历史配额账本、过期会话/命令/注册码清理、移除死代码 `ledger` 迁移与冗余前端 `cn` 依赖。
+- [x] ✅ 4. 同步升级版本至 `0.13.0`（`internal/sbctl/common.go`、`contracts/openapi.json`、`ops/controller/Dockerfile`、前端 demo/测试及发布文档），准备提交与打标 `v0.13.0`（待用户确认后推送触发 CI 双架构发版）。

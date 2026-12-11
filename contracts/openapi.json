@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.12.3",
+    "version": "0.13.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -1964,6 +1964,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
             }
           }
         ]
@@ -4465,8 +4476,698 @@
               }
             }
           },
+              "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/security": {
+      "get": {
+        "summary": "Admin Security Status",
+        "operationId": "get__session__security",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminSecurity"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/password": {
+      "post": {
+        "summary": "Change Admin Password",
+        "operationId": "post__session__password",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangePasswordInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChangePasswordResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/revoke-others": {
+      "post": {
+        "summary": "Revoke Other Admin Sessions",
+        "operationId": "post__session__revoke_others",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeOtherSessionsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/totp/setup": {
+      "post": {
+        "summary": "Setup Admin TOTP",
+        "operationId": "post__session__totp__setup",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TOTPSetupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TOTPSetupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/totp/enable": {
+      "post": {
+        "summary": "Enable Admin TOTP",
+        "operationId": "post__session__totp__enable",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TOTPEnableInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TOTPEnableResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/session/totp/disable": {
+      "post": {
+        "summary": "Disable Admin TOTP",
+        "operationId": "post__session__totp__disable",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TOTPDisableInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TOTPDisableResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/health": {
+      "get": {
+        "summary": "System Health",
+        "operationId": "get__system__health",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemHealth"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup": {
+      "post": {
+        "summary": "Trigger Controller Backup",
+        "operationId": "post__system__backup",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemBackupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/ledger": {
+      "get": {
+        "summary": "Node Ledger Status",
+        "operationId": "get__nodes__id__ledger",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLedgerStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/ledger/replace": {
+      "post": {
+        "summary": "Replace Node Ledger",
+        "operationId": "post__nodes__id__ledger__replace",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReplaceNodeLedgerInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReplaceNodeLedgerResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/tls-check": {
+      "post": {
+        "summary": "Check Node TLS Certificates",
+        "operationId": "post__nodes__id__tls_check",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeTLSCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/batch": {
+      "post": {
+        "summary": "Batch Create Users",
+        "operationId": "post__users__batch",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchCreateUsersInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchCreateUsersResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unprocessable Content",
             "content": {
               "application/json": {
                 "schema": {
@@ -4724,6 +5425,11 @@
             "maxLength": 1024,
             "minLength": 1,
             "title": "Password"
+          },
+          "totp_code": {
+            "type": "string",
+            "maxLength": 32,
+            "title": "TOTP Code"
           }
         },
         "additionalProperties": false,
@@ -5035,6 +5741,7 @@
             "type": "string",
             "enum": [
               "create_user",
+              "batch_create_users",
               "disable_user",
               "enable_user",
               "rotate_credentials",
@@ -7557,7 +8264,7 @@
             "properties": {
               "port": {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": 0,
                 "maximum": 65535
               },
               "certificate_path": {
@@ -7565,6 +8272,9 @@
               },
               "key_path": {
                 "type": "string"
+              },
+              "mount_dir": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -7573,7 +8283,14 @@
               "key_path"
             ],
             "additionalProperties": false,
-            "description": "可选，在新节点生成首个 TLS 入口。证书与私钥在 VPS 上，只传文件路径。"
+            "description": "可选，在新节点生成首个 TLS 入口或为多协议预设提供共享 TLS 证书目录。仅启用预设协议时端口可为 0。"
+          },
+          "presets": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/BootstrapInboundPreset"
+            }
           },
           "traffic_interface": {
             "type": "string",
@@ -9332,6 +10049,830 @@
           "saved",
           "version",
           "quota_used_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "BootstrapInboundPreset": {
+        "type": "object",
+        "properties": {
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "vless_reality",
+              "shadowsocks_2022",
+              "tuic",
+              "hysteria2",
+              "trojan",
+              "vmess"
+            ]
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "handshake_server": {
+            "type": "string",
+            "maxLength": 253
+          },
+          "handshake_port": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          },
+          "method": {
+            "type": "string",
+            "maxLength": 64
+          },
+          "up_mbps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "down_mbps": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "transport_type": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "transport_path": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "private_key": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "short_id": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "server_password": {
+            "type": "string",
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "protocol",
+          "port"
+        ],
+        "additionalProperties": false
+      },
+      "AdminSecurity": {
+        "type": "object",
+        "properties": {
+          "admin_id": {
+            "type": "string"
+          },
+          "login_name": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "totp_enabled": {
+            "type": "boolean"
+          },
+          "recovery_remaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_sessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "other_sessions": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "admin_id",
+          "login_name",
+          "display_name",
+          "totp_enabled",
+          "recovery_remaining",
+          "active_sessions",
+          "other_sessions",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "ChangePasswordInput": {
+        "type": "object",
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "new_password": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "current_password",
+          "new_password"
+        ],
+        "additionalProperties": false
+      },
+      "ChangePasswordResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          },
+          "revoked_other_sessions": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "saved",
+          "revoked_other_sessions"
+        ],
+        "additionalProperties": false
+      },
+      "RevokeOtherSessionsResult": {
+        "type": "object",
+        "properties": {
+          "revoked_sessions": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "revoked_sessions"
+        ],
+        "additionalProperties": false
+      },
+      "TOTPSetupInput": {
+        "type": "object",
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          }
+        },
+        "required": [
+          "current_password"
+        ],
+        "additionalProperties": false
+      },
+      "TOTPSetupResult": {
+        "type": "object",
+        "properties": {
+          "secret": {
+            "type": "string"
+          },
+          "otpauth_url": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "secret",
+          "otpauth_url",
+          "issuer",
+          "account"
+        ],
+        "additionalProperties": false
+      },
+      "TOTPEnableInput": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "TOTPEnableResult": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "recovery_codes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "recovery_codes"
+        ],
+        "additionalProperties": false
+      },
+      "TOTPDisableInput": {
+        "type": "object",
+        "properties": {
+          "current_password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "code": {
+            "type": "string",
+            "minLength": 6,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "current_password",
+          "code"
+        ],
+        "additionalProperties": false
+      },
+      "TOTPDisableResult": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "SystemBackupItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "audit_sequence": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "name",
+          "path",
+          "created_at",
+          "version",
+          "audit_sequence",
+          "size_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "SystemHealth": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          },
+          "sqlite": {
+            "type": "string"
+          },
+          "journal": {
+            "type": "string"
+          },
+          "uptime_seconds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "worker_running": {
+            "type": "boolean"
+          },
+          "worker_alive": {
+            "type": "boolean"
+          },
+          "worker_last_beat": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "nodes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "users": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "operations": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "nodes",
+              "users",
+              "operations"
+            ],
+            "additionalProperties": false
+          },
+          "storage": {
+            "type": "object",
+            "properties": {
+              "control_db_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "traffic_db_bytes": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "control_db_bytes",
+              "traffic_db_bytes"
+            ],
+            "additionalProperties": false
+          },
+          "agents": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "online": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "offline": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "unregistered": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "total",
+              "online",
+              "offline",
+              "unregistered"
+            ],
+            "additionalProperties": false
+          },
+          "open_alerts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "alert_webhook": {
+            "type": "object",
+            "properties": {
+              "pending": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "retrying": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "oldest_event_unix": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "configured": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "pending",
+              "retrying",
+              "oldest_event_unix",
+              "configured"
+            ],
+            "additionalProperties": false
+          },
+          "backup_dir": {
+            "type": "string"
+          },
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SystemBackupItem"
+            }
+          }
+        },
+        "required": [
+          "version",
+          "sqlite",
+          "journal",
+          "uptime_seconds",
+          "worker_running",
+          "worker_alive",
+          "counts",
+          "storage",
+          "agents",
+          "open_alerts",
+          "alert_webhook",
+          "backup_dir",
+          "backups"
+        ],
+        "additionalProperties": false
+      },
+      "SystemBackupResult": {
+        "type": "object",
+        "properties": {
+          "directory": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "backups": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SystemBackupItem"
+            }
+          }
+        },
+        "required": [
+          "directory",
+          "created_at",
+          "backups"
+        ],
+        "additionalProperties": false
+      },
+      "PendingLedgerReplacement": {
+        "type": "object",
+        "properties": {
+          "previous_ledger_id": {
+            "type": "string"
+          },
+          "new_ledger_id": {
+            "type": "string"
+          },
+          "detected_at": {
+            "type": "string"
+          },
+          "sampled_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "previous_ledger_id",
+          "new_ledger_id",
+          "detected_at",
+          "sampled_at"
+        ],
+        "additionalProperties": false
+      },
+      "NodeLedgerHistoryItem": {
+        "type": "object",
+        "properties": {
+          "ledger_id": {
+            "type": "string"
+          },
+          "replaced_by": {
+            "type": "string"
+          },
+          "registered_at": {
+            "type": "string"
+          },
+          "source_checksum": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ledger_id",
+          "replaced_by",
+          "registered_at",
+          "source_checksum"
+        ],
+        "additionalProperties": false
+      },
+      "NodeTLSCheckEntry": {
+        "type": "object",
+        "properties": {
+          "inbound_id": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "sni": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "expiring",
+              "expired",
+              "error",
+              "udp_skipped"
+            ]
+          },
+          "trusted": {
+            "type": "boolean"
+          },
+          "not_after": {
+            "type": "string"
+          },
+          "days_remaining": {
+            "type": "integer"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "inbound_id",
+          "tag",
+          "protocol",
+          "server",
+          "port",
+          "sni",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "NodeTLSCheck": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "expiring",
+              "expired",
+              "error"
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeTLSCheckEntry"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "checked_at",
+          "status",
+          "entries"
+        ],
+        "additionalProperties": false
+      },
+      "NodeLedgerStatus": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "current_ledger_id": {
+            "type": "string"
+          },
+          "observation_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_replacement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PendingLedgerReplacement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeLedgerHistoryItem"
+            }
+          },
+          "tls_check": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeTLSCheck"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "node_id",
+          "current_ledger_id",
+          "observation_error",
+          "pending_replacement",
+          "history",
+          "tls_check"
+        ],
+        "additionalProperties": false
+      },
+      "ReplaceNodeLedgerInput": {
+        "type": "object",
+        "properties": {
+          "previous_ledger_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "ledger_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "previous_ledger_id",
+          "ledger_id"
+        ],
+        "additionalProperties": false
+      },
+      "ReplaceNodeLedgerResult": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "previous_ledger_id": {
+            "type": "string"
+          },
+          "ledger_id": {
+            "type": "string"
+          },
+          "replaced": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "node_id",
+          "previous_ledger_id",
+          "ledger_id",
+          "replaced"
+        ],
+        "additionalProperties": false
+      },
+      "BatchUserItem": {
+        "type": "object",
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160,
+            "default": ""
+          }
+        },
+        "required": [
+          "display_name"
+        ],
+        "additionalProperties": false
+      },
+      "BatchCreateUsersInput": {
+        "type": "object",
+        "properties": {
+          "users": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/BatchUserItem"
+            }
+          },
+          "group_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{2,79}$"
+            }
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          }
+        },
+        "required": [
+          "users",
+          "group_ids"
+        ],
+        "additionalProperties": false
+      },
+      "BatchCreateUsersResult": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string"
+          },
+          "user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "operation_id",
+          "user_ids",
+          "count"
         ],
         "additionalProperties": false
       }

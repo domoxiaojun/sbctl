@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"fmt"
 	"math/big"
 	"strings"
 	"time"
@@ -106,6 +107,9 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 		out = M{"saved": true, "count": len(req.Users)}
 		c.remember(d, actor, key, path, req, out, 200, false)
 	})
+	for _, item := range req.Users {
+		c.hub().invalidatePublish(item.ID)
+	}
 	return out
 }
 
@@ -130,7 +134,7 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 		expVal = *req.ExpiresAt
 	}
 	path := "/users/" + id + "/metadata"
-	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
+	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	var out M
 	var status string
 	replayed := false
@@ -146,10 +150,14 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 		status = str(u["status"])
 		d.Exec("UPDATE users SET display_name=?,note=? WHERE id=?", req.DisplayName, req.Note, id)
 		d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes", id, *req.Version+1, expVal, req.QuotaLimitBytes)
-		base := loadUserQuotaBaselines(d, id)[id]
-		q := computeUserQuotaView(rawTotals[id], base, req.QuotaLimitBytes)
-		if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
-			reconcileUserQuotaAlert(d, id, q)
+		if totalsErr == nil {
+			base := loadUserQuotaBaselines(d, id)[id]
+			q := computeUserQuotaView(rawTotals[id], base, req.QuotaLimitBytes)
+			if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
+				reconcileUserQuotaAlert(d, id, q)
+			}
+		} else if req.QuotaLimitBytes == "0" {
+			d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+id)
 		}
 		out = M{"saved": true, "version": *req.Version + 1}
 		c.remember(d, actor, key, path, req, out, 200, false)
@@ -291,6 +299,100 @@ func (c *Control) RotateCredentials(actor, key, user string, req RotateCredentia
 		c.remember(d, actor, key, path, req, result, 202, false)
 		audit(d, actor, "rotate_credentials", user, req.Reason)
 	})
+	c.hub().invalidatePublish(user)
+	c.hub().NotifyWork()
+	return result
+}
+
+type BatchUserItem struct {
+	DisplayName string `json:"display_name"`
+	Note        string `json:"note"`
+}
+
+type BatchCreateUsersInput struct {
+	Users           []BatchUserItem `json:"users"`
+	GroupIDs        []string        `json:"group_ids"`
+	ExpiresAt       *string         `json:"expires_at,omitempty"`
+	QuotaLimitBytes string          `json:"quota_limit_bytes,omitempty"`
+}
+
+func (b *BatchCreateUsersInput) Validate() {
+	if len(b.Users) < 1 || len(b.Users) > 50 {
+		fail("INVALID_REQUEST", "每次批量创建请填写 1 至 50 位用户", 422)
+	}
+	base := CreateUser{DisplayName: "validate", GroupIDs: b.GroupIDs, ExpiresAt: b.ExpiresAt, QuotaLimitBytes: b.QuotaLimitBytes}
+	base.Validate()
+	b.ExpiresAt = base.ExpiresAt
+	b.QuotaLimitBytes = base.QuotaLimitBytes
+	for i := range b.Users {
+		item := CreateUser{DisplayName: b.Users[i].DisplayName, Note: b.Users[i].Note, GroupIDs: b.GroupIDs}
+		item.Validate()
+		b.Users[i].DisplayName = item.DisplayName
+		b.Users[i].Note = item.Note
+	}
+}
+
+func (c *Control) BatchCreateUsers(actor, key string, req BatchCreateUsersInput) M {
+	req.Validate()
+	path := "/users/batch"
+	var result M
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if result = c.replay(d, actor, key, path, req); result != nil {
+			return
+		}
+		activeCount := integer(d.Value("SELECT count(*) FROM users WHERE status<>'disabled'"))
+		if activeCount+int64(len(req.Users)) > int64(c.Settings.MaxUsers) {
+			fail("USER_LIMIT", "批量新增后将超过当前用户容量上限", 409)
+		}
+		nodes := targets(d, req.GroupIDs)
+		for _, n := range nodes {
+			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", n["id"])) > 0 {
+				fail("NODE_BUSY", "所选节点正在更新管理配置，请稍后添加用户", 409)
+			}
+		}
+		uniqueNodes := make([]string, 0, len(nodes))
+		nodeEndpoints := make([][]Endpoint, len(nodes))
+		for i, n := range nodes {
+			uniqueNodes = append(uniqueNodes, str(n["id"]))
+			nodeEndpoints[i] = grantableEndpoints(d, n)
+		}
+		createdIDs := make([]string, 0, len(req.Users))
+		createdAt := now()
+		for _, item := range req.Users {
+			uid := identifier("usr")
+			createdIDs = append(createdIDs, uid)
+			d.Exec("INSERT INTO users VALUES (?,?,?,?,?,?)", uid, item.DisplayName, item.Note, "provisioning", 1, createdAt)
+			if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") {
+				var expVal any
+				if req.ExpiresAt != nil {
+					expVal = *req.ExpiresAt
+				}
+				d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,0,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes", uid, expVal, req.QuotaLimitBytes)
+			}
+			for _, g := range unique(req.GroupIDs) {
+				d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)
+			}
+			for i, n := range nodes {
+				for _, ep := range nodeEndpoints[i] {
+					c.credential(d, uid, n, ep, nil)
+				}
+			}
+			t := token(48)
+			d.Exec("INSERT INTO subscriptions VALUES (?,?,?,?,?,0)", uid, hash([]byte(t)), c.Vault.Encrypt(t), 1, "pending")
+		}
+		opID := identifier("op")
+		subject := fmt.Sprintf("批量创建 %d 位用户", len(createdIDs))
+		d.Exec("INSERT INTO operations(id,kind,user_id,subject,state,priority,created_at) VALUES (?,'batch_create_users',NULL,?,'queued',10,?)", opID, subject, createdAt)
+		putMeta(d, "batch-users:"+opID, string(canonical(createdIDs)))
+		for _, nid := range unique(uniqueNodes) {
+			d.Exec("INSERT INTO operation_targets VALUES (?,?,?,?,NULL)", opID, nid, "queued", "等待执行")
+			d.Exec("INSERT INTO outbox(id,operation_id,node_id,priority,state,next_attempt_at) VALUES (?,?,?,?,?,?)", identifier("task"), opID, nid, 10, "queued", timestamp())
+		}
+		result = M{"operation_id": opID, "user_ids": createdIDs, "count": len(createdIDs)}
+		c.remember(d, actor, key, path, req, result, 202, false)
+		audit(d, actor, "batch_create_users", opID, fmt.Sprintf("批量创建 %d 位用户并提交 %d 台节点聚合下发", len(createdIDs), len(unique(uniqueNodes))))
+	})
+	c.hub().NotifyWork()
 	return result
 }
 

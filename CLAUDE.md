@@ -42,29 +42,29 @@ e2e 自行启动 `15186`（开发版）和 `14186`（生产预览，读 `web/dis
 
 ### 单主控二进制 + 单容器内嵌 sing-box 监管器（零 SSH）
 
-`cmd/sbctl` 是主控唯一二进制入口（原宿主机 `cmd/sbctl-node`、SSH 固定命令、双 Linux 账号与 `guard.sh` 已彻底移除）。受管 VPS 只需运行单个自研 `sing-box` 容器（`ghcr.io/domoxiaojun/sing-box:latest`，设置 `SBCTL_CONTROL_URL` 与 `SBCTL_NODE_ID`，首次用一次性 `SBCTL_REGISTRATION_CODE` 自动换取持久化 Token）。
+`cmd/sbctl` 是主控唯一二进制入口（原宿主机 `cmd/sbctl-node`、SSH 固定命令、双 Linux 账号与 `guard.sh` 已彻底移除）。受管 VPS 只需运行单个自研 `sing-box` 容器（`ghcr.io/domoxiaojun/sing-box:latest`，或由 `allowed_agent_image_prefixes` 许可的私有仓库摘要镜像，设置 `SBCTL_CONTROL_URL` 与 `SBCTL_NODE_ID`，首次用一次性 `SBCTL_REGISTRATION_CODE` 自动换取持久化 Token）。
 
-主控默认以两个最小隔离 Compose 服务运行（`ops/controller/compose.yaml`）：
+主控默认以两个最小隔离 Compose 服务运行（`ops/controller/compose.yaml`，附全套生产模板 `bootstrap-controller.sh`、`backup-docker.sh`、`nginx-site.example.conf`、`Caddyfile.example`）：
 
-| 服务 | 子命令 | 读写 |
+| 服务 | 子命令 | 读写与健康探针 |
 | --- | --- | --- |
-| api | `serve` | 合并管理 API、内嵌后台 `Worker`、`AgentHub` 内存信道唤醒与 SSE 实时流推送；持连接池化的 WAL 模式 `control.db` 与 `traffic.db` |
-| subscriptions | `subscriptions` | 只读公开订阅目录，不接触控制库和主密钥 |
+| api | `serve` | 合并管理 API（含 `/readyz`、`/api/v1/system/{health,backup}`、`/api/v1/session/{security,password,revoke-others,totp/*}`、`/api/v1/nodes/{id}/{ledger,ledger/replace,tls-check}`、`/api/v1/users/batch`）、内嵌后台 `Worker`、`AgentHub` 内存信道唤醒与 SSE 实时流推送；持连接池化的 WAL 模式 `control.db` 与 `traffic.db`，内建 `/readyz` Docker healthcheck |
+| subscriptions | `subscriptions` | 只读公开订阅目录，不接触控制库和主密钥，内建 `/healthz` Docker healthcheck |
 
 ### 主控到节点：零轮询 AgentHub 长连接信道
 
 受管 `sing-box` 容器内的 `common/sbctlagent.Supervisor` 经 Tailscale 主动连接 `/api/v1/agent/{register,poll,receipt,telemetry}`。`control_agent.go` 的 `AgentHub` 使用 Go 内存 channel 在命令入队和回执到达时瞬时唤醒（零 SQLite 轮询空转），不再存在 SSH 回退通道。
-- **零停机用户变更**：仅新增/更新 AnyTLS 或 TUIC 用户凭据时，调用协议层 `UpdateSBCTLUsers` 在内存中原子更新，无需中断现有连接。
-- **进程内热重载与自动回滚**：修改协议端口、路由或 DNS 等结构性配置时，先将当前运行周期的累计流量与连接增量落盘至容器内 `DurableLedger`，再在进程内预检并热替换 `Box` 实例；若新实例启动失败则自动回滚旧实例。
-- **实时速率与多维统计**：`common/sbctlstats` 在内存中维护滑动窗口上下行速率（`upload_bps`/`download_bps`）与活跃连接快照；无管理员在线查看时每 5 秒上报，有 SSE 订阅者（`GET /api/v1/traffic/live/stream`）时自动切换至 1.5 秒高频推送。支持协议入口（`inbounds`）、出站分流（`outbounds`）与节点本地命名用户（`local`）三维度累计与小时/日/月趋势，连接明细 Top 排行榜默认按总字节排序（`rank_by=bytes`），并支持节点月流量账单配额（`node_billing`）与阈值告警。
+- **零停机与热重载**：仅变更用户凭据时优先经 `UpdateSBCTLUsers` 在内存中无中断增量同步（AnyTLS、TUIC 等）；修改端口、路由、DNS 或受管协议 Matrix（已扩展支持 AnyTLS、TUIC、VLESS、VMess、Shadowsocks、Hysteria2、Trojan 等核心协议）时，先持久化当前周期流量与连接增量再在进程内预检并热替换 `Box` 实例，失败自动回滚。
+- **实时速率与多维统计**：`common/sbctlstats` 在内存中维护滑动窗口上下行速率（`upload_bps`/`download_bps`）与活跃连接快照；无管理员在线查看时每 5 秒上报，有 SSE 订阅者（`GET /api/v1/traffic/live/stream`）时自动切换至 1.5 秒高频推送。支持协议入口（`inbounds`）、出站分流（`outbounds`）与节点本地命名用户（`local`）三维度累计与小时/日/月趋势，连接明细 Top 排行榜默认按总字节排序（`rank_by=bytes`），并支持节点月流量账单配额（`node_billing`）、用户月度/总配额与阈值告警（Webhook 支持 `user-quota` 类别）。
 
-每个节点受管入口可以为零个、一个或多个。用户授权、订阅和探针按稳定 `inbound_id` 绑定到已验证的 AnyTLS/TUIC 入口；其它协议仍可维护和统计，进入用户订阅前必须补齐对应协议的凭据、探针和渲染能力。
+每个节点受管入口可以为零个、一个或多个。用户授权、订阅、多组路由覆盖与探针按稳定 `inbound_id` 绑定；新增协议进入用户订阅与探针矩阵时同步更新 `config.go`、`user_grants.go` 与 `contracts/openapi.json`。
 
 ### 非显而易见的代码约定
 
 - **错误用 panic 传递**。`fail(code, message, status)` 抛出 `*Fault`，`check(err)` 抛出原始错误；`Attempt(fn)` 是操作边界，把它们还原为 `error`（运行时 panic 不吞）。HTTP 层的 `protect` 把 `Fault` 变成 `{code,message}`，其它错误统一成 503 `SERVICE_ERROR`。新代码沿用这套写法，不要改成返回 `error`。
-- **数据库**。`transaction(path, write, fn)` 每次新开连接并校验 `schema_version`；`DB.Rows/One/Value` 返回 `M`（`map[string]any`），取值用 `str`/`integer`/`boolean`/`mapping`/`array`。四个库的 schema 在 `internal/sbctl/schema/*.sql`（control、traffic、ledger、node），只有 `CREATE TABLE IF NOT EXISTS`，**没有迁移机制**；`schemaVersion` 不一致直接拒绝打开。已上线库要保留数据，所以加新表可以，改已有表的列需要自己设计兼容方案（现有做法是旁路表，如 `user_management`、`node_management`，或 `meta` 键）。
-- **变更型 API** 都要求会话 Cookie + `Origin` 白名单 + `X-CSRF-Token` + `Idempotency-Key`（16–128 位）。`Control.replay`/`remember` 在同一事务里实现幂等；并发保护靠 `revision`/`version`，冲突返回 409 `STALE_REVISION`。
+- **数据库**：`transaction(path, write, fn)` 使用带活跃引用计数（`active`）安全驱逐的连接池化实例（`pooledDB`）并校验 `schema_version`；`DB.Rows/One/Value` 返回 `M`（`map[string]any`），取值用 `str`/`integer`/`boolean`/`mapping`/`array`。生产二进制仅通过 `//go:embed schema/control.sql schema/traffic.sql` 嵌入控制库与流量库 schema（历史 v0.11.x 宿主模拟器与 `node.sql`/`ledger.sql` 已隔离至 `internal/sbctl/sim_*_test.go`），并通过 `database.go` 中的 `schemaMigrations` 支持受控增量表结构升级与旁路表（如 `user_management`、`node_management`、`meta` 键）。
+- **时区与静态运行**：`common.go` 嵌入 `_ "time/tzdata"`，确保极简容器镜像在无宿主机 zoneinfo 时也能正确解析非 UTC 账期时区（如 `America/Los_Angeles`）。
+- **变更型 API** 都要求会话 Cookie + `Origin` 白名单 + `X-CSRF-Token` + `Idempotency-Key`（16–128 位，包含 `/api/v1/node-jobs/{id}/retry` 及 `/api/v1/session/*`、`/api/v1/system/backup`、`/api/v1/nodes/{id}/{ledger/replace,tls-check}`、`/api/v1/users/batch`）；`/api/v1/agent/` 通道在 `agentPeer` 校验受控对端 CIDR 与反代头部边界（生产反代配置模板显式 403 拒绝公网穿透）。`Control.replay`/`remember` 在同一事务里实现幂等；并发保护靠 `revision`/`version`，冲突返回 409 `STALE_REVISION`；TOTP 验证（RFC 6238，纯 Go 实现）及 8 位 SHA-256 哈希一次性恢复码存在 `admin_totp` 表，宿主机可通过 `sbctl reset-totp` 紧急重置。
 - **机密**。代理凭据、订阅 token、节点请求体经 `Vault`（AES-GCM，主密钥文件）加密入库，token 只存哈希；响应里的字节计数是十进制字符串。
 - JSON 输入统一走 `decode`（拒绝重复键、未知字段、超过 2 MiB），输出走 `canonical`；落盘一律 `atomicWrite`，跨进程互斥用 `fileLock`。
 - **版本号**。`common.go` 的 `Version`、`contracts/openapi.json` 的 `info.version` 必须一起改，且与发布 tag 相同（CI 会比对 `sbctl version`）。Compose 默认使用 `ghcr.io/domoxiaojun/sbctl:latest`，发行时同时更新版本标签和 latest；`SBCTL_IMAGE` 仍可覆盖为指定版本或 digest。sing-box 的 Compose 默认同样使用 latest，由独立镜像 CI 发布。

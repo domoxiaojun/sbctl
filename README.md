@@ -4,7 +4,7 @@
 
 集中管理 sing-box 节点、用户授权、实时/多维流量与订阅的控制台。主控使用 **Go**（单二进制 `cmd/sbctl`），前端使用 React；受管节点采用**零 SSH 单容器自研 sing-box 架构**（无需安装宿主机 `sbctl-node` 二进制、无需配置 SSH 密钥或双系统账号，由单容器内嵌监管器经 Tailscale 主动连接主控领取配置并上报实时遥测）。部署说明见 [主控说明](ops/controller/README.md) 与单容器示例 [sing-box.compose.example.yaml](ops/controller/sing-box.compose.example.yaml)。
 
-v0.11.x 宿主节点架构记录：配置守卫不再锁定整份 JSON 的字节哈希。管理员手工修改节点配置并重启后，主控自动发现，更新入口、受管凭据和订阅；尚未重启的修改标记为待重启，全量快照加密保存。主控、节点程序和 guard 需一起升级，当前线上版本尚未包含此功能。
+v0.11.x 宿主节点架构记录（历史归档）：配置守卫不再锁定整份 JSON 的字节哈希。管理员手工修改节点配置并重启后，主控自动发现并更新入口、受管凭据和订阅；尚未重启的修改标记为待重启，全量快照加密保存（该架构现已由上文零 SSH 单容器架构取代）。
 
 ## 本地运行
 
@@ -20,7 +20,7 @@ pnpm dev
 
 若本机 pnpm 版本不同，可使用已验证的固定版本入口，例如 `npm exec --yes --package=pnpm@12.18.0 -- pnpm dev`。不需要本机数据库或 Docker。
 
-## 小时趋势与导出（未发布）
+## 小时趋势与导出
 
 流量统计的趋势图可在“按小时 / 按日 / 按月”之间切换，选择保存在网址中。按小时一次最多查看 7 天，未选日期时显示昨天和今天；超过 7 天的区间自动回到按日。按月由每日明细折叠而成，未选日期时显示最近 12 个月，点击某个月定位到整月；月内有缺失日期时标为记录不完整。小时明细与日期明细使用同一套归属和完整性规则，从升级后开始记录，保留约 62 天；更早的时段显示为无明细，不按零流量绘制。点击某个小时定位到当天。
 
@@ -44,11 +44,10 @@ pnpm dev
 ## 控制台板块
 
 - **总览**：运行摘要、全网实时上下行吞吐速率（B/s ~ GiB/s）、活跃连接数、待办和板块入口。
-- **节点与协议**：零 SSH 单容器登记（生成一次粘贴的部署命令、固定镜像摘要和最小配置，可用已有 TLS 证书创建首个 AnyTLS 入口）或在线容器接管；支持可选公网网卡 RX/TX 及账期覆盖，并单独计算代理入口月流量配额（自定义账单重置日 1–31、双向/单向计费模式与阈值预警进度条）、实时速率、协议入口增删改与配置片段热重载。
-- **用户与授权**：用户资料编辑（含到期时间与流量配额）、节点组授权、启用/禁用、纯 Nodelist 五合一订阅交付（`surge.conf`、`mihomo.yaml`、`proxies.yaml`、`sing-box.json`、`v2ray.txt`，输出实时 `Subscription-Userinfo` 与 `Profile-Update-Interval: 24`）及链接重置、配额预警（80%）与超额自动禁用/手工重置配额（`quota-reset`）、归档/恢复与删除。支持 AnyTLS、TUIC v5、VLESS（TLS/Reality+Vision）、VMess、Trojan、Hysteria2 与 Shadowsocks（2022/AEAD 多用户）七协议核心矩阵。
+- **节点与协议**：零 SSH 单容器登记（生成一次粘贴的部署命令、固定镜像摘要或自定义仓库前缀 `allowed_agent_image_prefixes`，支持 **VLESS Reality**、**Shadowsocks 2022**、**TUIC**、**Hysteria2**、**Trojan**、**VMess**、**AnyTLS** 免 SSH 首启预设及 TLS 目录挂载 `mount_dir` 兼容自动续期）或在线容器接管；支持 Web 界面直接确认 **`LEDGER_CHANGED` 账本换代**、**TLS 证书到期在线检测**（不足 14 天预警、过期高危告警）、可选公网网卡 RX/TX 及账期覆盖，并单独计算代理入口月流量配额（自定义账单重置日 1–31、双向/单向计费模式与阈值预警进度条）、实时速率、协议入口增删改与配置片段热重载。
+- **用户与授权**：支持单用户及**批量添加**（单次 1–50 位用户聚合下发）、用户资料编辑（含到期时间与流量配额）、节点组授权、启用/禁用、纯 Nodelist 五合一订阅交付（`surge.conf`、`mihomo.yaml`、`proxies.yaml`、`sing-box.json`、`v2ray.txt`，输出实时 `Subscription-Userinfo` 与 `Profile-Update-Interval: 24`）及链接重置、配额预警（80%）与超额自动禁用/手工重置配额（`quota-reset`）、归档/恢复与删除。支持 AnyTLS、TUIC v5、VLESS（TLS/Reality+Vision）、VMess、Trojan、Hysteria2 与 Shadowsocks（2022/AEAD 多用户）七协议核心矩阵。
 - **流量与实时监控**：查看当前速率、采样覆盖、活跃域名和路由目标 IP，直接定位其历史连接。分钟回看可在近 7 天内选择 1、6、24 小时，显示均值、单节点峰值与空缺。历史连接可按节点、域名、目标 IP、端口、协议、传输层、入口、出站和规则组合筛选，按总字节、上下行或连接数排行；实时及历史排行可分别导出 CSV。协议入口、出站与节点本地命名用户仍各有累计账本及小时／日／月趋势。
-- **运维**：操作记录追踪用户与授权变更；告警中心追踪节点异常与月流量配额超限告警。
-- **界面设置**：当前浏览器的主题偏好和显示说明。
+- **运维与系统安全**：操作记录追踪用户与授权变更；告警中心追踪节点异常、TLS 证书临期、账本换代与月流量配额超限告警；**「系统与安全」中心**（`/settings`）集中展示 `/readyz` / `/api/v1/system/health` 健康体检、一键在线一致性备份、管理员密码修改、活动会话撤销与标准 RFC 6238 **TOTP 两步验证**（含备用恢复码与 `sbctl reset-totp` CLI 应急恢复），并保留主题偏好设置。
 
 保留已有路由；跨板块跳转清理无关筛选。验收见 [板块整理报告](docs/qa/console-organization-20261116/report.md)。
 
@@ -56,7 +55,7 @@ pnpm dev
 
 ## 流量筛选与日期查询（0.7.0）
 
-流量统计页统一查看全部协议入口和节点本地命名用户用量；支持节点、协议、入口/用户名、端口、当前/已移除记录筛选和用量排序，筛选条件保存在网址中。统计采集、账本、历史文件和 API 不再保存或返回 sbctl 授权用户流量；用户管理、授权、订阅与节点下发仍保留。
+流量统计页统一查看全部协议入口、出站与节点本地命名用户用量；支持节点、协议、入口/用户名、端口、当前/已移除记录筛选和用量排序，筛选条件保存在网址中。连接历史与统计排行仅记录协议入口、出站与本地身份，不将授权用户明细暴露在连接排行榜中；用户配额统计（`managed_users` 与重置基线）独立服务于用户配额告警、超额自动停用与订阅 `Subscription-Userinfo`。
 
 “全部累计”保留原账本总量；“今天”“昨天”“近 7 天”“本月”及自选起止日期查询区间用量。日期按 UTC+8，包含结束日期全天，一次最多 366 天。页面每 15 秒更新，也可手动刷新；采样和同步仍可能有数十秒延迟。
 
@@ -90,7 +89,7 @@ pnpm e2e
 
 `build` 包含 TypeScript 检查及演示内容排除检查；输出在 `web/dist`。浏览器测试会自行使用 `15186` 和 `14186` 端口启动开发版与生产预览，拒绝复用已有服务。
 
-生产预览使用 `pnpm preview`，默认监听 `http://127.0.0.1:4186`。生产包请求同源 `/api/v1`，没有管理 API 时显示连接错误，不使用演示数据。ovhus 的站点由用户自行部署，原 sbctl 专属站点配置已撤销；API 服务提供前端文件，API 服务同时处理后台操作和统计上报，独立的订阅服务负责读取发布文件，后端回环端口保留。反代地址见 `ops/controller/README.md`。
+生产预览使用 `pnpm preview`，默认监听 `http://127.0.0.1:4186`。生产包请求同源 `/api/v1`，没有管理 API 时显示连接错误，不使用演示数据。ovhus 的站点由用户自行部署，原 sbctl 专属站点配置已撤销；API 服务提供前端文件，API 服务同时处理后台操作和统计上报，独立的订阅服务负责读取发布文件，后端回环端口保留。反代地址见 `ops/controller/README.md`；注意公网 HTTPS 反代应仅转发控制台路径并显式拦截 `/api/v1/agent/`（Agent 控制通道仅限 Tailscale 等受控管理网络直连，主控已拒绝携带代理头的未受信任回环或非受控对端请求）。
 
 后端使用 Go 1.27.3、标准库 HTTP 服务和纯 Go SQLite 驱动；生产程序无 Python 或 CGO 运行依赖。本版程序入口为 `cmd/sbctl`，共享逻辑位于 `internal/sbctl`。
 
@@ -107,7 +106,7 @@ pnpm e2e
 - [开发方案审查记录](docs/development-plan-review.md)
 - [执行计划](plan.md)
 
-主控正式版 **v0.12.3** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.3` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
+主控正式版 **v0.13.0** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.3` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。可通过 [bootstrap-controller.sh](ops/controller/bootstrap-controller.sh)、[backup-docker.sh](ops/controller/backup-docker.sh)、[nginx-site.example.conf](ops/controller/nginx-site.example.conf)、[Caddyfile.example](ops/controller/Caddyfile.example) 与本地离线闭环冒烟脚本 [production-smoke.sh](scripts/production-smoke.sh) 完成零踩坑初始化与上线验证。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
 
 节点可通过一次性注册码启用主动 Agent。Agent 经 Tailscale 长轮询接收固定操作并回传结果。管理通道失联时，节点任务等待 Agent 重连。配置接管、统计采集和代理拨测分别记录，接管或生成订阅不会自动创建系统拨测账号。
 

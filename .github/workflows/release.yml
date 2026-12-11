@@ -188,6 +188,23 @@ jobs:
             sbctl:candidate serve --listen :8080
           wait_healthz sbctl-serve-smoke http://127.0.0.1:18080/healthz
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/)" = 200
+          smoke_login="$(curl --fail --silent --show-error -D "$ctrl_tmp/login.headers" \
+            -H 'Origin: https://smoke.example.test' -H 'Content-Type: application/json' \
+            -d '{"login_name":"admin","password":"SmokeAdminPass!2026"}' \
+            http://127.0.0.1:18080/api/v1/session)"
+          smoke_csrf="$(jq -er '.csrf_token' <<< "$smoke_login")"
+          smoke_cookie="$(tr -d '\r' < "$ctrl_tmp/login.headers" | sed -n 's/^[Ss]et-[Cc]ookie: sbctl_session=\([^;]*\);.*/\1/p' | head -n1)"
+          test -n "$smoke_cookie"
+          smoke_enroll_code="$(curl --silent --output "$ctrl_tmp/enroll.json" --write-out '%{http_code}' \
+            -H 'Origin: https://smoke.example.test' \
+            -H "Cookie: sbctl_session=$smoke_cookie" \
+            -H "X-CSRF-Token: $smoke_csrf" \
+            -H 'Idempotency-Key: smoke-tz-enroll-0001' \
+            -H 'Content-Type: application/json' \
+            -d '{"draft":{"id":"node_tz_smoke","name":"TZ Smoke","region":"us","location":"Los Angeles","group_id":"grp_us","group_name":"US Group","connection":{"address":"100.70.0.88"}},"billing":{"quota_bytes":"107374182400","reset_day":1,"accounting_mode":"both","warn_percent":80,"source":"inbounds","cycle_timezone":"America/Los_Angeles"},"control_url":"http://100.64.0.1:18100"}' \
+            http://127.0.0.1:18080/api/v1/nodes/enroll)"
+          test "$smoke_enroll_code" = 201
+          jq -e '.node_id == "node_tz_smoke"' "$ctrl_tmp/enroll.json" >/dev/null
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io

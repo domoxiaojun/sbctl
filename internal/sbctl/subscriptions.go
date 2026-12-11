@@ -10,8 +10,31 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+var (
+	accessPruneMu       sync.Mutex
+	accessPruneAt       = map[string]time.Time{}
+	accessPruneInterval = 10 * time.Minute
+)
+
+func accessPruneDue(dir string, nowTime time.Time) bool {
+	accessPruneMu.Lock()
+	defer accessPruneMu.Unlock()
+	last, ok := accessPruneAt[dir]
+	return !ok || nowTime.Sub(last) >= accessPruneInterval
+}
+
+func markAccessPruned(dir string, nowTime time.Time) {
+	accessPruneMu.Lock()
+	if len(accessPruneAt) > 256 {
+		accessPruneAt = map[string]time.Time{}
+	}
+	accessPruneAt[dir] = nowTime
+	accessPruneMu.Unlock()
+}
 
 var subscriptionFiles = []string{"surge.conf", "mihomo.yaml", "proxies.yaml", "sing-box.json", "v2ray.txt"}
 
@@ -157,6 +180,15 @@ func (p PublicStore) RecordAccess(t, clientIP, ua, format, status string) {
 	if len(lines) >= 50 {
 		lines = lines[len(lines)-49:]
 	}
+	if len(clientIP) > 64 {
+		clientIP = clientIP[:64]
+	}
+	if len(ua) > 256 {
+		ua = string([]rune(ua)[:min(len([]rune(ua)), 256)])
+	}
+	if len(format) > 32 {
+		format = format[:32]
+	}
 	rec, err := json.Marshal(M{
 		"at":         now(),
 		"ip":         clientIP,
@@ -167,7 +199,8 @@ func (p PublicStore) RecordAccess(t, clientIP, ua, format, status string) {
 	check(err)
 	lines = append(lines, string(rec))
 	atomicWrite(accessPath, []byte(strings.Join(lines, "\n")+"\n"), 0644)
-	if isNewFile {
+	nowTime := time.Now()
+	if isNewFile || accessPruneDue(accessDir, nowTime) {
 		if entries, err := os.ReadDir(accessDir); err == nil {
 			for _, entry := range entries {
 				if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl") {
@@ -178,6 +211,7 @@ func (p PublicStore) RecordAccess(t, clientIP, ua, format, status string) {
 					_ = os.Remove(filepath.Join(accessDir, entry.Name()))
 				}
 			}
+			markAccessPruned(accessDir, nowTime)
 		}
 	}
 }

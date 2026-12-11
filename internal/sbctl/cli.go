@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -47,7 +48,31 @@ func stopped(ctx context.Context, delay time.Duration) bool {
 	}
 }
 func serving(ctx context.Context, address string, handler http.Handler) {
-	server := &http.Server{Addr: address, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	servingWithRetry(ctx, address, handler, 1, 0)
+}
+
+func listenWithRetry(ctx context.Context, address string, attempts int, delay time.Duration) net.Listener {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		ln, err := net.Listen("tcp", address)
+		if err == nil {
+			return ln
+		}
+		lastErr = err
+		if i+1 < attempts && stopped(ctx, delay) {
+			break
+		}
+	}
+	check(lastErr)
+	return nil
+}
+
+func servingWithRetry(ctx context.Context, address string, handler http.Handler, attempts int, delay time.Duration) {
+	ln := listenWithRetry(ctx, address, attempts, delay)
+	server := &http.Server{Addr: address, Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -58,7 +83,7 @@ func serving(ctx context.Context, address string, handler http.Handler) {
 		case <-done:
 		}
 	}()
-	err := server.ListenAndServe()
+	err := server.Serve(ln)
 	close(done)
 	if err != nil && err != http.ErrServerClosed {
 		check(err)
@@ -82,7 +107,7 @@ func ControllerMain(args []string) int {
 			emit(M{"version": Version, "go": runtime.Version()})
 			return
 		case "help", "--help", "-h":
-			fmt.Println("sbctl serve [--listen :8080] [--parallel 4] | subscriptions [--listen :8080] | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
 			return
 		case "restore":
 			f := argsFor(cmd, rest)
@@ -176,6 +201,16 @@ func ControllerMain(args []string) int {
 				atomicWrite(*file, []byte(password+"\n"), 0600)
 			}
 			fmt.Println("管理员密码已重置，该账号的全部会话已失效")
+		case "reset-totp":
+			f := argsFor(cmd, rest)
+			name := f.String("login-name", "admin", "")
+			parsed(f, rest, 0)
+			removed := ResetAdminTOTP(s, *name)
+			if removed {
+				fmt.Println("已清除管理员两步验证配置")
+			} else {
+				fmt.Println("该管理员未启用两步验证")
+			}
 		case "ledger-history", "register-replacement-ledger":
 			t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 			t.Initialize()
@@ -213,20 +248,34 @@ func ControllerMain(args []string) int {
 			case "serve":
 				f := argsFor(cmd, rest)
 				listen := f.String("listen", ":8080", "")
+				agentListen := f.String("agent-listen", "", "")
 				parallel := f.Int("parallel", 4, "")
 				embeddedWorker := f.Bool("embedded-worker", true, "")
 				parsed(f, rest, 0)
 				if *parallel < 1 || *parallel > 32 {
 					fail("CLI_USAGE", "并行数必须在 1 到 32 之间")
 				}
+				agentAddr := strings.TrimSpace(*agentListen)
+				if agentAddr == "" {
+					agentAddr = strings.TrimSpace(env("SBCTL_AGENT_LISTEN", s.AgentListen))
+				}
+				if agentAddr != "" {
+					if _, _, err := net.SplitHostPort(agentAddr); err != nil {
+						fail("CLI_USAGE", "agent-listen 必须为有效的 host:port 地址")
+					}
+				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 				t.Initialize()
 				t.setConnectionRetention(s.connectionRetentionDays())
-				go t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
 				_ = c.Doctor()
 				stopTelemetryExport := c.hub().startTelemetryExport(ctx, t, 2*time.Second)
 				defer func() { _ = Attempt(stopTelemetryExport) }()
 				var workerWG sync.WaitGroup
+				workerWG.Add(1)
+				go func() {
+					defer workerWG.Done()
+					t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
+				}()
 				if *embeddedWorker {
 					w := NewWorker(c, nil)
 					w.ExportInventory()
@@ -236,7 +285,32 @@ func ControllerMain(args []string) int {
 						w.Run(ctx, *parallel)
 					}()
 				}
-				serving(ctx, *listen, API(c))
+				if agentAddr == "" {
+					serving(ctx, *listen, API(c))
+				} else {
+					serveCtx, serveCancel := context.WithCancel(ctx)
+					defer serveCancel()
+					errCh := make(chan error, 2)
+					var httpWG sync.WaitGroup
+					httpWG.Add(2)
+					go func() {
+						defer httpWG.Done()
+						errCh <- Attempt(func() { serving(serveCtx, *listen, AdminOnlyAPI(c)) })
+						serveCancel()
+					}()
+					go func() {
+						defer httpWG.Done()
+						errCh <- Attempt(func() { servingWithRetry(serveCtx, agentAddr, AgentAPI(c), 5, time.Second) })
+						serveCancel()
+					}()
+					httpWG.Wait()
+					close(errCh)
+					for err := range errCh {
+						if err != nil {
+							check(err)
+						}
+					}
+				}
 				workerWG.Wait()
 			case "sync":
 				f := argsFor(cmd, rest)
@@ -248,7 +322,13 @@ func ControllerMain(args []string) int {
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 				t.Initialize()
 				t.setConnectionRetention(s.connectionRetentionDays())
-				go t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
+				var syncWG sync.WaitGroup
+				syncWG.Add(1)
+				go func() {
+					defer syncWG.Done()
+					t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
+				}()
+				defer syncWG.Wait()
 				tr := AgentTransport{Control: c}
 				for {
 					var nodes []any

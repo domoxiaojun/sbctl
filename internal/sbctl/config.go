@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 
@@ -27,29 +28,32 @@ func match(pattern, s string) bool { return regexp.MustCompile(pattern).MatchStr
 type Settings struct {
 	ControlDB               string   `toml:"control_db"`
 	TrafficDB               string   `toml:"traffic_db"`
-	TrafficSnapshot         string   `toml:"traffic_snapshot"`
-	PublicDir               string   `toml:"public_dir"`
-	PublicAccessDir         string   `toml:"public_access_dir,omitempty"`
-	KeyFile                 string   `toml:"key_file"`
-	PublicBaseURL           string   `toml:"public_base_url"`
-	AllowedOrigins          []string `toml:"allowed_origins"`
-	SessionSeconds          int      `toml:"session_seconds"`
-	SecureCookie            bool     `toml:"secure_cookie"`
-	MaxUsers                int      `toml:"max_users"`
-	StaleSeconds            int      `toml:"stale_seconds"`
-	SyncSeconds             int      `toml:"sync_seconds"`
-	LegacySSHDir            string   `toml:"ssh_dir,omitempty"`
-	WebDir                  string   `toml:"web_dir"`
-	InventoryFile           string   `toml:"inventory_file"`
-	DiscoveryFile           string   `toml:"discovery_file"`
-	TrustedProxies          []string `toml:"trusted_proxies"`
-	AgentAllowedCIDRs       []string `toml:"agent_allowed_cidrs"`
-	AgentControlURL         string   `toml:"agent_control_url,omitempty"`
-	AgentImage              string   `toml:"agent_image,omitempty"`
-	AlertWebhookURL         string   `toml:"alert_webhook_url,omitempty"`
-	AlertWebhookFormat      string   `toml:"alert_webhook_format,omitempty"`
-	AlertWebhookChatID      string   `toml:"alert_webhook_chat_id,omitempty"`
-	ConnectionRetentionDays int      `toml:"connection_retention_days"`
+	TrafficSnapshot           string   `toml:"traffic_snapshot"`
+	PublicDir                 string   `toml:"public_dir"`
+	PublicAccessDir           string   `toml:"public_access_dir,omitempty"`
+	BackupDir                 string   `toml:"backup_dir,omitempty"`
+	KeyFile                   string   `toml:"key_file"`
+	PublicBaseURL             string   `toml:"public_base_url"`
+	AllowedOrigins            []string `toml:"allowed_origins"`
+	SessionSeconds            int      `toml:"session_seconds"`
+	SecureCookie              bool     `toml:"secure_cookie"`
+	MaxUsers                  int      `toml:"max_users"`
+	StaleSeconds              int      `toml:"stale_seconds"`
+	SyncSeconds               int      `toml:"sync_seconds"`
+	LegacySSHDir              string   `toml:"ssh_dir,omitempty"`
+	WebDir                    string   `toml:"web_dir"`
+	InventoryFile             string   `toml:"inventory_file"`
+	DiscoveryFile             string   `toml:"discovery_file"`
+	TrustedProxies            []string `toml:"trusted_proxies"`
+	AgentAllowedCIDRs         []string `toml:"agent_allowed_cidrs"`
+	AgentListen               string   `toml:"agent_listen,omitempty"`
+	AgentControlURL           string   `toml:"agent_control_url,omitempty"`
+	AgentImage                string   `toml:"agent_image,omitempty"`
+	AllowedAgentImagePrefixes []string `toml:"allowed_agent_image_prefixes,omitempty"`
+	AlertWebhookURL           string   `toml:"alert_webhook_url,omitempty"`
+	AlertWebhookFormat        string   `toml:"alert_webhook_format,omitempty"`
+	AlertWebhookChatID        string   `toml:"alert_webhook_chat_id,omitempty"`
+	ConnectionRetentionDays   int      `toml:"connection_retention_days"`
 }
 
 func DefaultSettings() Settings {
@@ -57,7 +61,8 @@ func DefaultSettings() Settings {
 		ControlDB:               "/data/control/control.db",
 		TrafficDB:               "/data/traffic/traffic.db",
 		TrafficSnapshot:         "/data/telemetry/traffic.json",
-		PublicDir:               "/data/subscriptions",
+		PublicDir:               "/data/publication/subscriptions",
+		BackupDir:               "/data/backups",
 		KeyFile:                 "/run/secrets/master.key",
 		SessionSeconds:          28800,
 		SecureCookie:            true,
@@ -77,6 +82,13 @@ func env(name, fallback string) string {
 		return s
 	}
 	return fallback
+}
+func (s Settings) backupDir() string {
+	dir := strings.TrimSpace(s.BackupDir)
+	if dir == "" {
+		dir = env("SBCTL_BACKUP_DIR", "/data/backups")
+	}
+	return filepath.Clean(dir)
 }
 func (s Settings) publicStore() PublicStore {
 	accessDir := s.PublicAccessDir
@@ -120,7 +132,21 @@ func LoadSettings() Settings {
 	if len(s.AllowedOrigins) == 0 || s.SessionSeconds < 300 || s.SessionSeconds > 86400 || s.MaxUsers < 1 || s.MaxUsers > 1000 || s.StaleSeconds < 30 || s.StaleSeconds > 3600 || s.SyncSeconds < 5 || s.SyncSeconds > 300 {
 		fail("CONFIG_INVALID", "主控配置超出范围")
 	}
-	s.AgentImage = pinnedNodeImage(s.AgentImage)
+	for _, rawPrefix := range s.AllowedAgentImagePrefixes {
+		prefix := strings.TrimSpace(rawPrefix)
+		if prefix == "" || strings.ContainsAny(prefix, ":@\r\n\x00") || strings.Contains(prefix, "..") || !match(`^[a-z0-9][a-z0-9._/-]{1,200}$`, prefix) {
+			fail("CONFIG_INVALID", "allowed_agent_image_prefixes 须为合法的镜像仓库前缀（不含 tag 或 digest）")
+		}
+	}
+	if strings.ContainsAny(s.BackupDir, "\r\n\x00") {
+		fail("CONFIG_INVALID", "backup_dir 路径无效")
+	}
+	if s.AgentListen = strings.TrimSpace(s.AgentListen); s.AgentListen != "" {
+		if _, _, err := net.SplitHostPort(s.AgentListen); err != nil {
+			fail("CONFIG_INVALID", "agent_listen 必须为有效的 host:port 地址")
+		}
+	}
+	s.AgentImage = pinnedNodeImageWithPrefixes(s.AgentImage, s.AllowedAgentImagePrefixes)
 	for _, proxy := range s.TrustedProxies {
 		if _, ok := proxyPrefix(proxy); !ok {
 			fail("CONFIG_INVALID", "受信任反代必须是 IP 地址或 CIDR 网段")

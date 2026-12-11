@@ -40,9 +40,22 @@ export function Brand() {
 }
 
 function Login() {
-  const [name, setName] = useState(''), [password, setPassword] = useState(''), client = useQueryClient()
-  const login = useMutation({ mutationFn: () => api.login({ login_name: name, password }), onSuccess: session => { setPassword(''); client.setQueryData(['session'], session) } })
-  return <div className="login-page"><div className="login-panel"><Brand /><div className="login-heading"><h1>登录控制台</h1><p>管理节点，让每一次连接都有序可循。</p></div><form onSubmit={e => { e.preventDefault(); login.mutate() }} className="space-y-5"><div className="field"><Label htmlFor="login-name">管理员账号</Label><Input required autoComplete="username" id="login-name" placeholder="输入管理员账号" value={name} onChange={e => setName(e.target.value)} /></div><div className="field"><Label htmlFor="password">密码</Label><Input required id="password" type="password" autoComplete="current-password" placeholder="输入密码" value={password} onChange={e => setPassword(e.target.value)} /></div>{login.error && <p role="alert" className="field-error">{login.error.message}</p>}<Button type="submit" className="w-full" disabled={login.isPending}>{login.isPending ? '正在登录…' : '登录'}</Button></form>{isDemo && <p className="login-note">演示环境：任意填写即可体验，请勿输入真实密码。</p>}</div></div>
+  const [name, setName] = useState(''), [password, setPassword] = useState(''), [totpRequired, setTotpRequired] = useState(false), [totpCode, setTotpCode] = useState(''), client = useQueryClient()
+  const login = useMutation({
+    mutationFn: () => api.login({ login_name: name, password, ...(totpCode.trim() ? { totp_code: totpCode.trim() } : {}) }),
+    onSuccess: session => {
+      setPassword('')
+      setTotpCode('')
+      setTotpRequired(false)
+      client.setQueryData(['session'], session)
+    },
+    onError: error => {
+      if (error instanceof ApiError && (error.code === 'TOTP_REQUIRED' || error.code === 'TOTP_INVALID')) {
+        setTotpRequired(true)
+      }
+    },
+  })
+  return <div className="login-page"><div className="login-panel"><Brand /><div className="login-heading"><h1>登录控制台</h1><p>管理节点，让每一次连接都有序可循。</p></div><form onSubmit={e => { e.preventDefault(); login.mutate() }} className="space-y-5"><div className="field"><Label htmlFor="login-name">管理员账号</Label><Input required autoComplete="username" id="login-name" placeholder="输入管理员账号" value={name} onChange={e => setName(e.target.value)} /></div><div className="field"><Label htmlFor="password">密码</Label><Input required id="password" type="password" autoComplete="current-password" placeholder="输入密码" value={password} onChange={e => setPassword(e.target.value)} /></div>{totpRequired && <div className="field"><Label htmlFor="totp-code">两步验证码 / 备用恢复码</Label><Input required id="totp-code" autoComplete="one-time-code" placeholder="输入 6 位动态码或 8 位恢复码" value={totpCode} onChange={e => setTotpCode(e.target.value)} /><p className="text-xs text-muted-foreground">若设备遗失，可输入启用时保存的一次性恢复码（或在主控执行 <code>sbctl reset-totp</code>）。</p></div>}{login.error && <p role="alert" className="field-error">{login.error.message}</p>}<Button type="submit" className="w-full" disabled={login.isPending}>{login.isPending ? '正在登录…' : '登录'}</Button></form>{isDemo && <p className="login-note">演示环境：任意填写即可体验，请勿输入真实密码。</p>}</div></div>
 }
 
 function ConsoleLayout({ displayName, onLogout, loggingOut, logoutError }: { displayName: string; onLogout: () => void; loggingOut: boolean; logoutError: Error | null }) {
@@ -50,7 +63,7 @@ function ConsoleLayout({ displayName, onLogout, loggingOut, logoutError }: { dis
   const { isMobile, setOpenMobile, state } = useSidebar()
   const { resolvedTheme, setTheme } = useTheme()
   const active = nav.find(item => item.to === '/' ? pathname === '/' : pathname.startsWith(item.to))
-  const title = active?.label ?? (pathname === '/components' ? '组件验收' : '界面设置')
+  const title = active?.label ?? (pathname === '/components' ? '组件验收' : '系统与安全')
   const themeLabel = resolvedTheme === 'dark' ? '切换浅色主题' : '切换深色主题'
   useEffect(() => { document.getElementById('main-content')?.focus({ preventScroll: true }); window.scrollTo({ top: 0 }) }, [pathname])
 
@@ -72,9 +85,9 @@ function ConsoleLayout({ displayName, onLogout, loggingOut, logoutError }: { dis
         </SidebarGroup>)}
         </nav>
         <SidebarGroup className="mt-auto">
-          <SidebarGroupLabel>偏好</SidebarGroupLabel>
+          <SidebarGroupLabel>系统</SidebarGroupLabel>
           <SidebarMenu>
-            <SidebarMenuItem><SidebarMenuButton isActive={pathname === '/settings'} tooltip="界面设置" render={<Link to="/settings" search={{}} aria-current={pathname === '/settings' ? 'page' : undefined} onClick={() => setOpenMobile(false)} />}><Settings2 /><span>界面设置</span></SidebarMenuButton></SidebarMenuItem>
+            <SidebarMenuItem><SidebarMenuButton isActive={pathname === '/settings'} tooltip="系统与安全" render={<Link to="/settings" search={{}} aria-current={pathname === '/settings' ? 'page' : undefined} onClick={() => setOpenMobile(false)} />}><Settings2 /><span>系统与安全</span></SidebarMenuButton></SidebarMenuItem>
             {isDemo && <SidebarMenuItem><SidebarMenuButton isActive={pathname === '/components'} tooltip="组件验收" render={<Link to="/components" onClick={() => setOpenMobile(false)} />}><Blocks /><span>组件验收</span></SidebarMenuButton></SidebarMenuItem>}
           </SidebarMenu>
         </SidebarGroup>

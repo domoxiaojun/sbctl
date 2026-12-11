@@ -89,7 +89,7 @@ test('生产管理页面显示版本冲突并重试原节点任务', async ({ pa
     if (path === '/traffic/interface') return route.fulfill({ json: demoHostInterface(node, new URL(r.url()).searchParams.get('interface'), Date.now()) })
     if (path === `/nodes/${node.id}/jobs`) return route.fulfill({ json: [job] })
     if (path === `/node-jobs/${job.id}/retry`) {
-      expect(r.headers()['x-csrf-token']).toBe('test-csrf'); retries++; job.state = 'completed'; job.message = '检查恢复成功'
+      expect(r.headers()['x-csrf-token']).toBe('test-csrf'); expect(r.headers()['idempotency-key']).toBeTruthy(); retries++; job.state = 'completed'; job.message = '检查恢复成功'
       return route.fulfill({ status: 202, json: { job_id: job.id } })
     }
     if (path === '/node-jobs' && r.postDataJSON().kind === 'protocol_change') {

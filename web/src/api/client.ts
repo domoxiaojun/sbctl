@@ -13,7 +13,7 @@ async function transport(request: Request): Promise<Response> {
   }
   return fetch(request)
 }
-async function request<T>(path: string, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal): Promise<T> {
+async function request<T>(path: string, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, retriedCsrf = false): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken
@@ -34,7 +34,18 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
   }
   const result = await response.json()
   if (!response.ok) {
-    if (response.status === 401 && path !== '/session') window.dispatchEvent(new Event('sbctl-session-expired'))
+    if (response.status === 401 && path !== '/session' && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code)) window.dispatchEvent(new Event('sbctl-session-expired'))
+    if (response.status === 403 && result.code === 'CSRF_REJECTED' && !retriedCsrf && method !== 'GET' && !(path === '/session' && method === 'POST')) {
+      try {
+        await api.session(signal)
+      } catch (refreshError) {
+        if (refreshError instanceof ApiError && refreshError.status === 401) {
+          window.dispatchEvent(new Event('sbctl-session-expired'))
+        }
+        throw refreshError
+      }
+      return request<T>(path, method, body, key, signal, true)
+    }
     throw new ApiError(result.code ?? 'REQUEST_FAILED', result.message ?? '请求失败，请重试。', response.status)
   }
   return result as T
@@ -56,6 +67,14 @@ export const api = {
     return session
   },
   logout: async () => { await request<void>('/session', 'DELETE'); csrfToken = '' },
+  sessionSecurity: (signal?: AbortSignal) => request<Schema['AdminSecurity']>('/session/security', 'GET', undefined, undefined, signal),
+  changePassword: (body: Schema['ChangePasswordInput'], key: string) => request<Schema['ChangePasswordResult']>('/session/password', 'POST', body, key),
+  revokeOtherSessions: (key: string) => request<Schema['RevokeOtherSessionsResult']>('/session/revoke-others', 'POST', undefined, key),
+  setupTotp: (body: Schema['TOTPSetupInput'], key: string) => request<Schema['TOTPSetupResult']>('/session/totp/setup', 'POST', body, key),
+  enableTotp: (body: Schema['TOTPEnableInput'], key: string) => request<Schema['TOTPEnableResult']>('/session/totp/enable', 'POST', body, key),
+  disableTotp: (body: Schema['TOTPDisableInput'], key: string) => request<Schema['TOTPDisableResult']>('/session/totp/disable', 'POST', body, key),
+  systemHealth: (signal?: AbortSignal) => request<Schema['SystemHealth']>('/system/health', 'GET', undefined, undefined, signal),
+  triggerBackup: (key: string) => request<Schema['SystemBackupResult']>('/system/backup', 'POST', undefined, key),
   overview: (signal?: AbortSignal) => request<Schema['Overview']>('/overview', 'GET', undefined, undefined, signal),
   nodes: (f?: Filters, signal?: AbortSignal) => request<Schema['NodePage']>(`/nodes${query(f)}`, 'GET', undefined, undefined, signal),
   node: (id: string, signal?: AbortSignal) => request<Schema['Node']>(`/nodes/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
@@ -67,7 +86,7 @@ export const api = {
   submitNodeJob: (body: Schema['NodeJobInput'], key: string) => request<Schema['NodeJobAccepted']>('/node-jobs', 'POST', body, key),
   nodeJobs: (id: string, signal?: AbortSignal) => request<Schema['NodeJobs']>(`/nodes/${encodeURIComponent(id)}/jobs`, 'GET', undefined, undefined, signal),
   nodeJob: (id: string, signal?: AbortSignal) => request<Schema['NodeJob']>(`/node-jobs/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
-  retryNodeJob: (id: string) => request<Schema['NodeJobAccepted']>(`/node-jobs/${encodeURIComponent(id)}/retry`, 'POST'),
+  retryNodeJob: (id: string, key: string) => request<Schema['NodeJobAccepted']>(`/node-jobs/${encodeURIComponent(id)}/retry`, 'POST', undefined, key),
   updateNodeMetadata: (id: string, body: Schema['NodeMetadata'], key: string) => request<Schema['NodeSaved']>(`/nodes/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
   disableNode: (id: string, body: Schema['NodeDisableInput'], key: string) => request<Schema['NodeLifecycleResult']>(`/nodes/${encodeURIComponent(id)}/disable`, 'POST', body, key),
   enableNode: (id: string, body: Schema['NodeEnableInput'], key: string) => request<Schema['NodeLifecycleResult']>(`/nodes/${encodeURIComponent(id)}/enable`, 'POST', body, key),
@@ -76,6 +95,9 @@ export const api = {
   nodeBillingHistory: (id: string, cycles = 6, signal?: AbortSignal) => request<Schema['NodeBillingHistory']>(`/nodes/${encodeURIComponent(id)}/billing/history${query({ cycles })}`, 'GET', undefined, undefined, signal),
   nodeRoutes: (id: string, signal?: AbortSignal) => request<Schema['NodeRoutes']>(`/nodes/${encodeURIComponent(id)}/routes`, 'GET', undefined, undefined, signal),
   saveNodeRoutes: (id: string, body: Schema['SaveNodeRoutesInput'], key: string) => request<Schema['NodeRoutes']>(`/nodes/${encodeURIComponent(id)}/routes`, 'POST', body, key),
+  nodeLedger: (id: string, signal?: AbortSignal) => request<Schema['NodeLedgerStatus']>(`/nodes/${encodeURIComponent(id)}/ledger`, 'GET', undefined, undefined, signal),
+  replaceNodeLedger: (id: string, body: Schema['ReplaceNodeLedgerInput'], key: string) => request<Schema['ReplaceNodeLedgerResult']>(`/nodes/${encodeURIComponent(id)}/ledger/replace`, 'POST', body, key),
+  checkNodeTls: (id: string, key: string) => request<Schema['NodeTLSCheck']>(`/nodes/${encodeURIComponent(id)}/tls-check`, 'POST', undefined, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['NodeSaved']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
@@ -96,6 +118,7 @@ export const api = {
   operations: (f?: Filters, signal?: AbortSignal) => request<Schema['OperationPage']>(`/operations${query(f)}`, 'GET', undefined, undefined, signal),
   operation: (id: string, signal?: AbortSignal) => request<Schema['Operation']>(`/operations/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   createUser: (body: Schema['CreateUser'], key: string) => request<Schema['Accepted']>('/users', 'POST', body, key),
+  batchCreateUsers: (body: Schema['BatchCreateUsersInput'], key: string) => request<Schema['BatchCreateUsersResult']>('/users/batch', 'POST', body, key),
   disableUser: (id: string, body: Schema['DisableUser'], key: string) => request<Schema['Accepted']>(`/users/${encodeURIComponent(id)}/disable`, 'POST', body, key),
   enableUser: (id: string, body: Schema['EnableUser'], key: string) => request<Schema['Accepted']>(`/users/${encodeURIComponent(id)}/enable`, 'POST', body, key),
   rotateCredentials: (id: string, body: Schema['RotateCredentials'], key: string) => request<Schema['Accepted']>(`/users/${encodeURIComponent(id)}/rotate-credentials`, 'POST', body, key),

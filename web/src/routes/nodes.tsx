@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { ArrowUpRight, Layers, Plus, Server, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowUpRight, Layers, LoaderCircle, Plus, RefreshCw, Server, ShieldAlert, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -208,15 +208,72 @@ export function NodesPage() {
 }
 
 export function NodeDetail() {
+  const client = useQueryClient()
   const { nodeId = '' } = useParams({ strict: false }), query = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
+  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), refetchInterval: 10_000 })
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [ledgerNotice, setLedgerNotice] = useState('')
   const historyQuery = useQuery({ queryKey: ['node-billing-history', nodeId], queryFn: ({ signal }) => api.nodeBillingHistory(nodeId, 6, signal), enabled: historyOpen })
+  const replaceLedger = useMutation({
+    mutationFn: (pending: { previous_ledger_id: string; new_ledger_id: string }) =>
+      api.replaceNodeLedger(nodeId, { previous_ledger_id: pending.previous_ledger_id, ledger_id: pending.new_ledger_id }, crypto.randomUUID()),
+    onSuccess: async res => {
+      setLedgerNotice(`已完成账本换代登记（${res.previous_ledger_id} → ${res.ledger_id}），后续历史累计已恢复记录。`)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node', nodeId] }),
+        client.invalidateQueries({ queryKey: ['node-ledger', nodeId] }),
+        client.invalidateQueries({ queryKey: ['alerts'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+    },
+  })
+  const checkTls = useMutation({
+    mutationFn: () => api.checkNodeTls(nodeId, crypto.randomUUID()),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node-ledger', nodeId] }),
+        client.invalidateQueries({ queryKey: ['alerts'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+    },
+  })
   if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
   const n = query.data
   const b = n.billing
+  const ledger = ledgerQuery.data
+  const pendingLedger = ledger?.pending_replacement
+  const tlsCheck = checkTls.data ?? ledger?.tls_check
   return <>
     <BackLink to="/nodes" label="返回节点列表" />
     <PageHeader title={n.name} description="在此通过内嵌控制通道管理 sing-box、配置月流量账单并查看协议入口。" action={<NodeStatusBadge node={n} />} />
+    {(pendingLedger || ledger?.observation_error === 'LEDGER_CHANGED') && (
+      <section className="panel p-5 sm:p-6 mb-5 border-amber-500/40 bg-amber-500/5 space-y-3" role="region" aria-label="账本换代待确认">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <AlertTriangle size={20} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h2 className="text-base font-semibold">账本换代待确认 (LEDGER_CHANGED)</h2>
+              <p className="text-sm text-muted-foreground">节点容器或统计账本已重置，新上报的统计账本身份与历史记录不一致。确认更换前暂不覆写历史累计，避免误覆盖已有用量。</p>
+            </div>
+          </div>
+          {pendingLedger && (
+            <Button disabled={replaceLedger.isPending} onClick={() => { setLedgerNotice(''); replaceLedger.mutate(pendingLedger) }}>
+              {replaceLedger.isPending && <LoaderCircle size={15} className="animate-spin" />}
+              确认更换账本并续接历史
+            </Button>
+          )}
+        </div>
+        {pendingLedger && (
+          <dl className="grid gap-2 sm:grid-cols-3 text-xs pt-1">
+            <div><dt className="text-muted-foreground">原账本 ID</dt><dd><code className="break-all">{pendingLedger.previous_ledger_id}</code></dd></div>
+            <div><dt className="text-muted-foreground">新账本 ID</dt><dd><code className="break-all">{pendingLedger.new_ledger_id}</code></dd></div>
+            <div><dt className="text-muted-foreground">发现时间</dt><dd>{formatTime(pendingLedger.detected_at, true)}</dd></div>
+          </dl>
+        )}
+        {replaceLedger.error && <p role="alert" className="field-error">{replaceLedger.error.message}</p>}
+      </section>
+    )}
+    {ledgerNotice && <div role="status" className="notice mb-5"><p>{ledgerNotice}</p></div>}
     <div className="detail-grid mb-5">
       <NodeManagementPanel nodeId={nodeId} node={n} />
       <section className="panel p-5 sm:p-6 space-y-5">
@@ -270,6 +327,66 @@ export function NodeDetail() {
       </section>
     </div>
     <NodeInterfaceTraffic key={`iface-${nodeId}`} nodeId={nodeId} />
+    <section className="panel p-5 sm:p-6 my-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2>TLS 证书到期检测</h2>
+            {tlsCheck && <StatusBadge status={tlsCheck.status} />}
+          </div>
+          <p className="text-xs text-muted-foreground mt-1">对启用 TLS 的 TCP 入口发起标准握手与有效期核查；QUIC/UDP 入口跳过握手探测，不足 14 天或已过期自动触发告警。</p>
+        </div>
+        <Button type="button" variant="outline" disabled={checkTls.isPending} onClick={() => checkTls.mutate()}>
+          {checkTls.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <RefreshCw size={15} />}
+          立即检测证书
+        </Button>
+      </div>
+      {checkTls.error && <p role="alert" className="field-error">{checkTls.error.message}</p>}
+      {!tlsCheck ? (
+        <p className="text-sm text-muted-foreground">尚未执行 TLS 证书检测，点击右上角即可在线探测。</p>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
+            <span>最近检测：{formatTime(tlsCheck.checked_at, true)}</span>
+            {ledger?.current_ledger_id && <span>当前账本：<code>{ledger.current_ledger_id}</code></span>}
+          </div>
+          {tlsCheck.entries.length === 0 ? (
+            <p className="text-sm text-muted-foreground">当前节点暂无使用独立 TLS 证书的入口（例如仅使用了 Reality 或无加密协议）。</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b text-left text-xs text-muted-foreground">
+                    <th className="py-2 pr-4 font-medium">入口</th>
+                    <th className="py-2 pr-4 font-medium">协议</th>
+                    <th className="py-2 pr-4 font-medium">SNI / 地址</th>
+                    <th className="py-2 pr-4 font-medium">状态</th>
+                    <th className="py-2 pr-4 font-medium">剩余天数</th>
+                    <th className="py-2 pr-4 font-medium">签发者 / 说明</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {tlsCheck.entries.map((entry, idx) => (
+                    <tr key={`${entry.tag}-${idx}`} className="text-xs">
+                      <td className="py-2.5 pr-4 font-mono">{entry.tag}</td>
+                      <td className="py-2.5 pr-4 uppercase">{entry.protocol}</td>
+                      <td className="py-2.5 pr-4 font-mono">{entry.sni || entry.server}:{entry.port}</td>
+                      <td className="py-2.5 pr-4"><StatusBadge status={entry.status} /></td>
+                      <td className="py-2.5 pr-4 tabular-nums">{entry.days_remaining !== undefined ? `${entry.days_remaining} 天` : '—'}</td>
+                      <td className="py-2.5 pr-4 text-muted-foreground">
+                        {entry.error ? <span className="inline-flex items-center gap-1"><ShieldAlert size={12} />{entry.error}</span> : (
+                          <span>{entry.issuer || '—'}{entry.not_after ? ` · 到期 ${formatTime(entry.not_after, true)}` : ''}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </section>
     <NodeProtocols key={nodeId} node={n} />
     <NodeConfigSections key={`config-${nodeId}`} nodeId={nodeId} />
     <NodeTasks nodeId={nodeId} />

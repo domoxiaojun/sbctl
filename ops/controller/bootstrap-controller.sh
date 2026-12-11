@@ -1,0 +1,119 @@
+#!/usr/bin/env bash
+# Bootstrap a containerized sbctl controller on a Linux host without installing a host sbctl binary.
+set -euo pipefail
+
+[[ ${EUID:-$(id -u)} -eq 0 ]] || { echo "Please run as root (need chown 10001/10003 and Docker access)." >&2; exit 1; }
+command -v docker >/dev/null || { echo "docker is required." >&2; exit 1; }
+docker compose version >/dev/null || { echo "docker compose v2 plugin is required." >&2; exit 1; }
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+ROOT=${SBCTL_ROOT:-/opt/sbctl}
+IMAGE=${SBCTL_IMAGE:-ghcr.io/domoxiaojun/sbctl:latest}
+DOMAIN=${SBCTL_DOMAIN:-}
+PUBLIC_BASE_URL=${SBCTL_PUBLIC_BASE_URL:-${DOMAIN:+https://$DOMAIN}}
+TAILSCALE_IP=${SBCTL_TAILSCALE_IP:-}
+
+if [[ -z "$TAILSCALE_IP" ]] && command -v tailscale >/dev/null 2>&1; then
+  TAILSCALE_IP=$(tailscale ip -4 2>/dev/null | head -n1 || true)
+fi
+if [[ -z "$TAILSCALE_IP" ]] && command -v ip >/dev/null 2>&1; then
+  TAILSCALE_IP=$(ip -o -4 addr show dev tailscale0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' | head -n1 || true)
+fi
+
+[[ -n "$DOMAIN" ]] || { echo "Set SBCTL_DOMAIN (e.g. panel.example.com) before running." >&2; exit 1; }
+[[ -n "$PUBLIC_BASE_URL" ]] || { echo "Set SBCTL_PUBLIC_BASE_URL (e.g. https://panel.example.com)." >&2; exit 1; }
+[[ -n "$TAILSCALE_IP" ]] || { echo "Set SBCTL_TAILSCALE_IP (tailscale0 IPv4 address of this controller)." >&2; exit 1; }
+
+COMPOSE_SRC=${SBCTL_COMPOSE_FILE:-$SCRIPT_DIR/compose.yaml}
+[[ -f "$COMPOSE_SRC" ]] || { echo "Missing compose.yaml at $COMPOSE_SRC" >&2; exit 1; }
+
+install -d -m 0755 "$ROOT" "$ROOT/config" "$ROOT/data" "$ROOT/backups"
+install -d -m 0700 -o 10001 -g 10001 "$ROOT/data/control" "$ROOT/data/traffic" "$ROOT/backups/controller"
+install -d -m 0755 -o 10001 -g 10001 "$ROOT/data/publication" "$ROOT/data/publication/subscriptions" "$ROOT/data/inventory" "$ROOT/data/telemetry"
+install -d -m 0755 -o 10003 -g 10003 "$ROOT/data/subscription-access"
+install -d -m 0755 "$ROOT/data/discovery"
+
+if [[ "$COMPOSE_SRC" != "$ROOT/compose.yaml" ]]; then
+  install -m 0644 "$COMPOSE_SRC" "$ROOT/compose.yaml"
+fi
+
+if [[ ! -f "$ROOT/.env" ]]; then
+  cat > "$ROOT/.env" <<EOF
+SBCTL_IMAGE=$IMAGE
+SBCTL_TAILSCALE_IP=$TAILSCALE_IP
+SBCTL_AGENT_LISTEN=$TAILSCALE_IP:18100
+SBCTL_TRUSTED_PROXIES=${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
+SBCTL_BACKUP_DIR=$ROOT/backups/controller
+EOF
+  chmod 0644 "$ROOT/.env"
+fi
+
+if [[ ! -f "$ROOT/config/server.toml" ]]; then
+  cat > "$ROOT/config/server.toml" <<EOF
+public_base_url = "$PUBLIC_BASE_URL"
+allowed_origins = ["https://$DOMAIN"]
+agent_control_url = "http://$TAILSCALE_IP:18100"
+control_db = "/data/control/control.db"
+traffic_db = "/data/traffic/traffic.db"
+traffic_snapshot = "/data/telemetry/traffic.json"
+public_dir = "/data/publication/subscriptions"
+public_access_dir = "/data/subscription-access"
+backup_dir = "/data/backups"
+inventory_file = "/data/inventory/nodes.json"
+discovery_file = "/data/discovery/tailscale.json"
+key_file = "/run/secrets/master.key"
+web_dir = "/opt/sbctl/web"
+secure_cookie = true
+session_seconds = 28800
+max_users = 100
+stale_seconds = 180
+sync_seconds = 15
+trusted_proxies = ["127.0.0.1", "::1"]
+connection_retention_days = 90
+EOF
+  chmod 0644 "$ROOT/config/server.toml"
+fi
+
+if [[ ! -f "$ROOT/data/control/control.db" ]]; then
+  umask 077
+  test ! -e "$ROOT/config/master.key" || { echo "Refusing to overwrite existing $ROOT/config/master.key without control.db" >&2; exit 1; }
+  test ! -e "$ROOT/config/admin.initial" || { echo "Refusing to overwrite existing $ROOT/config/admin.initial" >&2; exit 1; }
+  init_out="$(mktemp -d "$ROOT/data/control/.init.XXXXXX")"
+  cleanup_init() { rm -rf "$init_out"; }
+  trap cleanup_init EXIT
+  chown 10001:10001 "$init_out"
+  chmod 0700 "$init_out"
+  docker run --rm --user 10001:10001 \
+    -v "$ROOT/config/server.toml:/init-config/server.toml:ro" \
+    -v "$init_out:/init-out:rw" \
+    -v "$ROOT/data/control:/data/control:rw" \
+    -v "$ROOT/data/traffic:/data/traffic:rw" \
+    -v "$ROOT/data/publication:/data/publication:rw" \
+    -v "$ROOT/data/telemetry:/data/telemetry:rw" \
+    -v "$ROOT/data/inventory:/data/inventory:rw" \
+    --entrypoint /bin/sh "$IMAGE" -ceu '
+      awk "{gsub(\"/run/secrets/master.key\", \"/init-out/master.key\"); print}" /init-config/server.toml > /tmp/init-server.toml
+      SBCTL_CONFIG=/tmp/init-server.toml /opt/sbctl/bin/sbctl initialize --password-file /init-out/admin.initial
+      rm -f /tmp/init-server.toml
+    '
+  install -o 10001 -g 10001 -m 0600 "$init_out/master.key" "$ROOT/config/master.key"
+  install -o 10001 -g 10001 -m 0600 "$init_out/admin.initial" "$ROOT/config/admin.initial"
+  rm -rf "$init_out"
+  trap - EXIT
+fi
+
+docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:18100/readyz >/dev/null 2>&1; then
+    printf 'sbctl controller is ready at http://127.0.0.1:18100 (Tailscale: %s:18100)\n' "$TAILSCALE_IP"
+    if [[ -f "$ROOT/config/admin.initial" ]]; then
+      printf 'Initial admin password file: %s/config/admin.initial (change after first login and delete the file)\n' "$ROOT"
+    fi
+    exit 0
+  fi
+  sleep 1
+done
+
+echo "Controller started, but /readyz did not become ready in time. Check logs:" >&2
+docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" logs --tail 50 api subscriptions >&2 || true
+exit 1

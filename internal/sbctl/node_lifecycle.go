@@ -167,6 +167,7 @@ func (c *Control) DisableNode(actor, key, id string, req NodeDisableInput) M {
 			c.RefreshSubscription(uid)
 		}
 		c.hub().invalidateAgentAuth(id)
+		c.hub().NotifyWork()
 		NewWorker(c, nil).ExportInventory()
 	}
 	return out
@@ -218,6 +219,7 @@ func (c *Control) EnableNode(actor, key, id string, req NodeEnableInput) M {
 			c.RefreshSubscription(uid)
 		}
 		c.hub().invalidateAgentAuth(id)
+		c.hub().NotifyWork()
 		NewWorker(c, nil).ExportInventory()
 	}
 	return out
@@ -261,6 +263,7 @@ func (c *Control) ReconcileNodeGrants(actor, key, id string, req NodeReconcileIn
 		for _, uid := range affected {
 			c.RefreshSubscription(uid)
 		}
+		c.hub().NotifyWork()
 	}
 	return out
 }
@@ -311,7 +314,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM agents WHERE node_id=?", id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE node_id=? AND state<>'resolved'", id)
 		d.Exec("UPDATE alerts SET node_id=NULL WHERE node_id=?", id)
-		d.Exec("DELETE FROM meta WHERE key IN (?,?)", "inbound-probe:"+id, "billing-basis:"+id)
+		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?)", "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "ledger-pending:"+id)
 		d.Exec("DELETE FROM nodes WHERE id=?", id)
 		out = M{"deleted": true, "node_id": id}
 		c.remember(d, actor, key, path, req, out, 200, false)
@@ -319,7 +322,9 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 	})
 	if !replayed {
 		c.hub().removeNode(id)
+		c.hub().invalidatePublish("")
 		_ = os.Remove(c.Settings.ControlDB + ".node-" + hash([]byte(id)) + ".lock")
+		Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.PurgeNodeRuntime(id)
 		w := NewWorker(c, nil)
 		w.ExportInventory()
 		w.Reconcile()
@@ -348,6 +353,7 @@ func autoDrainNode(c *Control, id, reason string) {
 			c.RefreshSubscription(uid)
 		}
 		c.hub().invalidateAgentAuth(id)
+		c.hub().NotifyWork()
 		NewWorker(c, nil).ExportInventory()
 	}
 }
@@ -376,6 +382,7 @@ func autoResumeDrainedNode(c *Control, id, reason string) {
 			c.RefreshSubscription(uid)
 		}
 		c.hub().invalidateAgentAuth(id)
+		c.hub().NotifyWork()
 		NewWorker(c, nil).ExportInventory()
 	}
 }

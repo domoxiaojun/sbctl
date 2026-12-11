@@ -4,24 +4,151 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
 
+type idempLockEntry struct {
+	mu   sync.Mutex
+	refs int
+}
+
+type ephemeralIdempEntry struct {
+	actor       string
+	path        string
+	payloadHash string
+	response    []byte
+	expiresAt   time.Time
+}
+
 type Control struct {
-	Settings Settings
-	Vault    *Vault
-	Public   PublicStore
-	Hub      *AgentHub
+	Settings            Settings
+	Vault               *Vault
+	Public              PublicStore
+	Hub                 *AgentHub
+	allowPrivateTLSDial bool
 }
 
 func NewControl(s Settings) *Control {
 	h := NewAgentHub()
 	registerHub(s.ControlDB, h)
-	return &Control{s, NewVault(s.KeyFile), s.publicStore(), h}
+	return &Control{
+		Settings: s,
+		Vault:    NewVault(s.KeyFile),
+		Public:   s.publicStore(),
+		Hub:      h,
+	}
+}
+
+func (c *Control) withIdempotencyLock(actor, path, key string, fn func()) {
+	if !match(`^[A-Za-z0-9_-]{16,128}$`, key) {
+		fail("KEY_REQUIRED", "请求标识无效")
+	}
+	h := c.hub()
+	lockKey := actor + "\x00" + path + "\x00" + key
+	h.idempMu.Lock()
+	if h.idempLocks == nil {
+		h.idempLocks = map[string]*idempLockEntry{}
+	}
+	entry := h.idempLocks[lockKey]
+	if entry == nil {
+		entry = &idempLockEntry{}
+		h.idempLocks[lockKey] = entry
+	}
+	entry.refs++
+	h.idempMu.Unlock()
+
+	entry.mu.Lock()
+	defer func() {
+		entry.mu.Unlock()
+		h.idempMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(h.idempLocks, lockKey)
+		}
+		h.idempMu.Unlock()
+	}()
+	fn()
+}
+
+func (c *Control) replayEphemeral(actor, key, path string, body any) M {
+	if !match(`^[A-Za-z0-9_-]{16,128}$`, key) {
+		fail("KEY_REQUIRED", "请求标识无效")
+	}
+	h := c.hub()
+	nowT := time.Now()
+	cacheKey := actor + "\x00" + key
+	h.idempMu.Lock()
+	defer h.idempMu.Unlock()
+	for k, e := range h.ephemeralIdemp {
+		if !nowT.Before(e.expiresAt) {
+			delete(h.ephemeralIdemp, k)
+		}
+	}
+	entry, ok := h.ephemeralIdemp[cacheKey]
+	if !ok {
+		return nil
+	}
+	if entry.path != path || entry.payloadHash != digest(body) {
+		fail("HASH_CONFLICT", "同一请求标识不能用于不同操作", 409)
+	}
+	return object(entry.response)
+}
+
+func (c *Control) rememberEphemeral(actor, key, path string, body, result any, ttl time.Duration) {
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+	h := c.hub()
+	nowT := time.Now()
+	cacheKey := actor + "\x00" + key
+	h.idempMu.Lock()
+	defer h.idempMu.Unlock()
+	if h.ephemeralIdemp == nil {
+		h.ephemeralIdemp = map[string]ephemeralIdempEntry{}
+	}
+	for k, e := range h.ephemeralIdemp {
+		if !nowT.Before(e.expiresAt) {
+			delete(h.ephemeralIdemp, k)
+		}
+	}
+	if len(h.ephemeralIdemp) >= 128 {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, e := range h.ephemeralIdemp {
+			if oldestKey == "" || e.expiresAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = e.expiresAt
+			}
+		}
+		if oldestKey != "" {
+			delete(h.ephemeralIdemp, oldestKey)
+		}
+	}
+	h.ephemeralIdemp[cacheKey] = ephemeralIdempEntry{
+		actor:       actor,
+		path:        path,
+		payloadHash: digest(body),
+		response:    canonical(result),
+		expiresAt:   nowT.Add(ttl),
+	}
+}
+
+func (c *Control) clearEphemeralForActor(actor string) {
+	h := c.hub()
+	h.idempMu.Lock()
+	defer h.idempMu.Unlock()
+	for k, e := range h.ephemeralIdemp {
+		if actor == "" || e.actor == actor {
+			delete(h.ephemeralIdemp, k)
+		}
+	}
 }
 func (c *Control) Initialize() {
 	initialize(c.Settings.ControlDB, "control")
@@ -219,6 +346,7 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		c.remember(d, actor, key, "/users", req, result, 202, false)
 		audit(d, actor, "create_user", uid, "创建独立身份并提交节点授权")
 	})
+	c.hub().NotifyWork()
 	return result
 }
 func disableUserCredentials(d *DB, user, displayName string) string {
@@ -257,6 +385,7 @@ func (c *Control) DisableUser(actor, key, user string, req DisableUser) M {
 		audit(d, actor, "disable_user", user, req.Reason)
 	})
 	c.RevokeSubscription(user)
+	c.hub().NotifyWork()
 	return result
 }
 
@@ -276,6 +405,7 @@ func (c *Control) autoDisableUser(user, auditAction, reason string, beforeDisabl
 	})
 	if disabled {
 		c.RevokeSubscription(user)
+		c.hub().NotifyWork()
 	}
 }
 
@@ -306,11 +436,13 @@ func (c *Control) RevokeSubscription(user string) {
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			alert(d, "subscription:"+user, "订阅撤销待重试", "用户已禁用，公开订阅索引更新失败，等待重试", "high", nil)
 		})
+	} else {
+		c.hub().invalidatePublish(user)
 	}
 }
 func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 	req.Validate()
-	rawTotals := rawManagedUserTotals(c.Settings.TrafficDB)
+	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	path := "/users/" + user + "/enable"
 	var result M
 	// Use the same lock order as publication. Remove the old public entry before
@@ -337,12 +469,18 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 				fail("USER_EXPIRED", "用户有效期已届满，请先修改或清空到期时间再重新启用", 409)
 			}
 		}
-		base := loadUserQuotaBaselines(d, user)[user]
-		q := computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))
-		if q.State == "exceeded" {
-			fail("USER_QUOTA_EXCEEDED", "用户流量配额已用尽，请先重置已用流量或提高配额上限后再重新启用", 409)
+		quotaLimit := strings.TrimSpace(str(mgmt["quota_limit_bytes"]))
+		if totalsErr != nil && quotaLimit != "" && quotaLimit != "0" {
+			fail("TRAFFIC_UNAVAILABLE", "流量统计库暂不可用，无法校验用户配额状态，请稍后重试", 503)
 		}
-		reconcileUserQuotaAlert(d, user, q)
+		if totalsErr == nil {
+			base := loadUserQuotaBaselines(d, user)[user]
+			q := computeUserQuotaView(rawTotals[user], base, quotaLimit)
+			if q.State == "exceeded" {
+				fail("USER_QUOTA_EXCEEDED", "用户流量配额已用尽，请先重置已用流量或提高配额上限后再重新启用", 409)
+			}
+			reconcileUserQuotaAlert(d, user, q)
+		}
 		if u["status"] != "disabled" {
 			fail("NOT_DISABLED", "只能重新启用已禁用的用户", 409)
 		}
@@ -390,6 +528,8 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		c.remember(d, actor, key, path, req, result, 202, false)
 		audit(d, actor, "enable_user", user, req.Reason)
 	})
+	c.hub().invalidatePublish(user)
+	c.hub().NotifyWork()
 	return result
 }
 func alert(d *DB, key, title, description, severity string, node any) {
@@ -504,4 +644,159 @@ func (c *Control) Doctor() M {
 		r["journal"] = d.Value("PRAGMA journal_mode")
 	})
 	return r
+}
+
+func (c *Control) Readiness() (bool, M) {
+	checks := M{}
+	ready := true
+	if err := Attempt(func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			_ = d.Value("SELECT count(*) FROM sqlite_master")
+		})
+	}); err != nil {
+		ready = false
+		checks["control_db"] = "error:" + PublicFault(err).Code
+	} else {
+		checks["control_db"] = "ok"
+	}
+	if exists(c.Settings.TrafficDB) {
+		if err := Attempt(func() {
+			transaction(c.Settings.TrafficDB, false, func(d *DB) {
+				_ = d.Value("SELECT count(*) FROM sqlite_master")
+			})
+		}); err != nil {
+			ready = false
+			checks["traffic_db"] = "error:" + PublicFault(err).Code
+		} else {
+			checks["traffic_db"] = "ok"
+		}
+	} else {
+		checks["traffic_db"] = "uninitialized"
+	}
+	running, alive, lastBeat, uptimeSecs := c.hub().workerStatus()
+	if running && !alive {
+		ready = false
+		checks["worker"] = "stale"
+	} else if running {
+		checks["worker"] = "ok"
+	} else {
+		checks["worker"] = "disabled"
+	}
+	status := "ready"
+	if !ready {
+		status = "degraded"
+	}
+	out := M{
+		"status":         status,
+		"version":        Version,
+		"uptime_seconds": uptimeSecs,
+		"worker_alive":   alive,
+		"checks":         checks,
+	}
+	if lastBeat != "" {
+		out["worker_last_beat"] = lastBeat
+	}
+	return ready, out
+}
+
+func fileSizeBytes(path string) int64 {
+	if path == "" {
+		return 0
+	}
+	var total int64
+	for _, p := range []string{path, path + "-wal"} {
+		if st, err := os.Stat(p); err == nil {
+			total += st.Size()
+		}
+	}
+	return total
+}
+
+func (c *Control) SystemHealth() M {
+	doc := c.Doctor()
+	running, alive, lastBeat, uptimeSecs := c.hub().workerStatus()
+	var totalNodes, onlineAgents, offlineAgents, openAlerts int64
+	cutoff := time.Now().Add(-agentHeartbeatTimeoutSecs * time.Second)
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		nodes := d.Rows("SELECT n.id,COALESCE(a.state,'') AS agent_raw_state,a.last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id")
+		totalNodes = int64(len(nodes))
+		for _, n := range nodes {
+			if str(n["agent_raw_state"]) == "" {
+				continue
+			}
+			online := false
+			if str(n["last_seen"]) != "" {
+				_ = Attempt(func() { online = !stamp(str(n["last_seen"])).Before(cutoff) })
+			}
+			if online {
+				onlineAgents++
+			} else {
+				offlineAgents++
+			}
+		}
+		openAlerts = integer(d.Value("SELECT count(*) FROM alerts WHERE state='open'"))
+	})
+	wh := mapping(doc["alert_webhook"])
+	wh["configured"] = strings.TrimSpace(c.Settings.AlertWebhookURL) != ""
+	backups := listControllerBackups(c.Settings.backupDir(), c.Vault)
+	out := M{
+		"version":        Version,
+		"sqlite":         str(doc["sqlite"]),
+		"journal":        str(doc["journal"]),
+		"uptime_seconds": uptimeSecs,
+		"worker_running": running,
+		"worker_alive":   alive,
+		"counts":         doc["counts"],
+		"storage": M{
+			"control_db_bytes": fileSizeBytes(c.Settings.ControlDB),
+			"traffic_db_bytes": fileSizeBytes(c.Settings.TrafficDB),
+		},
+		"agents": M{
+			"total":        totalNodes,
+			"online":       onlineAgents,
+			"offline":      offlineAgents,
+			"unregistered": max(int64(0), totalNodes-onlineAgents-offlineAgents),
+		},
+		"open_alerts":   openAlerts,
+		"alert_webhook": wh,
+		"backup_dir":    c.Settings.backupDir(),
+		"backups":       backups,
+	}
+	if lastBeat != "" {
+		out["worker_last_beat"] = lastBeat
+	}
+	return out
+}
+
+func (c *Control) TriggerBackup(actor, key string) M {
+	path := "/system/backup"
+	reqBody := M{"action": "backup"}
+	var out M
+	c.withIdempotencyLock(actor, path, key, func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			out = c.replay(d, actor, key, path, reqBody)
+		})
+		if out != nil {
+			return
+		}
+		if !exists(c.Settings.TrafficDB) {
+			Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
+		}
+		dir := controllerBackup(c.Settings, c.Settings.backupDir(), 14)
+		backups := listControllerBackups(c.Settings.backupDir(), c.Vault)
+		out = M{
+			"directory":  dir,
+			"created_at": now(),
+			"backups":    backups,
+		}
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if replayed := c.replay(d, actor, key, path, reqBody); replayed != nil {
+				out = replayed
+				return
+			}
+			c.remember(d, actor, key, path, reqBody, out, 201, false)
+			audit(d, actor, "controller_backup", "controller", "在控制台创建主控一致性备份 "+filepath.Base(dir))
+		})
+	})
+	return out
 }

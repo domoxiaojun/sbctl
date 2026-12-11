@@ -2,6 +2,11 @@ CREATE TABLE IF NOT EXISTS admins (
  id TEXT PRIMARY KEY, login_name TEXT UNIQUE NOT NULL, display_name TEXT NOT NULL,
  password_hash TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS admin_totp (
+ admin_id TEXT PRIMARY KEY REFERENCES admins(id) ON DELETE CASCADE,
+ secret_ciphertext TEXT NOT NULL, recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
+ enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
  token_hash TEXT PRIMARY KEY, admin_id TEXT NOT NULL REFERENCES admins(id),
  expires_at REAL NOT NULL, created_at TEXT NOT NULL

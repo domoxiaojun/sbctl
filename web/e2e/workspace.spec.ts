@@ -54,7 +54,7 @@ for (const width of [375, 1440]) test(`板块职责、协议清单和双向跳�
   await expect(page.locator('#main-content')).not.toContainText('已记录累计')
   await expect(page.getByRole('link', { name: '查看用户流量' })).toHaveCount(0)
   await page.goto('/settings')
-  await expect(page.getByRole('heading', { name: '界面设置' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '系统与安全' })).toBeVisible()
   await expect(page.getByText('0.2.0', { exact: true })).toHaveCount(0)
   expect(errors).toEqual([])
 })

@@ -6,6 +6,18 @@ describe('整数累计与分页', () => {
   it('小于 1 MiB 的真实流量在图表中不能被截断成零', () => { const scale = usageChartScale([{ upload_bytes: '854', download_bytes: '3713' }]); expect(scale.unit).toBe('KiB'); expect(scale.value('854')).toBeCloseTo(0.833984375); expect(scale.value('3713')).toBeGreaterThan(3) })
   it('超过 JS 安全整数时仍精确保留字节', () => { expect(totalBytes({ upload_bytes: '9007199254740993', download_bytes: '7' })).toBe('9007199254741000'); expect(byteParts('1025')).toEqual({ value: '1.00', unit: 'KiB' }); expect(() => byteParts('-1')).toThrow() })
   it('按完整结果的 BigInt 排序后分页，不按字符串排序', () => { const rows = ['9', '100', '20', '9007199254740993'].map((upload_bytes, i) => ({ id: String(i), upload_bytes, download_bytes: '0' })); const page = paginate(rows, { sort: 'bytes', page: 2, page_size: 2 }); expect(page.items.map(r => r.upload_bytes)).toEqual(['20', '9']); expect(page.total).toBe(4) })
+  it('按用户配额累计与节点入口流量累计进行 BigInt 降序排序', () => {
+    const users = [
+      { id: 'u-low', quota_used_bytes: '200' },
+      { id: 'u-high', quota_used_bytes: '9007199254740995' },
+    ]
+    expect(paginate(users, { sort: 'bytes', page: 1, page_size: 10 }).items.map(u => u.id)).toEqual(['u-high', 'u-low'])
+    const nodes = [
+      { id: 'n-low', inbound_upload_bytes: '100', inbound_download_bytes: '400' },
+      { id: 'n-high', inbound_upload_bytes: '900', inbound_download_bytes: '200' },
+    ]
+    expect(paginate(nodes, { sort: 'bytes', page: 1, page_size: 10 }).items.map(n => n.id)).toEqual(['n-high', 'n-low'])
+  })
 })
 describe('F0 演示交互契约（不代表后端验收）', () => {
   it('授权调整先预览，保留历史和链接，重复提交找回原操作', async () => {
@@ -168,5 +180,140 @@ describe('F0 演示交互契约（不代表后端验收）', () => {
     expect(u4Reset.quota_used_bytes).toBe('0')
     const enabledAfterReset = await service(request('/users/usr-5/enable', 'POST', { revision: u4Reset.revision, reason: '重置后启用' }, 'ena-quota-ok-001'))
     expect(enabledAfterReset.status).toBe(202)
+  })
+  it('节点路由禁止等号且节点任务重试要求幂等键与失败状态', async () => {
+    const service = createDemoService()
+    const nodesPage = await (await service(request('/nodes'))).json()
+    const nodeId = nodesPage.items[0].id as string
+
+    const badRoute = await service(request(`/nodes/${nodeId}/routes`, 'POST', {
+      routes: [{ inbound_id: '*', route_label: 'HK=01', server_override: '', port_override: 0 }],
+    }, 'route-bad-key-0001'))
+    expect(badRoute.status).toBe(422)
+    expect((await badRoute.json()).code).toBe('INVALID_REQUEST')
+
+    const cfg = await (await service(request(`/nodes/${nodeId}/config`))).json()
+    const submitted = await (await service(request('/node-jobs', 'POST', {
+      kind: 'check',
+      expected_version: cfg.version,
+      inspection_id: '',
+      draft: cfg.draft,
+    }, 'submit-job-key-0001'))).json()
+
+    const missingKeyRetry = await service(request(`/node-jobs/${submitted.job_id}/retry`, 'POST'))
+    expect(missingKeyRetry.status).toBe(400)
+    expect((await missingKeyRetry.json()).code).toBe('KEY_REQUIRED')
+
+    const notFailedRetry = await service(request(`/node-jobs/${submitted.job_id}/retry`, 'POST', undefined, 'retry-demo-key-0001'))
+    expect(notFailedRetry.status).toBe(409)
+    expect((await notFailedRetry.json()).code).toBe('JOB_NOT_FAILED')
+  })
+  it('生产能力契约：系统健康、备份、密码与 TOTP、批量建用户、账本换代、TLS 检测与多协议预设', async () => {
+    let now = Date.now()
+    const service = createDemoService(undefined, () => now)
+
+    const health = await (await service(request('/system/health'))).json()
+    expect(health.version).toBe('0.13.0')
+    expect(health.journal).toBe('wal')
+    expect(health.agents.total).toBeGreaterThan(0)
+
+    const backupResp = await service(request('/system/backup', 'POST', undefined, 'demo-backup-key-0001'))
+    expect(backupResp.status).toBe(201)
+    const backup = await backupResp.json()
+    expect(backup.directory).toContain('/data/backups/sbctl-')
+    expect(backup.backups.length).toBeGreaterThan(1)
+
+    const sec0 = await (await service(request('/session/security'))).json()
+    expect(sec0.totp_enabled).toBe(false)
+    expect(sec0.other_sessions).toBeGreaterThanOrEqual(1)
+
+    const revokeRes = await (await service(request('/session/revoke-others', 'POST', undefined, 'demo-revoke-key-0001'))).json()
+    expect(revokeRes.revoked_sessions).toBeGreaterThanOrEqual(1)
+
+    const badPwd = await service(request('/session/password', 'POST', { current_password: 'wrong', new_password: 'new-demo-password-2026' }, 'demo-bad-pwd-00001'))
+    expect(badPwd.status).toBe(401)
+    const chgPwd = await (await service(request('/session/password', 'POST', { current_password: 'demo-password-1234', new_password: 'new-demo-password-2026' }, 'demo-chg-pwd-00001'))).json()
+    expect(chgPwd.saved).toBe(true)
+
+    const setup = await (await service(request('/session/totp/setup', 'POST', { current_password: 'new-demo-password-2026' }, 'demo-totp-setup-0001'))).json()
+    expect(setup.otpauth_url).toContain('otpauth://totp/')
+    const enable = await (await service(request('/session/totp/enable', 'POST', { code: '123456' }, 'demo-totp-ena-000001'))).json()
+    expect(enable.enabled).toBe(true)
+    expect(enable.recovery_codes).toHaveLength(8)
+
+    await service(request('/session', 'DELETE'))
+    const blockedLogin = await service(request('/session', 'POST', { login_name: 'admin', password: 'new-demo-password-2026' }))
+    expect(blockedLogin.status).toBe(401)
+    expect((await blockedLogin.json()).code).toBe('TOTP_REQUIRED')
+
+    const recoveryLogin = await service(request('/session', 'POST', { login_name: 'admin', password: 'new-demo-password-2026', totp_code: enable.recovery_codes[0] }))
+    expect(recoveryLogin.status).toBe(200)
+    const sec1 = await (await service(request('/session/security'))).json()
+    expect(sec1.totp_enabled).toBe(true)
+    expect(sec1.recovery_remaining).toBe(7)
+
+    const disTotp = await (await service(request('/session/totp/disable', 'POST', { current_password: 'new-demo-password-2026', code: '654321' }, 'demo-totp-dis-000001'))).json()
+    expect(disTotp.enabled).toBe(false)
+
+    const batchResp = await service(request('/users/batch', 'POST', {
+      users: [{ display_name: '批一', note: '手机' }, { display_name: '批二', note: '' }],
+      group_ids: ['sg'],
+      quota_limit_bytes: '1073741824',
+    }, 'demo-batch-users-001'))
+    expect(batchResp.status).toBe(202)
+    const batch = await batchResp.json()
+    expect(batch.count).toBe(2)
+    expect(batch.user_ids).toHaveLength(2)
+    now += 5000
+    const batchOp = await (await service(request(`/operations/${batch.operation_id}`))).json()
+    expect(batchOp.kind).toBe('batch_create_users')
+    expect(batchOp.state).toBe('completed')
+
+    const ledger0 = await (await service(request('/nodes/jp-05/ledger'))).json()
+    expect(ledger0.pending_replacement.new_ledger_id).toBe('ledger_jp05_v2')
+    const replaced = await (await service(request('/nodes/jp-05/ledger/replace', 'POST', {
+      previous_ledger_id: ledger0.pending_replacement.previous_ledger_id,
+      ledger_id: ledger0.pending_replacement.new_ledger_id,
+    }, 'demo-ledger-rep-0001'))).json()
+    expect(replaced.replaced).toBe(true)
+    const ledger1 = await (await service(request('/nodes/jp-05/ledger'))).json()
+    expect(ledger1.pending_replacement).toBeNull()
+
+    const tlsRes = await (await service(request('/nodes/sg-01/tls-check', 'POST', undefined, 'demo-tls-chk-0000001'))).json()
+    expect(tlsRes.status).toBe('ok')
+    expect(tlsRes.entries.some((e: { status: string }) => e.status === 'udp_skipped')).toBe(true)
+
+    const enrollResp = await service(request('/nodes/enroll', 'POST', {
+      draft: {
+        id: 'node_multi_demo',
+        name: '多协议演示节点',
+        region: 'hk',
+        location: '中国香港',
+        public_host: 'hk-multi.example.invalid',
+        config_dir: '/etc/sing-box',
+        container: 'sing-box',
+        group_id: 'grp_hk',
+        group_name: '香港',
+        connection: { address: '100.70.0.210', version: '1.14.4-sbctl.3' },
+      },
+      anytls: {
+        port: 0,
+        certificate_path: '/etc/letsencrypt/live/hk-multi.example.invalid/fullchain.pem',
+        key_path: '/etc/letsencrypt/live/hk-multi.example.invalid/privkey.pem',
+        mount_dir: true,
+      },
+      presets: [
+        { protocol: 'vless_reality', port: 443, handshake_server: 'www.microsoft.com' },
+        { protocol: 'shadowsocks_2022', port: 8388 },
+        { protocol: 'tuic', port: 8443 },
+      ],
+    }, 'demo-multi-enroll-01'))
+    expect(enrollResp.status).toBe(201)
+    const enrolled = await enrollResp.json()
+    expect(enrolled.compose_yaml).toContain('/etc/letsencrypt:/etc/letsencrypt:ro')
+    const createdNode = await (await service(request('/nodes/node_multi_demo'))).json()
+    expect(createdNode.total_inbounds).toBe(0)
+    const createdConfig = await (await service(request('/nodes/node_multi_demo/config'))).json()
+    expect(createdConfig.binding.bootstrap_presets).toHaveLength(3)
   })
 })

@@ -1,0 +1,347 @@
+package sbctl
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"fmt"
+	"math"
+	"net"
+	"net/netip"
+	"strconv"
+	"sync"
+	"syscall"
+	"time"
+)
+
+var tlsProbeCGNAT = netip.MustParsePrefix("100.64.0.0/10")
+
+func isBlockedTLSProbeIP(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	return !addr.IsValid() ||
+		addr.IsLoopback() ||
+		addr.IsPrivate() ||
+		addr.IsLinkLocalUnicast() ||
+		addr.IsLinkLocalMulticast() ||
+		addr.IsMulticast() ||
+		addr.IsUnspecified() ||
+		tlsProbeCGNAT.Contains(addr)
+}
+
+func (c *Control) NodeLedger(id string) M {
+	validIdentity(id)
+	var tlsRaw string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if d.One("SELECT 1 FROM nodes WHERE id=?", id) == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		tlsRaw = str(d.Value("SELECT value FROM meta WHERE key=?", "tls-check:"+id))
+	})
+	out := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.NodeLedgerStatus(id)
+	if tlsRaw != "" {
+		out["tls_check"] = object([]byte(tlsRaw))
+	} else {
+		out["tls_check"] = nil
+	}
+	return out
+}
+
+func (c *Control) ReplaceNodeLedger(actor, key, id, previousID, newID string) M {
+	validIdentity(id)
+	validIdentity(previousID)
+	validIdentity(newID)
+	path := "/nodes/" + id + "/ledger/replace"
+	reqBody := M{"previous_ledger_id": previousID, "ledger_id": newID}
+	var out M
+	var conn NodeConnection
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if out = c.replay(d, actor, key, path, reqBody); out != nil {
+			return
+		}
+		node := d.One("SELECT connection_json FROM nodes WHERE id=?", id)
+		if node == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		conn = parseConnection(object([]byte(str(node["connection_json"]))))
+	})
+	if out != nil {
+		return out
+	}
+
+	t := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	if !exists(t.Path) {
+		fail("LEDGER_REPLACEMENT_INVALID", "主控尚未初始化流量库", 409)
+	}
+	var fallback *Snapshot
+	status := t.NodeLedgerStatus(id)
+	pending := mapping(status["pending_replacement"])
+	if str(pending["previous_ledger_id"]) != previousID || str(pending["new_ledger_id"]) != newID {
+		var snap Snapshot
+		decode(canonical((AgentTransport{Control: c}).Call(conn, nil, true)), &snap)
+		fallback = &snap
+	}
+	out = t.AcceptPendingReplacement(id, previousID, newID, fallback)
+	c.hub().publishTelemetry(t)
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if replayed := c.replay(d, actor, key, path, reqBody); replayed != nil {
+			out = replayed
+			return
+		}
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "telemetry:"+id)
+		c.remember(d, actor, key, path, reqBody, out, 200, false)
+		audit(d, actor, "replace_node_ledger", id, fmt.Sprintf("确认节点账本换代 %s -> %s", previousID, newID))
+	})
+	return out
+}
+
+func (c *Control) CheckNodeTLS(actor, key, id string) M {
+	validIdentity(id)
+	path := "/nodes/" + id + "/tls-check"
+	reqBody := M{"node_id": id}
+	var out M
+	c.withIdempotencyLock(actor, path, key, func() {
+		var endpoints []Endpoint
+		var publicHost string
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			if out = c.replay(d, actor, key, path, reqBody); out != nil {
+				return
+			}
+			row := d.One("SELECT endpoints_json,public_host FROM nodes WHERE id=?", id)
+			if row == nil {
+				fail("NOT_FOUND", "节点不存在", 404)
+			}
+			endpoints = decodeEndpoints(row["endpoints_json"])
+			publicHost = str(row["public_host"])
+		})
+		if out != nil {
+			return
+		}
+
+		nowTime := time.Now().UTC()
+		nowISO := nowTime.Format(time.RFC3339)
+
+		type probeTask struct {
+			ep       Endpoint
+			dialHost string
+			sni      string
+			udp      bool
+		}
+		tasks := make([]probeTask, 0, len(endpoints))
+		for _, ep := range endpoints {
+			tlsActive := ep.Protocol == "anytls" || ep.Protocol == "tuic" || ep.Protocol == "hysteria2" || (ep.TLS != nil && *ep.TLS)
+			if !tlsActive || ep.RealityPublicKey != "" {
+				continue
+			}
+			dialHost := ep.Server
+			if dialHost == "" {
+				dialHost = publicHost
+			}
+			sni := ep.SNI
+			if sni == "" {
+				sni = dialHost
+			}
+			tasks = append(tasks, probeTask{
+				ep:       ep,
+				dialHost: dialHost,
+				sni:      sni,
+				udp:      ep.Protocol == "tuic" || ep.Protocol == "hysteria2",
+			})
+		}
+
+		type probeOutcome struct {
+			entry       M
+			status      string
+			alertReason string
+		}
+		results := make([]probeOutcome, len(tasks))
+		probeCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		defer cancel()
+
+		sem := make(chan struct{}, 4)
+		var wg sync.WaitGroup
+		for idx, task := range tasks {
+			if task.udp {
+				results[idx] = probeOutcome{
+					entry: M{
+						"inbound_id": task.ep.InboundID,
+						"tag":        task.ep.Tag,
+						"protocol":   task.ep.Protocol,
+						"server":     task.dialHost,
+						"port":       task.ep.Port,
+						"sni":        task.sni,
+						"status":     "udp_skipped",
+						"error":      "QUIC/UDP 入口跳过 TCP TLS 握手探测",
+					},
+					status: "ok",
+				}
+				continue
+			}
+			sem <- struct{}{}
+			wg.Add(1)
+			go func(i int, t probeTask) {
+				defer wg.Done()
+				defer func() { <-sem }()
+				entry := M{
+					"inbound_id": t.ep.InboundID,
+					"tag":        t.ep.Tag,
+					"protocol":   t.ep.Protocol,
+					"server":     t.dialHost,
+					"port":       t.ep.Port,
+					"sni":        t.sni,
+				}
+				epCtx, epCancel := context.WithTimeout(probeCtx, 5*time.Second)
+				defer epCancel()
+				dialer := &net.Dialer{Timeout: 5 * time.Second}
+				if !c.allowPrivateTLSDial {
+					dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
+						host, _, err := net.SplitHostPort(address)
+						if err != nil {
+							return errors.New("目标探测地址无效")
+						}
+						addr, err := netip.ParseAddr(host)
+						if err != nil || isBlockedTLSProbeIP(addr) {
+							return errors.New("禁止对本机或内网保留地址发起 TLS 证书探测")
+						}
+						return nil
+					}
+				}
+				tlsDialer := &tls.Dialer{
+					NetDialer: dialer,
+					Config: &tls.Config{
+						ServerName:         t.sni,
+						InsecureSkipVerify: true,
+					},
+				}
+				rawConn, err := tlsDialer.DialContext(epCtx, "tcp", net.JoinHostPort(t.dialHost, strconv.Itoa(t.ep.Port)))
+				if err != nil {
+					entry["status"] = "error"
+					entry["error"] = err.Error()
+					entry["trusted"] = false
+					results[i] = probeOutcome{
+						entry:       entry,
+						status:      "error",
+						alertReason: fmt.Sprintf("入口 %s (%s:%d) TLS 握手失败: %v", t.ep.Tag, t.dialHost, t.ep.Port, err),
+					}
+					return
+				}
+				tlsConn := rawConn.(*tls.Conn)
+				certs := tlsConn.ConnectionState().PeerCertificates
+				_ = tlsConn.Close()
+				if len(certs) == 0 {
+					entry["status"] = "error"
+					entry["error"] = "对端未返回任何 TLS 证书"
+					entry["trusted"] = false
+					results[i] = probeOutcome{entry: entry, status: "error"}
+					return
+				}
+				leaf := certs[0]
+				intermediates := x509.NewCertPool()
+				for _, ic := range certs[1:] {
+					intermediates.AddCert(ic)
+				}
+				days := int(math.Floor(leaf.NotAfter.Sub(nowTime).Hours() / 24))
+				_, verifyErr := leaf.Verify(x509.VerifyOptions{
+					DNSName:       t.sni,
+					Intermediates: intermediates,
+					CurrentTime:   nowTime,
+				})
+				hostErr := leaf.VerifyHostname(t.sni)
+
+				entry["not_after"] = leaf.NotAfter.UTC().Format(time.RFC3339)
+				entry["days_remaining"] = days
+				entry["issuer"] = leaf.Issuer.CommonName
+				if entry["issuer"] == "" && len(leaf.Issuer.Organization) > 0 {
+					entry["issuer"] = leaf.Issuer.Organization[0]
+				}
+				entry["trusted"] = verifyErr == nil
+
+				var st, reason string
+				switch {
+				case nowTime.After(leaf.NotAfter):
+					entry["status"] = "expired"
+					entry["error"] = "证书已过期"
+					st = "expired"
+					reason = fmt.Sprintf("入口 %s (%s) TLS 证书已于 %s 过期", t.ep.Tag, t.sni, entry["not_after"])
+				case nowTime.Before(leaf.NotBefore):
+					entry["status"] = "error"
+					entry["error"] = "证书尚未生效"
+					st = "error"
+					reason = fmt.Sprintf("入口 %s (%s) TLS 证书尚未生效", t.ep.Tag, t.sni)
+				case hostErr != nil:
+					entry["status"] = "error"
+					entry["error"] = "证书域名不匹配: " + hostErr.Error()
+					st = "error"
+					reason = fmt.Sprintf("入口 %s (%s) 证书域名不匹配", t.ep.Tag, t.sni)
+				case days < 14:
+					entry["status"] = "expiring"
+					st = "expiring"
+					reason = fmt.Sprintf("入口 %s (%s) TLS 证书将在 %d 天后到期", t.ep.Tag, t.sni, days)
+				default:
+					entry["status"] = "ok"
+					st = "ok"
+				}
+				results[i] = probeOutcome{entry: entry, status: st, alertReason: reason}
+			}(idx, task)
+		}
+		wg.Wait()
+
+		entries := make([]M, 0, len(results))
+		overall := "ok"
+		var alertReason string
+		for _, r := range results {
+			entries = append(entries, r.entry)
+			switch r.status {
+			case "expired":
+				overall = "expired"
+				if r.alertReason != "" {
+					alertReason = r.alertReason
+				}
+			case "error":
+				if overall != "expired" {
+					overall = "error"
+				}
+				if alertReason == "" && r.alertReason != "" {
+					alertReason = r.alertReason
+				}
+			case "expiring":
+				if overall == "ok" {
+					overall = "expiring"
+				}
+				if alertReason == "" && r.alertReason != "" {
+					alertReason = r.alertReason
+				}
+			}
+		}
+
+		out = M{
+			"node_id":    id,
+			"checked_at": nowISO,
+			"status":     overall,
+			"entries":    entries,
+		}
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if replayed := c.replay(d, actor, key, path, reqBody); replayed != nil {
+				out = replayed
+				return
+			}
+			putMeta(d, "tls-check:"+id, string(canonical(out)))
+			dedupeKey := "tls-expiry:" + id
+			if overall == "expired" || overall == "expiring" || overall == "error" {
+				if alertReason == "" {
+					alertReason = "检测到节点 TLS 证书异常或握手失败"
+				}
+				severity := "medium"
+				if overall == "expired" {
+					severity = "high"
+				}
+				alert(d, dedupeKey, "节点 TLS 证书需要关注", alertReason, severity, id)
+			} else {
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", dedupeKey)
+			}
+			c.remember(d, actor, key, path, reqBody, out, 200, false)
+			audit(d, actor, "check_node_tls", id, fmt.Sprintf("检测节点 TLS 证书状态: %s", overall))
+		})
+	})
+	return out
+}
