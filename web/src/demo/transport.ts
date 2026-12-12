@@ -51,7 +51,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.13.1', audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.13.3', audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -209,7 +209,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
       const result: Schema['SystemHealth'] = {
-        version: '0.13.1',
+        version: '0.13.3',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -230,7 +230,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.13.1', audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.13.3', audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
