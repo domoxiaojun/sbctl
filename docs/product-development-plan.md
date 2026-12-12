@@ -175,7 +175,7 @@ flowchart LR
 
 shadcn/ui 的基础交互统一选择 Base UI，组件源码放入项目并允许按产品需求修改；Tailwind CSS 通过语义化主题变量控制色彩、布局、间距和响应式样式。使用官方组件与 Blocks 作为起点，保留来源与定制差异；引入新组件时检查实际依赖，避免混用不同基础实现造成交互和样式不一致。[shadcn 介绍](https://ui.shadcn.com/docs)。
 
-控制端采用 Go 1.27.3、net/http、modernc.org/sqlite、Argon2id 和 AES-GCM。Web API 与 CLI 调用同一领域服务，复用身份、事务 outbox、授权和统计口径；HTTP 请求只提交持久任务，SSH 和节点变更由 worker 执行。独立 OpenAPI 契约生成前端类型，Go 测试校验实际响应。
+控制端采用 Go 1.27.5、net/http、modernc.org/sqlite、Argon2id 和 AES-GCM。Web API 与 CLI 调用同一领域服务，复用身份、事务 outbox、授权和统计口径；HTTP 请求只提交持久任务，SSH 和节点变更由 worker 执行。独立 OpenAPI 契约生成前端类型，Go 测试校验实际响应。
 
 系统 OpenSSH 作为网络执行器，通过参数数组启动，禁止 shell 字符串拼接；SSH 主机指纹必须预先核实。JSON 和 YAML 使用结构化序列化，Surge 文本使用独立格式化器。
 
@@ -201,7 +201,7 @@ sing-box 作为独立容器镜像构建，镜像包含固定内核和最小启�
 | 表单与校验 | React Hook Form 7.92.0、`@hookform/resolvers` 7.0.6、Zod 4.6.7 | 表单状态与客户端输入校验；服务端仍执行独立鉴权和校验 |
 | 图表 | Recharts 3.10.1 | 使用 shadcn Chart 样式层展示已有累计数据 |
 | 测试 | Vitest 5.1.0、Playwright 1.65.1 | 有业务价值的组件逻辑测试和真实浏览器流程验收 |
-| 管理 API | Go 1.27.3 / net/http | 与 CLI、worker 和节点共用模块，依赖由 go.mod/go.sum 固定 |
+| 管理 API | Go 1.27.5 / net/http | 与 CLI、worker 和节点共用模块，依赖由 go.mod/go.sum 固定 |
 
 React 官方当前文档版本为 19.3；补丁号以本次注册表快照为准。[React 版本](https://react.dev/versions)、[React 包元数据](https://registry.npmjs.org/react/latest)、[Vite 包元数据](https://registry.npmjs.org/vite/latest)、[Tailwind 包元数据](https://registry.npmjs.org/tailwindcss/latest)、[shadcn 包元数据](https://registry.npmjs.org/shadcn/latest)、[Node.js 发行索引](https://nodejs.org/dist/index.json)。
 

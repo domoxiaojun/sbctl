@@ -99,11 +99,11 @@ type pollSession struct {
 // AgentHub coordinates zero-polling in-memory command wakeup, receipt delivery,
 // and real-time live traffic streaming across goroutines.
 type AgentHub struct {
-	mu           sync.RWMutex
-	cmdSignals   map[string]chan struct{}
-	pollSessions map[string]*pollSession
-	receiptWait  map[string]chan struct{}
-	liveNodes    map[string]*NodeLiveState
+	mu                  sync.RWMutex
+	cmdSignals          map[string]chan struct{}
+	pollSessions        map[string]*pollSession
+	receiptWait         map[string]chan struct{}
+	liveNodes           map[string]*NodeLiveState
 	liveSubs            map[chan struct{}]string
 	exportSignal        chan struct{}
 	workSignal          chan struct{}
@@ -123,18 +123,18 @@ type AgentHub struct {
 
 func NewAgentHub() *AgentHub {
 	return &AgentHub{
-		cmdSignals:   map[string]chan struct{}{},
-		pollSessions: map[string]*pollSession{},
-		receiptWait:  map[string]chan struct{}{},
-		liveNodes:    map[string]*NodeLiveState{},
+		cmdSignals:          map[string]chan struct{}{},
+		pollSessions:        map[string]*pollSession{},
+		receiptWait:         map[string]chan struct{}{},
+		liveNodes:           map[string]*NodeLiveState{},
 		liveSubs:            map[chan struct{}]string{},
 		workSignal:          make(chan struct{}, 1),
 		publishFingerprints: map[string]string{},
 		agentAuth:           map[string]cachedAgentAuth{},
 		idempLocks:          map[string]*idempLockEntry{},
 		ephemeralIdemp:      map[string]ephemeralIdempEntry{},
-		liveFrames:   map[string]cachedLiveFrame{},
-		startedAt:    time.Now().UTC(),
+		liveFrames:          map[string]cachedLiveFrame{},
+		startedAt:           time.Now().UTC(),
 	}
 }
 
@@ -1188,16 +1188,18 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 	if !needHeartbeat {
 		_ = Attempt(func() { needHeartbeat = time.Since(stamp(lastSeen)) >= 15*time.Second })
 	}
-	if needHeartbeat {
+	if needHeartbeat || ver != "" {
 		stamped := now()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			if ver != "" && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00") {
 				d.Exec("UPDATE agents SET last_seen=?,version=?,state='online' WHERE node_id=?", stamped, ver, nodeID)
-			} else {
+			} else if needHeartbeat {
 				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 			}
 		})
-		c.hub().touchAgentAuthLastSeen(hashToken(tok), stamped)
+		if needHeartbeat {
+			c.hub().touchAgentAuthLastSeen(hashToken(tok), stamped)
+		}
 	}
 
 	t := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}

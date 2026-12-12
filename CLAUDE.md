@@ -8,7 +8,7 @@ sbctl 是自托管的 sing-box 集群控制端：集中管理多台 VPS 上的 s
 
 ## 常用命令
 
-Go（仓库根目录，Go 1.27.3）：
+Go（仓库根目录，Go 1.27.5）：
 
 ```sh
 make test                 # go test ./...

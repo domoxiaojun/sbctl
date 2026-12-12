@@ -91,7 +91,7 @@ pnpm e2e
 
 生产预览使用 `pnpm preview`，默认监听 `http://127.0.0.1:4186`。生产包请求同源 `/api/v1`，没有管理 API 时显示连接错误，不使用演示数据。ovhus 的站点由用户自行部署，原 sbctl 专属站点配置已撤销；API 服务提供前端文件，API 服务同时处理后台操作和统计上报，独立的订阅服务负责读取发布文件，后端回环端口保留。反代地址见 `ops/controller/README.md`；注意公网 HTTPS 反代应仅转发控制台路径并显式拦截 `/api/v1/agent/`（Agent 控制通道仅限 Tailscale 等受控管理网络直连，主控已拒绝携带代理头的未受信任回环或非受控对端请求）。
 
-后端使用 Go 1.27.3、标准库 HTTP 服务和纯 Go SQLite 驱动；生产程序无 Python 或 CGO 运行依赖。本版程序入口为 `cmd/sbctl`，共享逻辑位于 `internal/sbctl`。
+后端使用 Go 1.27.5、标准库 HTTP 服务和纯 Go SQLite 驱动；生产程序无 Python 或 CGO 运行依赖。本版程序入口为 `cmd/sbctl`，共享逻辑位于 `internal/sbctl`。
 
 `contracts/openapi.json` 是独立于语言的 API 契约；Go 测试用 JSON Schema 校验实际响应，前端通过 `pnpm api:generate` 生成类型、`pnpm api:check` 检查漂移。`go run ./cmd/sbctl export-openapi /tmp/openapi.json` 可导出随程序嵌入的契约。
 
@@ -106,7 +106,7 @@ pnpm e2e
 - [开发方案审查记录](docs/development-plan-review.md)
 - [执行计划](plan.md)
 
-主控正式版 **v0.13.4** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.3` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。可通过 [bootstrap-controller.sh](ops/controller/bootstrap-controller.sh)、[backup-docker.sh](ops/controller/backup-docker.sh)、[nginx-site.example.conf](ops/controller/nginx-site.example.conf)、[Caddyfile.example](ops/controller/Caddyfile.example) 与本地离线闭环冒烟脚本 [production-smoke.sh](scripts/production-smoke.sh) 完成零踩坑初始化与上线验证。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
+主控正式版 **v0.13.5** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.3` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。可通过 [bootstrap-controller.sh](ops/controller/bootstrap-controller.sh)、[backup-docker.sh](ops/controller/backup-docker.sh)、[nginx-site.example.conf](ops/controller/nginx-site.example.conf)、[Caddyfile.example](ops/controller/Caddyfile.example) 与本地离线闭环冒烟脚本 [production-smoke.sh](scripts/production-smoke.sh) 完成零踩坑初始化与上线验证。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
 
 节点可通过一次性注册码启用主动 Agent。Agent 经 Tailscale 长轮询接收固定操作并回传结果。管理通道失联时，节点任务等待 Agent 重连。配置接管、统计采集和代理拨测分别记录，接管或生成订阅不会自动创建系统拨测账号。
 

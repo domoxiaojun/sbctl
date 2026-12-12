@@ -25,7 +25,7 @@ import (
 type M = map[string]any
 
 const MaxDocument = 2 * 1024 * 1024
-const Version = "0.13.4"
+const Version = "0.13.5"
 
 type Fault struct {
 	Code    string `json:"code"`

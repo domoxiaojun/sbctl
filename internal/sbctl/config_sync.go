@@ -188,7 +188,7 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 		}
 		state, code := "pending_restart", ""
 		if snap.Applied {
-			if old != nil && old["state"] == "pending_sync" && snap.EventSeq == integer(old["event_seq"]) {
+			if old != nil && old["state"] == "pending_sync" && snap.EventSeq == integer(old["event_seq"]) && snap.RuntimeEpoch == str(old["runtime_epoch"]) {
 				saved := mapping(c.Vault.Decrypt(str(old["projection_ciphertext"])))
 				decode(canonical(saved["plan"]), &plan)
 				work = true

@@ -7,7 +7,8 @@ minimumReleaseAgeExclude:
   - playwright@1.65.1
 
 overrides:
-  minimatch@10.2.6: 11.0.8
+  cross-spawn@7.0.6: 7.1.1
+  minimatch@10.2.6: 11.0.10
 
 patchedDependencies:
   deepmerge@4.3.1: patches/deepmerge@4.3.1.patch
