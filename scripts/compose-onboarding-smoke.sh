@@ -62,6 +62,10 @@ csrf=$(jq -Rs '{login_name:"admin", password:rtrimstr("\n")}' "$work/password" |
 http+=(-H "X-CSRF-Token: $csrf")
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj /CN=compose.test.invalid \
   -addext subjectAltName=DNS:compose.test.invalid -keyout "$work/key.pem" -out "$work/cert.pem" >/dev/null 2>&1
+# The generated container runs as 0:0 without DAC_OVERRIDE. Keep the
+# runner as owner for the host TLS probe and grant only group 0 read access.
+sudo -n chgrp 0 "$work/cert.pem" "$work/key.pem"
+chmod 0640 "$work/cert.pem" "$work/key.pem"
 jq -n --arg container "$container" --arg cfg "$config" --arg cert "$work/cert.pem" --arg key "$work/key.pem" \
   '{draft:{id:"node_compose",name:"Compose",region:"test",location:"test",group_id:"grp_test",group_name:"CI",connection:{address:"100.64.35.1"},config_dir:$cfg,container:$container,public_host:"compose.test.invalid"},anytls:{port:24403,certificate_path:$cert,key_path:$key}}' > "$work/request.json"
 "${http[@]}" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" --json @"$work/request.json" "$base/api/v1/nodes/enroll" | jq -er '.install_command' > "$work/install.sh"
