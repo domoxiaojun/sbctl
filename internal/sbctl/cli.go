@@ -74,7 +74,9 @@ func servingWithRetry(ctx context.Context, address string, handler http.Handler,
 	ln := listenWithRetry(ctx, address, attempts, delay)
 	server := &http.Server{Addr: address, Handler: handler, BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	done := make(chan struct{})
+	stoppedServing := make(chan struct{})
 	go func() {
+		defer close(stoppedServing)
 		select {
 		case <-ctx.Done():
 			shutdown, cancel := context.WithTimeout(context.Background(), 25*time.Second)
@@ -85,6 +87,7 @@ func servingWithRetry(ctx context.Context, address string, handler http.Handler,
 	}()
 	err := server.Serve(ln)
 	close(done)
+	<-stoppedServing
 	if err != nil && err != http.ErrServerClosed {
 		check(err)
 	}
@@ -107,7 +110,24 @@ func ControllerMain(args []string) int {
 			emit(M{"version": Version, "go": runtime.Version()})
 			return
 		case "help", "--help", "-h":
-			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | healthcheck URL | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | rotate-key (--new-key PATH | --generate | --recover) | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			return
+		case "healthcheck":
+			parsed(argsFor(cmd, rest), rest, 1)
+			targetURL := strings.TrimSpace(rest[0])
+			if !strings.HasPrefix(targetURL, "http://") && !strings.HasPrefix(targetURL, "https://") {
+				fail("CLI_USAGE", "healthcheck 需要 HTTP/HTTPS 地址")
+			}
+			hcClient := &http.Client{Timeout: 4 * time.Second}
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+			check(err)
+			resp, err := hcClient.Do(req)
+			check(err)
+			defer resp.Body.Close()
+			_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+			if resp.StatusCode != http.StatusOK {
+				fail("HEALTHCHECK_FAILED", fmt.Sprintf("HTTP %d", resp.StatusCode), 503)
+			}
 			return
 		case "restore":
 			f := argsFor(cmd, rest)
@@ -131,7 +151,10 @@ func ControllerMain(args []string) int {
 			f := argsFor(cmd, rest)
 			listen := f.String("listen", ":8080", "")
 			parsed(f, rest, 0)
-			serving(ctx, *listen, PublicAPI(env("SBCTL_PUBLIC_DIR", "/data/subscriptions")))
+			store := PublicStore{Root: env("SBCTL_PUBLIC_DIR", "/data/subscriptions"), AccessDir: env("SBCTL_ACCESS_DIR", "")}
+			defer publicAccessWriter.flushOnce()
+			go exportSubscriptionMetrics(ctx, store)
+			serving(ctx, *listen, PublicAPIWithOptions(store, parseCommaList(env("SBCTL_TRUSTED_PROXIES", ""))))
 			return
 		case "acceptance":
 			Acceptance(rest)
@@ -211,6 +234,20 @@ func ControllerMain(args []string) int {
 			} else {
 				fmt.Println("该管理员未启用两步验证")
 			}
+		case "rotate-key":
+			f := argsFor(cmd, rest)
+			newKey := f.String("new-key", "", "")
+			generate := f.Bool("generate", false, "")
+			recoverKey := f.Bool("recover", false, "")
+			parsed(f, rest, 0)
+			if *recoverKey {
+				if *generate || *newKey != "" {
+					fail("CLI_USAGE", "--recover 不能与其他轮换选项同时使用")
+				}
+				emit(recoverMasterKey(s))
+				return
+			}
+			emit(RotateMasterKey(s, *newKey, *generate))
 		case "ledger-history", "register-replacement-ledger":
 			t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 			t.Initialize()
@@ -268,13 +305,17 @@ func ControllerMain(args []string) int {
 				t.Initialize()
 				t.setConnectionRetention(s.connectionRetentionDays())
 				_ = c.Doctor()
-				stopTelemetryExport := c.hub().startTelemetryExport(ctx, t, 2*time.Second)
-				defer func() { _ = Attempt(stopTelemetryExport) }()
+				serveCtx, serveCancel := context.WithCancel(ctx)
 				var workerWG sync.WaitGroup
+				defer workerWG.Wait()
+				defer serveCancel()
+				stopTelemetryExport := c.hub().startTelemetryExport(serveCtx, t, 2*time.Second)
+				defer func() { _ = Attempt(stopTelemetryExport) }()
 				workerWG.Add(1)
 				go func() {
 					defer workerWG.Done()
-					t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
+					defer recoverRuntimePanic("connection_retention")
+					t.maintainConnectionRetention(serveCtx, s.connectionRetentionDays(), s.maxConnectionRows())
 				}()
 				if *embeddedWorker {
 					w := NewWorker(c, nil)
@@ -282,25 +323,26 @@ func ControllerMain(args []string) int {
 					workerWG.Add(1)
 					go func() {
 						defer workerWG.Done()
-						w.Run(ctx, *parallel)
+						defer recoverRuntimePanic("worker")
+						w.Run(serveCtx, *parallel)
 					}()
 				}
 				if agentAddr == "" {
-					serving(ctx, *listen, API(c))
+					serving(serveCtx, *listen, API(c))
 				} else {
-					serveCtx, serveCancel := context.WithCancel(ctx)
-					defer serveCancel()
 					errCh := make(chan error, 2)
 					var httpWG sync.WaitGroup
 					httpWG.Add(2)
 					go func() {
 						defer httpWG.Done()
+						defer recoverRuntimePanic("admin_http")
 						errCh <- Attempt(func() { serving(serveCtx, *listen, AdminOnlyAPI(c)) })
 						serveCancel()
 					}()
 					go func() {
 						defer httpWG.Done()
-						errCh <- Attempt(func() { servingWithRetry(serveCtx, agentAddr, AgentAPI(c), 5, time.Second) })
+						defer recoverRuntimePanic("agent_http")
+						errCh <- Attempt(func() { servingWithRetry(serveCtx, agentAddr, AgentAPI(c), 30, time.Second) })
 						serveCancel()
 					}()
 					httpWG.Wait()
@@ -311,6 +353,7 @@ func ControllerMain(args []string) int {
 						}
 					}
 				}
+				serveCancel()
 				workerWG.Wait()
 			case "sync":
 				f := argsFor(cmd, rest)
@@ -326,7 +369,8 @@ func ControllerMain(args []string) int {
 				syncWG.Add(1)
 				go func() {
 					defer syncWG.Done()
-					t.maintainConnectionRetention(ctx, s.connectionRetentionDays())
+					defer recoverRuntimePanic("sync_retention")
+					t.maintainConnectionRetention(ctx, s.connectionRetentionDays(), s.maxConnectionRows())
 				}()
 				defer syncWG.Wait()
 				tr := AgentTransport{Control: c}

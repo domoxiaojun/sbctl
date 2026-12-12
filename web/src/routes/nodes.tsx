@@ -14,7 +14,7 @@ import { NodeTasks } from '@/components/business/node-tasks'
 import { NodeProtocols } from '@/components/business/node-protocols'
 import { NodeConfigSections } from '@/components/business/node-config'
 import { api } from '@/api/client'
-import { BackLink, DataState, FilterBar, KeyValue, PageHeader, Pagination, useFilters } from '@/components/business/common'
+import { BackLink, DataState, FilterBar, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
 import { accountingModeNames, formatBytes, formatRate, formatTime } from '@/lib/format'
@@ -78,6 +78,7 @@ function GroupManagerButton({ nodes }: { nodes: Node[] }) {
   const [groupId, setGroupId] = useState('')
   const [groupName, setGroupName] = useState('')
   const [selectedNodes, setSelectedNodes] = useState<string[]>([])
+  const [nodeSearch, setNodeSearch] = useState('')
   const [isNew, setIsNew] = useState(true)
   const [saveKey, setSaveKey] = useState(() => crypto.randomUUID())
   const [notice, setNotice] = useState('')
@@ -98,6 +99,9 @@ function GroupManagerButton({ nodes }: { nodes: Node[] }) {
     enabled: open,
   })
   const nodePool = allNodesQuery.data?.length ? allNodesQuery.data : nodes
+  const filteredPool = nodeSearch.trim()
+    ? nodePool.filter(n => `${n.name} ${n.id} ${n.location}`.toLowerCase().includes(nodeSearch.trim().toLowerCase()))
+    : nodePool
 
   const invalidate = async () => {
     await Promise.all(['groups', 'nodes', 'users', 'operations', 'overview'].map(k => client.invalidateQueries({ queryKey: [k] })))
@@ -146,12 +150,20 @@ function GroupManagerButton({ nodes }: { nodes: Node[] }) {
               <div className="field"><Label htmlFor="grp-name">分组名称</Label><Input id="grp-name" value={groupName} placeholder="例如：VIP 专线" onChange={e => { setGroupName(e.target.value); setSaveKey(crypto.randomUUID()) }} required /></div>
             </div>
             <div>
-              <Label className="mb-2 block">包含节点（已选 {selectedNodes.length} 个）</Label>
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                <Label>包含节点（已选 {selectedNodes.length} 个）</Label>
+                <div className="flex items-center gap-1.5">
+                  <Button type="button" size="sm" variant="ghost" disabled={!filteredPool.length} onClick={() => { setSelectedNodes(prev => [...new Set([...prev, ...filteredPool.map(n => n.id)])]); setSaveKey(crypto.randomUUID()) }}>全选匹配</Button>
+                  <Button type="button" size="sm" variant="ghost" disabled={!selectedNodes.length} onClick={() => { setSelectedNodes([]); setSaveKey(crypto.randomUUID()) }}>清空</Button>
+                </div>
+              </div>
+              <Input className="mb-2 h-8 text-xs" placeholder="搜索节点名称、ID 或地区…" value={nodeSearch} onChange={e => setNodeSearch(e.target.value)} />
               <div className="grid gap-2 sm:grid-cols-2 max-h-48 overflow-y-auto rounded-lg border p-3">
-                {nodePool.map(n => <label key={n.id} className="flex items-center gap-2 text-sm cursor-pointer">
+                {filteredPool.map(n => <label key={n.id} className="flex items-center gap-2 text-sm cursor-pointer">
                   <Checkbox checked={selectedNodes.includes(n.id)} onCheckedChange={checked => { setSelectedNodes(prev => checked === true ? [...prev, n.id] : prev.filter(x => x !== n.id)); setSaveKey(crypto.randomUUID()) }} />
                   <span className="truncate">{n.name} <small className="text-muted-foreground">({n.id})</small></span>
                 </label>)}
+                {!filteredPool.length && <p className="text-xs text-muted-foreground col-span-2">无匹配节点。</p>}
               </div>
             </div>
             {notice && <p role="status" className="text-xs text-primary">{notice}</p>}
@@ -184,22 +196,23 @@ export function NodesPage() {
   const regionOptions = (query.data?.items ?? []).map(n => ({ value: n.region, label: n.location || n.region }))
   return <>
     <PageHeader title="节点与协议" description="零 SSH 单容器管理：统一查看自研 sing-box 热重载配置、实时速率、月流量账单与协议入口。" action={<div className="flex flex-wrap items-center gap-2"><GroupManagerButton nodes={query.data?.items ?? []} /><Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={{}}><Plus size={16} />添加节点</Link></div>} />
+    {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     <section className="panel">
-      <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={false} />
-      <NodeBatch nodes={query.error ? [] : query.data?.items ?? []} scope={JSON.stringify(filters)}>
-        {query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
-          <div className="desktop-table"><DataTable data={query.data.items} columns={columns} rowId={n => n.id} /></div>
+      <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={true} />
+      <NodeBatch nodes={!query.data && query.error ? [] : query.data?.items ?? []} scope={JSON.stringify(filters)}>
+        {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
+          <div className="desktop-table"><DataTable data={query.data!.items} columns={columns} rowId={n => n.id} /></div>
           <div className="mobile-cards">
-            {query.data.items.map(n => <article className="mobile-record space-y-3" key={n.id}>
+            {query.data!.items.map(n => <article className="mobile-record space-y-3" key={n.id}>
               <div className="flex items-center gap-3"><NodeSelectBox node={n} /><div className="min-w-0 flex-1">{nodeLink(n)}</div></div>
               <NodeStatusSummary node={n} />
               <div className="record-metrics"><LiveRateSummary node={n} /><span>授权 <strong>{n.users_count} 位</strong></span></div>
               <BillingBar node={n} />
               <ProtocolSummary node={n} />
             </article>)}
-            {!query.data.items.length && <DataState />}
+            {!query.data!.items.length && <DataState />}
           </div>
-          <Pagination data={query.data} onChange={update} />
+          <Pagination data={query.data!} onChange={update} showPageSize />
         </>}
       </NodeBatch>
     </section>
@@ -237,8 +250,8 @@ export function NodeDetail() {
       ])
     },
   })
-  if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
-  const n = query.data
+  if (query.isPending || (!query.data && query.error)) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
+  const n = query.data!
   const b = n.billing
   const ledger = ledgerQuery.data
   const pendingLedger = ledger?.pending_replacement
@@ -246,6 +259,7 @@ export function NodeDetail() {
   return <>
     <BackLink to="/nodes" label="返回节点列表" />
     <PageHeader title={n.name} description="在此通过内嵌控制通道管理 sing-box、配置月流量账单并查看协议入口。" action={<NodeStatusBadge node={n} />} />
+    {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     {(pendingLedger || ledger?.observation_error === 'LEDGER_CHANGED') && (
       <section className="panel p-5 sm:p-6 mb-5 border-amber-500/40 bg-amber-500/5 space-y-3" role="region" aria-label="账本换代待确认">
         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -326,7 +340,7 @@ export function NodeDetail() {
         </div>
       </section>
     </div>
-    <NodeInterfaceTraffic key={`iface-${nodeId}`} nodeId={nodeId} />
+    <NodeInterfaceTraffic key={`iface-${nodeId}`} nodeId={nodeId} cycleTimezone={b.cycle_timezone} />
     <section className="panel p-5 sm:p-6 my-5 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

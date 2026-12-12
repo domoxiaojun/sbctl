@@ -14,6 +14,7 @@ import (
 
 func TestPublicStoreIsolatedReadOnlySubscriptionAndTrustedProxy(t *testing.T) {
 	tmp := t.TempDir()
+	t.Cleanup(publicAccessWriter.flushOnce)
 	pubRoot := filepath.Join(tmp, "subscriptions")
 	accessDir := filepath.Join(tmp, "subscription-access")
 	writerStore := PublicStore{Root: pubRoot, AccessDir: accessDir}

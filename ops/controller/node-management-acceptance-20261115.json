@@ -3,35 +3,35 @@
     "available": true,
     "hosts": [
       {
-        "address": "100.70.0.4",
-        "name": "Domo-OP",
+        "address": "100.64.0.4",
+        "name": "edge-op",
         "node_id": "",
         "online": true,
         "os": "linux"
       },
       {
-        "address": "100.70.0.2",
-        "name": "Domo-R2S",
+        "address": "100.64.0.2",
+        "name": "edge-r2s",
         "node_id": "",
         "online": true,
         "os": "linux"
       },
       {
-        "address": "100.70.0.11",
-        "name": "grokbot-box",
+        "address": "100.64.0.11",
+        "name": "ctl-host-01",
         "node_id": "",
         "online": false,
         "os": "linux"
       },
       {
-        "address": "100.70.0.3",
+        "address": "100.64.0.3",
         "name": "oraclesg",
         "node_id": "",
         "online": true,
         "os": "linux"
       },
       {
-        "address": "100.70.0.10",
+        "address": "100.64.0.10",
         "name": "yxvmhk",
         "node_id": "yxvmhk",
         "online": true,
@@ -63,8 +63,8 @@
           ],
           "port": 5443,
           "protocol": "anytls",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "anytls-in"
         },
         {
@@ -73,8 +73,8 @@
           ],
           "port": 4443,
           "protocol": "tuic",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "tuic-in"
         }
       ],
@@ -88,7 +88,7 @@
       "observation_hash": "11fcf8ec0e5b0e2144f29cb376dbd8c40139cdcc56991fd5705cdb1528d13d72",
       "preserved_users": 0,
       "running": true,
-      "server_name": "hk.domob.org",
+      "server_name": "hk.example.com",
       "uid": 994,
       "version": "sing-box version 1.12.9"
     },
@@ -113,8 +113,8 @@
           ],
           "port": 5443,
           "protocol": "anytls",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "anytls-in"
         },
         {
@@ -123,8 +123,8 @@
           ],
           "port": 4443,
           "protocol": "tuic",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "tuic-in"
         }
       ],
@@ -195,8 +195,8 @@
             ],
             "port": 5443,
             "protocol": "anytls",
-            "server": "87.83.104.24",
-            "sni": "hk.domob.org",
+            "server": "203.0.113.24",
+            "sni": "hk.example.com",
             "tag": "anytls-in"
           },
           {
@@ -205,8 +205,8 @@
             ],
             "port": 4443,
             "protocol": "tuic",
-            "server": "87.83.104.24",
-            "sni": "hk.domob.org",
+            "server": "203.0.113.24",
+            "sni": "hk.example.com",
             "tag": "tuic-in"
           }
         ],

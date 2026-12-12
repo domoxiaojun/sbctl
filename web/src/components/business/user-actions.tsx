@@ -15,6 +15,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState } from './common'
 import { clearPendingRequest, submitUserRequest, usePendingRequest } from '@/lib/pending-request'
+import { parseDateTimeLocalInput } from '@/lib/timezone'
 const GIB = 1073741824n
 function gibTextToBytes(raw: string): string {
   const n = Number(raw.trim())
@@ -22,10 +23,7 @@ function gibTextToBytes(raw: string): string {
   return (BigInt(Math.round(n * 100)) * GIB / 100n).toString()
 }
 function localInputToRFC3339(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const d = new Date(trimmed)
-  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  return parseDateTimeLocalInput(raw)
 }
 const createSchema = z.object({
   display_name: z.string().trim().min(1, '请输入显示名称').max(40, '名称最多 40 个字符').refine(value => [...value].every(char => char.charCodeAt(0) >= 32), '名称不能包含控制字符'),

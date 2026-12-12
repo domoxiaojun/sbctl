@@ -2,7 +2,8 @@ package sbctl
 
 import (
 	"context"
-	"log"
+	"os"
+	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -16,26 +17,81 @@ func (s Settings) connectionRetentionDays() int {
 func connectionCutoff(days int, at time.Time) time.Time { return at.UTC().AddDate(0, 0, -days) }
 
 func (t Traffic) pruneConnectionHistory(days int, at time.Time) {
+	t.pruneConnectionHistoryWithCap(days, 0, at)
+}
+
+func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) {
 	cutoff := connectionTime(connectionCutoff(days, at))
 	purgeCachedConnectionGroups(t.Path, connectionCutoff(days, at))
+	var totalDeleted int64
 	// Release the SQLite writer between batches when an operator shortens a large retention window.
 	for {
 		var deleted int64
 		transaction(t.Path, true, func(d *DB) {
 			deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections WHERE started_at<? ORDER BY started_at LIMIT 2048)", cutoff)
 		})
+		totalDeleted += deleted
 		if deleted < 2048 {
-			return
+			break
 		}
+	}
+	if maxRows > 0 {
+		trimmed := false
+		for {
+			var excess int64
+			transaction(t.Path, false, func(d *DB) {
+				count := integer(d.Value("SELECT count(*) FROM connections"))
+				if count > int64(maxRows) {
+					excess = min(int64(2048), count-int64(maxRows))
+				}
+			})
+			if excess <= 0 {
+				break
+			}
+			var deleted int64
+			transaction(t.Path, true, func(d *DB) {
+				deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections ORDER BY started_at,rowid LIMIT ?)", excess)
+			})
+			totalDeleted += deleted
+			trimmed = trimmed || deleted > 0
+			if deleted == 0 {
+				break
+			}
+		}
+		if trimmed {
+			purgeCachedConnectionGroups(t.Path, at.AddDate(100, 0, 0))
+		}
+	}
+	hourCutoff := at.UTC().AddDate(0, 0, -hourlyRetentionDays).Format(hourKey)
+	transaction(t.Path, true, func(d *DB) {
+		d.Exec("DELETE FROM history_hours WHERE hour<?", hourCutoff)
+	})
+	if t.Export != "" {
+		historyRoot := filepath.Join(filepath.Dir(t.Export), "history")
+		if dirs, err := os.ReadDir(historyRoot); err == nil {
+			dayCutoff := at.UTC().AddDate(0, 0, -hourlyRetentionDays).Format(time.DateOnly)
+			for _, dir := range dirs {
+				if dir.IsDir() {
+					_ = Attempt(func() { pruneHourlyExports(filepath.Join(historyRoot, dir.Name()), dayCutoff) })
+				}
+			}
+		}
+	}
+	if totalDeleted > 0 {
+		incrementalVacuum(t.Path, 256)
 	}
 }
 func (t Traffic) setConnectionRetention(days int) {
 	transaction(t.Path, true, func(d *DB) { putMeta(d, "connection-retention-days", strconv.Itoa(days)) })
 }
-func (t Traffic) maintainConnectionRetention(ctx context.Context, days int) {
+func (t Traffic) maintainConnectionRetention(ctx context.Context, days int, maxRows ...int) {
+	capRows := 0
+	if len(maxRows) > 0 {
+		capRows = maxRows[0]
+	}
 	for ctx.Err() == nil {
-		if err := Attempt(func() { t.pruneConnectionHistory(days, time.Now()) }); err != nil {
-			log.Printf("connection retention: %s", PublicFault(err).Code)
+		if err := Attempt(func() { t.pruneConnectionHistoryWithCap(days, capRows, time.Now()) }); err != nil {
+			logInternalError("connection_retention", err)
 		}
 		if stopped(ctx, time.Minute) {
 			return

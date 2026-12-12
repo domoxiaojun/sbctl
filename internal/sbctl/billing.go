@@ -393,17 +393,19 @@ func computeCycleBillingView(s Settings, nodeID string, cfg NodeBilling, cycleSt
 	if loc == nil {
 		loc = trafficZone
 	}
-	inUp, inDown, bUp, bDown, inComp := inboundCycleUsage(s, nodeID, cycleStart, cycleEnd, nowTime)
-	inUsed := billedBytes(cfg.AccountingMode, inUp, inDown)
-
-	ifRx, ifTx, ifComp := interfaceCycleUsage(s, nodeID, cfg, cycleStart, cycleEnd, nowTime)
-	ifUsed := billedBytes(cfg.AccountingMode, ifRx, ifTx)
-
-	used, upReport, downReport := inUsed, inUp, inDown
-	bUpReport, bDownReport, completeness := bUp, bDown, inComp
+	var used, upReport, downReport, bUpReport, bDownReport, ifUsed *big.Int
+	var completeness string
 	if cfg.Source == "host_interface" {
+		ifRx, ifTx, ifComp := interfaceCycleUsage(s, nodeID, cfg, cycleStart, cycleEnd, nowTime)
+		ifUsed = billedBytes(cfg.AccountingMode, ifRx, ifTx)
 		used, upReport, downReport = ifUsed, ifRx, ifTx
 		bUpReport, bDownReport, completeness = new(big.Int), new(big.Int), ifComp
+	} else {
+		inUp, inDown, bUp, bDown, inComp := inboundCycleUsage(s, nodeID, cycleStart, cycleEnd, nowTime)
+		inUsed := billedBytes(cfg.AccountingMode, inUp, inDown)
+		used, upReport, downReport = inUsed, inUp, inDown
+		bUpReport, bDownReport, completeness = bUp, bDown, inComp
+		ifUsed = new(big.Int)
 	}
 
 	quota := bytesInt(cfg.QuotaBytes)

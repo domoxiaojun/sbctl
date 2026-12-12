@@ -5,20 +5,23 @@ import { Activity, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, CircleAlert, Glo
 import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
-import { DataState, PageHeader } from '@/components/business/common'
+import { DataState, PageHeader, StaleErrorBanner } from '@/components/business/common'
 import { OperationProgress } from '@/components/business/operation-progress'
 import { formatRate, formatTime } from '@/lib/format'
+import { useTimezone } from '@/lib/timezone'
 
 export default function Overview() {
+  const { label: tzLabel } = useTimezone()
   const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: 5_000 })
-  if (query.isPending || query.error) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
-  const data = query.data
+  if (query.isPending || (!query.data && query.error)) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
+  const data = query.data!
   const rateNodes = data.rate_node_count ?? data.fresh_node_count
   const onlinePercent = data.node_count ? data.online_count / data.node_count * 100 : 0
   const degradedEnd = data.node_count ? (data.online_count + data.degraded_count) / data.node_count * 100 : 0
 
   return <>
     <PageHeader title="全局总览" description="查看单容器节点运行状况、实时吞吐与待办事项。" action={<><Button variant="outline" aria-label="刷新总览" disabled={query.isFetching} onClick={() => { void query.refetch() }}><RefreshCw className={query.isFetching ? 'animate-spin' : ''} /><span className="hide-small">刷新数据</span></Button></>} />
+    {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     <div className="metric-grid">
       <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">已登记节点<span className="metric-icon"><Server /></span></div><div className="metric-value">{data.node_count}<small>个节点</small></div><div className="metric-meta"><span className="metric-pill"><span className="online-dot" />{data.online_count} 在线</span><span>分布在 {data.regions.length} 个地区</span></div></CardContent></Card>
       <Card className="metric-card gap-0 py-0"><CardContent className="p-5">
@@ -49,7 +52,7 @@ export default function Overview() {
     <div className="mb-6">
       <section className="panel"><div className="panel-header"><div><h2><Bell size={17} />待关注事项<span className="count-badge">{data.alerts.length}</span></h2><p>需要你了解的运行与月配额情况</p></div><Link to="/alerts">查看全部<ArrowUpRight size={15} /></Link></div><div className="overview-alerts">{!data.alerts.length && <p className="p-5 text-sm text-muted-foreground">暂无待关注事项。</p>}{data.alerts.slice(0, 3).map(alert => <Link key={alert.id} to="/alerts"><span className={`alert-symbol ${alert.severity}`}><CircleAlert size={17} /></span><div><h3>{alert.title}</h3><p>{alert.description}</p><time>{formatTime(alert.created_at)}</time></div><ArrowUpRight size={15} /></Link>)}</div></section>
     </div>
-    <p className="as-of"><span className="online-dot" />最近汇总 {formatTime(data.as_of, true)}<span>Asia/Singapore</span><Globe2 size={13} /></p>
+    <p className="as-of"><span className="online-dot" />最近汇总 {formatTime(data.as_of, true)}<span>{tzLabel}</span><Globe2 size={13} /></p>
   </>
 }
 function Chevron() { return <ArrowUpRight size={14} className="region-arrow" /> }

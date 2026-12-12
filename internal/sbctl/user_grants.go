@@ -161,8 +161,11 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 	return result
 }
 
-func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuotaView) {
-	live := mapping(index[str(u["token_hash"])])
+// Stage index mutations only after the user's SQL changes have succeeded.
+// The caller must flush the index before committing the enclosing transaction.
+func (c *Control) publishUserWithBatch(d *DB, u M, batch *PublicIndexBatch, usage ...map[string]UserQuotaView) func() {
+	tokenHash := str(u["token_hash"])
+	live := batch.CurrentEntry(tokenHash)
 	routes := map[string]M{}
 	for _, rt := range d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override FROM node_subscription_routes") {
 		routes[str(rt["node_id"])+"\x00"+str(rt["inbound_id"])] = rt
@@ -196,14 +199,14 @@ func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuota
 	}
 	uid := str(u["id"])
 	if len(eps) == 0 {
-		c.withdrawPublication(d, uid, u, live)
 		if d.One("SELECT 1 FROM credentials WHERE user_id=? AND revoked=0 LIMIT 1", uid) == nil {
 			d.Exec("UPDATE subscriptions SET state='revoked' WHERE user_id=?", uid)
 			d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", uid)
 		} else {
 			d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", uid)
 		}
-		return
+		c.withdrawPublicationWithBatch(d, uid, u, live, batch)
+		return nil
 	}
 	mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", uid)
 	var qView UserQuotaView
@@ -243,7 +246,7 @@ func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuota
 	rev := integer(u["publish_revision"])
 	liveRev := integer(live["revision"])
 	liveFilesMatch := digest(live["files"]) == digest(publicationManifest(files))
-	pubDirOK := liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", str(u["token_hash"]), fmt.Sprint(liveRev)))
+	pubDirOK := liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", tokenHash, fmt.Sprint(liveRev)))
 	needsPublish := u["state"] != "published" || liveRev != rev || !liveFilesMatch || !pubDirOK
 	if !needsPublish && d.Value("SELECT 1 FROM subscription_publications WHERE user_id=? AND revision=?", uid, rev) == nil {
 		// Adopt a legacy release only if all public file digests match. A mismatch needs a new release.
@@ -252,30 +255,28 @@ func (c *Control) publishUser(d *DB, u M, index M, usage ...map[string]UserQuota
 			recordPublication(d, uid, rev, u["generation"], "published", nil, entries)
 		}
 	}
+	var stage func()
 	if needsPublish {
 		rev = max(rev, liveRev) + 1
+		// Prepare immutable files without changing the live index.
+		c.Public.PreparePublishFiles(tokenHash, rev, files)
 		recordPublication(d, uid, rev, u["generation"], "published", now(), entries)
 		d.Exec("UPDATE subscriptions SET state='published',publish_revision=? WHERE user_id=?", rev, uid)
 		putMeta(d, "publication:"+uid, filesDigest)
 		putMeta(d, "userinfo_sync:"+uid, now())
-		c.Public.Publish(str(u["token_hash"]), rev, files, M{"userinfo": userinfo})
-		if index != nil {
-			index[str(u["token_hash"])] = M{"revision": rev, "files": publicationManifest(files), "userinfo": userinfo}
-		}
+		stage = func() { batch.StageSet(tokenHash, rev, files, userinfo) }
 	} else {
 		if str(prev) != filesDigest {
 			putMeta(d, "publication:"+uid, filesDigest)
 		}
 		if shouldSyncUserinfo(d, uid, str(live["userinfo"]), userinfo) {
-			c.Public.UpdateUserinfo(str(u["token_hash"]), userinfo)
 			putMeta(d, "userinfo_sync:"+uid, now())
-			if live != nil {
-				live["userinfo"] = userinfo
-			}
+			stage = func() { batch.StageUserinfo(tokenHash, userinfo) }
 		}
 	}
 	d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", uid)
 	d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+uid)
+	return stage
 }
 
 func (c *Control) RefreshSubscription(user string) {
@@ -283,6 +284,7 @@ func (c *Control) RefreshSubscription(user string) {
 	err := Attempt(func() {
 		unlock := c.Public.Lock()
 		defer unlock()
+		batch := c.Public.NewIndexBatch()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			u := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", user)
 			if u != nil {
@@ -292,7 +294,10 @@ func (c *Control) RefreshSubscription(user string) {
 					base := loadUserQuotaBaselines(d, user)[user]
 					usage = map[string]UserQuotaView{user: computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))}
 				}
-				c.publishUser(d, u, c.Public.Current(), usage)
+				if stage := c.publishUserWithBatch(d, u, batch, usage); stage != nil {
+					stage()
+				}
+				batch.Commit()
 			}
 		})
 	})
@@ -301,6 +306,20 @@ func (c *Control) RefreshSubscription(user string) {
 			alert(d, "subscription:"+user, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
 		})
 	}
+}
+
+func (c *Control) refreshAffectedUsers(affected []string) {
+	if len(affected) > 0 {
+		if len(affected) <= 10 {
+			for _, uid := range affected {
+				c.hub().invalidatePublish(uid)
+				c.RefreshSubscription(uid)
+			}
+		} else {
+			c.hub().invalidatePublish("")
+		}
+	}
+	c.hub().NotifyWork()
 }
 
 func parseGrantGroups(value string) []string { return strings.Split(value, ",") }

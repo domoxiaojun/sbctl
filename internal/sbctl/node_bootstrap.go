@@ -411,12 +411,52 @@ type bootstrapDeployment struct {
 	TrafficInterface string                   `json:"bootstrap_interface,omitempty"`
 }
 
-func bootstrapDeploymentFor(d *DB, nodeID string) (deployment bootstrapDeployment) {
+func encryptBindingPresets(v *Vault, presets []BootstrapInboundPreset) []BootstrapInboundPreset {
+	if len(presets) == 0 {
+		return nil
+	}
+	out := make([]BootstrapInboundPreset, len(presets))
+	copy(out, presets)
+	if v == nil {
+		return out
+	}
+	for i := range out {
+		if out[i].PrivateKey != "" && !strings.HasPrefix(out[i].PrivateKey, "enc:") {
+			out[i].PrivateKey = "enc:" + v.Encrypt(out[i].PrivateKey)
+		}
+		if out[i].ServerPassword != "" && !strings.HasPrefix(out[i].ServerPassword, "enc:") {
+			out[i].ServerPassword = "enc:" + v.Encrypt(out[i].ServerPassword)
+		}
+	}
+	return out
+}
+
+func decryptBindingPresets(v *Vault, presets []BootstrapInboundPreset) []BootstrapInboundPreset {
+	if len(presets) == 0 || v == nil {
+		return presets
+	}
+	out := make([]BootstrapInboundPreset, len(presets))
+	copy(out, presets)
+	for i := range out {
+		if strings.HasPrefix(out[i].PrivateKey, "enc:") {
+			out[i].PrivateKey = str(v.Decrypt(strings.TrimPrefix(out[i].PrivateKey, "enc:")))
+		}
+		if strings.HasPrefix(out[i].ServerPassword, "enc:") {
+			out[i].ServerPassword = str(v.Decrypt(strings.TrimPrefix(out[i].ServerPassword, "enc:")))
+		}
+	}
+	return out
+}
+
+func bootstrapDeploymentFor(d *DB, nodeID string, vaults ...*Vault) (deployment bootstrapDeployment) {
 	raw := str(d.Value("SELECT binding_json FROM node_management WHERE node_id=?", nodeID))
 	if raw != "" {
 		b := object([]byte(raw))
 		if b["bootstrap_draft"] != nil {
 			decode(canonical(pick(b, "bootstrap_draft", "bootstrap_control_url", "bootstrap_inspection_id", "bootstrap_anytls", "bootstrap_presets", "bootstrap_image", "bootstrap_interface")), &deployment)
+			if len(vaults) > 0 && vaults[0] != nil {
+				deployment.Presets = decryptBindingPresets(vaults[0], deployment.Presets)
+			}
 		}
 	}
 	return deployment

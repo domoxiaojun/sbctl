@@ -227,6 +227,7 @@ func TestCrawlerAccessLogSanitizationAndNoUnknownTokenWrite(t *testing.T) {
 	store.Publish(key, 1, map[string]string{"surge.conf": "[Proxy]\n", "mihomo.yaml": "proxies: []\n"})
 
 	handler := PublicAPIWithOptions(store, nil)
+	t.Cleanup(publicAccessWriter.flushOnce)
 
 	// 1) Unknown token with crawler UA must return 403 and write ZERO files.
 	unknownReq := httptest.NewRequest("GET", "/s/"+strings.Repeat("b", 48)+"/mihomo.yaml", nil)

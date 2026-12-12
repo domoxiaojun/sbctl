@@ -29,7 +29,7 @@ func (p PublicStore) livePublication(key string) (revision any, known bool) {
 	return revision, err == nil
 }
 
-func (c *Control) withdrawPublication(d *DB, user string, sub M, live M) {
+func (c *Control) withdrawPublicationWithBatch(d *DB, user string, sub M, live M, batch *PublicIndexBatch) {
 	key := str(sub["token_hash"])
 	rev := integer(sub["publish_revision"])
 	if len(live) == 0 && d.Value(`SELECT 1 FROM subscription_publications WHERE user_id=? AND revision=? AND generation=? AND kind='published'`, user, rev, sub["generation"]) == nil {
@@ -40,8 +40,16 @@ func (c *Control) withdrawPublication(d *DB, user string, sub M, live M) {
 	recordPublication(d, user, rev, sub["generation"], "withdrawn", now(), []M{})
 	d.Exec("UPDATE subscriptions SET publish_revision=? WHERE user_id=?", rev, user)
 	if len(live) != 0 {
+		if batch != nil {
+			batch.StageRevoke(key)
+			return
+		}
 		c.Public.Revoke(key)
 	}
+}
+
+func (c *Control) withdrawPublication(d *DB, user string, sub M, live M) {
+	c.withdrawPublicationWithBatch(d, user, sub, live, nil)
 }
 
 func publicationKey(entry M) string { return str(entry["node_id"]) + "/" + str(entry["inbound_id"]) }

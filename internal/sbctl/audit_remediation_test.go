@@ -469,6 +469,7 @@ func TestAlertWebhookDeliversUserQuotaCategory(t *testing.T) {
 	c.Settings.AlertWebhookURL = srv.URL
 	c.Settings.AlertWebhookFormat = "json"
 	hook := newAlertWebhook(c.Settings)
+	hook.client.Transport = srv.Client().Transport
 	hook.configure()
 
 	transaction(c.Settings.ControlDB, true, func(d *DB) {

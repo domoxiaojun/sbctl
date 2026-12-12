@@ -211,9 +211,7 @@ func (c *Control) SaveGroup(actor, key string, req SaveGroupInput) M {
 		audit(d, actor, "save_group", req.ID, "保存节点分组配置与成员编排")
 	})
 	if !replayed {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
+		c.refreshAffectedUsers(affected)
 	}
 	return out
 }
@@ -352,9 +350,7 @@ func (c *Control) SaveNodeRoutes(actor, key, nodeID string, req SaveNodeRoutesIn
 		audit(d, actor, "save_node_routes", nodeID, "更新节点订阅中转路由与显示标签")
 	})
 	if !replayed {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
+		c.refreshAffectedUsers(affected)
 	}
 	return out
 }

@@ -21,13 +21,20 @@ if [[ -z "$TAILSCALE_IP" ]] && command -v ip >/dev/null 2>&1; then
 fi
 
 [[ -n "$DOMAIN" ]] || { echo "Set SBCTL_DOMAIN (e.g. panel.example.com) before running." >&2; exit 1; }
+[[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid SBCTL_DOMAIN format: $DOMAIN" >&2; exit 1; }
 [[ -n "$PUBLIC_BASE_URL" ]] || { echo "Set SBCTL_PUBLIC_BASE_URL (e.g. https://panel.example.com)." >&2; exit 1; }
 [[ -n "$TAILSCALE_IP" ]] || { echo "Set SBCTL_TAILSCALE_IP (tailscale0 IPv4 address of this controller)." >&2; exit 1; }
+[[ "$TAILSCALE_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid SBCTL_TAILSCALE_IP format: $TAILSCALE_IP" >&2; exit 1; }
 
 COMPOSE_SRC=${SBCTL_COMPOSE_FILE:-$SCRIPT_DIR/compose.yaml}
 [[ -f "$COMPOSE_SRC" ]] || { echo "Missing compose.yaml at $COMPOSE_SRC" >&2; exit 1; }
 
 install -d -m 0755 "$ROOT" "$ROOT/config" "$ROOT/data" "$ROOT/backups"
+if command -v flock >/dev/null 2>&1; then
+  exec 9>"$ROOT/.bootstrap.lock"
+  flock -n 9 || { echo "Another bootstrap-controller.sh run is already in progress." >&2; exit 1; }
+fi
+
 install -d -m 0700 -o 10001 -g 10001 "$ROOT/data/control" "$ROOT/data/traffic" "$ROOT/backups/controller"
 install -d -m 0755 -o 10001 -g 10001 "$ROOT/data/publication" "$ROOT/data/publication/subscriptions" "$ROOT/data/inventory" "$ROOT/data/telemetry"
 install -d -m 0755 -o 10003 -g 10003 "$ROOT/data/subscription-access"
@@ -36,16 +43,21 @@ install -d -m 0755 "$ROOT/data/discovery"
 if [[ "$COMPOSE_SRC" != "$ROOT/compose.yaml" ]]; then
   install -m 0644 "$COMPOSE_SRC" "$ROOT/compose.yaml"
 fi
+if [[ -f "$SCRIPT_DIR/backup-docker.sh" && "$SCRIPT_DIR/backup-docker.sh" != "$ROOT/backup-docker.sh" ]]; then
+  install -m 0750 -o 0 -g 0 "$SCRIPT_DIR/backup-docker.sh" "$ROOT/backup-docker.sh"
+fi
 
 if [[ ! -f "$ROOT/.env" ]]; then
   cat > "$ROOT/.env" <<EOF
+SBCTL_ROOT=$ROOT
 SBCTL_IMAGE=$IMAGE
 SBCTL_TAILSCALE_IP=$TAILSCALE_IP
 SBCTL_AGENT_LISTEN=$TAILSCALE_IP:18100
 SBCTL_TRUSTED_PROXIES=${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
 SBCTL_BACKUP_DIR=$ROOT/backups/controller
 EOF
-  chmod 0644 "$ROOT/.env"
+  chown 0:10001 "$ROOT/.env"
+  chmod 0640 "$ROOT/.env"
 fi
 
 if [[ ! -f "$ROOT/config/server.toml" ]]; then
@@ -70,8 +82,11 @@ stale_seconds = 180
 sync_seconds = 15
 trusted_proxies = ["127.0.0.1", "::1"]
 connection_retention_days = 90
+max_connection_rows = 500000
+tls_auto_check_hours = 24
 EOF
-  chmod 0644 "$ROOT/config/server.toml"
+  chown 0:10001 "$ROOT/config/server.toml"
+  chmod 0640 "$ROOT/config/server.toml"
 fi
 
 if [[ ! -f "$ROOT/data/control/control.db" ]]; then
@@ -97,23 +112,32 @@ if [[ ! -f "$ROOT/data/control/control.db" ]]; then
       rm -f /tmp/init-server.toml
     '
   install -o 10001 -g 10001 -m 0600 "$init_out/master.key" "$ROOT/config/master.key"
-  install -o 10001 -g 10001 -m 0600 "$init_out/admin.initial" "$ROOT/config/admin.initial"
+  install -o 0 -g 0 -m 0600 "$init_out/admin.initial" "$ROOT/config/admin.initial"
   rm -rf "$init_out"
   trap - EXIT
 fi
 
 docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d
+
+probe_ready=false
 for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:18100/readyz >/dev/null 2>&1; then
-    printf 'sbctl controller is ready at http://127.0.0.1:18100 (Tailscale: %s:18100)\n' "$TAILSCALE_IP"
-    if [[ -f "$ROOT/config/admin.initial" ]]; then
-      printf 'Initial admin password file: %s/config/admin.initial (change after first login and delete the file)\n' "$ROOT"
-    fi
-    exit 0
+  if docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:18100/readyz >/dev/null 2>&1 \
+    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T subscriptions /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:18101/healthz >/dev/null 2>&1 \
+    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck "http://${TAILSCALE_IP}:18100/healthz" >/dev/null 2>&1; then
+    probe_ready=true
+    break
   fi
   sleep 1
 done
 
-echo "Controller started, but /readyz did not become ready in time. Check logs:" >&2
+if [[ "$probe_ready" == "true" ]]; then
+  printf 'sbctl controller is ready at http://127.0.0.1:18100 (subscriptions: 127.0.0.1:18101, agent: %s:18100)\n' "$TAILSCALE_IP"
+  if [[ -f "$ROOT/config/admin.initial" ]]; then
+    printf 'Initial admin password file: %s/config/admin.initial (change after first login and delete the file)\n' "$ROOT"
+  fi
+  exit 0
+fi
+
+echo "Controller started, but health checks did not become ready in time. Check logs:" >&2
 docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" logs --tail 50 api subscriptions >&2 || true
 exit 1

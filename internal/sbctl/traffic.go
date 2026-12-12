@@ -2,8 +2,8 @@ package sbctl
 
 import (
 	"context"
-	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -426,11 +426,21 @@ func (t Traffic) PurgeNodeRuntime(nodeID string) {
 			d.Exec("DELETE FROM connections WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM connection_cursors WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM host_interfaces WHERE node_id=?", nodeID)
+			d.Exec("DELETE FROM history_hours WHERE node_id=?", nodeID)
+			d.Exec("DELETE FROM meta WHERE key=?", "pending-ledger:"+nodeID)
 		})
 		if strings.TrimSpace(t.Export) != "" {
+			hoursDir := filepath.Dir(hoursPath(t.Export, nodeID, "2000-01-01"))
+			if entries, err := os.ReadDir(hoursDir); err == nil {
+				for _, entry := range entries {
+					if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".hours.json") {
+						_ = os.Remove(filepath.Join(hoursDir, entry.Name()))
+					}
+				}
+			}
 			t.WriteExport()
 		}
 	}); err != nil {
-		fmt.Fprintln(os.Stderr, "purge_node_runtime:", PublicFault(err).Code)
+		logInternalError("purge_node_runtime", err, "node_id", nodeID)
 	}
 }

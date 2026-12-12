@@ -18,8 +18,8 @@
   "statistics_validation": "see probe result",
   "tailscale_connected": true,
   "tailscale_ips": [
-    "100.70.0.10",
-    "fd7a:115c:a1e0:70::a"
+    "100.64.0.10",
+    "fd7a:115c:a1e0:0000::a"
   ],
   "sbctl_backend_connected": false
 }

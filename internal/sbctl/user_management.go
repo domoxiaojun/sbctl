@@ -89,8 +89,11 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 				fail("DELETE_NOT_READY", "仍有节点任务未完成，暂不能删除", 409)
 			}
 		}
+		batch := c.Public.NewIndexBatch()
 		for _, item := range req.Users {
-			c.Public.Revoke(str(d.Value("SELECT token_hash FROM subscriptions WHERE user_id=?", item.ID)))
+			if th := str(d.Value("SELECT token_hash FROM subscriptions WHERE user_id=?", item.ID)); th != "" {
+				batch.StageRevoke(th)
+			}
 			// Keep audit, completed operations and revocations.
 			// Detach the nullable FK so historical operations never link to a missing user.
 			d.Exec("UPDATE operations SET user_id=NULL WHERE user_id=?", item.ID)
@@ -106,6 +109,7 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 		}
 		out = M{"saved": true, "count": len(req.Users)}
 		c.remember(d, actor, key, path, req, out, 200, false)
+		batch.Commit()
 	})
 	for _, item := range req.Users {
 		c.hub().invalidatePublish(item.ID)
@@ -165,6 +169,108 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 	})
 	if !replayed && status != "" && status != "disabled" {
 		c.RefreshSubscription(id)
+	}
+	return out
+}
+
+type BatchUserMetadataInput struct {
+	UserIDs         []string `json:"user_ids"`
+	SetExpiresAt    bool     `json:"set_expires_at"`
+	ExpiresAt       *string  `json:"expires_at,omitempty"`
+	SetQuotaLimit   bool     `json:"set_quota_limit"`
+	QuotaLimitBytes string   `json:"quota_limit_bytes,omitempty"`
+	Reason          string   `json:"reason"`
+}
+
+func (b *BatchUserMetadataInput) Validate() {
+	b.Reason = strings.TrimSpace(b.Reason)
+	if len(b.Reason) > 256 {
+		fail("INVALID_REQUEST", "批量调整原因不能超过 256 个字符", 422)
+	}
+	if !b.SetExpiresAt && !b.SetQuotaLimit {
+		fail("INVALID_REQUEST", "请至少选择批量修改到期时间或流量配额之一", 422)
+	}
+	if len(b.UserIDs) < 1 || len(b.UserIDs) > 100 {
+		fail("INVALID_REQUEST", "每次批量修改请选择 1 至 100 位用户", 422)
+	}
+	for i := range b.UserIDs {
+		b.UserIDs[i] = strings.TrimSpace(b.UserIDs[i])
+		validIdentity(b.UserIDs[i])
+	}
+	b.UserIDs = unique(b.UserIDs)
+	if b.SetExpiresAt {
+		expNorm, _ := validateUserMetaFields(b.ExpiresAt, "")
+		b.ExpiresAt = expNorm
+	}
+	if b.SetQuotaLimit {
+		_, qNorm := validateUserMetaFields(nil, b.QuotaLimitBytes)
+		b.QuotaLimitBytes = qNorm
+	}
+}
+
+func (c *Control) BatchEditUsers(actor, key string, req BatchUserMetadataInput) M {
+	req.Validate()
+	path := "/users/batch-metadata"
+	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
+	var out M
+	var activeIDs []string
+	replayed := false
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if out = c.replay(d, actor, key, path, req); out != nil {
+			replayed = true
+			return
+		}
+		usersByID := make(map[string]M, len(req.UserIDs))
+		for _, uid := range req.UserIDs {
+			u := userManagement(d, uid)
+			usersByID[uid] = u
+		}
+		for _, uid := range req.UserIDs {
+			u := usersByID[uid]
+			expVal := u["expires_at"]
+			if req.SetExpiresAt {
+				if req.ExpiresAt != nil {
+					expVal = *req.ExpiresAt
+				} else {
+					expVal = nil
+				}
+			}
+			quotaVal := str(u["quota_limit_bytes"])
+			if quotaVal == "" {
+				quotaVal = "0"
+			}
+			if req.SetQuotaLimit {
+				quotaVal = req.QuotaLimitBytes
+			}
+			nextVer := integer(u["metadata_version"]) + 1
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes",
+				uid, nextVer, expVal, quotaVal)
+			status := str(u["status"])
+			if req.SetQuotaLimit {
+				if totalsErr == nil {
+					base := loadUserQuotaBaselines(d, uid)[uid]
+					q := computeUserQuotaView(rawTotals[uid], base, quotaVal)
+					if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
+						reconcileUserQuotaAlert(d, uid, q)
+					}
+				} else if quotaVal == "0" {
+					d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+uid)
+				}
+			}
+			if status != "" && status != "disabled" {
+				activeIDs = append(activeIDs, uid)
+			}
+		}
+		summary := req.Reason
+		if summary == "" {
+			summary = fmt.Sprintf("批量更新 %d 位用户到期时间或流量配额", len(req.UserIDs))
+		}
+		out = M{"updated": len(req.UserIDs), "user_ids": req.UserIDs}
+		c.remember(d, actor, key, path, req, out, 200, false)
+		audit(d, actor, "batch_edit_users", fmt.Sprintf("batch(%d)", len(req.UserIDs)), summary)
+	})
+	if !replayed {
+		c.refreshAffectedUsers(activeIDs)
 	}
 	return out
 }
@@ -404,34 +510,43 @@ func (c *Control) ResetSubscription(actor, key, id string, req ResetSubscription
 	}
 	path := "/users/" + id + "/subscription-reset"
 	var out M
-	unlock := c.Public.Lock()
-	defer unlock()
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if out = c.replay(d, actor, key, path, req); out != nil {
-			return
-		}
-		u := d.One("SELECT u.*,s.token_hash,s.generation,s.state FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=?", id)
-		if u == nil {
-			fail("NOT_FOUND", "用户不存在", 404)
-		}
-		if integer(u["revision"]) != *req.Revision {
-			fail("STALE_REVISION", "用户状态已变化，请刷新后重试", 409)
-		}
-		if integer(u["generation"]) != *req.Generation {
-			fail("STALE_REVISION", "订阅已经重置，请刷新获取新链接", 409)
-		}
-		if u["status"] != "active" || u["state"] != "published" {
-			fail("NOT_READY", "仅可重置已启用且已发布的订阅", 409)
-		}
-		if err := Attempt(func() { c.Public.Revoke(str(u["token_hash"])) }); err != nil {
-			fail("SUBSCRIPTION_REVOKE_PENDING", "旧链接暂时无法吊销，请稍后重试", 409)
-		}
-		t := token(48)
-		d.Exec("UPDATE subscriptions SET token_hash=?,token_ciphertext=?,generation=generation+1,state='pending' WHERE user_id=?", hash([]byte(t)), c.Vault.Encrypt(t), id)
-		// Preserve user authorization revision: resetting a URL must not supersede grants.
-		out = M{"saved": true, "generation": integer(u["generation"]) + 1}
-		c.remember(d, actor, key, path, req, out, 200, false)
-		audit(d, actor, "reset_subscription", id, strings.TrimSpace(req.Reason))
-	})
+	replayed := false
+	func() {
+		unlock := c.Public.Lock()
+		defer unlock()
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if out = c.replay(d, actor, key, path, req); out != nil {
+				replayed = true
+				return
+			}
+			u := d.One("SELECT u.*,s.token_hash,s.generation,s.state FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=?", id)
+			if u == nil {
+				fail("NOT_FOUND", "用户不存在", 404)
+			}
+			if integer(u["revision"]) != *req.Revision {
+				fail("STALE_REVISION", "用户状态已变化，请刷新后重试", 409)
+			}
+			if integer(u["generation"]) != *req.Generation {
+				fail("STALE_REVISION", "订阅已经重置，请刷新获取新链接", 409)
+			}
+			if u["status"] != "active" || u["state"] != "published" {
+				fail("NOT_READY", "仅可重置已启用且已发布的订阅", 409)
+			}
+			if err := Attempt(func() { c.Public.Revoke(str(u["token_hash"])) }); err != nil {
+				fail("SUBSCRIPTION_REVOKE_PENDING", "旧链接暂时无法吊销，请稍后重试", 409)
+			}
+			t := token(48)
+			d.Exec("UPDATE subscriptions SET token_hash=?,token_ciphertext=?,generation=generation+1,state='pending' WHERE user_id=?", hash([]byte(t)), c.Vault.Encrypt(t), id)
+			// Preserve user authorization revision: resetting a URL must not supersede grants.
+			out = M{"saved": true, "generation": integer(u["generation"]) + 1}
+			c.remember(d, actor, key, path, req, out, 200, false)
+			audit(d, actor, "reset_subscription", id, strings.TrimSpace(req.Reason))
+		})
+	}()
+	if !replayed {
+		c.hub().invalidatePublish(id)
+		c.RefreshSubscription(id)
+		c.hub().NotifyWork()
+	}
 	return out
 }

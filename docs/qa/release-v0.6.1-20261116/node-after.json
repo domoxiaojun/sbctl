@@ -45,8 +45,8 @@
             ],
             "port": 5443,
             "protocol": "anytls",
-            "server": "87.83.104.24",
-            "sni": "hk.domob.org",
+            "server": "203.0.113.24",
+            "sni": "hk.example.com",
             "tag": "anytls-in"
           },
           {
@@ -55,8 +55,8 @@
             ],
             "port": 4443,
             "protocol": "tuic",
-            "server": "87.83.104.24",
-            "sni": "hk.domob.org",
+            "server": "203.0.113.24",
+            "sni": "hk.example.com",
             "tag": "tuic-in"
           }
         ],
@@ -183,7 +183,7 @@
             }
           ],
           "local_users": [
-            "domo",
+            "ops",
             "sbctl-local-sbctl-in-vless-9443-1"
           ],
           "total_inbounds": 19
@@ -376,7 +376,7 @@
       {
         "active": true,
         "download_bytes": "368523848",
-        "name": "domo",
+        "name": "ops",
         "started_at": "2026-11-14T19:49:10.709982Z",
         "upload_bytes": "396838203"
       },
@@ -389,13 +389,13 @@
       }
     ],
     "location": "香港",
-    "management_address": "100.70.0.10",
+    "management_address": "100.64.0.10",
     "name": "YXVM 香港",
     "protocols": [
       "AnyTLS",
       "TUIC v5"
     ],
-    "public_host": "87.83.104.24",
+    "public_host": "203.0.113.24",
     "quality": {
       "freshness": "current",
       "gap_count": 8,
@@ -435,8 +435,8 @@
           ],
           "port": 5443,
           "protocol": "anytls",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "anytls-in"
         },
         {
@@ -445,8 +445,8 @@
           ],
           "port": 4443,
           "protocol": "tuic",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "tuic-in"
         }
       ],
@@ -485,8 +485,8 @@
           ],
           "port": 5443,
           "protocol": "anytls",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "anytls-in"
         },
         {
@@ -495,8 +495,8 @@
           ],
           "port": 4443,
           "protocol": "tuic",
-          "server": "87.83.104.24",
-          "sni": "hk.domob.org",
+          "server": "203.0.113.24",
+          "sni": "hk.example.com",
           "tag": "tuic-in"
         }
       ],
@@ -613,7 +613,7 @@
             }
           ],
           "local_users": [
-            "domo",
+            "ops",
             "sbctl-local-sbctl-in-vless-9443-1"
           ],
           "total_inbounds": 19

@@ -597,7 +597,7 @@ func (v Views) Overview() M {
 	for _, rr := range regions {
 		rs = append(rs, rr)
 	}
-	sort.Slice(rs, func(i, j int) bool { return str(rs[i]["id"]) < str(rs[i]["id"]) })
+	sort.Slice(rs, func(i, j int) bool { return str(rs[i]["id"]) < str(rs[j]["id"]) })
 	if openAlerts == nil {
 		openAlerts = []M{}
 	}

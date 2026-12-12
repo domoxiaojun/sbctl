@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 	"golang.org/x/crypto/curve25519"
@@ -17,13 +18,21 @@ import (
 
 var identityRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{2,79}$`)
 var hashRE = regexp.MustCompile(`^[a-f0-9]{64}$`)
+var compiledRegexCache sync.Map
 
 func validIdentity(s string) {
 	if !identityRE.MatchString(s) {
 		fail("INVALID_REQUEST", "身份标识无效", 422)
 	}
 }
-func match(pattern, s string) bool { return regexp.MustCompile(pattern).MatchString(s) }
+func match(pattern, s string) bool {
+	if cached, ok := compiledRegexCache.Load(pattern); ok {
+		return cached.(*regexp.Regexp).MatchString(s)
+	}
+	re := regexp.MustCompile(pattern)
+	compiledRegexCache.Store(pattern, re)
+	return re.MatchString(s)
+}
 
 type Settings struct {
 	ControlDB               string   `toml:"control_db"`
@@ -53,7 +62,10 @@ type Settings struct {
 	AlertWebhookURL           string   `toml:"alert_webhook_url,omitempty"`
 	AlertWebhookFormat        string   `toml:"alert_webhook_format,omitempty"`
 	AlertWebhookChatID        string   `toml:"alert_webhook_chat_id,omitempty"`
+	AlertWebhookSecret        string   `toml:"alert_webhook_secret,omitempty"`
 	ConnectionRetentionDays   int      `toml:"connection_retention_days"`
+	MaxConnectionRows         int      `toml:"max_connection_rows,omitempty"`
+	TLSAutoCheckHours         int      `toml:"tls_auto_check_hours,omitempty"`
 }
 
 func DefaultSettings() Settings {
@@ -70,6 +82,8 @@ func DefaultSettings() Settings {
 		StaleSeconds:            180,
 		SyncSeconds:             30,
 		ConnectionRetentionDays: 90,
+		MaxConnectionRows:       500000,
+		TLSAutoCheckHours:       24,
 		WebDir:                  "/opt/sbctl/web",
 		InventoryFile:           "/data/inventory/nodes.json",
 		DiscoveryFile:           "/data/discovery/tailscale.json",
@@ -82,6 +96,12 @@ func env(name, fallback string) string {
 		return s
 	}
 	return fallback
+}
+func (s Settings) maxConnectionRows() int {
+	if s.MaxConnectionRows <= 0 {
+		return 500000
+	}
+	return s.MaxConnectionRows
 }
 func (s Settings) backupDir() string {
 	dir := strings.TrimSpace(s.BackupDir)
@@ -117,6 +137,15 @@ func LoadSettings() Settings {
 	if s.ConnectionRetentionDays < 1 || s.ConnectionRetentionDays > 90 {
 		fail("CONFIG_INVALID", "连接明细保留期必须为 1 到 90 天")
 	}
+	if s.MaxConnectionRows < 0 || (s.MaxConnectionRows > 0 && (s.MaxConnectionRows < 10000 || s.MaxConnectionRows > 5000000)) {
+		fail("CONFIG_INVALID", "连接明细最大留存行数必须为 0 或 10000 到 5000000")
+	}
+	if s.TLSAutoCheckHours < 0 || s.TLSAutoCheckHours > 168 {
+		fail("CONFIG_INVALID", "TLS 自动巡检周期必须为 0 到 168 小时")
+	}
+	if strings.ContainsAny(s.AlertWebhookSecret, "\r\n\x00") || len(s.AlertWebhookSecret) > 512 {
+		fail("CONFIG_INVALID", "告警 Webhook 签名密钥无效")
+	}
 	if s.AlertWebhookURL != "" {
 		u, err := url.Parse(s.AlertWebhookURL)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
@@ -129,7 +158,7 @@ func LoadSettings() Settings {
 	if s.AlertWebhookFormat == "telegram" && s.AlertWebhookURL != "" && strings.TrimSpace(s.AlertWebhookChatID) == "" {
 		fail("CONFIG_INVALID", "Telegram 告警需要设置 alert_webhook_chat_id")
 	}
-	if len(s.AllowedOrigins) == 0 || s.SessionSeconds < 300 || s.SessionSeconds > 86400 || s.MaxUsers < 1 || s.MaxUsers > 1000 || s.StaleSeconds < 30 || s.StaleSeconds > 3600 || s.SyncSeconds < 5 || s.SyncSeconds > 300 {
+	if len(s.AllowedOrigins) == 0 || s.SessionSeconds < 300 || s.SessionSeconds > 86400 || s.MaxUsers < 1 || s.MaxUsers > 5000 || s.StaleSeconds < 30 || s.StaleSeconds > 3600 || s.SyncSeconds < 5 || s.SyncSeconds > 300 {
 		fail("CONFIG_INVALID", "主控配置超出范围")
 	}
 	for _, rawPrefix := range s.AllowedAgentImagePrefixes {

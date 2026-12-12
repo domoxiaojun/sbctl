@@ -2,6 +2,7 @@ package sbctl
 
 import (
 	"crypto/hmac"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -35,13 +36,68 @@ func securityHeaders(w http.ResponseWriter) {
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'")
 }
+
+func isHTTPSRequest(r *http.Request, s *Settings) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if s == nil {
+		return false
+	}
+	host := strings.TrimSpace(r.RemoteAddr)
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !s.trustsProxy(peer.Unmap()) {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
+}
+
 func protect(next http.Handler) http.Handler {
+	return protectWithSettings(next, nil)
+}
+
+func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w)
-		err := Attempt(func() { next.ServeHTTP(w, r) })
+		if isHTTPSRequest(r, s) {
+			w.Header().Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+		reqID := strings.TrimSpace(r.Header.Get("X-Request-Id"))
+		if len(reqID) < 4 || len(reqID) > 64 || strings.ContainsAny(reqID, "\r\n\t \x00") {
+			reqID = identifier("req")[:18]
+		}
+		w.Header().Set("X-Request-Id", reqID)
+		sw := &statusResponseWriter{ResponseWriter: w}
+		start := time.Now()
+		err := Attempt(func() { next.ServeHTTP(sw, r) })
 		if err != nil {
 			f := PublicFault(err)
-			jsonResponse(w, f.Status, f)
+			var domainErr *Fault
+			if !errors.As(err, &domainErr) || f.Status >= 500 {
+				logInternalError("http", err, "method", r.Method, "path", sanitizeLogPath(r.URL.Path), "request_id", reqID, "status", f.Status)
+			}
+			jsonResponse(sw, f.Status, f)
+		}
+		status := sw.status
+		if status == 0 {
+			status = http.StatusOK
+		}
+		dur := time.Since(start)
+		globalMetrics.observeHTTP(r.Method, r.URL.Path, status, dur)
+		safePath := sanitizeLogPath(r.URL.Path)
+		attrs := []any{"method", r.Method, "path", safePath, "status", status, "duration_ms", dur.Milliseconds(), "bytes", sw.bytes, "request_id", reqID}
+		switch {
+		case status >= 500:
+			getLogger().Error("http_request", attrs...)
+		case status >= 400:
+			getLogger().Warn("http_request", attrs...)
+		case r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/api/v1/agent/poll":
+			getLogger().Debug("http_request", attrs...)
+		default:
+			getLogger().Info("http_request", attrs...)
 		}
 	})
 }
@@ -155,6 +211,30 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		}
 		jsonResponse(w, status, detail)
 	})
+	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
+		authorized := false
+		if t := cookie(r); t != "" {
+			if Attempt(func() { Authenticate(s, t) }) == nil {
+				authorized = true
+			}
+		}
+		if !authorized {
+			hasProxyHeaders := r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" || r.Header.Get("Forwarded") != ""
+			host := strings.TrimSpace(r.RemoteAddr)
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+			if addr, err := netip.ParseAddr(host); err == nil && addr.Unmap().IsLoopback() && !hasProxyHeaders {
+				authorized = true
+			}
+		}
+		if !authorized {
+			fail("FORBIDDEN", "仅允许本机监控采集或已登录管理员访问指标", 403)
+		}
+		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		_, _ = io.WriteString(w, renderPrometheus(c))
+	})
 	mux.HandleFunc("POST /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
 		body := requestBody(w, r)
 		var input struct {
@@ -229,6 +309,7 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		jsonResponse(w, 200, c.SystemHealth())
 	})
 	auth("POST /api/v1/system/backup", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 		jsonResponse(w, 201, c.TriggerBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
 	})
 	auth("DELETE /api/v1/session", func(w http.ResponseWriter, r *http.Request, a M) {
@@ -462,6 +543,11 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 202, c.BatchCreateUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
+	auth("POST /api/v1/users/batch-metadata", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input BatchUserMetadataInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.BatchEditUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
 	auth("POST /api/v1/users/{id}/metadata", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input UserMetadata
 		decode(requestBody(w, r), &input)
@@ -546,6 +632,11 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("POST /api/v1/alerts/{id}/ack", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.Acknowledge(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
 	})
+	auth("POST /api/v1/alerts/ack-batch", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input AckAlertsBatchInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.AcknowledgeBatch(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
 	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(s.WebDir, "assets")))))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/s/") {
@@ -561,14 +652,14 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		http.ServeFile(w, r, path)
 	})
 	if !includeAgent {
-		return protect(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		return protectWithSettings(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/api/v1/agent" || strings.HasPrefix(r.URL.Path, "/api/v1/agent/") {
 				fail("NOT_FOUND", "页面不存在", 404)
 			}
 			mux.ServeHTTP(w, r)
-		}))
+		}), &s)
 	}
-	return protect(mux)
+	return protectWithSettings(mux, &s)
 }
 
 func agentPeerCheck(s Settings, r *http.Request, directOnly bool) string {
@@ -665,7 +756,7 @@ func AgentAPI(c *Control) http.Handler {
 		jsonResponse(w, 200, M{"status": "ok", "version": Version, "language": "go"})
 	})
 	registerAgentRoutes(mux, c, true)
-	return protect(mux)
+	return protectWithSettings(mux, &c.Settings)
 }
 
 func isCrawlerUA(ua string) bool {
@@ -742,8 +833,9 @@ func PublicAPIWithOptions(store PublicStore, trustedProxies []string) http.Handl
 		jsonResponse(w, 200, M{"status": "ok", "version": Version, "language": "go"})
 	})
 	recordAccessSafe := func(tok, ip, ua, format, status string) {
-		if err := Attempt(func() { store.RecordAccess(tok, ip, ua, format, status) }); err != nil {
-			fmt.Fprintln(os.Stderr, "subscription_access:", PublicFault(err).Code)
+		globalMetrics.observeSub(format, status)
+		if err := Attempt(func() { store.RecordAccessAsync(tok, ip, ua, format, status) }); err != nil {
+			logInternalError("subscription_access", err)
 		}
 	}
 	serveSub := func(w http.ResponseWriter, r *http.Request, tok, requested string) {

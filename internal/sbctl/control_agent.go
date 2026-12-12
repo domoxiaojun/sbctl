@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -582,6 +583,17 @@ func readLiveSample(raw M, received time.Time) (liveSample, bool) {
 			return s, false
 		}
 	}
+	if len(s.ActiveItems) > 500 {
+		sort.Slice(s.ActiveItems, func(i, j int) bool {
+			ti := counter(s.ActiveItems[i].Upload) + counter(s.ActiveItems[i].Download)
+			tj := counter(s.ActiveItems[j].Upload) + counter(s.ActiveItems[j].Download)
+			if ti != tj {
+				return ti > tj
+			}
+			return s.ActiveItems[i].ID < s.ActiveItems[j].ID
+		})
+		s.ActiveItems = s.ActiveItems[:500]
+	}
 	if s.Targets != nil && !s.Targets.valid(s.ActiveConnections) {
 		s.Targets = nil
 	}
@@ -607,8 +619,47 @@ func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, bool) {
 }
 
 func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
+	type copiedNodeState struct {
+		id            string
+		sampledAt     time.Time
+		receivedAt    time.Time
+		rateValid     bool
+		uploadBps     int64
+		downloadBps   int64
+		activeConns   int
+		inbounds      []LiveRateItem
+		outbounds     []LiveRateItem
+		history       []LivePoint
+		activeItems   []TrafficConnection
+		targets       *nodeLiveTargets
+		connRates     map[string][2]int64
+		prevConnBytes map[string][2]uint64
+	}
+	copied := make([]copiedNodeState, 0, len(nodeIDs))
 	h.mu.RLock()
-	defer h.mu.RUnlock()
+	for _, id := range nodeIDs {
+		st := h.liveNodes[id]
+		if st == nil || st.SampledAt.IsZero() {
+			continue
+		}
+		copied = append(copied, copiedNodeState{
+			id:            id,
+			sampledAt:     st.SampledAt,
+			receivedAt:    st.ReceivedAt,
+			rateValid:     st.RateValid,
+			uploadBps:     st.UploadBps,
+			downloadBps:   st.DownloadBps,
+			activeConns:   st.ActiveConnections,
+			inbounds:      st.Inbounds,
+			outbounds:     st.Outbounds,
+			history:       slices.Clone(st.History),
+			activeItems:   st.ActiveItems,
+			targets:       st.Targets,
+			connRates:     st.connRates,
+			prevConnBytes: st.prevConnBytes,
+		})
+	}
+	h.mu.RUnlock()
 
 	asOf := time.Now().UTC()
 	cutoff := asOf.Add(-liveFreshnessWindow)
@@ -618,35 +669,33 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 	totalActive := 0
 	nodes := []M{}
 	type activeCandidate struct {
-		node   string
-		item   *TrafficConnection
-		upBps  int64
+		node    string
+		item    *TrafficConnection
+		upBps   int64
 		downBps int64
-		bytes  uint64
+		bytes   uint64
 	}
 	var candidates []activeCandidate
 	var targets []*nodeLiveTargets
 	activeItems := []M{}
 	var mergedHistory []LivePoint
 
-	for _, id := range nodeIDs {
-		st := h.liveNodes[id]
-		if st == nil || st.SampledAt.IsZero() {
-			continue
-		}
-		fresh := !st.SampledAt.Before(cutoff) && !st.ReceivedAt.Before(cutoff)
-		if st.SampledAt.After(latestSample) {
-			latestSample = st.SampledAt
+	for i := range copied {
+		st := &copied[i]
+		id := st.id
+		fresh := !st.sampledAt.Before(cutoff) && !st.receivedAt.Before(cutoff)
+		if st.sampledAt.After(latestSample) {
+			latestSample = st.sampledAt
 		}
 		inbounds, outbounds := []LiveRateItem{}, []LiveRateItem{}
-		up, down, act := st.UploadBps, st.DownloadBps, st.ActiveConnections
+		up, down, act := st.uploadBps, st.downloadBps, st.activeConns
 		if fresh {
 			freshNodes++
-			if st.RateValid {
+			if st.rateValid {
 				rateNodes++
 			}
-			inbounds = append(inbounds, st.Inbounds...)
-			outbounds = append(outbounds, st.Outbounds...)
+			inbounds = append(inbounds, st.inbounds...)
+			outbounds = append(outbounds, st.outbounds...)
 		} else {
 			up, down, act = 0, 0, 0
 		}
@@ -655,25 +704,25 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 		totalActive += act
 		nodes = append(nodes, M{
 			"node_id":            id,
-			"sampled_at":         st.SampledAt.UTC().Format(time.RFC3339Nano),
-			"received_at":        st.ReceivedAt.Format(time.RFC3339Nano),
+			"sampled_at":         st.sampledAt.UTC().Format(time.RFC3339Nano),
+			"received_at":        st.receivedAt.Format(time.RFC3339Nano),
 			"fresh":              fresh,
-			"rate_valid":         fresh && st.RateValid,
+			"rate_valid":         fresh && st.rateValid,
 			"upload_bps":         up,
 			"download_bps":       down,
 			"active_connections": act,
 			"inbounds":           inbounds,
 			"outbounds":          outbounds,
-			"history":            st.History,
+			"history":            st.history,
 		})
 		if fresh {
-			if st.Targets != nil {
-				targets = append(targets, st.Targets)
+			if st.targets != nil {
+				targets = append(targets, st.targets)
 			}
-			for i := range st.ActiveItems {
-				item := &st.ActiveItems[i]
+			for j := range st.activeItems {
+				item := &st.activeItems[j]
 				var upBps, downBps int64
-				if st.RateValid {
+				if st.rateValid {
 					if rate, ok := st.connRates[item.ID]; ok {
 						upBps, downBps = rate[0], rate[1]
 					}
@@ -686,20 +735,17 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 			}
 		}
 		if len(nodeIDs) == 1 {
-			mergedHistory = append([]LivePoint(nil), st.History...)
+			mergedHistory = append([]LivePoint(nil), st.history...)
 		}
 	}
 
 	if len(nodeIDs) > 1 {
 		// Nodes report independently. Use the latest sample per node per five-second bucket.
 		totals := map[int64]LivePoint{}
-		for _, id := range nodeIDs {
-			st := h.liveNodes[id]
-			if st == nil {
-				continue
-			}
+		for i := range copied {
+			st := &copied[i]
 			latest := map[int64]LivePoint{}
-			for _, sample := range st.History {
+			for _, sample := range st.history {
 				bucket := stamp(sample.Timestamp).Truncate(5 * time.Second).Unix()
 				latest[bucket] = sample
 			}
@@ -840,7 +886,7 @@ func (c *Control) CreateAgentRegistration(actor, key, nodeID string) M {
 		d.Exec("DELETE FROM agent_registrations WHERE node_id=? OR expires_at<?", nodeID, nowUnix)
 		d.Exec("INSERT INTO agent_registrations(id,node_id,code_hash,expires_at,created_at) VALUES (?,?,?,?,?)", identifier("areg"), nodeID, hashToken(code), nowUnix+agentRegistrationLifetime.Seconds(), now())
 		out = M{"node_id": nodeID, "registration_code": code, "expires_at": time.Now().UTC().Add(agentRegistrationLifetime).Format(time.RFC3339Nano)}
-		if deploy := bootstrapDeploymentFor(d, nodeID); deploy.Draft.ID == nodeID && deploy.ControlURL != "" {
+		if deploy := bootstrapDeploymentFor(d, nodeID, c.Vault); deploy.Draft.ID == nodeID && deploy.ControlURL != "" {
 			out["install_command"] = nodeInstallCommand(deploy.ControlURL, code, deploy.Draft, NodeBootstrapOptions{AnyTLS: deploy.AnyTLS, TrafficInterface: deploy.TrafficInterface, Presets: deploy.Presets}, deploy.Image)
 		}
 		c.remember(d, actor, key, path, reqBody, out, 201, true)
@@ -915,7 +961,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 		d.Exec("DELETE FROM login_failures WHERE subject IN (?,?)", subjects...)
 		d.Exec("UPDATE agent_registrations SET used_at=? WHERE id=?", now(), row["id"])
 		d.Exec("INSERT INTO agents(node_id,token_hash,public_key,version,capabilities_json,last_seen,state) VALUES (?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET token_hash=excluded.token_hash,public_key=excluded.public_key,version=excluded.version,capabilities_json=excluded.capabilities_json,last_seen=excluded.last_seen,state='online'", req.NodeID, hashToken(agentToken), req.PublicKey, req.Version, string(canonical(req.Capabilities)), now(), "online")
-		if deploy := bootstrapDeploymentFor(d, req.NodeID); deploy.Draft.ID == req.NodeID && deploy.InspectionID == "" {
+		if deploy := bootstrapDeploymentFor(d, req.NodeID, c.Vault); deploy.Draft.ID == req.NodeID && deploy.InspectionID == "" {
 			id := identifier("njob")
 			input := NodeJobInput{Kind: "inspect", Draft: deploy.Draft}
 			d.Exec("INSERT INTO node_jobs(id,kind,node_id,state,input_json,created_at,updated_at) VALUES (?,'inspect',?,'queued',?,?,?)", id, req.NodeID, encodeNodeInput(c, input), now(), now())
@@ -999,6 +1045,13 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 	claim := func(pollCtx context.Context) M {
 		if pollCtx.Err() != nil {
 			return nil
+		}
+		if cached, ok := c.hub().lookupAgentAuth(tokHash, time.Now()); ok && cached.lastSeen != "" {
+			_ = Attempt(func() {
+				if t := stamp(cached.lastSeen); t.After(lastHeartbeat) {
+					lastHeartbeat = t
+				}
+			})
 		}
 		needsHeartbeat := lastHeartbeat.IsZero() || time.Since(lastHeartbeat) >= 15*time.Second
 		var ready bool
@@ -1197,6 +1250,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 	}
 
 	ifaceStatus := ""
+	var ledgerChangedErr error
 	if hasSnap || valid || hasIface {
 		ingestErr := Attempt(func() {
 			transaction(t.Path, true, func(d *DB) {
@@ -1240,11 +1294,28 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 				transaction(c.Settings.ControlDB, true, func(d *DB) {
 					alert(d, "telemetry:"+nodeID, "节点账本已更换，等待确认续接", fmt.Sprintf("检测到新账本 %s（原 %s），请在节点详情确认换代以继续累计统计", snap.LedgerID, oldLedger), "high", nodeID)
 				})
-				fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认", 409)
+				// Keep live metrics and NIC telemetry flowing while waiting for ledger confirmation.
+				if valid || hasIface {
+					_ = Attempt(func() {
+						transaction(t.Path, true, func(d *DB) {
+							if valid {
+								recordLiveMinute(d, nodeID, measured, received)
+							}
+							if hasIface {
+								if !ifaceValid {
+									ifaceStatus = "invalid"
+								} else {
+									ifaceStatus = receiveHostInterfaceTx(d, nodeID, ifaceSample, ifaceRX, ifaceTX, received)
+								}
+							}
+						})
+					})
+				}
+				ledgerChangedErr = ingestErr
+			} else {
+				panic(ingestErr)
 			}
-			panic(ingestErr)
-		}
-		if hasSnap {
+		} else if hasSnap {
 			c.hub().publishTelemetry(t)
 		}
 	}
@@ -1255,6 +1326,9 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		str(input["semantic_hash"]),
 		boolean(input["config_external"]),
 	)
+	if ledgerChangedErr != nil {
+		fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认", 409)
+	}
 
 	subs := c.hub().Subscribers(nodeID)
 	nextMs := 5000

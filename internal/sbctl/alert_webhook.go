@@ -3,10 +3,16 @@ package sbctl
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
-	"os"
+	"net/netip"
+	"syscall"
 	"time"
 )
 
@@ -15,12 +21,19 @@ type alertWebhook struct {
 	url    string
 	format string
 	chatID string
+	secret string
 	route  string
 	client http.Client
 }
 
 func newAlertWebhook(s Settings) *alertWebhook {
-	hook := &alertWebhook{dbPath: s.ControlDB, url: s.AlertWebhookURL, format: s.AlertWebhookFormat, chatID: s.AlertWebhookChatID}
+	hook := &alertWebhook{
+		dbPath: s.ControlDB,
+		url:    s.AlertWebhookURL,
+		format: s.AlertWebhookFormat,
+		chatID: s.AlertWebhookChatID,
+		secret: s.AlertWebhookSecret,
+	}
 	if hook.url != "" {
 		routeSource := hook.url
 		if hook.format != "" && hook.format != "json" {
@@ -28,7 +41,24 @@ func newAlertWebhook(s Settings) *alertWebhook {
 		}
 		hook.route = hash([]byte(routeSource))
 	}
+	dialer := &net.Dialer{Timeout: 5 * time.Second}
+	dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return errors.New("目标 Webhook 地址无效")
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil || isBlockedTLSProbeIP(addr) {
+			return errors.New("禁止向本机或内网保留地址投递告警 Webhook")
+		}
+		return nil
+	}
 	hook.client.Timeout = 5 * time.Second
+	hook.client.Transport = &http.Transport{
+		DialContext:           dialer.DialContext,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+	}
 	hook.client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	return hook
 }
@@ -131,12 +161,18 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 			body = M{"chat_id": h.chatID, "text": title + "\n" + summary}
 		}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, bytes.NewReader(canonical(body)))
+	payload := canonical(body)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, h.url, bytes.NewReader(payload))
 	if err != nil {
 		return "INVALID_ENDPOINT"
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Idempotency-Key", str(event["event_id"]))
+	if h.secret != "" {
+		mac := hmac.New(sha256.New, []byte(h.secret))
+		_, _ = mac.Write(payload)
+		req.Header.Set("X-Sbctl-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
 	response, err := h.client.Do(req)
 	if err != nil {
 		return "DELIVERY_FAILED"
@@ -153,7 +189,7 @@ func (h *alertWebhook) run(ctx context.Context) {
 	for ctx.Err() == nil {
 		worked := false
 		if err := Attempt(func() { worked = h.step(ctx) }); err != nil {
-			fmt.Fprintln(os.Stderr, "alert_webhook:", PublicFault(err).Code)
+			logInternalError("alert_webhook", err)
 		}
 		if !worked && stopped(ctx, time.Second) {
 			return

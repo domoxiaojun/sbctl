@@ -47,6 +47,7 @@ traffic_db = "$WORK/traffic.db"
 traffic_snapshot = "$WORK/telemetry/traffic.json"
 key_file = "$WORK/key"
 public_dir = "$WORK/publication/subscriptions"
+public_access_dir = "$WORK/access"
 backup_dir = "$WORK/backups"
 inventory_file = "$WORK/inventory/nodes.json"
 discovery_file = "$WORK/discovery/tailscale.json"
@@ -58,7 +59,7 @@ SBCTL_CONFIG="$WORK/server.toml" "$BIN" initialize --password-stdin <<<"$PASS" >
 echo "[2/6] Starting serve & subscriptions..."
 SBCTL_CONFIG="$WORK/server.toml" "$BIN" serve --listen "127.0.0.1:${API_PORT}" >"$WORK/api.log" 2>&1 &
 API_PID=$!
-SBCTL_PUBLIC_DIR="$WORK/publication/subscriptions" "$BIN" subscriptions --listen "127.0.0.1:${SUB_PORT}" >"$WORK/sub.log" 2>&1 &
+SBCTL_PUBLIC_DIR="$WORK/publication/subscriptions" SBCTL_ACCESS_DIR="$WORK/access" "$BIN" subscriptions --listen "127.0.0.1:${SUB_PORT}" >"$WORK/sub.log" 2>&1 &
 SUB_PID=$!
 
 CURL=(curl --noproxy '*' -fsS --max-time 8)
@@ -68,6 +69,17 @@ CURL=(curl --noproxy '*' -fsS --max-time 8)
 echo "[3/6] Verifying /readyz..."
 READY_BODY=$("${CURL[@]}" "$BASE/readyz")
 grep -q '"status":"ready"' <<<"$READY_BODY" || { echo "unexpected /readyz: $READY_BODY" >&2; exit 1; }
+
+# A blocked synthetic request exercises the public process without a live token.
+blocked=$(curl --noproxy '*' -sS --max-time 5 -A 'TelegramBot' -o /dev/null -w '%{http_code}' "$SUB_BASE/s/synthetic/mihomo.yaml")
+[[ "$blocked" == 403 ]] || { echo "expected crawler rejection" >&2; exit 1; }
+for _ in {1..40}; do
+  metrics=$("${CURL[@]}" "$BASE/metrics")
+  if grep -Fxq 'sbctl_subscription_requests_total{format="mihomo.yaml",status="blocked_bot"} 1' <<<"$metrics"; then break; fi
+  sleep 0.25
+done
+grep -Fxq 'sbctl_subscription_metrics_up 1' <<<"$metrics"
+grep -Fxq 'sbctl_subscription_requests_total{format="mihomo.yaml",status="blocked_bot"} 1' <<<"$metrics"
 
 echo "[4/6] Logging in & checking /api/v1/system/health..."
 LOGIN_BODY=$(printf '{"login_name":"admin","password":"%s"}' "$PASS" | "${CURL[@]}" -c "$WORK/cookies" -H "Origin: $BASE" -H "Content-Type: application/json" -d @- "$BASE/api/v1/session")

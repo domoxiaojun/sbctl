@@ -63,8 +63,9 @@ func historyDocument(path string) M {
 	document := object(read(path))
 	historyCache.Lock()
 	defer historyCache.Unlock()
-	if ok {
-		historyCache.bytes -= entry.size
+	if prev, exists := historyCache.entries[path]; exists {
+		historyCache.bytes -= prev.size
+		delete(historyCache.entries, path)
 	}
 	for key, old := range historyCache.entries {
 		if historyCache.bytes+info.Size() <= historyCacheBytes {

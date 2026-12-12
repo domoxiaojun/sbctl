@@ -1,9 +1,9 @@
 import { useMemo, useSyncExternalStore } from 'react'
-import { api, ApiError } from '@/api/client'
+import { ApiError } from '@/api/client'
 
 const storageKey = 'sbctl-pending-create'
 const changeEvent = 'sbctl-pending-request-changed'
-type PendingRequest = { key: string; kind: 'create_user' | 'disable_user' | 'enable_user' | 'update_grants' | 'rotate_credentials'; target_id?: string }
+type PendingRequest = { key: string; kind: 'create_user' | 'batch_create_users' | 'disable_user' | 'enable_user' | 'update_grants' | 'rotate_credentials'; target_id?: string }
 
 function snapshot() { try { return sessionStorage.getItem(storageKey) } catch { return null } }
 function subscribe(onChange: () => void) {
@@ -17,15 +17,23 @@ export function usePendingRequest() {
   }, [raw])
 }
 export function clearPendingRequest() {
-  sessionStorage.removeItem(storageKey)
-  window.dispatchEvent(new Event(changeEvent))
+  try { sessionStorage.removeItem(storageKey) } catch { /* Best effort when storage is restricted */ }
+  try {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(changeEvent))
+  } catch { /* Best effort */ }
 }
-export async function submitUserRequest(kind: PendingRequest['kind'], send: (key: string) => ReturnType<typeof api.createUser>, targetId?: string) {
+export async function submitUserRequest<T extends { operation_id: string }>(kind: PendingRequest['kind'], send: (key: string) => Promise<T>, targetId?: string): Promise<T> {
   if (snapshot()) throw new ApiError('PENDING_REQUEST', '请先找回上次提交的操作，再开始新的变更。')
   const pending: PendingRequest = { key: crypto.randomUUID(), kind, ...(targetId ? { target_id: targetId } : {}) }
   // Persist before sending; storage failure must not send an untraceable request.
-  sessionStorage.setItem(storageKey, JSON.stringify(pending))
-  window.dispatchEvent(new Event(changeEvent))
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify(pending))
+  } catch {
+    throw new ApiError('STORAGE_UNAVAILABLE', '当前浏览器会话存储不可用，无法安全追踪变更请求，请检查隐私设置。')
+  }
+  try {
+    if (typeof window !== 'undefined') window.dispatchEvent(new Event(changeEvent))
+  } catch { /* Best effort */ }
   try {
     const result = await send(pending.key)
     clearPendingRequest()

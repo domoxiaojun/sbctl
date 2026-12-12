@@ -58,11 +58,19 @@ func nonNegativeBigInt(v *big.Int) *big.Int {
 	return new(big.Int).Set(v)
 }
 
+type nodeSnapshotTotalsEntry struct {
+	sig    string
+	totals map[string]rawManagedTraffic
+}
+
 type managedUserTotalsEntry struct {
-	inode    uint64
-	sig      string
-	lastUsed time.Time
-	totals   map[string]rawManagedTraffic
+	inode      uint64
+	fullSig    string
+	replSig    string
+	lastUsed   time.Time
+	replTotals map[string]rawManagedTraffic
+	nodeCache  map[string]nodeSnapshotTotalsEntry
+	totals     map[string]rawManagedTraffic
 }
 
 var managedUserTotalsCache = struct {
@@ -79,6 +87,42 @@ func cloneManagedUserTotals(src map[string]rawManagedTraffic) map[string]rawMana
 		}
 	}
 	return out
+}
+
+func parseManagedUsersDoc(doc string) map[string]rawManagedTraffic {
+	out := map[string]rawManagedTraffic{}
+	if strings.TrimSpace(doc) == "" {
+		return out
+	}
+	var partial struct {
+		ManagedUsers []LedgerLocalUser `json:"managed_users"`
+	}
+	check(json.Unmarshal([]byte(doc), &partial))
+	for _, u := range partial.ManagedUsers {
+		if !strings.HasPrefix(u.Name, "usr_") {
+			continue
+		}
+		cur, ok := out[u.Name]
+		if !ok {
+			cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
+		}
+		cur.Upload.Add(cur.Upload, bytesInt(u.Upload))
+		cur.Download.Add(cur.Download, bytesInt(u.Download))
+		out[u.Name] = cur
+	}
+	return out
+}
+
+func mergeManagedUserTotals(into, src map[string]rawManagedTraffic) {
+	for uid, u := range src {
+		cur, ok := into[uid]
+		if !ok {
+			cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
+		}
+		cur.Upload.Add(cur.Upload, nonNegativeBigInt(u.Upload))
+		cur.Download.Add(cur.Download, nonNegativeBigInt(u.Download))
+		into[uid] = cur
+	}
 }
 
 func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, error) {
@@ -107,50 +151,72 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 			if hasSnap {
 				snapMeta = d.Rows("SELECT node_id,ledger_id,seq,checksum,synced_at,length(document) AS doc_len FROM snapshots ORDER BY node_id")
 			}
-			sig := digest(M{"r": repMeta, "s": snapMeta})
+			replSig := digest(repMeta)
+			fullSig := digest(M{"r": replSig, "s": snapMeta})
 
 			managedUserTotalsCache.Lock()
 			entry, ok := managedUserTotalsCache.entries[trafficDB]
-			if ok && entry.inode == ino && entry.sig == sig {
+			if ok && entry.inode == ino && entry.fullSig == fullSig {
 				entry.lastUsed = time.Now()
 				managedUserTotalsCache.entries[trafficDB] = entry
 				totals = cloneManagedUserTotals(entry.totals)
 				managedUserTotalsCache.Unlock()
 				return
 			}
+			var baseEntry managedUserTotalsEntry
+			hasBase := ok && entry.inode == ino
+			if hasBase {
+				baseEntry = entry
+			}
 			managedUserTotalsCache.Unlock()
 
-			computed := map[string]rawManagedTraffic{}
-			accumulate := func(doc string) {
-				if strings.TrimSpace(doc) == "" {
-					return
+			replChanged := !hasBase || baseEntry.replSig != replSig
+			nextReplTotals := map[string]rawManagedTraffic{}
+			if replChanged {
+				if hasRep {
+					for _, row := range d.Rows("SELECT document FROM ledger_replacements") {
+						mergeManagedUserTotals(nextReplTotals, parseManagedUsersDoc(str(row["document"])))
+					}
 				}
-				var partial struct {
-					ManagedUsers []LedgerLocalUser `json:"managed_users"`
-				}
-				check(json.Unmarshal([]byte(doc), &partial))
-				for _, u := range partial.ManagedUsers {
-					if !strings.HasPrefix(u.Name, "usr_") {
+			} else {
+				nextReplTotals = baseEntry.replTotals
+			}
+
+			nextNodeCache := make(map[string]nodeSnapshotTotalsEntry, len(snapMeta))
+			var dirtyNodes []string
+			nodeSigByID := make(map[string]string, len(snapMeta))
+			for _, sm := range snapMeta {
+				nid := str(sm["node_id"])
+				nSig := digest(sm)
+				nodeSigByID[nid] = nSig
+				if hasBase {
+					if cachedNode, found := baseEntry.nodeCache[nid]; found && cachedNode.sig == nSig {
+						nextNodeCache[nid] = cachedNode
 						continue
 					}
-					cur, ok := computed[u.Name]
-					if !ok {
-						cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
+				}
+				dirtyNodes = append(dirtyNodes, nid)
+			}
+			if len(dirtyNodes) > 0 && hasSnap {
+				ph := make([]string, len(dirtyNodes))
+				args := make([]any, len(dirtyNodes))
+				for i, nid := range dirtyNodes {
+					ph[i] = "?"
+					args[i] = nid
+				}
+				for _, row := range d.Rows("SELECT node_id,document FROM snapshots WHERE node_id IN ("+strings.Join(ph, ",")+")", args...) {
+					nid := str(row["node_id"])
+					nextNodeCache[nid] = nodeSnapshotTotalsEntry{
+						sig:    nodeSigByID[nid],
+						totals: parseManagedUsersDoc(str(row["document"])),
 					}
-					cur.Upload.Add(cur.Upload, bytesInt(u.Upload))
-					cur.Download.Add(cur.Download, bytesInt(u.Download))
-					computed[u.Name] = cur
 				}
 			}
-			if hasRep {
-				for _, row := range d.Rows("SELECT document FROM ledger_replacements") {
-					accumulate(str(row["document"]))
-				}
-			}
-			if hasSnap {
-				for _, row := range d.Rows("SELECT document FROM snapshots") {
-					accumulate(str(row["document"]))
-				}
+
+			computed := make(map[string]rawManagedTraffic)
+			mergeManagedUserTotals(computed, nextReplTotals)
+			for _, nc := range nextNodeCache {
+				mergeManagedUserTotals(computed, nc.totals)
 			}
 
 			managedUserTotalsCache.Lock()
@@ -167,10 +233,13 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 				}
 			}
 			managedUserTotalsCache.entries[trafficDB] = managedUserTotalsEntry{
-				inode:    ino,
-				sig:      sig,
-				lastUsed: time.Now(),
-				totals:   cloneManagedUserTotals(computed),
+				inode:      ino,
+				fullSig:    fullSig,
+				replSig:    replSig,
+				lastUsed:   time.Now(),
+				replTotals: nextReplTotals,
+				nodeCache:  nextNodeCache,
+				totals:     cloneManagedUserTotals(computed),
 			}
 			managedUserTotalsCache.Unlock()
 			totals = computed
@@ -188,7 +257,7 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 func rawManagedUserTotals(trafficDB string) map[string]rawManagedTraffic {
 	totals, err := loadManagedUserTotals(trafficDB)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "managed_user_totals:", PublicFault(err).Code)
+		logInternalError("managed_user_totals", err)
 		return map[string]rawManagedTraffic{}
 	}
 	return totals

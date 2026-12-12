@@ -8,7 +8,7 @@ report=${3:-/opt/sbctl/data/node-verification.json}
 [[ "$node_id" =~ ^[a-z][a-z0-9_-]{2,79}$ ]]
 [[ "$mode" == check || "$mode" == configure ]]
 scratch=$(mktemp -d)
-base=https://sbctl.domob.org/api/v1
+base=https://sbctl.example.com/api/v1
 csrf=
 cleanup() {
   if [[ -n "$csrf" ]]; then
@@ -20,9 +20,9 @@ trap cleanup EXIT
 request() {
   local method=$1 path=$2 file=${3:-} key=${4:-}
   local args=(--silent --show-error --fail-with-body --max-time 20
-    --resolve sbctl.domob.org:443:127.0.0.1
+    --resolve sbctl.example.com:443:127.0.0.1
     --cookie "$scratch/cookies" --cookie-jar "$scratch/cookies"
-    --header 'Origin: https://sbctl.domob.org' --header 'Content-Type: application/json'
+    --header 'Origin: https://sbctl.example.com' --header 'Content-Type: application/json'
     --header "X-CSRF-Token: $csrf" --request "$method")
   if [[ -n "$key" ]]; then args+=(--header "Idempotency-Key: $key"); fi
   if [[ -n "$file" ]]; then args+=(--data-binary "@$file"); fi

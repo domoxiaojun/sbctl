@@ -43,8 +43,8 @@ func TestSubscriptionPublicationsTrackDeliveredEntries(t *testing.T) {
 	}
 	userRev, generation := int64(1), int64(1)
 	c.ResetSubscription("admin", "history-reset-link01", id, ResetSubscription{&userRev, &generation, "重置交付"})
-	if r := latest(); r["live_revision"] != nil || integer(r["latest_revision"]) != 2 {
-		t.Fatal("historical release presented as currently available after reset")
+	if r := latest(); integer(r["live_revision"]) != 3 || integer(r["latest_revision"]) != 3 || integer(mapping(r["version"])["generation"]) != 2 {
+		t.Fatal("reset did not publish exactly one new revision for the new token")
 	}
 	c.RefreshSubscription(id)
 	diff = mapping(latest()["diff"])

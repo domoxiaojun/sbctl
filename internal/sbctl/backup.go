@@ -53,6 +53,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 		point = now()
 	})
 	control := &DB{controlConn}
+	checkMasterKey(control, v)
 	auditSeq := integer(control.Value("SELECT COALESCE(MAX(id),0) FROM audit"))
 	if encrypted := str(control.Value("SELECT token_ciphertext FROM subscriptions LIMIT 1")); encrypted != "" {
 		v.Decrypt(encrypted)
@@ -71,12 +72,18 @@ func controllerBackup(s Settings, parent string, keep int) string {
 			if err != nil {
 				return err
 			}
-			_, err = op.Step(-1)
-			finishErr := op.Finish()
-			if err != nil {
-				return err
+			for {
+				more, stepErr := op.Step(256)
+				if stepErr != nil {
+					_ = op.Finish()
+					return stepErr
+				}
+				if !more {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
 			}
-			return finishErr
+			return op.Finish()
 		}))
 		(&DB{source.conn}).Exec("ROLLBACK")
 		check(os.Chmod(dst, 0600))
@@ -106,7 +113,25 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 			continue
 		}
 		files, err := os.ReadDir(dir)
-		if err != nil || len(files) != 3 {
+		if err != nil {
+			continue
+		}
+		if len(files) != 3 {
+			// Prune only stale incomplete temporary backup directories created more than 24h ago.
+			if !exists(filepath.Join(dir, "manifest.enc")) {
+				onlyPartial := true
+				for _, f := range files {
+					if f.IsDir() || (f.Name() != "control.db" && f.Name() != "traffic.db") {
+						onlyPartial = false
+						break
+					}
+				}
+				if onlyPartial {
+					if st, statErr := os.Stat(dir); statErr == nil && time.Since(st.ModTime()) > 24*time.Hour {
+						_ = os.RemoveAll(dir)
+					}
+				}
+			}
 			continue
 		}
 		if files[0].Name() != "control.db" || files[1].Name() != "manifest.enc" || files[2].Name() != "traffic.db" || !files[0].Type().IsRegular() || !files[1].Type().IsRegular() || !files[2].Type().IsRegular() {
@@ -252,6 +277,8 @@ func restoreController(src, dest, keyPath string) Settings {
 	s.ControlDB = filepath.Join(dest, "control.db")
 	s.TrafficDB = filepath.Join(dest, "traffic.db")
 	s.PublicDir = filepath.Join(dest, "publication", "subscriptions")
+	s.PublicAccessDir = filepath.Join(dest, "subscription-access")
+	s.BackupDir = filepath.Join(dest, "backups")
 	s.TrafficSnapshot = filepath.Join(dest, "telemetry", "traffic.json")
 	s.InventoryFile = filepath.Join(dest, "inventory", "nodes.json")
 	s.DiscoveryFile = filepath.Join(dest, "discovery", "tailscale.json")
@@ -268,11 +295,15 @@ func restoreController(src, dest, keyPath string) Settings {
 	transaction(s.ControlDB, true, func(d *DB) {
 		d.Exec("DELETE FROM sessions")
 		d.Exec("DELETE FROM agent_registrations")
+		batch := c.Public.NewIndexBatch()
 		// Rebuild only subscriptions published at the recovery point, using currently verified grants.
 		d.Exec("DELETE FROM meta WHERE key LIKE 'publication:%'")
 		for _, u := range d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled' AND s.state='published'") {
-			c.publishUser(d, u, c.Public.Current())
+			if stage := c.publishUserWithBatch(d, u, batch); stage != nil {
+				stage()
+			}
 		}
+		batch.Commit()
 		audit(d, "maintenance", "restore", "controller", "从隔离备份恢复，恢复点 "+manifest.CreatedAt)
 	})
 	transaction(s.TrafficDB, true, func(d *DB) {

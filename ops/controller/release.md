@@ -72,7 +72,7 @@ sing-box 的 Compose 默认使用 `ghcr.io/domoxiaojun/sing-box:latest`，可用
 
 ```sh
 sbctl acceptance --base-url http://127.0.0.1:18100 \
-  --public-url http://127.0.0.1:18101 --origin https://sbctl.domob.org \
+  --public-url http://127.0.0.1:18101 --origin https://sbctl.example.com \
   --password-file /opt/sbctl/config/admin.initial --group grp_hk \
   --lifecycle --report /opt/sbctl/data/release-acceptance.json
 ```

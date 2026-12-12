@@ -228,7 +228,7 @@ yxvmhk 使用空的临时 Docker 登录配置成功匿名拉取最终 digest；�
 
 主控资源：Debian 13、amd64、6 CPU、约 11.4 GiB 内存、约 41 GiB 可用磁盘，Docker 29.4.2、Compose v5.1.3。80／443 已由现有服务使用，需按用户提供的管理与订阅域名安排路由，不覆盖其他应用。Tailnet 为自建 head.domob.org，MagicDNS 未启用，不能假设可使用 Tailscale 官方自动证书。
 
-部署前约束：不使用演示数据冒充接管；现有代理凭据只经受控通道导入，保持旧客户端可用；业务变更只管理 AnyTLS／TUIC 入口；API 不直接运行任意 SSH 或 Docker 命令。管理入口与公开订阅入口分开限制。域名已确定为 sbctl.domob.org；按用户最新要求先做内网测试。撤销候选预检失败时保留旧服务，标记撤销受阻并告警。
+部署前约束：不使用演示数据冒充接管；现有代理凭据只经受控通道导入，保持旧客户端可用；业务变更只管理 AnyTLS／TUIC 入口；API 不直接运行任意 SSH 或 Docker 命令。管理入口与公开订阅入口分开限制。域名已确定为 sbctl.example.com；按用户最新要求先做内网测试。撤销候选预检失败时保留旧服务，标记撤销受阻并告警。
 
 实现进展：已建立 Python 3.13.13／uv／.venv 项目和锁文件，加入 API DTO、节点请求摘要契约、认证加密、管理员会话、控制库结构和节点持久账本。首批 7 项测试通过，覆盖已有周期基线、去重、重启累计、缺失／下降计数、账本丢失、密码保护和会话注销；这不代表完整后端或上线已经完成。
 
@@ -236,7 +236,7 @@ yxvmhk 使用空的临时 Docker 登录配置成功匿名拉取最终 digest；�
 
 2026-11-14 实施更新：新增持久 outbox、固定 SSH 协议、节点执行器、启动守卫、独立采集命令、中心快照汇总、订阅原子发布与撤销、完整 19 项管理 API 和维护 CLI。21 项后端测试通过；Linux 镜像内登录→新增→发布→禁用→订阅失效流程通过（节点回执为测试夹具）；375px／1440px 两项浏览器新增和订阅流程通过（浏览器使用演示数据）。生产包不含演示入口，OpenAPI 已由 FastAPI 生成。真实节点接管与实际客户端验证正在进行。
 
-用户现已确定域名 `sbctl.domob.org`，撤销预检失败策略为 **保留旧服务，标记 revoke_blocked 并告警**。公网 DNS 尚未添加；用户最新要求先完成内网测试，因此管理与订阅入口暂时都仅允许 Tailscale 目标接口访问。ovhus 已构建主控镜像、初始化独立主控目录和管理员、配置 TLS 入口；yxvmhk 正在安装受限 helper 与采集器，原凭据通过受控 stdin 导入，不打印或保存到本机文件。
+用户现已确定域名 `sbctl.example.com`，撤销预检失败策略为 **保留旧服务，标记 revoke_blocked 并告警**。公网 DNS 尚未添加；用户最新要求先完成内网测试，因此管理与订阅入口暂时都仅允许 Tailscale 目标接口访问。ovhus 已构建主控镜像、初始化独立主控目录和管理员、配置 TLS 入口；yxvmhk 正在安装受限 helper 与采集器，原凭据通过受控 stdin 导入，不打印或保存到本机文件。
 
 内网验收完成：主控四个服务运行，yxvmhk 当前 revision 3 verified。原 domo 用户保留，验收身份已禁用且历史流量保留；上传 2 MiB、下载 8 MiB 的业务字节对照误差分别为 0.67%／0.56%。旧凭据实际连接失败、两订阅链接 404、旧 revision 2 迟到不恢复授权、主控重建后数据保留均已验证。首次禁用后验证遇到 TIME_WAIT 误判，修复后按原操作恢复，未重复提交或重启；不以本次恢复耗时承诺常态 SLA。公网仍未启用，后续范围及运维细节见 `ops/controller/README.md`。
 
@@ -251,7 +251,7 @@ yxvmhk 使用空的临时 Docker 登录配置成功匿名拉取最终 digest；�
 ## 登录按钮无响应排查（2026-11-15）
 
 - ✅ 1. 核实服务健康，确认 Base UI 默认按钮类型为 `button`，登录按钮缺少 `type="submit"`；生产构建浏览器回归用例复现点击无反馈。
-- ✅ 2. 为登录按钮显式设置提交类型；实测 HTTP 内网地址返回 `ORIGIN_REJECTED`，现有来源白名单及 Secure Cookie 要求使用 `https://sbctl.domob.org`。
+- ✅ 2. 为登录按钮显式设置提交类型；实测 HTTP 内网地址返回 `ORIGIN_REJECTED`，现有来源白名单及 Secure Cookie 要求使用 `https://sbctl.example.com`。
 - ✅ 3. 类型检查、生产构建及生产包检查通过，登录点击回归 1 项通过：点击发出一次请求并显示后端来源错误。本地修复尚未部署；服务器配置未修改，HTTPS 站点仍由用户自行部署。
 
 ## 全面迁移 Go（2026-11-15）
@@ -823,3 +823,29 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 - [x] ✅ 2. 落地 P0 部署隔离与安全加固：新增 `--agent-listen`、`AgentAPI` 直连校验（拒收代理头）与 `AdminOnlyAPI` 路由隔离、`compose.yaml` `network_mode: host` 绑定 `127.0.0.1:18100` 与 `${SBCTL_TAILSCALE_IP}:18100`、Caddy `/s/*` 屏蔽访问日志；TOTP 严格单调 `last_step` 防重放、有界内存短期幂等（不落 SQLite 7 天表）与敏感认证限流；TLS 探测 `dialer.Control` 防 SSRF 与并发超时；同键并发幂等锁与订阅防爬虫落盘/清洗。
 - [x] ✅ 3. 落地 P1 多节点性能与数据卫生及 P2 轻量化清理：只读预检 + `AgentHub.WorkSignal` 消除空闲 SQLite 写锁风暴、`Reconcile` 指纹跳过与磁盘目录自愈、离线 Agent 跳过配置拉取、`DeleteNode` 清理 `control.db` 残留 meta 与 `traffic.db` 运行时表并保留历史配额账本、过期会话/命令/注册码清理、移除死代码 `ledger` 迁移与冗余前端 `cn` 依赖。
 - [x] ✅ 4. 同步升级版本至 `0.13.0`（`internal/sbctl/common.go`、`contracts/openapi.json`、`ops/controller/Dockerfile`、前端 demo/测试及发布文档），准备提交与打标 `v0.13.0`（待用户确认后推送触发 CI 双架构发版）。
+
+## 2026-12-12 生产就绪全面优化（50–100 节点 / 2000+ 用户扩容、安全、运维与全栈验证）
+
+- [x] ✅ 1. **后端确定性与可观测性（阶段 1）**：新增 `internal/sbctl/observability.go` 落地 `slog` JSON/文本日志、路径与异常脱敏、panic 恢复与 Prometheus `/metrics` 指标（限定回环直连无代理头或有效管理员会话读取）；补齐 `X-Request-Id` / HSTS、`healthcheck` 子命令与多端口服务优雅关闭；消除自动禁用 TOCTOU、`DeleteNode` 告警与 `traffic.db` 运行时清理缺口、`historyCache` 字节计量、`agent_commands` 终态与 90 天历史裁剪，并修复 `ResetSubscription` 重复获取 `Public.Lock()` 引发的 5 秒文件锁重入自死锁。
+- [x] ✅ 2. **轻量化大容量扩展（阶段 2）**：调整 `MaxUsers` 至 5000、`maxNodeCredentials` 至 4000、`connections` 行数上限 500000 配合 `incremental_vacuum`、增量 `user_quota` 节点缓存与 SQLite `NewBackup.Step(256)` 增量备份及 `restoreController` 路径重写；实现 `PublicStore` 内存索引缓存、`PublicIndexBatch` 分段原子发布、`publicAccessWriter` 异步合批落盘（含 5s 同 IP 爬虫去重与 `ReadAccess` 内存实时合并）以及超过 10 位用户的 `SaveGroup` 变更异步下发。
+- [x] ✅ 3. **安全加固、批量 API 与契约同步（阶段 3）**：节点绑定预设 `PrivateKey`/`ServerPassword` 采用 `enc:` 对称加密存储、Argon2id 密码验证移出写事务配合 `loginSlots` 并发保护、启用 16-hex 恢复码并向下兼容旧 8-hex、Webhook 加固 SSRF 拨号拦截与 `X-Sbctl-Signature` HMAC-SHA256 签名、`Worker` 自动 TLS 证书巡检、`RotateMasterKey` / `sbctl rotate-key` 离线全表重加密轮换并清空全部历史会话；新增 `POST /api/v1/alerts/ack-batch` 与 `POST /api/v1/users/batch-metadata` 并同步 `contracts/openapi.json` 及 `schema.d.ts`。
+- [x] ✅ 4. **容器脚本、CI/Release 门禁与资产脱敏（阶段 4）**：加固 `sing-box` Compose 模板（`no-new-privileges`、`cap_drop: ALL`、`mem_limit`、`pids_limit` 等）及 `ops/controller/` 镜像/反代/备份脚本，归档旧脚本 `prepare_control.sh` 与 `verify-node.sh` 至 `ops/legacy/`，升级 CI/Release 门禁（`actionlint`/`shellcheck`/`govulncheck`/`sbom`/`provenance`/运行时冒烟）并彻底脱敏仓库内泄漏的真实域名/IP/本地用户名。
+- [x] ✅ 5. **前端健壮性与生产包隔离（阶段 5）**：新增 `web/src/lib/timezone.ts` 统一时区/DST 处理并重构 `format.ts`、`pending-request.ts` 容错、401/403 CSRF Single-Flight 与请求超时/非 JSON 兜底、节点与用户分页开关（保留 `page_size=8` 默认值）及批量运营操作、SSE 与图表绘制、`vite.config.ts` & `check-production.mjs` demo 代码打包隔离校验。
+- [x] ✅ 6. **全栈回归验证（阶段 6）**：补齐 `internal/sbctl/production_readiness_test.go`（13 个无端口监听 `TestProdReady*` 单元测试与 OpenAPI Schema 校验）与 `web/tests/production-readiness.test.ts`（7 个 Vitest 回归），完成全套本地前后端构建、静态检查、Shell 语法检查与历史脱敏复检。
+
+## 2026-12-12 修复生产就绪审查问题
+
+- [x] ✅ 1. 修复订阅发布、撤销与失败重试，验证 5000 用户索引和重置历史。
+- [x] ✅ 2. 修复主密钥持久化、轮换恢复、嵌套任务密文和部署说明。
+- [x] ✅ 3. 修复发布工作流、备份脚本、跨进程订阅指标及丢弃计数。
+- [x] ✅ 4. 修复夏令时转换以及批量调整误清空到期时间。
+- [x] ✅ 5. 执行项目检查和故障回归，记录验证范围。
+
+本地验证通过。Go 全量 vet 与竞争检测覆盖索引失败重试、历史残留撤销、5000 条索引、轮换中断及任务解密、节点清理和告警投递。独立进程冒烟验证订阅指标、在线备份、隔离恢复和 doctor。Node 26.12.1 / pnpm 12.18.0 下通过 46 项 Vitest、类型检查、OpenAPI 一致性、生产构建与 Chromium 批量调整回归。ESLint 无错误，保留 3 条既有 Fast Refresh 警告。Actionlint、ShellCheck 和运维文档本地链接检查通过。未执行容器、远程 CI 或 VPS 部署，5000 条验证限于索引读写。
+
+## 2026-12-12 更新 ovhus 主控和 yxvmhk 节点
+
+- [x] ✅ 1. 核实远程 Compose、服务版本、持久化目录和可用升级来源。
+- [ ] 2. 准备并验证配套构建和回滚点。
+- [ ] 3. 通过远程 Compose 更新主控和订阅服务。
+- [ ] 4. 通过远程 Compose 更新 sing-box，核对 Agent、流量、订阅和版本。

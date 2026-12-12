@@ -1,6 +1,6 @@
 {
   "checked_at": "2026-11-14T19:56:29.495Z",
-  "origin": "https://sbctl.domob.org",
+  "origin": "https://sbctl.example.com",
   "login": "passed",
   "live_api": "passed",
   "scope_switching": "passed",

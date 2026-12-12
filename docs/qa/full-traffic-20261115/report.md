@@ -36,7 +36,7 @@ VMess 测试窗口有少量背景流量，两个下载增量相对 HTTP 正文�
 - Go vet、竞争检测测试、Linux amd64/arm64 静态构建通过。
 - TypeScript、契约漂移检查、6 项前端测试、生产构建通过；ESLint 只有 3 项此前存在的 react-refresh 警告。
 - 375/1440 px 的统计范围与节点管理重点浏览器回归共 4 项通过。
-- 使用线上 `https://sbctl.domob.org` 完成真实登录，读取真实 `/api/v1/traffic`，确认 19/19 当前入口、非零 VMess/SS/本地用户数据和当前数据质量；两种宽度切换三个视图均成功，无页面脚本错误，最后注销。见[线上浏览器回执](browser-live.json)、[桌面入口截图](live-inbounds-1440.png)、[手机入口截图](live-inbounds-375.png)、[本地用户截图](live-local-users-1440.png)。
+- 使用线上 `https://sbctl.example.com` 完成真实登录，读取真实 `/api/v1/traffic`，确认 19/19 当前入口、非零 VMess/SS/本地用户数据和当前数据质量；两种宽度切换三个视图均成功，无页面脚本错误，最后注销。见[线上浏览器回执](browser-live.json)、[桌面入口截图](live-inbounds-1440.png)、[手机入口截图](live-inbounds-375.png)、[本地用户截图](live-local-users-1440.png)。
 
 页面显示“历史有 8 处缺口”，记录之前和本轮内核运行周期切换可能遗漏的采样尾部；当前新鲜度为 current、计数状态为 ok。没有清除缺口标记，也未将未采集历史伪装为准确累计。
 

@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/netip"
 	"net/url"
-	"os"
 	"sort"
 	"strconv"
 	"strings"
@@ -292,6 +291,23 @@ func renderSingleContainerCompose(controlURL, nodeID, code string, draft NodeDra
     container_name: %s
     network_mode: host
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+    mem_limit: 512m
+    pids_limit: 256
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       SBCTL_CONTROL_URL: %s
       SBCTL_NODE_ID: %s
@@ -358,7 +374,8 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, draft.ID)
 		image := pinnedNodeImageWithPrefixes(c.Settings.AgentImage, c.Settings.AllowedAgentImagePrefixes)
-		binding := M{"bootstrap_image": image, "bootstrap_interface": resolved.TrafficInterface, "bootstrap_draft": draft, "bootstrap_control_url": baseURL, "bootstrap_anytls": tls, "bootstrap_presets": resolved.Presets, "config_dir": draft.ConfigDir}
+		storedPresets := encryptBindingPresets(c.Vault, resolved.Presets)
+		binding := M{"bootstrap_image": image, "bootstrap_interface": resolved.TrafficInterface, "bootstrap_draft": draft, "bootstrap_control_url": baseURL, "bootstrap_anytls": tls, "bootstrap_presets": storedPresets, "config_dir": draft.ConfigDir}
 		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,?)", draft.ID, string(canonical(binding)))
 		if billing != nil {
 			saveNodeBilling(d, draft.ID, billing)
@@ -643,7 +660,7 @@ func (w *Worker) RunNodeJob(job M) {
 			d.Exec("UPDATE node_jobs SET state=?,result_json=?,error_code=?,message=?,updated_at=?,lease_owner=NULL,lease_until=? WHERE id=? AND lease_owner=?", state, output, code, message, now(), nextAttempt, job["id"], w.Owner)
 		})
 	}); dbErr != nil {
-		fmt.Fprintln(os.Stderr, "node_job_finish:", PublicFault(dbErr).Code)
+		logInternalError("node_job_finish", dbErr, "job_id", str(job["id"]))
 	}
 }
 func DiscoveryExport(path string) {

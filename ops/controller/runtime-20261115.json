@@ -7,7 +7,7 @@
   "database_schema_version": "2",
   "data_policy": "fresh initialization; old sbctl users, sessions and traffic not migrated",
   "controller": "ovhus",
-  "controller_address": "100.70.0.9",
+  "controller_address": "100.64.0.9",
   "controller_image": "sbctl-control:0.4.0",
   "managed_node": "yxvmhk",
   "node_binary_version": "0.4.0",
@@ -23,13 +23,13 @@
   "ledger_id": "ledger_1b56f2ae913d7099ccc1ac318c2d5124",
   "snapshot_seq_at_validation": 582,
   "revoke_preflight_policy": "preserve",
-  "domain": "sbctl.domob.org",
+  "domain": "sbctl.example.com",
   "site_managed_by": "user",
-  "allowed_origin": "https://sbctl.domob.org",
+  "allowed_origin": "https://sbctl.example.com",
   "secure_cookie": true,
   "api_bindings": [
     "127.0.0.1:18100",
-    "100.70.0.9:18100"
+    "100.64.0.9:18100"
   ],
   "subscription_binding": "127.0.0.1:18101",
   "public_subscription_enabled": false,

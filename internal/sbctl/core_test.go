@@ -31,6 +31,7 @@ func expectFault(t *testing.T, code string, fn func()) {
 func testControl(t *testing.T) *Control {
 	t.Helper()
 	dir := t.TempDir()
+	t.Cleanup(publicAccessWriter.flushOnce)
 	s := DefaultSettings()
 	s.ControlDB = filepath.Join(dir, "control.db")
 	s.KeyFile = filepath.Join(dir, "key")

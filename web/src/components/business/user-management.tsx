@@ -12,6 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DataState } from './common'
 import { formatBytes, formatTime } from '@/lib/format'
+import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/lib/timezone'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 
 const GIB = 1073741824n
@@ -28,17 +29,7 @@ function gibTextToBytes(raw: string): string {
   return (BigInt(Math.round(n * 100)) * GIB / 100n).toString()
 }
 function toLocalInput(iso?: string | null): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const pad = (v: number) => String(v).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
-}
-function fromLocalInput(raw: string): string | null {
-  const trimmed = raw.trim()
-  if (!trimmed) return null
-  const d = new Date(trimmed)
-  return Number.isNaN(d.getTime()) ? null : d.toISOString()
+  return formatDateTimeLocalInput(iso)
 }
 function useUserRefresh() {
   const client = useQueryClient()
@@ -47,7 +38,7 @@ function useUserRefresh() {
 export function EditUserButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [name, setName] = useState(user.display_name), [note, setNote] = useState(user.note), [expiresLocal, setExpiresLocal] = useState(() => toLocalInput(user.expires_at)), [quotaGib, setQuotaGib] = useState(() => bytesToGibText(user.quota_limit_bytes)), [key, setKey] = useState('')
   const refresh = useUserRefresh(), id = useId()
-  const edit = useMutation({ mutationFn: () => api.editUser(user.id, { version: user.metadata_version, display_name: name.trim(), note, expires_at: fromLocalInput(expiresLocal), quota_limit_bytes: gibTextToBytes(quotaGib) }, key), onSuccess: async () => { setOpen(false); await refresh() } })
+  const edit = useMutation({ mutationFn: () => api.editUser(user.id, { version: user.metadata_version, display_name: name.trim(), note, expires_at: parseDateTimeLocalInput(expiresLocal, undefined, user.expires_at), quota_limit_bytes: gibTextToBytes(quotaGib) }, key), onSuccess: async () => { setOpen(false); await refresh() } })
   return <><Button variant="outline" onClick={() => { setName(user.display_name); setNote(user.note); setExpiresLocal(toLocalInput(user.expires_at)); setQuotaGib(bytesToGibText(user.quota_limit_bytes)); setKey(crypto.randomUUID()); edit.reset(); setOpen(true) }}><Pencil size={14} />编辑</Button><Dialog open={open} onOpenChange={v => { if (!edit.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>编辑用户资料</DialogTitle><DialogDescription>修改「{user.display_name}」的资料、有效期与订阅配额信息；身份和已有授权不变。</DialogDescription></DialogHeader><form className="space-y-4" onSubmit={e => { e.preventDefault(); edit.mutate() }}><div className="field"><Label htmlFor={`${id}-name`}>用户名称</Label><Input id={`${id}-name`} value={name} required maxLength={40} onChange={e => { setName(e.target.value); setKey(crypto.randomUUID()) }} /></div><div className="grid gap-4 sm:grid-cols-2"><div className="field"><div className="flex items-center justify-between"><Label htmlFor={`${id}-exp`}>到期时间</Label>{expiresLocal && <button type="button" className="text-xs text-primary underline" onClick={() => { setExpiresLocal(''); setKey(crypto.randomUUID()) }}>清空（永久）</button>}</div><Input id={`${id}-exp`} type="datetime-local" value={expiresLocal} onChange={e => { setExpiresLocal(e.target.value); setKey(crypto.randomUUID()) }} /></div><div className="field"><Label htmlFor={`${id}-quota`}>订阅配额 (GiB)</Label><Input id={`${id}-quota`} type="number" min="0" step="0.5" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(crypto.randomUUID()) }} /></div></div><div className="field"><Label htmlFor={`${id}-note`}>备注</Label><Textarea id={`${id}-note`} value={note} maxLength={160} onChange={e => { setNote(e.target.value); setKey(crypto.randomUUID()) }} /></div>{edit.error && <p role="alert" className="field-error">{edit.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={edit.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={edit.isPending || !name.trim()} type="submit">{edit.isPending ? '正在保存…' : '保存资料'}</Button></DialogFooter></form></DialogContent></Dialog></>
 }
 export function ArchiveUsersButton({ users, restore = false, onDone }: { users: User[]; restore?: boolean; onDone?: () => void }) {

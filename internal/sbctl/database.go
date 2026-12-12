@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -96,8 +98,8 @@ var dbPool = struct {
 
 func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB {
 	u := url.URL{Scheme: "file", Path: path}
-	pragmas := make([]string, 0, 2+len(extraPragmas))
-	pragmas = append(pragmas, "foreign_keys(1)", "busy_timeout(5000)")
+	pragmas := make([]string, 0, 4+len(extraPragmas))
+	pragmas = append(pragmas, "foreign_keys(1)", "busy_timeout(10000)", "cache_size(-16384)", "temp_store(MEMORY)")
 	pragmas = append(pragmas, extraPragmas...)
 	q := url.Values{"mode": {mode}, "_pragma": pragmas}
 	u.RawQuery = q.Encode()
@@ -251,7 +253,26 @@ func connectMode(path, mode string) (*sql.DB, *sql.Conn) {
 	return db, conn
 }
 
+func incrementalVacuum(path string, pages int) {
+	if pages <= 0 || strings.TrimSpace(path) == "" {
+		return
+	}
+	_ = Attempt(func() {
+		_, conn, release := pooledDB(path, true)
+		defer func() {
+			_ = conn.Close()
+			release()
+		}()
+		_, _ = conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages))
+	})
+}
+
 func transaction(path string, write bool, fn func(*DB)) {
+	txStart := time.Now()
+	committed := false
+	defer func() {
+		globalMetrics.observeDB(path, write, committed, time.Since(txStart))
+	}()
 	h, conn, release := pooledDB(path, write)
 	defer func() {
 		_ = conn.Close()
@@ -277,7 +298,6 @@ func transaction(path string, write bool, fn func(*DB)) {
 	} else {
 		d.Exec("BEGIN")
 	}
-	committed := false
 	defer func() {
 		if !committed {
 			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
@@ -404,6 +424,9 @@ func initialize(path, kind string) {
 	defer db.Close()
 	defer conn.Close()
 	d := &DB{conn}
+	if integer(d.Value("SELECT count(*) FROM sqlite_master")) == 0 {
+		d.Exec("PRAGMA auto_vacuum=INCREMENTAL")
+	}
 	modeStr := str(d.Value("PRAGMA journal_mode=WAL"))
 	if modeStr != "wal" && modeStr != "memory" {
 		fail("JOURNAL_MODE", "无法设置 WAL 日志模式", 503)

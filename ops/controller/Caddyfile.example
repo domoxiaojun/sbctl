@@ -1,9 +1,14 @@
-# Automatic HTTPS reverse proxy template for Caddy v2.
+# Automatic HTTPS reverse proxy template for Caddy v2 (requires Caddy >= 2.8 for log_skip).
 # Replace panel.example.com before enabling.
 panel.example.com {
-    # Block public access to internal node Agent control endpoints.
-    @agent path /api/v1/agent/*
+    header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+
+    # Block public access to internal node Agent control endpoints and Prometheus metrics.
+    @agent path /api/v1/agent /api/v1/agent/*
     respond @agent 403
+
+    @metrics path /metrics
+    respond @metrics 403
 
     # Real-time SSE live traffic stream (no response buffering).
     @sse path /api/v1/traffic/live/stream

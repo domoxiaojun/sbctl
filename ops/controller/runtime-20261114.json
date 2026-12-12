@@ -1,7 +1,7 @@
 {
   "controller": "ovhus",
-  "controller_address": "100.70.0.9",
-  "domain": "sbctl.domob.org",
+  "controller_address": "100.64.0.9",
+  "domain": "sbctl.example.com",
   "access": "loopback-backends-only",
   "site_configured": false,
   "site_managed_by": "user",

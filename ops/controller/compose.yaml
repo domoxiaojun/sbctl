@@ -6,44 +6,53 @@ x-common: &common
   security_opt: [no-new-privileges:true]
   restart: unless-stopped
   tmpfs: ["/tmp:size=32m,mode=1777"]
+  pids_limit: 256
+  ulimits:
+    nofile:
+      soft: 65536
+      hard: 65536
   environment:
     SBCTL_CONFIG: /opt/sbctl/config/server.toml
   logging:
     driver: json-file
-    options: {max-size: 5m, max-file: "2"}
+    options:
+      max-size: "20m"
+      max-file: "5"
 services:
   api:
     <<: *common
     network_mode: host
+    mem_limit: 1g
     stop_grace_period: 30s
     command: [serve, --listen, "127.0.0.1:18100", --agent-listen, "${SBCTL_AGENT_LISTEN:-${SBCTL_TAILSCALE_IP:?set SBCTL_TAILSCALE_IP in .env}:18100}"]
     environment:
       SBCTL_CONFIG: /opt/sbctl/config/server.toml
       SBCTL_ACCESS_DIR: /data/subscription-access
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18100/readyz"]
+      test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://127.0.0.1:18100/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 15s
     volumes:
-      - /opt/sbctl/config/server.toml:/opt/sbctl/config/server.toml:ro
-      - /opt/sbctl/config/master.key:/run/secrets/master.key:ro
-      - /opt/sbctl/data/traffic:/data/traffic
-      - /opt/sbctl/data/control:/data/control
-      - /opt/sbctl/data/publication:/data/publication
-      - /opt/sbctl/data/subscription-access:/data/subscription-access:ro
-      - /opt/sbctl/data/telemetry:/data/telemetry
-      - /opt/sbctl/data/inventory:/data/inventory
-      - /opt/sbctl/data/discovery:/data/discovery:ro
-      - ${SBCTL_BACKUP_DIR:-/opt/sbctl/backups/controller}:/data/backups
+      - ${SBCTL_ROOT:-/opt/sbctl}/config/server.toml:/opt/sbctl/config/server.toml:ro
+      - ${SBCTL_ROOT:-/opt/sbctl}/config/master.key:/run/secrets/master.key:ro
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/traffic:/data/traffic
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/control:/data/control
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/publication:/data/publication
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/subscription-access:/data/subscription-access:ro
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/telemetry:/data/telemetry
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/inventory:/data/inventory
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/discovery:/data/discovery:ro
+      - ${SBCTL_BACKUP_DIR:-${SBCTL_ROOT:-/opt/sbctl}/backups/controller}:/data/backups
   subscriptions:
     <<: *common
     network_mode: host
     user: 10003:10003
+    mem_limit: 256m
     command: [subscriptions, --listen, "127.0.0.1:18101"]
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:18101/healthz"]
+      test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://127.0.0.1:18101/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -53,5 +62,5 @@ services:
       SBCTL_ACCESS_DIR: /data/subscription-access
       SBCTL_TRUSTED_PROXIES: ${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
     volumes:
-      - /opt/sbctl/data/publication/subscriptions:/data/subscriptions:ro
-      - /opt/sbctl/data/subscription-access:/data/subscription-access
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/publication/subscriptions:/data/subscriptions:ro
+      - ${SBCTL_ROOT:-/opt/sbctl}/data/subscription-access:/data/subscription-access

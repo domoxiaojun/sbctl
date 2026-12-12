@@ -6,6 +6,63 @@ export class ApiError extends Error {
 }
 export const isDemo = import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true'
 let csrfToken = ''
+let csrfRefreshPromise: Promise<Schema['Session']> | null = null
+let lastExpiredAt = 0
+
+function emitSessionExpired() {
+  if (typeof window === 'undefined') return
+  const now = Date.now()
+  if (now - lastExpiredAt < 50) return
+  lastExpiredAt = now
+  window.dispatchEvent(new Event('sbctl-session-expired'))
+}
+
+function requestTimeoutMs(path: string): number {
+  if (
+    path === '/system/backup' ||
+    path === '/node-jobs' ||
+    path.endsWith('/tls-check') ||
+    path.endsWith('/ledger/replace')
+  ) {
+    return 120_000
+  }
+  return 25_000
+}
+
+function composeSignal(timeoutMs: number, external?: AbortSignal): { signal?: AbortSignal; isTimeout: () => boolean; cleanup: () => void } {
+  let timedOut = false
+  if (typeof AbortController === 'undefined') {
+    return { signal: external, isTimeout: () => timedOut, cleanup: () => {} }
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort(new DOMException('Request timeout', 'TimeoutError'))
+  }, timeoutMs)
+  const onAbort = () => controller.abort(external?.reason)
+  if (external) {
+    if (external.aborted) controller.abort(external.reason)
+    else external.addEventListener('abort', onAbort, { once: true })
+  }
+  return {
+    signal: controller.signal,
+    isTimeout: () => timedOut,
+    cleanup: () => {
+      clearTimeout(timer)
+      external?.removeEventListener('abort', onAbort)
+    },
+  }
+}
+
+async function refreshSessionSingleFlight(signal?: AbortSignal): Promise<Schema['Session']> {
+  if (!csrfRefreshPromise) {
+    csrfRefreshPromise = api.session(signal).finally(() => {
+      csrfRefreshPromise = null
+    })
+  }
+  return csrfRefreshPromise
+}
+
 async function transport(request: Request): Promise<Response> {
   if (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true') {
     const { demoFetch } = await import('../demo/transport')
@@ -13,34 +70,58 @@ async function transport(request: Request): Promise<Response> {
   }
   return fetch(request)
 }
+
 async function request<T>(path: string, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, retriedCsrf = false): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken
   if (key) headers['Idempotency-Key'] = key
+
+  const composed = composeSignal(requestTimeoutMs(path), signal)
   let response: Response
   try {
     response = await transport(new Request(new URL(`/api/v1${path}`, location.origin), {
-      method, headers, credentials: 'same-origin', cache: 'no-store', signal,
+      method,
+      headers,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: composed.signal,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }))
   } catch (error) {
+    if (composed.isTimeout() || (error instanceof Error && error.name === 'TimeoutError')) {
+      throw new ApiError('REQUEST_TIMEOUT', '请求超时，请检查主控负载或网络连接。', 0)
+    }
     if (error instanceof Error && error.name === 'AbortError') throw error
     throw new ApiError('API_UNAVAILABLE', '无法连接管理服务，请稍后重试。')
+  } finally {
+    composed.cleanup()
   }
+
   if (response.status === 204) return undefined as T
   if (!response.headers.get('content-type')?.includes('application/json')) {
     throw new ApiError('API_UNAVAILABLE', '管理 API 尚未接入或暂不可用，请检查服务连接。', response.status)
   }
-  const result = await response.json()
+
+  let result: { code?: string; message?: string }
+  try {
+    result = await response.json() as { code?: string; message?: string }
+  } catch {
+    throw new ApiError('API_UNAVAILABLE', '管理 API 返回异常响应，请检查反代或服务状态。', response.status)
+  }
+
   if (!response.ok) {
-    if (response.status === 401 && path !== '/session' && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code)) window.dispatchEvent(new Event('sbctl-session-expired'))
+    if (response.status === 401 && path !== '/session' && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code ?? '')) {
+      csrfToken = ''
+      emitSessionExpired()
+    }
     if (response.status === 403 && result.code === 'CSRF_REJECTED' && !retriedCsrf && method !== 'GET' && !(path === '/session' && method === 'POST')) {
       try {
-        await api.session(signal)
+        await refreshSessionSingleFlight(signal)
       } catch (refreshError) {
         if (refreshError instanceof ApiError && refreshError.status === 401) {
-          window.dispatchEvent(new Event('sbctl-session-expired'))
+          csrfToken = ''
+          emitSessionExpired()
         }
         throw refreshError
       }
@@ -50,11 +131,13 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
   }
   return result as T
 }
+
 function query(filters: Filters | Record<string, string | number | undefined> = {}) {
   const params = new URLSearchParams()
   Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)) })
   return params.size ? `?${params}` : ''
 }
+
 export const api = {
   session: async (signal?: AbortSignal) => {
     const session = await request<Schema['Session']>('/session', 'GET', undefined, undefined, signal)
@@ -101,6 +184,7 @@ export const api = {
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['NodeSaved']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
+  batchEditUsers: (body: Schema['BatchUserMetadataInput'], key: string) => request<Schema['BatchUserMetadataResult']>('/users/batch-metadata', 'POST', body, key),
   archiveUsers: (body: Schema['ArchiveUsers'], key: string) => request<Schema['ArchiveResult']>('/users/archive', 'POST', body, key),
   deleteUsers: (body: Schema['DeleteUsers'], key: string) => request<Schema['ArchiveResult']>('/users/delete', 'POST', body, key),
   resetSubscription: (id: string, body: Schema['ResetSubscription'], key: string) => request<Schema['SubscriptionResetResult']>(`/users/${encodeURIComponent(id)}/subscription-reset`, 'POST', body, key),
@@ -127,6 +211,7 @@ export const api = {
   findRequest: (key: string) => request<Schema['Accepted']>(`/requests/${encodeURIComponent(key)}`),
   alerts: (f?: Filters, signal?: AbortSignal) => request<Schema['AlertPage']>(`/alerts${query(f)}`, 'GET', undefined, undefined, signal),
   acknowledge: (id: string, key: string) => request<Schema['Alert']>(`/alerts/${encodeURIComponent(id)}/ack`, 'POST', undefined, key),
+  acknowledgeAlertsBatch: (body: Schema['AckAlertsBatchInput'], key: string) => request<Schema['AckAlertsBatchResult']>('/alerts/ack-batch', 'POST', body, key),
   subscription: (id: string, signal?: AbortSignal) => request<Schema['Subscription']>(`/users/${encodeURIComponent(id)}/subscription`, 'GET', undefined, undefined, signal),
   subscriptionPublications: (id: string, revision?: number, signal?: AbortSignal) => request<Schema['SubscriptionPublications']>(`/users/${encodeURIComponent(id)}/subscription/publications${query({ revision })}`, 'GET', undefined, undefined, signal),
   subscriptionLink: (id: string, key: string) => request<Schema['SubscriptionLink']>(`/users/${encodeURIComponent(id)}/subscription-link`, 'POST', undefined, key),

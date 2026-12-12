@@ -4,7 +4,7 @@
 
 ## 服务结构
 
-主控在 ovhus（100.70.0.9），由 `/opt/sbctl/compose.yaml` 管理两个隔离服务：
+主控部署（示例内网 `100.64.0.9`），由 `/opt/sbctl/compose.yaml` 管理两个隔离服务：
 
 | 服务 | 命令 | 职责 |
 | --- | --- | --- |
@@ -13,23 +13,27 @@
 
 worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel N`（1–32）调整。同一节点的授权任务仍然逐个执行，改动节点的维护任务与该节点的授权任务互斥；worker 始终留一路给授权与撤销，节点任务最多占用 N-1 路，因此一台节点的长时间维护或失联不再拖住其它节点的撤销。sync 并行拉取、串行入库。需要恢复逐台串行时在 Compose 的 `command` 中加 `--parallel 1`。
 
-稳定主控可按 `latest` 或 `v0.13.0` 标签拉取，配套 `v1.14.4-sbctl.3` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
+稳定主控可按 `latest` 或 `v0.13.1` 标签拉取，配套 `v1.14.4-sbctl.3` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
 
 | 请求 | 后端地址 |
 | --- | --- |
 | 页面及 `/api/v1` | `http://127.0.0.1:18100` |
-| Tailscale 页面直连 | `http://100.70.0.9:18100` |
+| Tailscale 页面直连 | `http://100.64.0.9:18100` |
 | `/s/` 订阅路径 | `http://127.0.0.1:18101`，保留完整路径 |
 | 就绪与健康 | `GET /readyz`（检查双库、Worker 活性）、`GET /api/v1/system/health` |
+| Prometheus 指标 | `GET /metrics`（仅允许本机直连回环或已登录管理员会话访问，勿通过公网反代暴露） |
 
 ## 从零冷启动主控
 
-仓库提供了全自动化一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh)、目录准备脚本 [prepare_control.sh](prepare_control.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)，以及生产反代配置模板（[nginx-site.example.conf](nginx-site.example.conf) / [Caddyfile.example](Caddyfile.example)）：
+仓库提供了全自动化一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)，以及生产反代配置模板（[nginx-site.example.conf](nginx-site.example.conf) / [Caddyfile.example](Caddyfile.example)）（早期宿主初始化脚本 `prepare_control.sh` 等已归档至 [../legacy/](../legacy/)）：
 
-1. 执行 `sudo bash ops/controller/prepare_control.sh` 创建 `/opt/sbctl` 下的标准目录及权限（包括 `10001:10001` 主控运行目录、`/opt/sbctl/backups/controller`、`/opt/sbctl/data/subscription-access` 与 `10003:10003` 订阅只读目录）。
-2. 复制并配置 `.env`（至少填写 `SBCTL_TAILSCALE_IP=<主控 Tailscale IP>`）及 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml) 填写 `public_base_url`、`allowed_origins`、`agent_control_url` 等）。
-3. 运行 `sudo bash ops/controller/bootstrap-controller.sh`：通过临时初始化容器自动生成主密钥、SQLite 表与随机初始管理员密码（写入 `/opt/sbctl/config/admin.initial`），规避 Compose 只读空文件挂载坑后拉起 `api` 与 `subscriptions` 两个容器，并等待 `/readyz` 就绪。
-4. 参考 [nginx-site.example.conf](nginx-site.example.conf) 或 [Caddyfile.example](Caddyfile.example) 配置公网 HTTPS 反向代理（显式拦截 `/api/v1/agent/` 返回 403，为 `/api/v1/traffic/live/stream` 关闭缓冲并延长 `proxy_read_timeout`，将 `/s/` 转发到 `18101` 并关闭访问日志以保护订阅令牌隐私）。
+1. 运行 `sudo SBCTL_DOMAIN=panel.example.com SBCTL_TAILSCALE_IP=100.64.0.9 bash ops/controller/bootstrap-controller.sh`：自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码，规避只读空文件挂载问题后拉起 `api` 与 `subscriptions` 两个容器，最后联合检查 `127.0.0.1:18100/readyz`、`127.0.0.1:18101/healthz` 与 Tailscale Agent 端口就绪。
+2. 如需自定义主控参数，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，可配置 `max_connection_rows`、`tls_auto_check_hours`、`alert_webhook_secret` 等）后重启主控服务。
+3. 参考 [nginx-site.example.conf](nginx-site.example.conf) 或 [Caddyfile.example](Caddyfile.example) 配置公网 HTTPS 反向代理（显式对 `/api/v1/agent` 及 `/api/v1/agent/*`、`/metrics` 返回 `403`，开启 TLS 1.2/1.3 与 HSTS，为 `/api/v1/traffic/live/stream` 关闭 `gzip` 与缓冲并延长 `proxy_read_timeout`，将 `/s/` 转发到 `18101` 并配置限流与关闭访问日志）。
+
+订阅服务每 5 秒将请求数和审计队列丢弃数原子写入共享访问目录的 `.metrics.json`。主控只读采集，快照缺失、异常或超过 20 秒时，`sbctl_subscription_metrics_up` 为 0，省略对应计数。独立部署时两个进程应配置同一访问目录，订阅进程可写，主控只读。重启订阅服务会重置计数。
+
+如需定期或应急离线轮换 `master.key`，可执行 `sbctl rotate-key --generate`（详见 [backup.md](backup.md)）。
 
 ## 安全与运维增强（v0.13.0 生产级加固）
 
@@ -40,11 +44,11 @@ worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel 
 - **零 SSH 多协议首启与 TLS 自动续期目录挂载**：新增节点“新 VPS 快速部署”支持开箱即用选择免证书协议（**VLESS + Reality** 自动生成 X25519 密钥对与 ShortID、**Shadowsocks 2022** 自动生成 PSK）及共享 TLS 协议（**TUIC v5**、**Hysteria2**、**Trojan**、**VMess**），还支持通过 `server.toml` 的 `allowed_agent_image_prefixes` 开放私有镜像仓库前缀；TLS 挂载新增**目录挂载（`mount_dir: true`）**以直接兼容 `/etc/letsencrypt/` 符号链接与 `acme.sh` 原子覆盖续期。
 - **Web 确认账本换代、TLS 证书到期检测与批量建用户**：发生 `LEDGER_CHANGED` 断档时（例如节点重装/换卷）在节点详情展示「账本换代待确认」卡片，管理员点击即可确认并延续历史用量（不再强制登录宿主操作）；节点详情提供**「TLS 证书到期检测」**（<14 天预警、过期触发高危告警、QUIC/UDP 自动跳过）与用户页**「批量添加」**（单次 1–50 位用户聚合下发，仅触发一次容器配置变更）。
 
-HTTPS 站点由用户部署。应用仍允许来源 `https://sbctl.domob.org`，会话 Cookie 带 Secure 属性，浏览器登录必须通过该 HTTPS 来源。HTTP 内网直连可查看页面和健康状态，但不支持登录。**安全提醒**：公网反代仅应暴露管理界面与 `/s/` 订阅路径，务必屏蔽或拒绝转发 `/api/v1/agent/`——新版 Compose 采用 `network_mode: host` 并通过 `--agent-listen "${SBCTL_TAILSCALE_IP:?}:18100"` 将 Agent 控制通道独立绑定至 Tailscale 网卡，管理端口（`127.0.0.1:18100`）不再挂载 `/api/v1/agent/*`，同时 `AgentAPI` 强制直连源 IP 校验并拒绝任何 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 代理转发头。Compose 模板通过 `SBCTL_TAILSCALE_IP` 绑定管理网监听地址、`SBCTL_BACKUP_DIR` 挂载一致性备份目录（容器内 `/data/backups`）、`SBCTL_TRUSTED_PROXIES`（`subscriptions` 在 `network_mode: host` 下默认 `127.0.0.1,::1`）配置受信任反代来源，并内置 Docker `healthcheck`（`api` 探测 `/readyz`，`subscriptions` 探测 `/healthz`）与 `stop_grace_period: 30s` 配合 HTTP 服务优雅关闭实时 SSE 流。
+HTTPS 站点由用户部署。应用仍允许配置来源如 `https://sbctl.example.com`，会话 Cookie 带 Secure 属性，浏览器登录必须通过该 HTTPS 来源。HTTP 内网直连可查看页面和健康状态，但不支持登录。**安全提醒**：公网反代仅应暴露管理界面与 `/s/` 订阅路径，务必屏蔽或拒绝转发 `/api/v1/agent` 及 `/metrics`——新版 Compose 采用 `network_mode: host` 并通过 `--agent-listen "${SBCTL_TAILSCALE_IP:?}:18100"` 将 Agent 控制通道独立绑定至 Tailscale 网卡，管理端口（`127.0.0.1:18100`）不再挂载 `/api/v1/agent/*`，同时 `AgentAPI` 强制直连源 IP 校验并拒绝任何 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 代理转发头。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_TAILSCALE_IP`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
 
 登录限流在 15 分钟窗口内按三层计数：同一来源对同一账号 10 次、同一来源 30 次、同一账号全部来源合计 100 次。单个来源耗尽的只是自己的额度，不会把管理员从其它地址锁在外面。API 默认以 TCP 对端作为来源；经反代访问时所有人都表现为反代地址，需要在 `server.toml` 设置 `trusted_proxies`，填写反代到达 API 时的地址或网段，并确认站点的根反代带有 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。反代经 `127.0.0.1:18100` 访问时，API 看到的通常是 Compose 网络的网关，可在 ovhus 用 `docker network inspect sbctl-control_default --format '{{(index .IPAM.Config 0).Gateway}}'` 查看。只有对端属于该列表时才读取转发头，并且只采用反代追加的部分。该配置项随本次修复加入；回退到 0.10.4 及更早的程序前须先删除，否则旧程序会拒绝未知配置项。未配置时仍按对端地址计数。
 
-2026-11-16 真实验收发现，现有站点仅将根路径转发到 18100，导致 `/s/` 返回“页面不存在”；内部订阅服务 18101 正常。用户明确选择继续自行管理站点。本仓库提供 [OpenResty 订阅反代配置](sbctl-subscriptions.nginx.conf)，已在 ovhus 的 OpenResty 容器中使用隔离临时配置通过 `nginx -t`，未改动或热加载现有站点。由用户添加至 `/opt/1panel/www/sites/sbctl.domob.org/proxy/sbctl-subscriptions.conf`，再校验并热加载 OpenResty。`proxy_pass` 地址末尾不加 `/`，以保留完整的 `/s/令牌/文件名` 路径；页面与管理 API 仍使用已有根反代。公网订阅可读性待用户配置后验证。
+2026-11-16 真实验收发现，现有站点仅将根路径转发到 18100，导致 `/s/` 返回“页面不存在”；内部订阅服务 18101 正常。用户明确选择继续自行管理站点。本仓库提供 [OpenResty 订阅反代配置](sbctl-subscriptions.nginx.conf)，可在受控站点目录中校验并热加载 OpenResty。`proxy_pass` 地址末尾不加 `/`，以保留完整的 `/s/令牌/文件名` 路径；页面与管理 API 仍使用已有根反代。公网订阅可读性待用户配置后验证。
 
 ## 文件与身份
 
@@ -147,9 +151,9 @@ bash /opt/sbctl/install/node/bootstrap.sh
 
 脚本安装账号、固定 helper、systemd 服务与 guard，不启动或修改代理。两账号 home 可通过 `getent passwd sbctl-publish sbctl-stats` 查询。在各自 `.ssh/authorized_keys` 添加页面给出的对应公钥，使用下面的限制前缀；替换 `<公钥>`，不可写入私钥：
 
-```text
-from="100.70.0.9",restrict,command="/usr/local/bin/sbctl-publish" <发布公钥>
-from="100.70.0.9",restrict,command="/usr/local/bin/sbctl-stats" <统计公钥>
+```sh
+from="100.64.0.9",restrict,command="/usr/local/bin/sbctl-publish" <发布公钥>
+from="100.64.0.9",restrict,command="/usr/local/bin/sbctl-stats" <统计公钥>
 ```
 
 每行放入对应账号文件，确保 home/`.ssh`/`authorized_keys` 属于该账号，`.ssh` 为 0700，`authorized_keys` 为 0600。通过可信维护连接读取 `/etc/ssh/ssh_host_ed25519_key.pub`，填入网页高级设置。主控 worker 的统计密钥副本为 `worker_stats_ed25519`（10001:10001，0600），同步进程使用 `stats_ed25519`（10002:10002，0600）；轮换统计密钥时同时更新两份。
@@ -160,7 +164,7 @@ Tailscale 发现由宿主的 `sbctl-discovery.timer` 每 30 秒写入 `/opt/sbct
 
 ```sh
 sbctl acceptance --base-url http://127.0.0.1:18100 \
-  --public-url http://127.0.0.1:18101 --origin https://sbctl.domob.org \
+  --public-url http://127.0.0.1:18101 --origin https://sbctl.example.com \
   --password-file /opt/sbctl/config/admin.initial --group grp_hk \
   --report /opt/sbctl/data/go-acceptance.json
 ```

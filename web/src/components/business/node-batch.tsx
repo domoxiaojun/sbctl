@@ -71,18 +71,24 @@ export function NodeBatch({ nodes, scope, children }: { nodes: Node[]; scope: st
     const id = crypto.randomUUID()
     const record = (nodeId: string, result: Partial<Row>) => client.setQueryData<Run | null>(runKey, old => old?.id === id ? { ...old, rows: old.rows.map(r => r.id === nodeId ? { ...r, ...result } : r) } : old)
     client.setQueryData<Run>(runKey, { id, kind, rows: chosen.map(n => ({ id: n.id, name: n.name })) })
-    // Every node is submitted on its own, so one that is busy, stale or unreachable leaves the others untouched.
-    for (const n of chosen) void (async () => {
-      let sent = false
-      try {
-        const config = await api.nodeConfig(n.id)
-        sent = true
-        record(n.id, { jobId: (await api.submitNodeJob({ kind, draft: config.draft, inspection_id: '', expected_version: config.version }, crypto.randomUUID())).job_id })
-      } catch (error) {
-        // A write that never answered may still have been saved; say so rather than invite a second restart.
-        record(n.id, { error: sent && error instanceof ApiError && error.code === 'API_UNAVAILABLE' ? '提交结果未确认，任务可能已经保存。请先在节点详情查看管理任务，再决定是否重试。' : error instanceof Error && error.message ? error.message : '提交失败，请稍后重试。' })
+    // Queue with bounded concurrency (max 4 in-flight) to avoid saturating the controller or browser connections.
+    const concurrency = 4
+    let cursor = 0
+    const runWorker = async () => {
+      while (cursor < chosen.length) {
+        const n = chosen[cursor++]
+        let sent = false
+        try {
+          const config = await api.nodeConfig(n.id)
+          sent = true
+          record(n.id, { jobId: (await api.submitNodeJob({ kind, draft: config.draft, inspection_id: '', expected_version: config.version }, crypto.randomUUID())).job_id })
+        } catch (error) {
+          // A write that never answered may still have been saved; say so rather than invite a second restart.
+          record(n.id, { error: sent && error instanceof ApiError && error.code === 'API_UNAVAILABLE' ? '提交结果未确认，任务可能已经保存。请先在节点详情查看管理任务，再决定是否重试。' : error instanceof Error && error.message ? error.message : '提交失败，请稍后重试。' })
+        }
       }
-    })()
+    }
+    for (let i = 0; i < Math.min(concurrency, chosen.length); i++) void runWorker()
   }
   return <Selection value={selection}>
     <div className="border-b px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">

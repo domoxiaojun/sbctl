@@ -153,6 +153,7 @@ func (c *Control) clearEphemeralForActor(actor string) {
 func (c *Control) Initialize() {
 	initialize(c.Settings.ControlDB, "control")
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		checkMasterKey(d, c.Vault)
 		expireStaleAgentCommands(d, timestamp())
 	})
 }
@@ -389,18 +390,25 @@ func (c *Control) DisableUser(actor, key, user string, req DisableUser) M {
 	return result
 }
 
-func (c *Control) autoDisableUser(user, auditAction, reason string, beforeDisable func(*DB)) {
+func (c *Control) autoDisableUser(user, auditAction, reason string, beforeDisable func(*DB) (bool, string)) {
 	disabled := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		u := d.One("SELECT * FROM users WHERE id=?", user)
 		if u == nil || str(u["status"]) == "disabled" {
 			return
 		}
+		finalReason := reason
 		if beforeDisable != nil {
-			beforeDisable(d)
+			ok, overrideReason := beforeDisable(d)
+			if !ok {
+				return
+			}
+			if overrideReason != "" {
+				finalReason = overrideReason
+			}
 		}
 		disableUserCredentials(d, user, str(u["display_name"]))
-		audit(d, "system", auditAction, user, reason)
+		audit(d, "system", auditAction, user, finalReason)
 		disabled = true
 	})
 	if disabled {
@@ -410,26 +418,48 @@ func (c *Control) autoDisableUser(user, auditAction, reason string, beforeDisabl
 }
 
 func (c *Control) autoDisableExpiredUser(user, reason string) {
-	c.autoDisableUser(user, "expire_user", reason, nil)
+	c.autoDisableUser(user, "expire_user", reason, func(d *DB) (bool, string) {
+		expRaw := str(d.Value("SELECT expires_at FROM user_management WHERE user_id=?", user))
+		if expRaw == "" {
+			return false, ""
+		}
+		exp, err := time.Parse(time.RFC3339Nano, expRaw)
+		return err == nil && !time.Now().UTC().Before(exp), ""
+	})
 }
 
 func (c *Control) autoDisableQuotaUser(user string, q UserQuotaView) {
-	reason := fmt.Sprintf("已用流量 %s 达到或超过配额上限 %s，系统自动禁用并吊销订阅", formatQuotaBytes(q.Used), formatQuotaBytes(q.Limit))
-	c.autoDisableUser(user, "quota_exceeded_user", reason, func(d *DB) {
-		reconcileUserQuotaAlert(d, user, q)
+	freshTotals, err := loadManagedUserTotals(c.Settings.TrafficDB)
+	if err != nil {
+		return
+	}
+	c.autoDisableUser(user, "quota_exceeded_user", "", func(d *DB) (bool, string) {
+		limitStr := str(d.Value("SELECT COALESCE(quota_limit_bytes,'0') FROM user_management WHERE user_id=?", user))
+		if limitStr == "" {
+			limitStr = "0"
+		}
+		baselines := loadUserQuotaBaselines(d, user)
+		latest := computeUserQuotaView(freshTotals[user], baselines[user], limitStr)
+		if latest.State != "exceeded" {
+			return false, ""
+		}
+		reconcileUserQuotaAlert(d, user, latest)
+		return true, fmt.Sprintf("已用流量 %s 达到或超过配额上限 %s，系统自动禁用并吊销订阅", formatQuotaBytes(latest.Used), formatQuotaBytes(latest.Limit))
 	})
 }
 func (c *Control) RevokeSubscription(user string) {
 	err := Attempt(func() {
 		unlock := c.Public.Lock()
 		defer unlock()
+		batch := c.Public.NewIndexBatch()
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			r := d.One("SELECT s.token_hash,s.publish_revision,s.generation,u.status FROM subscriptions s JOIN users u ON s.user_id=u.id WHERE user_id=?", user)
 			if r != nil && str(r["status"]) == "disabled" {
-				c.withdrawPublication(d, user, r, mapping(c.Public.Current()[str(r["token_hash"])]))
+				c.withdrawPublicationWithBatch(d, user, r, batch.CurrentEntry(str(r["token_hash"])), batch)
 				d.Exec("UPDATE subscriptions SET state='revoked' WHERE user_id=?", user)
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+user)
 			}
+			batch.Commit()
 		})
 	})
 	if err != nil {
@@ -596,6 +626,62 @@ func (c *Control) Acknowledge(actor, key, id string) M {
 		}
 		c.remember(d, actor, key, path, M{}, result, 200, false)
 		audit(d, actor, "acknowledge", id, "确认告警；未更改故障状态")
+	})
+	return result
+}
+
+type AckAlertsBatchInput struct {
+	AlertIDs []string `json:"alert_ids"`
+	AckAll   bool     `json:"ack_all"`
+	Reason   string   `json:"reason"`
+}
+
+func (a *AckAlertsBatchInput) Validate() {
+	a.Reason = strings.TrimSpace(a.Reason)
+	if len(a.Reason) > 256 {
+		fail("INVALID_REQUEST", "批量确认原因长度不能超过 256 个字符", 422)
+	}
+	if a.AckAll {
+		a.AlertIDs = nil
+		return
+	}
+	if len(a.AlertIDs) < 1 || len(a.AlertIDs) > 200 {
+		fail("INVALID_REQUEST", "请至少选择 1 条且不超过 200 条告警进行批量确认", 422)
+	}
+	for i := range a.AlertIDs {
+		a.AlertIDs[i] = strings.TrimSpace(a.AlertIDs[i])
+		validIdentity(a.AlertIDs[i])
+	}
+	a.AlertIDs = unique(a.AlertIDs)
+}
+
+func (c *Control) AcknowledgeBatch(actor, key string, req AckAlertsBatchInput) M {
+	req.Validate()
+	path := "/alerts/ack-batch"
+	var result M
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if result = c.replay(d, actor, key, path, req); result != nil {
+			return
+		}
+		var acked int64
+		if req.AckAll {
+			acked = d.Exec("UPDATE alerts SET state='acknowledged',ack_by=? WHERE state='open'", actor)
+		} else {
+			for _, id := range req.AlertIDs {
+				acked += d.Exec("UPDATE alerts SET state='acknowledged',ack_by=? WHERE id=? AND state='open'", actor, id)
+			}
+		}
+		summary := req.Reason
+		if summary == "" {
+			if req.AckAll {
+				summary = fmt.Sprintf("一键批量确认全部 %d 条未处理告警", acked)
+			} else {
+				summary = fmt.Sprintf("批量确认 %d 条未处理告警", acked)
+			}
+		}
+		result = M{"acknowledged": acked}
+		c.remember(d, actor, key, path, req, result, 200, false)
+		audit(d, actor, "acknowledge_batch", "alerts", summary)
 	})
 	return result
 }

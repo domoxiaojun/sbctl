@@ -1,8 +1,10 @@
 package sbctl
 
 import (
+	"math/big"
 	"os"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -163,11 +165,8 @@ func (c *Control) DisableNode(actor, key, id string, req NodeDisableInput) M {
 		audit(d, actor, "disable_node", id, req.Reason)
 	})
 	if !replayed {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
 		c.hub().invalidateAgentAuth(id)
-		c.hub().NotifyWork()
+		c.refreshAffectedUsers(affected)
 		NewWorker(c, nil).ExportInventory()
 	}
 	return out
@@ -215,11 +214,8 @@ func (c *Control) EnableNode(actor, key, id string, req NodeEnableInput) M {
 		audit(d, actor, "enable_node", id, req.Reason)
 	})
 	if !replayed {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
 		c.hub().invalidateAgentAuth(id)
-		c.hub().NotifyWork()
+		c.refreshAffectedUsers(affected)
 		NewWorker(c, nil).ExportInventory()
 	}
 	return out
@@ -260,10 +256,7 @@ func (c *Control) ReconcileNodeGrants(actor, key, id string, req NodeReconcileIn
 		audit(d, actor, "reconcile_node", id, req.Reason)
 	})
 	if !replayed {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
-		c.hub().NotifyWork()
+		c.refreshAffectedUsers(affected)
 	}
 	return out
 }
@@ -333,11 +326,36 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 }
 
 func autoDrainNode(c *Control, id, reason string) {
+	var cfg NodeBilling
+	hasCfg := false
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if m, ok := loadNodeBillingMap(d)[id]; ok {
+			cfg = m
+			hasCfg = true
+		}
+	})
+	if !hasCfg || cfg.AutoDrainPercent < 50 {
+		return
+	}
+	view := computeNodeBillingView(c.Settings, id, cfg, time.Now())
+	quotaPre := bytesInt(view["quota_bytes"])
+	usedPre := bytesInt(view["used_bytes"])
+	if quotaPre.Sign() == 0 || usedPre.Sign() == 0 {
+		return
+	}
 	var affected []string
 	drained := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		n := d.One("SELECT n.*,COALESCE(nb.auto_drain_percent,0) AS auto_drain_percent FROM nodes n LEFT JOIN node_billing nb ON nb.node_id=n.id WHERE n.id=?", id)
+		n := d.One("SELECT n.*,COALESCE(nb.quota_bytes,0) AS quota_bytes,COALESCE(nb.auto_drain_percent,0) AS auto_drain_percent,COALESCE(nb.accounting_mode,'both') AS accounting_mode,COALESCE(nb.source,'inbounds') AS source,COALESCE(nb.reset_day,1) AS reset_day,COALESCE(nb.cycle_timezone,'Asia/Singapore') AS cycle_timezone FROM nodes n LEFT JOIN node_billing nb ON nb.node_id=n.id WHERE n.id=?", id)
 		if n == nil || integer(n["enabled"]) == 0 || integer(n["auto_drain_percent"]) < 50 || hasMutatingNodeJob(d, id) {
+			return
+		}
+		curQuota := integer(n["quota_bytes"])
+		curPct := integer(n["auto_drain_percent"])
+		if curQuota <= 0 || str(n["accounting_mode"]) != cfg.AccountingMode || str(n["source"]) != cfg.Source || int(integer(n["reset_day"])) != cfg.ResetDay || str(n["cycle_timezone"]) != cfg.CycleTimezone {
+			return
+		}
+		if new(big.Int).Mul(usedPre, big.NewInt(100)).Cmp(new(big.Int).Mul(big.NewInt(curQuota), big.NewInt(curPct))) < 0 {
 			return
 		}
 		affected, _ = drainNodeCredentials(d, id, str(n["name"]), integer(n["revision"]))
@@ -349,11 +367,8 @@ func autoDrainNode(c *Control, id, reason string) {
 		drained = true
 	})
 	if drained {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
 		c.hub().invalidateAgentAuth(id)
-		c.hub().NotifyWork()
+		c.refreshAffectedUsers(affected)
 		NewWorker(c, nil).ExportInventory()
 	}
 }
@@ -378,11 +393,8 @@ func autoResumeDrainedNode(c *Control, id, reason string) {
 		resumed = true
 	})
 	if resumed {
-		for _, uid := range affected {
-			c.RefreshSubscription(uid)
-		}
 		c.hub().invalidateAgentAuth(id)
-		c.hub().NotifyWork()
+		c.refreshAffectedUsers(affected)
 		NewWorker(c, nil).ExportInventory()
 	}
 }

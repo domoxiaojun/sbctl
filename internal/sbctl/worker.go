@@ -4,23 +4,24 @@ import (
 	"context"
 	"fmt"
 	"math/big"
-	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
 type Worker struct {
-	Control   *Control
-	Transport Transport
-	Owner     string
+	Control         *Control
+	Transport       Transport
+	Owner           string
+	tlsCheckRunning atomic.Bool
 }
 
 func NewWorker(c *Control, t Transport) *Worker {
 	if t == nil {
 		t = AgentTransport{Control: c}
 	}
-	return &Worker{c, t, identifier("worker")}
+	return &Worker{Control: c, Transport: t, Owner: identifier("worker")}
 }
 func (w *Worker) Claim() M {
 	var out M
@@ -253,7 +254,7 @@ func (w *Worker) Deliver(task M) {
 			}
 		})
 	}); dbErr != nil {
-		fmt.Fprintln(os.Stderr, "outbox_finish:", PublicFault(dbErr).Code)
+		logInternalError("outbox_finish", dbErr, "task_id", str(task["id"]))
 	}
 }
 
@@ -273,8 +274,9 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 		noticeCtx, cancel := context.WithCancel(ctx)
 		go func() {
 			defer close(done)
+			defer recoverRuntimePanic("alert_webhook")
 			for setupErr != nil {
-				fmt.Fprintln(os.Stderr, "alert_webhook:", PublicFault(setupErr).Code)
+				logInternalError("alert_webhook", setupErr)
 				if stopped(noticeCtx, time.Second) {
 					return
 				}
@@ -310,14 +312,19 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 		}
 		go func() {
 			defer func() { finished <- job }()
+			defer recoverRuntimePanic("control_worker")
 			if err := Attempt(fn); err != nil {
-				fmt.Fprintln(os.Stderr, "control_worker:", PublicFault(err).Code)
+				logInternalError("control_worker", err)
 			}
 		}()
 	}
 	last := time.Time{}
 	lastConfigSync := time.Time{}
 	lastPrune := time.Time{}
+	var nextTLSCheckAt time.Time
+	if w.Control.Settings.TLSAutoCheckHours > 0 {
+		nextTLSCheckAt = time.Now().Add(2 * time.Minute)
+	}
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -350,8 +357,9 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				lastConfigSync = time.Now()
 				go func() {
 					defer func() { syncDone <- struct{}{} }()
+					defer recoverRuntimePanic("config_sync")
 					if err := Attempt(w.SyncConfigSnapshots); err != nil {
-						fmt.Fprintln(os.Stderr, "config_sync:", PublicFault(err).Code)
+						logInternalError("config_sync", err)
 					}
 				}()
 			}
@@ -359,13 +367,19 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				w.pruneControlHistory()
 				lastPrune = time.Now()
 			}
+			if !nextTLSCheckAt.IsZero() && !time.Now().Before(nextTLSCheckAt) {
+				nextTLSCheckAt = time.Now().Add(time.Duration(w.Control.Settings.TLSAutoCheckHours) * time.Hour)
+				if !w.tlsCheckRunning.Swap(true) {
+					go w.runAutoTLSCheck(ctx)
+				}
+			}
 		})
 		delay := time.Second
 		if claimed {
 			delay = 50 * time.Millisecond
 		}
 		if err != nil {
-			fmt.Fprintln(os.Stderr, "control_worker:", PublicFault(err).Code)
+			logInternalError("control_worker", err)
 			delay = time.Second
 		}
 		timer := time.NewTimer(delay)
@@ -412,7 +426,7 @@ func (w *Worker) Reconcile() {
 	c := w.Control
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	if totalsErr != nil {
-		fmt.Fprintln(os.Stderr, "reconcile_user_quota:", PublicFault(totalsErr).Code)
+		logInternalError("reconcile_user_quota", totalsErr)
 	}
 	var expiredUsers []string
 	var quotaExceeded []struct {
@@ -508,9 +522,10 @@ func (w *Worker) Reconcile() {
 	func() {
 		unlock := c.Public.Lock()
 		defer unlock()
-		var index M
-		indexErr := Attempt(func() { index = c.Public.Current() })
+		var batch *PublicIndexBatch
+		indexErr := Attempt(func() { batch = c.Public.NewIndexBatch() })
 		var usersToPublish []M
+		var staleRevocations []string
 		var globalPubSig string
 		credsByUser := map[string][]M{}
 		grantsByUser := map[string][]string{}
@@ -518,6 +533,17 @@ func (w *Worker) Reconcile() {
 		mgmtByUser := map[string]M{}
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			usersToPublish = d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'")
+			// Older versions could mark a disable complete before switching
+			// the public index. Repair leftover links without duplicating history.
+			if indexErr == nil && len(batch.idx) > 0 {
+				for _, row := range d.Rows("SELECT s.user_id,s.token_hash FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE u.status='disabled' AND s.state='revoked'") {
+					key := str(row["token_hash"])
+					if batch.idx[key] != nil {
+						batch.StageRevoke(key)
+						staleRevocations = append(staleRevocations, str(row["user_id"]))
+					}
+				}
+			}
 			if indexErr == nil && len(usersToPublish) > 0 {
 				globalPubSig = digest(M{
 					"nodes":       d.Rows("SELECT id,name,region,location,enabled,public_host,endpoints_json,applied_revision FROM nodes ORDER BY id"),
@@ -542,7 +568,12 @@ func (w *Worker) Reconcile() {
 			}
 		})
 		hub := c.hub()
-		for _, u := range usersToPublish {
+		type candidate struct{ uid, fingerprint string }
+		var pending []candidate
+		for i, u := range usersToPublish {
+			if i > 0 && i%50 == 0 {
+				hub.beatWorker()
+			}
 			uid := str(u["id"])
 			fp := ""
 			if indexErr == nil {
@@ -559,6 +590,7 @@ func (w *Worker) Reconcile() {
 						}
 					}
 				}
+				liveEntry := batch.CurrentEntry(tokenHash)
 				fp = digest(M{
 					"global":       globalPubSig,
 					"display_name": u["display_name"],
@@ -572,43 +604,67 @@ func (w *Worker) Reconcile() {
 					"grants":       grantsByUser[uid],
 					"creds":        credsByUser[uid],
 					"quota":        qSig,
-					"live":         index[tokenHash],
+					"live":         liveEntry,
 				})
 				if str(u["state"]) == "published" && !openSubAlerts["subscription:"+uid] && hub.shouldSkipPublish(uid, fp) {
-					liveEntry := mapping(index[tokenHash])
 					liveRev := integer(liveEntry["revision"])
 					if liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", tokenHash, fmt.Sprint(liveRev))) {
 						continue
 					}
 				}
 			}
-			publishedOK := false
-			transaction(c.Settings.ControlDB, true, func(d *DB) {
-				row := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", uid)
-				if row == nil {
-					return
-				}
-				d.Exec("SAVEPOINT publish_user")
-				if err := Attempt(func() { check(indexErr); c.publishUser(d, row, index, quotaViews) }); err != nil {
-					d.Exec("ROLLBACK TO publish_user")
-					alert(d, "subscription:"+uid, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
-				} else {
-					publishedOK = true
-				}
-				d.Exec("RELEASE publish_user")
-			})
-			if publishedOK && fp != "" && str(u["state"]) == "published" {
-				uiSynced := true
-				if quotaViews != nil {
-					if qv, ok := quotaViews[uid]; ok {
-						uiSynced = str(mapping(index[str(u["token_hash"])])["userinfo"]) == buildSubscriptionUserinfo(qv, mgmtByUser[uid])
+			pending = append(pending, candidate{uid, fp})
+		}
+		// Keep writes bounded. If switching the public index fails, roll back
+		// the whole chunk, including its history, states and userinfo timestamps.
+		for len(pending) > 0 || len(staleRevocations) > 0 {
+			hub.beatWorker()
+			chunk := pending[:min(50, len(pending))]
+			pending = pending[len(chunk):]
+			if err := Attempt(func() {
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					for _, item := range chunk {
+						uid := item.uid
+						row := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", uid)
+						if row == nil {
+							continue
+						}
+						d.Exec("SAVEPOINT publish_user")
+						var stage func()
+						if err := Attempt(func() {
+							check(indexErr)
+							stage = c.publishUserWithBatch(d, row, batch, quotaViews)
+						}); err != nil {
+							d.Exec("ROLLBACK TO publish_user")
+							alert(d, "subscription:"+uid, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
+							hub.invalidatePublish(uid)
+						} else {
+							if stage != nil {
+								stage()
+							}
+							qv, hasQuota := quotaViews[uid]
+							if row["state"] == "published" && (!hasQuota || str(batch.CurrentEntry(str(row["token_hash"]))["userinfo"]) == buildSubscriptionUserinfo(qv, mgmtByUser[uid])) {
+								hub.rememberPublish(uid, item.fingerprint)
+							}
+						}
+						d.Exec("RELEASE publish_user")
 					}
-				}
-				if uiSynced {
-					hub.rememberPublish(uid, fp)
-				}
-			} else if !publishedOK {
-				hub.invalidatePublish(uid)
+					if batch != nil {
+						batch.Commit()
+						for _, uid := range staleRevocations {
+							d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+uid)
+						}
+						staleRevocations = nil
+						d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key='subscription:index' AND state<>'resolved'")
+					}
+				})
+			}); err != nil {
+				hub.invalidatePublish("")
+				logInternalError("public_index_batch_commit", err)
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					alert(d, "subscription:index", "订阅索引写入待重试", "公开索引更新未完成，等待下轮重试", "high", nil)
+				})
+				break
 			}
 		}
 	}()
@@ -722,6 +778,53 @@ func (w *Worker) Reconcile() {
 	}
 }
 
+func (w *Worker) runAutoTLSCheck(ctx context.Context) {
+	defer w.tlsCheckRunning.Store(false)
+	defer recoverRuntimePanic("worker_tls_check")
+	var candidateIDs []string
+	cutoff := time.Now().Add(-5 * time.Minute)
+	if err := Attempt(func() {
+		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+			rows := d.Rows(`SELECT n.id,n.endpoints_json,a.last_seen FROM nodes n JOIN agents a ON a.node_id=n.id WHERE n.enabled=1`)
+			for _, row := range rows {
+				seenRaw := str(row["last_seen"])
+				if seenRaw == "" {
+					continue
+				}
+				var seenAt time.Time
+				if err := Attempt(func() { seenAt = stamp(seenRaw) }); err != nil || seenAt.Before(cutoff) {
+					continue
+				}
+				hasTLS := false
+				for _, ep := range decodeEndpoints(row["endpoints_json"]) {
+					tlsActive := ep.Protocol == "anytls" || ep.Protocol == "tuic" || ep.Protocol == "hysteria2" || (ep.TLS != nil && *ep.TLS)
+					if tlsActive && ep.RealityPublicKey == "" {
+						hasTLS = true
+						break
+					}
+				}
+				if hasTLS {
+					candidateIDs = append(candidateIDs, str(row["id"]))
+				}
+			}
+		})
+	}); err != nil {
+		logInternalError("auto_tls_check_query", err)
+		return
+	}
+	for i, id := range candidateIDs {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := Attempt(func() { _ = w.Control.probeNodeTLS(id) }); err != nil {
+			logInternalError("auto_tls_check", err, "node_id", id)
+		}
+		if i+1 < len(candidateIDs) && stopped(ctx, 200*time.Millisecond) {
+			return
+		}
+	}
+}
+
 func (w *Worker) pruneControlHistory() {
 	w.pruneControlHistoryWithLimits(5000, 50, 20, 10000)
 }
@@ -748,10 +851,16 @@ func (w *Worker) pruneControlHistoryWithLimits(maxRevocations, maxNodeJobs, maxN
 			d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
 			d.Exec("DELETE FROM idempotency WHERE created_at<?", nowMinus(7*86400))
 			d.Exec("DELETE FROM agent_registrations WHERE expires_at<? OR (used_at IS NOT NULL AND used_at<?)", ts, nowMinus(86400))
-			d.Exec("DELETE FROM agent_commands WHERE state IN ('completed','failed','expired') AND updated_at<?", nowMinus(86400))
+			d.Exec("DELETE FROM agent_commands WHERE state IN ('done','completed','failed','expired') AND updated_at<?", nowMinus(86400))
+			historyCutoff := nowMinus(90 * 86400)
+			d.Exec("DELETE FROM meta WHERE key LIKE 'operation-revision:%' AND substr(key,20) IN (SELECT id FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements))", historyCutoff)
+			d.Exec("DELETE FROM meta WHERE key LIKE 'batch-users:%' AND substr(key,13) IN (SELECT id FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements))", historyCutoff)
+			d.Exec("DELETE FROM operation_targets WHERE operation_id IN (SELECT id FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements))", historyCutoff)
+			d.Exec("DELETE FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements) AND id NOT IN (SELECT operation_id FROM operation_targets)", historyCutoff)
+			d.Exec("DELETE FROM alerts WHERE state='resolved' AND created_at<? AND id NOT IN (SELECT alert_id FROM alert_webhook_events)", historyCutoff)
 		})
 	}); err != nil {
-		fmt.Fprintln(os.Stderr, "prune_control_history:", PublicFault(err).Code)
+		logInternalError("prune_control_history", err)
 	}
 }
 func (w *Worker) ExportInventory() {

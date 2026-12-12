@@ -51,7 +51,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.13.0', audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.13.1', audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -209,7 +209,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
       const result: Schema['SystemHealth'] = {
-        version: '0.13.0',
+        version: '0.13.1',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -230,7 +230,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.13.0', audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.13.1', audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -458,6 +458,38 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const result: Schema['NodeRoutes'] = { node_id: id, routes }
       state.managementRequests ??= {}; if (key) state.managementRequests[key] = { signature, result }
       save(); return json(result)
+    }
+    if (p === '/alerts/ack-batch' && method === 'POST') {
+      const ids = Array.isArray(body?.alert_ids) ? body.alert_ids as string[] : []
+      const ackAll = body?.ack_all === true
+      if (!ackAll && (ids.length < 1 || ids.length > 200)) return fail('INVALID_REQUEST', '请至少选择 1 条且不超过 200 条告警进行批量确认', 422)
+      let acknowledged = 0
+      for (const alert of state.alerts) {
+        if (alert.state === 'open' && (ackAll || ids.includes(alert.id))) {
+          alert.state = 'acknowledged'
+          acknowledged++
+        }
+      }
+      const result: Schema['AckAlertsBatchResult'] = { acknowledged }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/users/batch-metadata' && method === 'POST') {
+      const userIDs = Array.isArray(body?.user_ids) ? [...new Set<string>(body.user_ids as string[])] : []
+      const setExpires = body?.set_expires_at === true
+      const setQuota = body?.set_quota_limit === true
+      if (userIDs.length < 1 || userIDs.length > 100 || (!setExpires && !setQuota)) {
+        return fail('INVALID_REQUEST', '批量修改参数无效', 422)
+      }
+      const targets = userIDs.map(id => state.users.find(u => u.id === id))
+      if (targets.some(u => !u)) return fail('NOT_FOUND', '用户不存在', 404)
+      for (const u of targets as Schema['User'][]) {
+        if (setExpires) u.expires_at = (body?.expires_at as string | null) ?? null
+        if (setQuota) u.quota_limit_bytes = String(body?.quota_limit_bytes || '0')
+        u.metadata_version = (u.metadata_version ?? 0) + 1
+        recomputeUserQuota(u)
+      }
+      const result: Schema['BatchUserMetadataResult'] = { updated: userIDs.length, user_ids: userIDs }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (/^\/alerts\/[^/]+\/ack$/.test(p)) { const alert = state.alerts.find(a => a.id === p.split('/')[2]); if (!alert) return fail('NOT_FOUND', '告警不存在。', 404); alert.state = 'acknowledged'; save(); return json(alert) }
     if (/^\/users\/[^/]+\/subscription-link$/.test(p)) { const u = state.users.find(u => u.id === p.split('/')[2]); if (!u || u.subscription_state !== 'published') return fail('NOT_READY', '订阅尚未发布，当前不能交付。', 409); const revision = state.linkRevisions?.[u.id] ?? u.revision; const base = `https://subscription.example.invalid/s/DEMO-NOT-A-SECRET-${u.id}-r${revision}`; return json({ url: `${base}/surge.conf`, adaptive_url: base, mihomo_url: `${base}/mihomo.yaml`, proxies_url: `${base}/proxies.yaml`, singbox_url: `${base}/sing-box.json`, v2ray_url: `${base}/v2ray.txt` } satisfies Schema['SubscriptionLink']) }

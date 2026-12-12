@@ -84,8 +84,11 @@ jobs:
           build-args: |
             BUILD_REVISION=${{ github.sha }}
             BUILD_VERSION=${{ github.ref_name }}
-          provenance: false
+          provenance: mode=min
+          sbom: true
       - name: Smoke-test candidate runtime
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           test "v$(docker run --rm --network none sbctl:candidate version | jq -r .version)" = "$GITHUB_REF_NAME"
           sub_tmp="$(mktemp -d)"
@@ -143,7 +146,12 @@ jobs:
           wait_healthz sbctl-smoke http://127.0.0.1:18081/healthz
           sub_body="$(curl --fail --silent -H 'X-Forwarded-For: 203.0.113.5' "http://127.0.0.1:18081/s/$sub_tok/mihomo.yaml")"
           grep -q 'name: smoke' <<< "$sub_body"
-          jq -e 'select(.ip == "203.0.113.5" and .format == "mihomo.yaml")' "$sub_tmp/access/$sub_key.jsonl" >/dev/null
+          access_log="$sub_tmp/access/$sub_key.jsonl"
+          for _ in $(seq 1 50); do
+            if [ -s "$access_log" ]; then break; fi
+            sleep 0.1
+          done
+          jq -e 'select(.ip == "203.0.113.5" and .format == "mihomo.yaml")' "$access_log" >/dev/null
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18081/api/v1/users)" = 404
 
           mkdir -p "$ctrl_tmp"/{etc,control,traffic,telemetry,publication/subscriptions,access,inventory,discovery}
@@ -205,6 +213,28 @@ jobs:
             http://127.0.0.1:18080/api/v1/nodes/enroll)"
           test "$smoke_enroll_code" = 201
           jq -e '.node_id == "node_tz_smoke"' "$ctrl_tmp/enroll.json" >/dev/null
+
+          # 验证 /readyz、--agent-listen 隔离、/metrics 回环鉴权及完整生产冒烟脚本
+          docker rm -f sbctl-smoke sbctl-serve-smoke >/dev/null 2>&1 || true
+          docker run -d --name sbctl-serve-smoke --read-only --cap-drop ALL --tmpfs /tmp:size=32m,mode=1777 \
+            -p 127.0.0.1:18080:8080 -p 127.0.0.1:18090:8090 \
+            -e SBCTL_CONFIG=/etc/sbctl/config.toml \
+            -v "$ctrl_tmp/etc/config.toml:/etc/sbctl/config.toml:ro" \
+            -v "$ctrl_tmp/control:/data/control" \
+            -v "$ctrl_tmp/traffic:/data/traffic" \
+            -v "$ctrl_tmp/telemetry:/data/telemetry" \
+            -v "$ctrl_tmp/publication:/data/publication" \
+            -v "$ctrl_tmp/access:/data/subscription-access:ro" \
+            -v "$ctrl_tmp/inventory:/data/inventory" \
+            -v "$ctrl_tmp/discovery:/data/discovery:ro" \
+            sbctl:candidate serve --listen :8080 --agent-listen :8090
+          wait_healthz sbctl-serve-smoke http://127.0.0.1:18080/healthz
+          curl --fail --silent http://127.0.0.1:18080/readyz | jq -e '.status == "ready"' >/dev/null
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://127.0.0.1:18080/api/v1/agent/poll)" = 404
+          curl --fail --silent http://127.0.0.1:18090/healthz >/dev/null
+          docker exec sbctl-serve-smoke /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:8080/metrics
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -H 'X-Forwarded-For: 203.0.113.9' http://127.0.0.1:18080/metrics)" = 403
+          bash scripts/production-smoke.sh "dist/linux-$ARCH/sbctl"
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io

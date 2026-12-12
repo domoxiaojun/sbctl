@@ -6,12 +6,14 @@ import { QRCodeSVG } from 'qrcode.react'
 import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { DataState, FilterBar, KeyValue, PageHeader, Pagination, useFilters } from '@/components/business/common'
+import { DataState, FilterBar, FilterSelect, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
 import { useTheme } from '@/lib/theme'
+import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
 
 function formatUptime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0 秒'
@@ -25,13 +27,95 @@ function formatUptime(seconds: number): string {
 
 export function AlertsPage() {
   const { filters, update } = useFilters(), client = useQueryClient()
+  const [selectedIds, setSelectedIds] = useState<string[]>([])
   const query = useQuery({ queryKey: ['alerts', filters], queryFn: ({ signal }) => api.alerts(filters, signal) })
-  const ack = useMutation({ mutationFn: (id: string) => api.acknowledge(id, crypto.randomUUID()), onSuccess: async () => { await client.invalidateQueries({ queryKey: ['alerts'] }); await client.invalidateQueries({ queryKey: ['overview'] }) } })
-  return <><PageHeader eyebrow="ATTENTION CENTER" title="告警中心" description="确认已看到的异常，继续追踪尚未恢复的问题。" /><section className="panel"><FilterBar placeholder="搜索告警…" filters={filters} onChange={update} sort={false} statuses={[[ 'open', '待处理' ], ['acknowledged', '已确认'], ['resolved', '已恢复']]} />{ack.error && <p className="field-error px-5" role="alert">{ack.error.message}</p>}{query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>{query.data.items.map(alert => <article key={alert.id} className="alert-item"><div className={`alert-icon ${alert.severity}`}><Bell size={18} /></div><div className="flex-1 min-w-0"><div className="flex items-center flex-wrap gap-2"><h2>{alert.title}</h2><StatusBadge status={alert.state} /></div><p>{alert.description}</p><time>{formatTime(alert.created_at)}</time></div>{alert.state === 'open' && <Button variant="outline" disabled={ack.isPending} onClick={() => ack.mutate(alert.id)}><Check size={15} />确认已看到</Button>}</article>)}{!query.data.items.length && <DataState title="没有匹配的告警" />}<Pagination data={query.data} onChange={update} /></>}</section><div className="notice mt-5"><Info size={16} /><p>确认告警不表示故障已恢复，也不会清除历史统计缺口。</p></div></>
+  const items = query.data?.items ?? []
+  const openItems = items.filter(a => a.state === 'open')
+  const chosenOpenIds = openItems.filter(a => selectedIds.includes(a.id)).map(a => a.id)
+
+  const invalidateAlerts = async () => {
+    await client.invalidateQueries({ queryKey: ['alerts'] })
+    await client.invalidateQueries({ queryKey: ['overview'] })
+  }
+  const ack = useMutation({ mutationFn: (id: string) => api.acknowledge(id, crypto.randomUUID()), onSuccess: invalidateAlerts })
+  const ackBatch = useMutation({
+    mutationFn: (vars: { alert_ids?: string[]; ack_all?: boolean }) => api.acknowledgeAlertsBatch({ ...vars, reason: vars.ack_all ? '一键批量确认全部未处理告警' : '批量确认所选告警' }, crypto.randomUUID()),
+    onSuccess: async () => {
+      setSelectedIds([])
+      await invalidateAlerts()
+    },
+  })
+
+  return (
+    <>
+      <PageHeader eyebrow="ATTENTION CENTER" title="告警中心" description="确认已看到的异常，继续追踪尚未恢复的问题。" />
+      {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
+      <section className="panel">
+        <FilterBar placeholder="搜索告警…" filters={filters} onChange={update} sort={false} statuses={[['open', '待处理'], ['acknowledged', '已确认'], ['resolved', '已恢复']]} />
+        <div className="border-t px-5 py-3 flex flex-wrap items-center gap-3">
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={!openItems.length}
+            onClick={() => setSelectedIds(chosenOpenIds.length === openItems.length ? [] : openItems.map(a => a.id))}
+          >
+            {chosenOpenIds.length === openItems.length && openItems.length ? '取消本页选择' : '全选本页待处理'}
+          </Button>
+          {chosenOpenIds.length > 0 && (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={ackBatch.isPending}
+              onClick={() => ackBatch.mutate({ alert_ids: chosenOpenIds })}
+            >
+              <Check size={14} />批量确认 ({chosenOpenIds.length})
+            </Button>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            disabled={ackBatch.isPending || !openItems.length}
+            onClick={() => ackBatch.mutate({ ack_all: true })}
+          >
+            <Check size={14} />全部确认
+          </Button>
+        </div>
+        {(ack.error || ackBatch.error) && <p className="field-error px-5" role="alert">{(ack.error ?? ackBatch.error)?.message}</p>}
+        {query.isPending || (!query.data && query.error) ? (
+          <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
+        ) : (
+          <>
+            {items.map(alert => (
+              <article key={alert.id} className="alert-item">
+                {alert.state === 'open' && (
+                  <Checkbox
+                    aria-label={`选择告警 ${alert.title}`}
+                    checked={selectedIds.includes(alert.id)}
+                    onCheckedChange={v => setSelectedIds(prev => v === true ? [...prev, alert.id] : prev.filter(x => x !== alert.id))}
+                  />
+                )}
+                <div className={`alert-icon ${alert.severity}`}><Bell size={18} /></div>
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center flex-wrap gap-2"><h2>{alert.title}</h2><StatusBadge status={alert.state} /></div>
+                  <p>{alert.description}</p>
+                  <time>{formatTime(alert.created_at)}</time>
+                </div>
+                {alert.state === 'open' && <Button variant="outline" disabled={ack.isPending || ackBatch.isPending} onClick={() => ack.mutate(alert.id)}><Check size={15} />确认已看到</Button>}
+              </article>
+            ))}
+            {!items.length && <DataState title="没有匹配的告警" />}
+            <Pagination data={query.data!} onChange={update} showPageSize />
+          </>
+        )}
+      </section>
+      <div className="notice mt-5"><Info size={16} /><p>确认告警不表示故障已恢复，也不会清除历史统计缺口。</p></div>
+    </>
+  )
 }
 
 export function SettingsPage() {
   const { theme, setTheme } = useTheme()
+  const { preference: tzPref, label: tzLabel, setPreference: setTzPref } = useTimezone()
   const client = useQueryClient()
   const healthQuery = useQuery({ queryKey: ['system-health'], queryFn: ({ signal }) => api.systemHealth(signal), refetchInterval: 15_000 })
   const securityQuery = useQuery({ queryKey: ['session-security'], queryFn: ({ signal }) => api.sessionSecurity(signal) })
@@ -130,6 +214,7 @@ export function SettingsPage() {
 
   return <>
     <PageHeader eyebrow="SYSTEM & SECURITY" title="系统与安全" description="监控主控运行健康、执行在线一致性备份、维护管理员凭据与界面偏好。" />
+    {h && healthQuery.error && <StaleErrorBanner error={healthQuery.error} onRetry={() => { void healthQuery.refetch() }} />}
 
     <div className="detail-grid mb-5">
       <section className="panel p-6">
@@ -137,7 +222,7 @@ export function SettingsPage() {
           <h2>系统健康</h2>
           <Activity size={18} className="text-muted-foreground" />
         </div>
-        {healthQuery.isPending || healthQuery.error ? (
+        {healthQuery.isPending || (!h && healthQuery.error) ? (
           <div className="mt-4"><DataState loading={healthQuery.isPending} error={healthQuery.error} retry={() => healthQuery.refetch()} /></div>
         ) : (
           <dl className="mt-5">
@@ -200,7 +285,7 @@ export function SettingsPage() {
           </div>
           <KeyRound size={18} className="text-muted-foreground" />
         </div>
-        {securityQuery.isPending || securityQuery.error ? (
+        {securityQuery.isPending || (!sec && securityQuery.error) ? (
           <DataState loading={securityQuery.isPending} error={securityQuery.error} retry={() => securityQuery.refetch()} />
         ) : (
           <>
@@ -323,14 +408,26 @@ export function SettingsPage() {
 
     <div className="detail-grid">
       <section className="panel p-6">
-        <h2>界面外观</h2>
-        <p className="text-sm text-muted-foreground mt-2 mb-6">选择主题，偏好只保存在当前浏览器。</p>
+        <h2>界面外观与时区</h2>
+        <p className="text-sm text-muted-foreground mt-2 mb-6">选择主题与界面显示时区，偏好只保存在当前浏览器。</p>
         <div className="theme-options" role="group" aria-label="主题偏好">{[{ id: 'light', name: '浅色', icon: Sun }, { id: 'dark', name: '深色', icon: Moon }, { id: 'system', name: '跟随系统', icon: Monitor }].map(option => <button key={option.id} type="button" aria-pressed={theme === option.id} onClick={() => setTheme(option.id as 'light' | 'dark' | 'system')}><option.icon size={23} /><span>{option.name}</span>{theme === option.id && <Check size={13} />}</button>)}</div>
-        <dl className="mt-6"><KeyValue label="界面语言">简体中文</KeyValue><KeyValue label="显示时区">Asia/Singapore</KeyValue></dl>
+        <dl className="mt-6">
+          <KeyValue label="界面语言">简体中文</KeyValue>
+          <KeyValue label="显示时区">
+            <div className="max-w-xs">
+              <FilterSelect
+                label="界面显示时区"
+                value={tzPref}
+                onChange={setTzPref}
+                options={TIMEZONE_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
+              />
+            </div>
+          </KeyValue>
+        </dl>
       </section>
       <section className="panel p-6">
         <h2>当前环境</h2>
-        <dl className="mt-5"><KeyValue label="数据来源">{isDemo ? '本地演示数据' : '管理 API'}</KeyValue><KeyValue label="统计更新">实时流 SSE 推送 · 健康状态每 15 秒刷新</KeyValue><KeyValue label="日期归档">按节点/全局账期汇总（默认 Asia/Singapore）</KeyValue></dl>
+        <dl className="mt-5"><KeyValue label="数据来源">{isDemo ? '本地演示数据' : '管理 API'}</KeyValue><KeyValue label="统计更新">实时流 SSE 推送 · 健康状态每 15 秒刷新</KeyValue><KeyValue label="时间显示">{tzLabel}（节点月账期以各节点配置为准）</KeyValue></dl>
         <div className="mt-5 border-t pt-5 space-y-3">
           <p className="text-sm text-muted-foreground">运行配置与诊断在对应业务页面管理。</p>
           <div className="flex flex-wrap gap-2">

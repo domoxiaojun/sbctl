@@ -2,7 +2,6 @@ package sbctl
 
 import (
 	"context"
-	"log"
 	"time"
 )
 
@@ -18,6 +17,7 @@ func (h *AgentHub) startTelemetryExport(parent context.Context, traffic Traffic,
 	signal <- struct{}{}
 	go func() {
 		defer close(done)
+		defer recoverRuntimePanic("telemetry_export")
 		retry := false
 		for {
 			if !retry {
@@ -37,7 +37,7 @@ func (h *AgentHub) startTelemetryExport(parent context.Context, traffic Traffic,
 			err := Attempt(traffic.WriteExport)
 			retry = err != nil
 			if retry {
-				log.Printf("traffic_export: %s", PublicFault(err).Code)
+				logInternalError("telemetry_export", err)
 			}
 		}
 	}()

@@ -25,7 +25,7 @@ import (
 type M = map[string]any
 
 const MaxDocument = 2 * 1024 * 1024
-const Version = "0.13.0"
+const Version = "0.13.1"
 
 type Fault struct {
 	Code    string `json:"code"`
@@ -87,7 +87,11 @@ func canonical(v any) []byte {
 }
 func digest(v any) string { return hash(canonical(v)) }
 func decode(data []byte, target any) {
-	if len(data) > MaxDocument {
+	decodeLimited(data, target, MaxDocument)
+}
+
+func decodeLimited(data []byte, target any, limit int) {
+	if len(data) > limit {
 		fail("INPUT_TOO_LARGE", "输入超过大小限制", 413)
 	}
 	if !utf8.Valid(data) {
@@ -154,13 +158,15 @@ func object(data []byte) M {
 	}
 	return m
 }
-func read(path string) []byte {
+func read(path string) []byte { return readLimited(path, MaxDocument) }
+
+func readLimited(path string, limit int) []byte {
 	f, e := os.Open(path)
 	check(e)
 	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, MaxDocument+1))
+	b, e := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	check(e)
-	if len(b) > MaxDocument {
+	if len(b) > limit {
 		fail("INPUT_TOO_LARGE", "文件超过大小限制", 413)
 	}
 	return b

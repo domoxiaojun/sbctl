@@ -32,5 +32,10 @@ sync_seconds = 15
 # alert_webhook_url = "https://notify.example.invalid/sbctl"
 # alert_webhook_format = "json"
 # alert_webhook_chat_id = ""
-# 主控已结束连接明细按建立时间滚动保留 1–90 天，默认 90 天。
+# 可选。配置后每次投递 Webhook 将附带 HMAC-SHA256 请求头 X-Sbctl-Signature: sha256=<hex>
+# alert_webhook_secret = ""
+# 主控已结束连接明细按建立时间滚动保留 1–90 天，默认 90 天；总行数上限（0 或 10000–5000000），超限滚动裁剪。
 connection_retention_days = 90
+max_connection_rows = 500000
+# 后台自动巡检在线节点 TLS 证书到期状态（小时，0 表示关闭，1–168，默认 24 小时）。
+tls_auto_check_hours = 24

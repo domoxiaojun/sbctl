@@ -40,12 +40,16 @@ jobs:
           pnpm --dir web test
           pnpm --dir web lint
           pnpm --dir web build
+          node web/scripts/check-production.mjs
+      - name: Shellcheck scripts
+        run: |
+          shellcheck -S warning ops/controller/*.sh scripts/*.sh
+      - name: Security audit (Go & npm)
+        run: |
+          GOFLAGS="" go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          "$(go env GOPATH)/bin/govulncheck" ./...
+          pnpm --dir web audit --audit-level=high
       - name: Verify workflow syntax
         run: |
-          ACTIONLINT=/tmp/actionlint
-          if command -v actionlint >/dev/null; then ACTIONLINT=$(command -v actionlint); else
-            curl --fail --silent --show-error --location \
-              https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
-              | tar -xz -C /tmp actionlint
-          fi
-          "$ACTIONLINT" .github/workflows/*.yml
+          GOFLAGS="" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          "$(go env GOPATH)/bin/actionlint" .github/workflows/*.yml

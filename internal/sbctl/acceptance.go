@@ -18,7 +18,7 @@ func Acceptance(args []string) {
 	f := argsFor("acceptance", args)
 	base := f.String("base-url", "http://127.0.0.1:18100", "")
 	public := f.String("public-url", "http://127.0.0.1:18101", "")
-	originURL := f.String("origin", "https://sbctl.domob.org", "")
+	originURL := f.String("origin", "https://sbctl.example.com", "")
 	passwordFile := f.String("password-file", "/opt/sbctl/config/admin.initial", "")
 	group := f.String("group", "grp_hk", "")
 	lifecycle := f.Bool("lifecycle", false, "verify re-enablement and grant preview using the same test identity")

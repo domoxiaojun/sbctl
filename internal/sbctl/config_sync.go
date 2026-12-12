@@ -1,8 +1,6 @@
 package sbctl
 
 import (
-	"fmt"
-	"os"
 	"strings"
 	"sync"
 )
@@ -140,6 +138,7 @@ func (w *Worker) SyncConfigSnapshots() {
 		go func(nodeID string, link NodeConnection) {
 			defer wg.Done()
 			defer func() { <-sem }()
+			defer recoverRuntimePanic("config_sync_node")
 			if err := Attempt(func() { w.syncNodeConfig(nodeID, link) }); err != nil {
 				code := PublicFault(err).Code
 				if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
@@ -148,7 +147,7 @@ func (w *Worker) SyncConfigSnapshots() {
 							d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=?", code, nodeID)
 						})
 					}); dbErr != nil {
-						fmt.Fprintln(os.Stderr, "config_sync_error_write:", PublicFault(dbErr).Code)
+						logInternalError("config_sync_error_write", dbErr, "node_id", nodeID)
 					}
 				}
 			}

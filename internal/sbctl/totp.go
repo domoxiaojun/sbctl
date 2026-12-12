@@ -92,15 +92,25 @@ func generateRecoveryCodes(count int) (plain []string, hashes []string) {
 	plain = make([]string, 0, count)
 	hashes = make([]string, 0, count)
 	for range count {
-		buf := make([]byte, 4)
+		buf := make([]byte, 8)
 		_, err := rand.Read(buf)
 		check(err)
 		raw := strings.ToUpper(hex.EncodeToString(buf))
-		formatted := raw[:4] + "-" + raw[4:]
+		formatted := raw[:4] + "-" + raw[4:8] + "-" + raw[8:12] + "-" + raw[12:]
 		plain = append(plain, formatted)
 		hashes = append(hashes, hash([]byte("totp-recovery:"+raw)))
 	}
 	return plain, hashes
+}
+
+func reserveArgon2Slot() func() {
+	select {
+	case loginSlots <- struct{}{}:
+		return func() { <-loginSlots }
+	default:
+		fail("TOO_MANY_REQUESTS", "安全验证请求繁忙，请稍后再试", 429)
+		return func() {}
+	}
 }
 
 func normalizeRecoveryCode(code string) string {
@@ -270,21 +280,30 @@ func (c *Control) ChangeAdminPassword(adminID, currentToken, key, currentPasswor
 	if out != nil {
 		return out
 	}
+	release := reserveArgon2Slot()
+	defer release()
 	subjects := reserveSensitiveAuthAttempt(c.Settings, adminID, "change_password", client)
+	var prevHash string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		admin := d.One("SELECT password_hash FROM admins WHERE id=?", adminID)
+		if admin == nil {
+			fail("NOT_FOUND", "管理员不存在", 404)
+		}
+		prevHash = str(admin["password_hash"])
+	})
+	if !passwordValid(prevHash, currentPassword) {
+		fail("INVALID_PASSWORD", "当前密码不正确", 401)
+	}
+	nextHash := passwordHash(newPassword)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if out = c.replay(d, adminID, key, path, reqHash); out != nil {
 			clearFailureSubjects(d, subjects...)
 			return
 		}
-		admin := d.One("SELECT * FROM admins WHERE id=?", adminID)
-		if admin == nil {
-			fail("NOT_FOUND", "管理员不存在", 404)
+		updated := d.Exec("UPDATE admins SET password_hash=? WHERE id=? AND password_hash=?", nextHash, adminID, prevHash)
+		if updated == 0 {
+			fail("CONFLICT", "管理员密码已变化，请刷新后重试", 409)
 		}
-		if !passwordValid(str(admin["password_hash"]), currentPassword) {
-			fail("INVALID_PASSWORD", "当前密码不正确", 401)
-		}
-		nextHash := passwordHash(newPassword)
-		d.Exec("UPDATE admins SET password_hash=? WHERE id=?", nextHash, adminID)
 		revoked := d.Exec("DELETE FROM sessions WHERE admin_id=? AND token_hash<>?", adminID, curHash)
 		d.Exec("DELETE FROM login_failures")
 		out = M{"saved": true, "revoked_other_sessions": revoked}
@@ -320,14 +339,28 @@ func (c *Control) SetupAdminTOTP(adminID, key, currentPassword, client string) M
 		if out = c.replayEphemeral(adminID, key, path, reqHash); out != nil {
 			return
 		}
+		release := reserveArgon2Slot()
+		defer release()
 		subjects := reserveSensitiveAuthAttempt(c.Settings, adminID, "totp_setup", client)
-		transaction(c.Settings.ControlDB, true, func(d *DB) {
+		var prevHash, account string
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			admin := d.One("SELECT id,login_name,password_hash FROM admins WHERE id=?", adminID)
 			if admin == nil {
 				fail("NOT_FOUND", "管理员不存在", 404)
 			}
-			if !passwordValid(str(admin["password_hash"]), currentPassword) {
-				fail("INVALID_PASSWORD", "当前密码不正确", 401)
+			if existing := d.One("SELECT enabled FROM admin_totp WHERE admin_id=?", adminID); existing != nil && integer(existing["enabled"]) == 1 {
+				fail("TOTP_ALREADY_ENABLED", "已开启两步验证，如需重置请先关闭", 409)
+			}
+			prevHash = str(admin["password_hash"])
+			account = str(admin["login_name"])
+		})
+		if !passwordValid(prevHash, currentPassword) {
+			fail("INVALID_PASSWORD", "当前密码不正确", 401)
+		}
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			admin := d.One("SELECT password_hash FROM admins WHERE id=?", adminID)
+			if admin == nil || str(admin["password_hash"]) != prevHash {
+				fail("CONFLICT", "管理员状态已变化，请重试", 409)
 			}
 			if existing := d.One("SELECT enabled FROM admin_totp WHERE admin_id=?", adminID); existing != nil && integer(existing["enabled"]) == 1 {
 				fail("TOTP_ALREADY_ENABLED", "已开启两步验证，如需重置请先关闭", 409)
@@ -338,7 +371,6 @@ func (c *Control) SetupAdminTOTP(adminID, key, currentPassword, client string) M
 				adminID, cipher, "[]", now())
 			resetTOTPStep(d, adminID)
 			clearFailureSubjects(d, subjects...)
-			account := str(admin["login_name"])
 			q := url.Values{"secret": {secret}, "issuer": {"sbctl"}, "algorithm": {"SHA1"}, "digits": {"6"}, "period": {"30"}}
 			otpauth := fmt.Sprintf("otpauth://totp/sbctl:%s?%s", url.PathEscape(account), q.Encode())
 			out = M{"secret": secret, "otpauth_url": otpauth, "issuer": "sbctl", "account": account}
@@ -392,18 +424,31 @@ func (c *Control) DisableAdminTOTP(adminID, key, currentPassword, code, client s
 	if out != nil {
 		return out
 	}
+	release := reserveArgon2Slot()
+	defer release()
 	subjects := reserveSensitiveAuthAttempt(c.Settings, adminID, "totp_disable", client)
+	var prevHash string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		admin := d.One("SELECT id,password_hash FROM admins WHERE id=?", adminID)
+		if admin == nil {
+			fail("NOT_FOUND", "管理员不存在", 404)
+		}
+		if d.One("SELECT 1 FROM admin_totp WHERE admin_id=? AND enabled=1", adminID) == nil {
+			fail("TOTP_NOT_ENABLED", "当前账号未启用两步验证", 409)
+		}
+		prevHash = str(admin["password_hash"])
+	})
+	if !passwordValid(prevHash, currentPassword) {
+		fail("INVALID_PASSWORD", "当前密码不正确", 401)
+	}
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if out = c.replay(d, adminID, key, path, reqHash); out != nil {
 			clearFailureSubjects(d, subjects...)
 			return
 		}
-		admin := d.One("SELECT id,password_hash FROM admins WHERE id=?", adminID)
-		if admin == nil {
-			fail("NOT_FOUND", "管理员不存在", 404)
-		}
-		if !passwordValid(str(admin["password_hash"]), currentPassword) {
-			fail("INVALID_PASSWORD", "当前密码不正确", 401)
+		admin := d.One("SELECT password_hash FROM admins WHERE id=?", adminID)
+		if admin == nil || str(admin["password_hash"]) != prevHash {
+			fail("CONFLICT", "管理员状态已变化，请重试", 409)
 		}
 		row := d.One("SELECT * FROM admin_totp WHERE admin_id=? AND enabled=1", adminID)
 		if row == nil {

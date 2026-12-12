@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, Pause, Play, Radio } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
@@ -68,21 +68,37 @@ export function TrafficLivePanel({ node, search, update }: LiveProps) {
   const [showActive, setShowActive] = useState(false)
   const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
   const [visible, setVisible] = useState(() => typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
   const frozenData = frozen && frozen.node === node ? frozen.data : undefined
+  const frozenRef = useRef(false)
+
+  useEffect(() => {
+    frozenRef.current = Boolean(frozenData)
+  }, [frozenData])
 
   useEffect(() => {
     if (typeof document === 'undefined') return
     const onVisibility = () => {
-      const next = document.visibilityState !== 'hidden'
-      setVisible(next)
-      if (!next) setStream(null)
+      setVisible(document.visibilityState !== 'hidden')
     }
     document.addEventListener('visibilitychange', onVisibility)
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
 
   useEffect(() => {
-    if (!visible || isDemo || typeof EventSource === 'undefined') return
+    if (typeof window === 'undefined') return
+    const onOnline = () => setOnline(true)
+    const onOffline = () => setOnline(false)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!visible || !online || isDemo || typeof EventSource === 'undefined') return
     const url = `/api/v1/traffic/live/stream${node ? `?node=${encodeURIComponent(node)}` : ''}`
     let closed = false
     let attempt = 0
@@ -96,15 +112,25 @@ export function TrafficLivePanel({ node, search, update }: LiveProps) {
         es.close()
         es = null
       }
-      setStream(null)
     }
 
     const scheduleReconnect = () => {
       if (closed) return
-      const delay = Math.min(15_000, 3_000 * 2 ** Math.min(attempt, 2))
+      const base = Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4))
+      const delay = Math.round(base * (0.8 + Math.random() * 0.4))
       attempt++
       window.clearTimeout(reconnectTimeout)
       reconnectTimeout = window.setTimeout(connect, delay)
+    }
+
+    const armTimeout = (current: EventSource) => {
+      window.clearTimeout(heartbeatTimeout)
+      heartbeatTimeout = window.setTimeout(() => {
+        if (es === current) {
+          closeStream()
+          scheduleReconnect()
+        }
+      }, 15_000)
     }
 
     function connect() {
@@ -112,19 +138,16 @@ export function TrafficLivePanel({ node, search, update }: LiveProps) {
       closeStream()
       const current = new EventSource(url, { withCredentials: true })
       es = current
+      armTimeout(current)
       current.onmessage = event => {
         if (closed || es !== current) return
         try {
           const parsed = JSON.parse(event.data) as Schema['LiveTraffic']
           attempt = 0
-          window.clearTimeout(heartbeatTimeout)
-          heartbeatTimeout = window.setTimeout(() => {
-            if (es === current) {
-              closeStream()
-              scheduleReconnect()
-            }
-          }, 15_000)
-          setStream({ node, data: parsed })
+          armTimeout(current)
+          if (!frozenRef.current) {
+            setStream({ node, data: parsed })
+          }
         } catch {
           // ignore malformed frame
         }
@@ -142,12 +165,12 @@ export function TrafficLivePanel({ node, search, update }: LiveProps) {
       window.clearTimeout(reconnectTimeout)
       closeStream()
     }
-  }, [node, visible])
+  }, [node, visible, online])
 
   const fallback = useQuery({
     queryKey: ['traffic-live', node ?? ''],
     queryFn: ({ signal }) => api.trafficLive(node, signal),
-    enabled: visible && (isDemo || !streamData),
+    enabled: visible && online && (isDemo || !streamData),
     refetchInterval: 2_500,
   })
 

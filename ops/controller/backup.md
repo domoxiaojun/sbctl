@@ -6,23 +6,25 @@
 
 ### 方式一：容器在线备份脚本（推荐 Compose 部署）
 
-仓库提供了 [backup-docker.sh](backup-docker.sh)，可在不停止容器服务的情况下调用容器内 `sbctl backup` 并将一致性快照写入宿主机 `/opt/sbctl/backups/controller`（映射自容器内 `/data/backups`）；附带 `--verify` 参数还会立即启动临时容器对最新备份执行真实隔离 `restore` + `doctor` 恢复演练：
+仓库提供了 [backup-docker.sh](backup-docker.sh)（运行 `bootstrap-controller.sh` 时会自动复制至 `/opt/sbctl/backup-docker.sh`），可在不停止容器服务的情况下调用容器内 `sbctl backup` 并将一致性快照写入宿主机 `/opt/sbctl/backups/controller`（映射自容器内 `/data/backups`）；附带 `--verify` 参数还会启动只读隔离临时容器（仅挂载单次备份目录、主密钥与隔离临时目录，不挂载任何生产写卷）对最新备份执行真实 `restore` + `doctor` 恢复演练：
 
 ```sh
-sudo bash ops/controller/backup-docker.sh --verify
+sudo bash /opt/sbctl/backup-docker.sh --verify
 ```
 
 ### 方式二：控制台 Web 触发
 
 管理员可在控制台「系统与安全」页面点击「立即创建备份」（调用 `POST /api/v1/system/backup`），在配置的 `backup_dir` 目录中创建带时间戳的一致性快照并实时列出历史备份。
 
-### 方式三：宿主机二进制直接备份
+### 方式三：Systemd 定时备份（Docker Compose 主控）
+
+默认 [sbctl-backup.service](sbctl-backup.service) 已配置为调用 `/opt/sbctl/backup-docker.sh --keep 14` 通过运行中的 `api` 容器创建在线备份并保留最近 14 份。如仅在非容器环境中直接使用宿主二进制：
 
 ```sh
 SBCTL_CONFIG=/opt/sbctl/config/server.host.toml /opt/sbctl/bin/sbctl backup --directory /opt/sbctl/backups/controller
 ```
 
-输出中的 `directory` 是本次备份路径。未设置 `--keep` 时保留全部备份。每日定时任务默认保留最近 14 份由同一主密钥认证的备份；需要按自己的恢复目标调整间隔和份数。部署时由 root 创建可写目录和定时器，随后用服务账号运行备份。
+安装定时任务示例：
 
 ```sh
 install -d -m 0700 -o 10001 -g 10001 /opt/sbctl/backups/controller
@@ -32,7 +34,40 @@ systemctl enable --now sbctl-backup.timer
 systemctl start sbctl-backup.service
 ```
 
-确保 UID 10001 能遍历父目录并读取宿主配置与主密钥。首次启用后实际核对备份产物和 `systemctl status sbctl-backup.service`。定时器运行记录可在该单元的 journal 中查看。
+## 主密钥离线轮换（`rotate-key`）
+
+先创建并验证一致备份，再停止主控 API、Worker、同步进程和定时备份，保持停机直到密钥与数据库核对完成。旧备份恢复时仍需要对应的旧密钥，请把旧密钥单独加密保存至备份过期。
+
+默认 Compose 以 UID 10001 运行，密钥是只读的单文件挂载，不能在该挂载点原子替换文件。以下操作在 Linux 宿主机以 root 执行，使用与主控同版本的原生发行二进制。示例适用于默认安装路径。将密钥移入同一文件系统下仅 UID 10001 可写的临时目录，保持配置目录和运行时挂载权限不变。
+
+```sh
+set -eu
+cd /opt/sbctl
+test ! -e config/.rotation
+install -d -m 0700 -o 10001 -g 10001 config/.rotation
+sed -e 's|^control_db = .*|control_db = "/opt/sbctl/data/control/control.db"|' \
+    -e 's|^key_file = .*|key_file = "/opt/sbctl/config/.rotation/master.key"|' \
+    config/server.toml > config/.rotation/offline.toml
+chown 10001:10001 config/.rotation/offline.toml
+chmod 0600 config/.rotation/offline.toml
+mv config/master.key config/.rotation/master.key
+sudo -u '#10001' -g '#10001' env SBCTL_CONFIG=/opt/sbctl/config/.rotation/offline.toml \
+    /opt/sbctl/bin/sbctl rotate-key --generate
+```
+
+轮换先保存旧密钥与含新密钥的私有恢复文件，再将敏感字段、密钥指纹和会话注销一起提交，最后切换密钥。若中途失败，保持停机，不要再次移动原密钥。检查 `config/.rotation/master.key.rotation` 是否存在。存在时排除磁盘空间或权限问题后，使用上面同一条 sudo 命令，将 `--generate` 换为 `--recover`。恢复命令依据控制库指纹选择已提交的密钥，返回 `rotated=false` 表示数据库尚未切换，可重新轮换。没有恢复文件时，密钥可能已经切换，也可能尚未开始，请用下面的检查核对。不要删除恢复文件来跳过检查。
+
+```sh
+set -eu
+cd /opt/sbctl
+test ! -e config/.rotation/master.key.rotation
+test ! -e config/master.key
+sudo -u '#10001' -g '#10001' env SBCTL_CONFIG=/opt/sbctl/config/.rotation/offline.toml \
+    /opt/sbctl/bin/sbctl doctor
+mv config/.rotation/master.key config/master.key
+```
+
+将 `config/.rotation/master.key.bak.*` 安全转存后清理临时配置和空目录。重新创建 API 容器，让只读挂载指向新文件，再恢复同步、Worker 和定时备份。确认旧会话失效、管理员可重新登录、订阅可读取，并创建新恢复点。
 
 ## 恢复演练
 
