@@ -46,7 +46,7 @@ jobs:
           shellcheck -S warning ops/controller/*.sh scripts/*.sh
       - name: Security audit (Go & npm)
         run: |
-          GOFLAGS="" go install golang.org/x/vuln/cmd/govulncheck@v1.1.4
+          GOFLAGS="" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
           pnpm --dir web audit --audit-level=high
       - name: Verify workflow syntax
