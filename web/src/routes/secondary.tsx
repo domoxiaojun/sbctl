@@ -253,7 +253,7 @@ export function SettingsPage() {
         {backupMutation.error && <p role="alert" className="field-error mt-3">{backupMutation.error.message}</p>}
         {h && (
           <div className="mt-4 space-y-3">
-            <div className="text-xs text-muted-foreground">备份目录：<code>{h.backup_dir}</code></div>
+            <div className="text-xs text-muted-foreground">备份目录：<code>{h.backup_dir}</code> · 列表仅初检文件，恢复时校验完整摘要。</div>
             {h.backups.length === 0 ? (
               <p className="text-sm text-muted-foreground">当前目录尚无历史备份记录，点击右上角即可生成第一份一致性备份。</p>
             ) : (
@@ -263,6 +263,7 @@ export function SettingsPage() {
                     <div>
                       <strong className="font-mono text-foreground">{item.name}</strong>
                       <span className="text-muted-foreground ml-2">审计序 #{item.audit_sequence} · v{item.version}</span>
+                      {item.incomplete && <span className="ml-2 font-medium text-destructive">文件不完整，无法恢复</span>}
                     </div>
                     <div className="text-muted-foreground tabular-nums">
                       {formatBytes(String(item.size_bytes))} · {formatTime(item.created_at, true)}

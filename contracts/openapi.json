@@ -8752,6 +8752,10 @@
           "semantic_hash": {
             "type": "string"
           },
+          "runtime_epoch": {
+            "type": "string",
+            "description": "当前运行实例标识。旧 Agent 可省略，主控将定期复核快照。"
+          },
           "config_external": {
             "type": "boolean"
           },
@@ -10518,6 +10522,10 @@
             "type": "integer",
             "minimum": 0
           },
+          "incomplete": {
+            "type": "boolean",
+            "description": "备份文件缺失或初检不通过。即使为 false，恢复时仍须校验完整摘要。"
+          },
           "size_bytes": {
             "type": "integer",
             "minimum": 0
@@ -10529,6 +10537,7 @@
           "created_at",
           "version",
           "audit_sequence",
+          "incomplete",
           "size_bytes"
         ],
         "additionalProperties": false

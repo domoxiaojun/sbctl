@@ -19,11 +19,12 @@ import (
 )
 
 const (
-	agentRegistrationLifetime = 15 * time.Minute
-	agentHeartbeatTimeoutSecs = 60
-	maxLiveHistoryPoints      = 60
-	maxLiveStreamSubscribers  = 64
-	liveFreshnessWindow       = 30 * time.Second
+	agentRegistrationLifetime  = 15 * time.Minute
+	agentHeartbeatTimeoutSecs  = 60
+	agentHeartbeatIntervalSecs = 15
+	maxLiveHistoryPoints       = 60
+	maxLiveStreamSubscribers   = 64
+	liveFreshnessWindow        = 30 * time.Second
 )
 
 func hashToken(value string) string {
@@ -70,6 +71,7 @@ type NodeLiveState struct {
 	liveSample
 	ReceivedAt        time.Time            `json:"-"`
 	History           []LivePoint          `json:"history"`
+	RuntimeEpoch      string               `json:"-"`
 	ConfigEventSeq    int64                `json:"-"`
 	SemanticHash      string               `json:"-"`
 	ConfigExternal    bool                 `json:"-"`
@@ -82,6 +84,7 @@ type cachedAgentAuth struct {
 	nodeID            string
 	managementAddress string
 	lastSeen          string
+	version           string
 	expires           time.Time
 }
 
@@ -275,7 +278,7 @@ func (h *AgentHub) touchAgentAuthLastSeen(tokenHash, lastSeen string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.agentAuth != nil {
-		if entry, ok := h.agentAuth[tokenHash]; ok {
+		if entry, ok := h.agentAuth[tokenHash]; ok && entry.lastSeen < lastSeen {
 			entry.lastSeen = lastSeen
 			h.agentAuth[tokenHash] = entry
 		}
@@ -468,9 +471,9 @@ func (h *AgentHub) Subscribers(node string) int {
 func (h *AgentHub) updateLive(nodeID string, live M, eventSeq int64, semHash string, ext bool) {
 	received := time.Now().UTC()
 	sample, valid := readLiveSample(live, received)
-	h.applyLive(nodeID, sample, valid, received, eventSeq, semHash, ext)
+	h.applyLive(nodeID, sample, valid, received, eventSeq, semHash, "", ext)
 }
-func (h *AgentHub) applyLive(nodeID string, sample liveSample, valid bool, received time.Time, eventSeq int64, semHash string, ext bool) {
+func (h *AgentHub) applyLive(nodeID string, sample liveSample, valid bool, received time.Time, eventSeq int64, semHash, epoch string, ext bool) {
 	parsedItems := make(map[string][2]uint64, len(sample.ActiveItems))
 	if valid && len(sample.ActiveItems) > 0 {
 		validItems := make([]TrafficConnection, 0, len(sample.ActiveItems))
@@ -497,6 +500,7 @@ func (h *AgentHub) applyLive(nodeID string, sample liveSample, valid bool, recei
 		if eventSeq > 0 {
 			st.ConfigEventSeq = eventSeq
 			st.SemanticHash = semHash
+			st.RuntimeEpoch = epoch
 			st.ConfigExternal = ext
 		}
 		if !valid || !sample.SampledAt.After(st.SampledAt) {
@@ -609,13 +613,13 @@ func readLiveSample(raw M, received time.Time) (liveSample, bool) {
 	return s, true
 }
 
-func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, bool) {
+func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, string, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	if st, ok := h.liveNodes[nodeID]; ok {
-		return st.ConfigEventSeq, st.SemanticHash, st.ConfigExternal
+		return st.ConfigEventSeq, st.SemanticHash, st.RuntimeEpoch, st.ConfigExternal
 	}
-	return 0, "", false
+	return 0, "", "", false
 }
 
 func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
@@ -975,10 +979,11 @@ func (c *Control) AgentRegister(input M, source string) M {
 }
 
 func (c *Control) authenticateAgent(tok string) (string, string) {
-	return c.authenticateAgentPeer(tok, "")
+	auth := c.authenticateAgentPeer(tok, "")
+	return auth.nodeID, auth.lastSeen
 }
 
-func (c *Control) authenticateAgentPeer(tok, peer string) (string, string) {
+func (c *Control) authenticateAgentPeer(tok, peer string) cachedAgentAuth {
 	if tok == "" || len(tok) > 256 {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据缺失", 401)
 	}
@@ -986,12 +991,12 @@ func (c *Control) authenticateAgentPeer(tok, peer string) (string, string) {
 	nowTime := time.Now()
 	if cached, ok := c.hub().lookupAgentAuth(tokHash, nowTime); ok {
 		verifyAgentPeerAddress(peer, cached.managementAddress)
-		return cached.nodeID, cached.lastSeen
+		return cached
 	}
 	gen := c.hub().currentAuthGen()
 	var row M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row = d.One("SELECT a.node_id,a.last_seen,n.management_address FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
+		row = d.One("SELECT a.node_id,a.last_seen,a.version,n.management_address FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
 	})
 	if row == nil || str(row["node_id"]) == "" {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据无效", 401)
@@ -1000,11 +1005,12 @@ func (c *Control) authenticateAgentPeer(tok, peer string) (string, string) {
 		nodeID:            str(row["node_id"]),
 		managementAddress: str(row["management_address"]),
 		lastSeen:          str(row["last_seen"]),
+		version:           str(row["version"]),
 		expires:           nowTime.Add(10 * time.Second),
 	}
 	c.hub().storeAgentAuth(tokHash, entry, gen)
 	verifyAgentPeerAddress(peer, entry.managementAddress)
-	return entry.nodeID, entry.lastSeen
+	return entry
 }
 
 func (c *Control) releaseClaimedCommand(nodeID, cmdID string) {
@@ -1028,7 +1034,8 @@ func (c *Control) AgentPollWait(ctx context.Context, tok string, wait time.Durat
 }
 
 func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait time.Duration) M {
-	nodeID, lastSeen := c.authenticateAgentPeer(tok, peer)
+	auth := c.authenticateAgentPeer(tok, peer)
+	nodeID, lastSeen := auth.nodeID, auth.lastSeen
 	tokHash := hashToken(tok)
 	if wait < 0 {
 		wait = 0
@@ -1053,7 +1060,7 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 				}
 			})
 		}
-		needsHeartbeat := lastHeartbeat.IsZero() || time.Since(lastHeartbeat) >= 15*time.Second
+		needsHeartbeat := lastHeartbeat.IsZero() || time.Since(lastHeartbeat) >= agentHeartbeatIntervalSecs*time.Second
 		var ready bool
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			ts := timestamp()
@@ -1140,7 +1147,7 @@ func (c *Control) AgentReceipt(tok string, input M) M {
 }
 
 func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
-	nodeID, _ := c.authenticateAgentPeer(tok, peer)
+	nodeID := c.authenticateAgentPeer(tok, peer).nodeID
 	var req agentReceiptInput
 	decode(canonical(input), &req)
 	if req.CommandID == "" || len(req.CommandID) > 128 {
@@ -1179,26 +1186,32 @@ func (c *Control) AgentTelemetry(tok string, input M) M {
 }
 
 func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
-	nodeID, lastSeen := c.authenticateAgentPeer(tok, peer)
+	auth := c.authenticateAgentPeer(tok, peer)
+	nodeID := auth.nodeID
 	if str(input["node_id"]) != "" && str(input["node_id"]) != nodeID {
 		fail("NODE_IDENTITY", "遥测节点身份不匹配", 409)
 	}
 	ver := strings.TrimSpace(str(input["version"]))
-	needHeartbeat := lastSeen == ""
-	if !needHeartbeat {
-		_ = Attempt(func() { needHeartbeat = time.Since(stamp(lastSeen)) >= 15*time.Second })
-	}
-	if needHeartbeat || ver != "" {
-		stamped := now()
+	versionChanged := ver != "" && ver != auth.version && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00")
+	cutoff := nowMinus(agentHeartbeatIntervalSecs)
+	if versionChanged || auth.lastSeen <= cutoff {
+		tokenHash := hashToken(tok)
+		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
-			if ver != "" && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00") {
-				d.Exec("UPDATE agents SET last_seen=?,version=?,state='online' WHERE node_id=?", stamped, ver, nodeID)
-			} else if needHeartbeat {
-				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
+			stamped = now()
+			// Recheck under the write lock so concurrent reports cannot duplicate
+			// an update or overwrite a replacement registration's version.
+			if versionChanged {
+				d.Exec("UPDATE agents SET last_seen=?,version=?,state='online' WHERE node_id=? AND token_hash=? AND (version<>? OR last_seen<=?)", stamped, ver, nodeID, tokenHash, ver, cutoff)
+			} else {
+				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=? AND token_hash=? AND last_seen<=?", stamped, nodeID, tokenHash, cutoff)
 			}
 		})
-		if needHeartbeat {
-			c.hub().touchAgentAuthLastSeen(hashToken(tok), stamped)
+		if versionChanged {
+			// Fence in-flight cache fills rather than caching a possibly stale version.
+			c.hub().invalidateAgentAuth(nodeID)
+		} else {
+			c.hub().touchAgentAuthLastSeen(tokenHash, stamped)
 		}
 	}
 
@@ -1326,6 +1339,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		nodeID, sample, valid, received,
 		integer(input["config_event_seq"]),
 		str(input["semantic_hash"]),
+		strings.TrimSpace(str(input["runtime_epoch"])),
 		boolean(input["config_external"]),
 	)
 	if ledgerChangedErr != nil {

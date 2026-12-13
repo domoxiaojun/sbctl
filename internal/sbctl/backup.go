@@ -3,6 +3,7 @@ package sbctl
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"io"
 	"net/url"
@@ -141,6 +142,9 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 		if err := Attempt(func() { decode(canonical(vault.Decrypt(string(read(filepath.Join(dir, "manifest.enc"))))), &manifest) }); err != nil || manifest.Kind != "sbctl-controller-backup-v1" {
 			continue
 		}
+		if _, incomplete := backupFileStatus(dir, manifest); incomplete {
+			continue // Do not count damaged snapshots against retention.
+		}
 		older = append(older, candidate{dir, manifest.CreatedAt})
 	}
 	sort.Slice(older, func(i, j int) bool { return older[i].created > older[j].created })
@@ -151,6 +155,45 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 		check(os.Remove(old.dir))
 	}
 	syncBackupDir(parent)
+}
+
+// Read only SQLite headers on health polls. The online backup API writes
+// standalone databases, so the header page count also detects lost whole pages.
+// Restore still verifies both complete digests and SQLite integrity.
+func backupFileStatus(dir string, manifest backupManifest) (size int64, incomplete bool) {
+	incomplete = len(manifest.Files) != 2
+	for _, name := range []string{"control.db", "traffic.db", "manifest.enc"} {
+		path := filepath.Join(dir, name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() {
+			incomplete = true
+			continue
+		}
+		size += info.Size()
+		if name != "manifest.enc" && (!hashRE.MatchString(manifest.Files[name]) || !backupSizeMatches(path, info.Size())) {
+			incomplete = true
+		}
+	}
+	return size, incomplete
+}
+
+func backupSizeMatches(path string, size int64) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	var header [100]byte
+	if _, err := io.ReadFull(f, header[:]); err != nil || string(header[:16]) != "SQLite format 3\x00" {
+		return false
+	}
+	pageSize := int64(binary.BigEndian.Uint16(header[16:]))
+	if pageSize == 1 {
+		pageSize = 65536
+	}
+	pages := int64(binary.BigEndian.Uint32(header[28:]))
+	return pageSize >= 512 && pageSize&(pageSize-1) == 0 && pages*pageSize == size &&
+		binary.BigEndian.Uint32(header[24:]) == binary.BigEndian.Uint32(header[92:])
 }
 
 func listControllerBackups(parent string, vault *Vault) []M {
@@ -168,19 +211,14 @@ func listControllerBackups(parent string, vault *Vault) []M {
 		}
 		dir := filepath.Join(parent, e.Name())
 		manifestPath := filepath.Join(dir, "manifest.enc")
-		if !exists(manifestPath) {
+		if st, err := os.Lstat(manifestPath); err != nil || !st.Mode().IsRegular() {
 			continue
 		}
 		var manifest backupManifest
 		if err := Attempt(func() { decode(canonical(vault.Decrypt(string(read(manifestPath)))), &manifest) }); err != nil || manifest.Kind != "sbctl-controller-backup-v1" {
 			continue
 		}
-		var totalSize int64
-		for _, fname := range []string{"control.db", "traffic.db", "manifest.enc"} {
-			if st, statErr := os.Stat(filepath.Join(dir, fname)); statErr == nil {
-				totalSize += st.Size()
-			}
-		}
+		totalSize, incomplete := backupFileStatus(dir, manifest)
 		out = append(out, M{
 			"name":           e.Name(),
 			"path":           dir,
@@ -188,6 +226,7 @@ func listControllerBackups(parent string, vault *Vault) []M {
 			"version":        manifest.Version,
 			"audit_sequence": manifest.AuditSequence,
 			"size_bytes":     totalSize,
+			"incomplete":     incomplete,
 		})
 	}
 	sort.Slice(out, func(i, j int) bool { return str(out[i]["created_at"]) > str(out[j]["created_at"]) })

@@ -2062,6 +2062,8 @@ export interface components {
             };
             config_event_seq?: number;
             semantic_hash?: string;
+            /** @description 当前运行实例标识。旧 Agent 可省略，主控将定期复核快照。 */
+            runtime_epoch?: string;
             config_external?: boolean;
             minute_history?: components["schemas"]["FinishedLiveMinute"][];
             host_interface?: components["schemas"]["HostInterfaceSample"];
@@ -2422,6 +2424,8 @@ export interface components {
             created_at: string;
             version: string;
             audit_sequence: number;
+            /** @description 备份文件缺失或初检不通过。即使为 false，恢复时仍须校验完整摘要。 */
+            incomplete: boolean;
             size_bytes: number;
         };
         SystemHealth: {

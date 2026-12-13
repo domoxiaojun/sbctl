@@ -98,8 +98,8 @@ func TestAgentHubSinglePollSessionAuthGenDisconnectReleaseAndLateReceipt(t *test
 		"active_connections": 1,
 		"rate_valid":         true,
 		"active_items": []M{{
-			"connection_id": "bad-counter",
-			"upload_bytes":  "not-a-number",
+			"connection_id":  "bad-counter",
+			"upload_bytes":   "not-a-number",
 			"download_bytes": "500",
 		}},
 	}, 0, "", false)
@@ -118,7 +118,7 @@ func TestAgentHubSinglePollSessionAuthGenDisconnectReleaseAndLateReceipt(t *test
 			Upload:   "not-a-number",
 			Download: "500",
 		}},
-	}, true, tsLive, 0, "", false)
+	}, true, tsLive, 0, "", "", false)
 	if snap := c.hub().LiveSnapshot([]string{"node_hk"}); integer(snap["fresh_node_count"]) != 1 {
 		t.Fatalf("unexpected live snapshot after applyLive bad item counter: %v", snap)
 	}

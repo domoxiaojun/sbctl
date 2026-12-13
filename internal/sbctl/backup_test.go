@@ -86,3 +86,39 @@ func TestBackupRestoresSubscriptionsRevocationsAndTrafficInIsolation(t *testing.
 		t.Fatal("partial restoration remained visible")
 	}
 }
+
+func TestBackupListingAndRetentionRejectIncompleteSnapshots(t *testing.T) {
+	c := testControl(t)
+	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	tr.Initialize()
+	parent := t.TempDir()
+	good := controllerBackup(c.Settings, parent, 0)
+	bad := controllerBackup(c.Settings, parent, 0)
+	assertListing := func(incomplete bool) {
+		t.Helper()
+		list := listControllerBackups(parent, c.Vault)
+		if len(list) != 2 || list[0]["path"] != bad || list[0]["incomplete"] != incomplete || list[1]["incomplete"] != false {
+			t.Fatalf("unexpected backup listing: %v", list)
+		}
+	}
+	assertListing(false)
+	path := filepath.Join(bad, "traffic.db")
+	data := read(path)
+	// Losing a whole page must not pass a simple file alignment check.
+	check(os.Truncate(path, int64(len(data)-4096)))
+	assertListing(true)
+	expectFault(t, "BACKUP_INVALID", func() { restoreController(bad, filepath.Join(parent, "restore"), c.Settings.KeyFile) })
+	controllerBackup(c.Settings, parent, 2)
+	if !exists(filepath.Join(good, "control.db")) {
+		t.Fatal("truncated backup displaced the last good recovery point")
+	}
+	check(os.Remove(path))
+	list := listControllerBackups(parent, c.Vault)
+	if len(list) != 3 || list[1]["path"] != bad || list[1]["incomplete"] != true {
+		t.Fatalf("missing traffic.db not marked incomplete: %v", list)
+	}
+	// A same-size change is deliberately checked during restore, not during polling.
+	data[len(data)-1] ^= 1
+	check(os.WriteFile(path, data, 0600))
+	expectFault(t, "BACKUP_INVALID", func() { restoreController(bad, filepath.Join(parent, "restore"), c.Settings.KeyFile) })
+}

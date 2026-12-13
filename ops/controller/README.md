@@ -18,10 +18,17 @@ worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel 
 | 请求 | 后端地址 |
 | --- | --- |
 | 页面及 `/api/v1` | `http://127.0.0.1:18100` |
-| Tailscale 页面直连 | `http://100.64.0.9:18100` |
+| Agent 直连（Tailscale） | `http://100.64.0.9:18100`，仅 `/api/v1/agent/*` 与 `/healthz`，不是管理页面 |
 | `/s/` 订阅路径 | `http://127.0.0.1:18101`，保留完整路径 |
 | 就绪与健康 | `GET /readyz`（检查双库、Worker 活性）、`GET /api/v1/system/health` |
 | Prometheus 指标 | `GET /metrics`（仅允许本机直连回环或已登录管理员会话访问，勿通过公网反代暴露） |
+
+## 单主控、多节点上线验收
+
+- **部署边界**：一套 [Compose](compose.yaml) 运行一个写入 SQLite 的主控和一个只读订阅服务，不启动多份主控共享数据卷。每台 VPS 使用独立节点 ID、Tailscale 地址、一次性注册码和持久状态卷。不要复制另一台的 Agent 身份或账本。
+- **本地预检**：在仓库根目录执行 `go test -race ./internal/sbctl -run 'Test(AgentFleetConfigAndReconnect|AgentTelemetryThrottlesUnchangedVersions|BackupListingAndRetentionRejectIncompleteSnapshots)$' -count=1`，再执行 `go build -o ./sbctl ./cmd/sbctl && bash scripts/production-smoke.sh ./sbctl`。前者模拟两个 Agent 与真实主控队列交互，后者使用临时目录和本机端口验证备份、缺件告警及隔离恢复。两者不替代容器与实际网络验收。
+- **放量前**：固定主控和节点镜像摘要，先在测试环境接入 A、B，确认两者独立上线、采样、配置同步。停止 A 时 B 仍能执行只读检查；保留原卷重启 A，核对两台的身份、账本连续性和配置状态。支持 `runtime_epoch` 的 Agent 更换运行实例后触发快照复核；仅上报配置序号与哈希的旧版最多复用 5 分钟，再按同步周期复核。
+- **回退**：升级前按[隔离恢复指南](backup.md)执行 `backup-docker.sh --verify`，另存密钥、配置、节点卷和旧镜像摘要。若任一节点串号、账本异常或恢复演练失败，停止放量。回退时先停相关写入，恢复配套版本与状态；核对备份点之后的授权和撤销记录再开放流量。
 
 ## 从零冷启动主控
 
@@ -44,7 +51,7 @@ worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel 
 - **零 SSH 多协议首启与 TLS 自动续期目录挂载**：新增节点“新 VPS 快速部署”支持开箱即用选择免证书协议（**VLESS + Reality** 自动生成 X25519 密钥对与 ShortID、**Shadowsocks 2022** 自动生成 PSK）及共享 TLS 协议（**TUIC v5**、**Hysteria2**、**Trojan**、**VMess**），还支持通过 `server.toml` 的 `allowed_agent_image_prefixes` 开放私有镜像仓库前缀；TLS 挂载新增**目录挂载（`mount_dir: true`）**以直接兼容 `/etc/letsencrypt/` 符号链接与 `acme.sh` 原子覆盖续期。
 - **Web 确认账本换代、TLS 证书到期检测与批量建用户**：发生 `LEDGER_CHANGED` 断档时（例如节点重装/换卷）在节点详情展示「账本换代待确认」卡片，管理员点击即可确认并延续历史用量（不再强制登录宿主操作）；节点详情提供**「TLS 证书到期检测」**（<14 天预警、过期触发高危告警、QUIC/UDP 自动跳过）与用户页**「批量添加」**（单次 1–50 位用户聚合下发，仅触发一次容器配置变更）。
 
-HTTPS 站点由用户部署。应用仍允许配置来源如 `https://sbctl.example.com`，会话 Cookie 带 Secure 属性，浏览器登录必须通过该 HTTPS 来源。HTTP 内网直连可查看页面和健康状态，但不支持登录。**安全提醒**：公网反代仅应暴露管理界面与 `/s/` 订阅路径，务必屏蔽或拒绝转发 `/api/v1/agent` 及 `/metrics`——新版 Compose 采用 `network_mode: host` 并通过 `--agent-listen "${SBCTL_TAILSCALE_IP:?}:18100"` 将 Agent 控制通道独立绑定至 Tailscale 网卡，管理端口（`127.0.0.1:18100`）不再挂载 `/api/v1/agent/*`，同时 `AgentAPI` 强制直连源 IP 校验并拒绝任何 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 代理转发头。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_TAILSCALE_IP`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
+HTTPS 站点由用户部署。应用仍允许配置来源如 `https://sbctl.example.com`，会话 Cookie 带 Secure 属性，浏览器登录必须通过该 HTTPS 来源。主控本机可通过 HTTP 回环地址查看页面和健康状态，但不支持登录。**安全提醒**：公网反代仅应暴露管理界面与 `/s/` 订阅路径，务必屏蔽或拒绝转发 `/api/v1/agent` 及 `/metrics`——新版 Compose 采用 `network_mode: host` 并通过 `--agent-listen "${SBCTL_TAILSCALE_IP:?}:18100"` 将 Agent 控制通道独立绑定至 Tailscale 网卡，管理端口（`127.0.0.1:18100`）不再挂载 `/api/v1/agent/*`，同时 `AgentAPI` 强制直连源 IP 校验并拒绝任何 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 代理转发头。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_TAILSCALE_IP`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
 
 登录限流在 15 分钟窗口内按三层计数：同一来源对同一账号 10 次、同一来源 30 次、同一账号全部来源合计 100 次。单个来源耗尽的只是自己的额度，不会把管理员从其它地址锁在外面。API 默认以 TCP 对端作为来源；经反代访问时所有人都表现为反代地址，需要在 `server.toml` 设置 `trusted_proxies`，填写反代到达 API 时的地址或网段，并确认站点的根反代带有 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。反代经 `127.0.0.1:18100` 访问时，API 看到的通常是 Compose 网络的网关，可在 ovhus 用 `docker network inspect sbctl-control_default --format '{{(index .IPAM.Config 0).Gateway}}'` 查看。只有对端属于该列表时才读取转发头，并且只采用反代追加的部分。该配置项随本次修复加入；回退到 0.10.4 及更早的程序前须先删除，否则旧程序会拒绝未知配置项。未配置时仍按对端地址计数。
 

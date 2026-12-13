@@ -106,6 +106,14 @@ if [[ -z "$BACKUP_DIR" || ! -f "$BACKUP_DIR/manifest.enc" ]]; then
   exit 1
 fi
 
+# Exercise only this smoke run's disposable snapshot, never a configured backup directory.
+[[ "$BACKUP_DIR" == "$WORK"/backups/sbctl-* ]] || { echo "unexpected backup path" >&2; exit 1; }
+grep -q '"incomplete":false' <<<"$BACKUP_BODY" || { echo "healthy backup not recognized" >&2; exit 1; }
+mv "$BACKUP_DIR/traffic.db" "$WORK/withheld.db"
+HEALTH_BODY=$("${CURL[@]}" -b "$WORK/cookies" "$BASE/api/v1/system/health")
+grep -q '"incomplete":true' <<<"$HEALTH_BODY" || { echo "missing traffic.db not flagged" >&2; exit 1; }
+mv "$WORK/withheld.db" "$BACKUP_DIR/traffic.db"
+
 echo "[6/6] Running restore & doctor verification..."
 kill "$API_PID" "$SUB_PID" 2>/dev/null || true
 wait "$API_PID" "$SUB_PID" 2>/dev/null || true

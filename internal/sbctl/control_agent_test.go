@@ -526,7 +526,7 @@ func TestLiveCoverageUsesNodeTimeAndPreservesMeasuredZero(t *testing.T) {
 	if full["fresh_node_count"] != 1 || full["expected_node_count"] != 3 || integer(full["upload_bps"]) != 0 || full["sampled_at"] != at.Format(time.RFC3339Nano) {
 		t.Fatalf("fleet zero with partial coverage: %v", full)
 	}
-	if seq, _, ext := h.ObservedConfigEvent("missing"); seq != 4 || !ext {
+	if seq, _, _, ext := h.ObservedConfigEvent("missing"); seq != 4 || !ext {
 		t.Fatal("config event was lost without a live sample")
 	}
 	row := mapping(array(h.LiveSnapshot([]string{"idle"})["nodes"])[0])

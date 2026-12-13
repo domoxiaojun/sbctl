@@ -117,10 +117,12 @@ func agentOnline(state, lastSeen string) bool {
 func (w *Worker) SyncConfigSnapshots() {
 	var nodes []M
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.state,a.state AS agent_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id")
+		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.runtime_epoch,cs.checked_at,cs.state,a.state AS agent_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id")
 	})
 	_, isAgent := w.Transport.(AgentTransport)
-	// Skip full config RPC when telemetry already confirms the same synced event sequence.
+	// Older agents omit runtime_epoch. Bound reuse of their last verified
+	// snapshot instead of either trusting it forever or polling on every tick.
+	legacyCutoff := nowMinus(5 * 60)
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
 	for _, n := range nodes {
@@ -128,8 +130,12 @@ func (w *Worker) SyncConfigSnapshots() {
 		if isAgent && !agentOnline(str(n["agent_state"]), str(n["agent_last_seen"])) {
 			continue
 		}
-		obsSeq, obsHash, obsExt := w.Control.hub().ObservedConfigEvent(id)
-		if obsSeq > 0 && !obsExt && str(n["state"]) == "synced" && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash {
+		obsSeq, obsHash, epoch, obsExt := w.Control.hub().ObservedConfigEvent(id)
+		sameRuntime := epoch != "" && epoch == str(n["runtime_epoch"])
+		if epoch == "" {
+			sameRuntime = str(n["checked_at"]) >= legacyCutoff
+		}
+		if sameRuntime && obsSeq > 0 && !obsExt && str(n["state"]) == "synced" && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash {
 			continue
 		}
 		conn := parseConnection(object([]byte(str(n["connection_json"]))))

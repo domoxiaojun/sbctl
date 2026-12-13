@@ -130,3 +130,17 @@ test('VPS 网卡登记仅在指定真实接口时生成对应 Compose 配置', a
   await region.getByText('查看 compose.yaml').click()
   await expect(region.getByRole('textbox', { name: 'compose.yaml' })).toHaveValue(/SBCTL_TRAFFIC_INTERFACE: "wan\.10"/)
 })
+
+test('备份列表只对不完整的恢复点显示警告', async ({ page }) => {
+  const backups = [true, false].map((incomplete, i) => ({
+    name: `snapshot-${i}`, path: `/data/backups/snapshot-${i}`, incomplete,
+    created_at: new Date().toISOString(), version: '0.13.5', audit_sequence: 42, size_bytes: 8192,
+  }))
+  await page.addInitScript(data => sessionStorage.setItem('sbctl-f0-synthetic-state-v1', JSON.stringify(data)), {
+    ...fixtures(Date.now()), requests: {}, signedIn: true, backups,
+  })
+  await page.goto('/settings')
+  const warning = '文件不完整，无法恢复'
+  await expect(page.locator('li').filter({ hasText: 'snapshot-0' })).toContainText(warning)
+  await expect(page.locator('li').filter({ hasText: 'snapshot-1' })).not.toContainText(warning)
+})
