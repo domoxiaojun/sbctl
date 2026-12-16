@@ -20,9 +20,9 @@ for (const width of [375, 1440]) {
     await monitor.getByRole('link', { name: `需关注 ${degraded.length}`, exact: true }).click()
     await expect(page).toHaveURL(/\/nodes\?status=degraded$/)
     const directory = page.getByRole('region', { name: '节点目录' })
-    await expect(directory.locator('.signal-node-count')).toHaveText(`匹配 ${degraded.length} 台`)
+    await expect(directory.locator('.directory-count')).toHaveText(`匹配 ${degraded.length} 台`)
     if (width >= 1200) {
-      await expect(page.getByRole('button', { name: '退出登录', exact: true }).locator('svg')).toHaveCSS('stroke', 'rgb(186, 199, 189)')
+      await expect(page.getByRole('button', { name: '退出登录', exact: true }).locator('svg')).toHaveCSS('stroke', 'rgb(156, 174, 204)')
     }
     if (degraded.length) {
       await directory.getByRole('link', { name: new RegExp(degraded[0].name) }).click()
@@ -31,7 +31,7 @@ for (const width of [375, 1440]) {
       await expect(page).toHaveURL(/\/nodes\?status=degraded$/)
     }
     await page.goto('/nodes')
-    await expect(directory.locator('.signal-node-count')).toHaveText(`匹配 ${data.nodes.length} 台`)
+    await expect(directory.locator('.directory-count')).toHaveText(`匹配 ${data.nodes.length} 台`)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
   })

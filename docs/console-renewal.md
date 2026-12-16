@@ -22,6 +22,13 @@
 - 数据源 SHA-256：`9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9`。重建：`python3 web/scripts/generate-atlas-land.py <ne_110m_land.geojson> web/src/components/atlas/land-mask.json`。
 - Canvas 只在尺寸、数据、视角变化时重绘；视角切换动画约 380 ms，遵守减少动态效果的系统设置。没有外部瓦片、GPU 服务或新的生产运行时；切换列表不创建 Canvas。
 
+## 视觉系统和字体
+
+- 所有工作区、登录、菜单和弹窗共享一套深蓝导航与蓝灰日/夜色板。星图保留夜间仪表面，外框、标题与其他页面一致。
+- 表单、表格和自定义界面从 `web/src/styles/palette.json` 读取同一套语义色。修改色板后执行 `pnpm --dir web theme:generate`；构建会检查生成文件是否同步。
+- 正文及标题使用本地托管的 [Noto Sans SC](https://fontsource.org/fonts/noto-sans-sc/about) 可变字体，按 Unicode 范围加载；品牌和大数字使用 Geist，技术标识保留等宽。字体未加载时使用平台字体，样式无需外部字体服务。两份 OFL 许可一同打包在 `web/public/licenses/`。
+- 主题偏好展示真实色板。明暗切换只改变显示，不修改数据、时区或运行配置。
+
 ## 实现边界
 
 - React、TypeScript、Vite、TanStack Router / Query 继续使用。OpenAPI 类型、会话和防重放流程、SSE、请求幂等键、内核与 Agent 协议不改。

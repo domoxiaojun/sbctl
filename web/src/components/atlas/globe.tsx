@@ -1,5 +1,6 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
 import landRows from './land-mask.json'
+import { chrome } from '@/styles/palette.json'
 
 export type Region = { id: string; name: string; node_count: number; online_count: number }
 export type View = { lon: number; lat: number }
@@ -123,7 +124,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     const px = cx + r * x, py = cy + r * y
     dots.push({ x: px, y: py, id: region.id })
     const active = region.id === selectedId, incomplete = region.online_count < region.node_count
-    const color = incomplete ? '#ffd089' : '#78f6ea'
+    const color = incomplete ? chrome.atlasGold : chrome.atlasGreen
     const halo = ctx.createRadialGradient(px, py, 1, px, py, active ? 24 : 17)
     halo.addColorStop(0, incomplete ? '#eeb4699c' : '#5aeece9c')
     halo.addColorStop(1, incomplete ? '#eeb46900' : '#5aeece00')
@@ -148,7 +149,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     ctx.strokeStyle = color
     ctx.lineWidth = .85
     ctx.stroke()
-    ctx.fillStyle = '#f2f8ff'
+    ctx.fillStyle = chrome.atlasInk
     ctx.font = '600 11px monospace'
     ctx.textAlign = direction > 0 ? 'left' : 'right'
     ctx.fillText(label, ox + direction * 4, oy - 6)

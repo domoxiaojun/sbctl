@@ -1,3 +1,4 @@
+import palette from '@/styles/palette.json'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Alert, Button, Checkbox, Modal } from 'antd'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
@@ -409,6 +410,19 @@ function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recoveryCodes: 
   </>
 }
 
+function ThemeSample({ mode }: { mode: 'light' | 'dark' | 'system' }) {
+  const variants = mode === 'system' ? ['light', 'dark'] as const : [mode]
+  return <span className="theme-sample" aria-hidden="true">
+    {variants.map(variant => {
+      const p = palette[variant]
+      return <span className="theme-sample-window" key={variant} style={{ background: p.background, borderColor: p.border }}>
+        <i style={{ background: palette.chrome.sidebar }} />
+        <span><b style={{ background: p.primary }} /><em style={{ background: p.card, borderColor: p.border }} /></span>
+      </span>
+    })}
+  </span>
+}
+
 function PreferencesSettings() {
   const { theme, setTheme } = useTheme()
   const { preference, label, setPreference } = useTimezone()
@@ -416,9 +430,12 @@ function PreferencesSettings() {
     <section className="panel" aria-label="界面外观与时区">
       <SettingsHeader title="界面外观与时区" description="偏好只存于当前浏览器，不影响节点月账期。" />
       <div className="p-4 sm:p-5">
-        <div className="flex flex-wrap gap-2" role="group" aria-label="主题偏好">
+        <div className="theme-options" role="group" aria-label="主题偏好">
           {([{ id: 'light', name: '浅色', icon: Sun }, { id: 'dark', name: '深色', icon: Moon }, { id: 'system', name: '跟随系统', icon: Monitor }] as const).map(({ id, name, icon: Icon }) =>
-            <Button key={id} icon={<Icon size={15} />} aria-pressed={theme === id} type={theme === id ? 'primary' : 'default'} onClick={() => setTheme(id)}>{name}</Button>)}
+            <button key={id} type="button" aria-pressed={theme === id} onClick={() => setTheme(id)}>
+              <ThemeSample mode={id} />
+              <span className="theme-option-label"><Icon aria-hidden="true" size={14} />{name}</span>
+            </button>)}
         </div>
         <dl className="mt-4">
           <KeyValue label="界面语言">简体中文</KeyValue>

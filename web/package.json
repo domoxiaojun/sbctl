@@ -9,18 +9,21 @@
   },
   "scripts": {
     "dev": "vite --host 127.0.0.1",
-    "build": "pnpm typecheck && vite build && node scripts/check-production.mjs",
+    "build": "pnpm theme:check && pnpm typecheck && vite build && node scripts/check-production.mjs",
     "preview": "vite preview --host 127.0.0.1",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
     "api:generate": "openapi-typescript ../contracts/openapi.json -o src/api/generated/schema.d.ts",
-    "api:check": "node scripts/check-contract.mjs"
+    "api:check": "node scripts/check-contract.mjs",
+    "theme:generate": "node scripts/theme-css.mjs",
+    "theme:check": "node scripts/theme-css.mjs --check"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
     "@fontsource-variable/geist": "5.3.0",
+    "@fontsource-variable/noto-sans-sc": "5.3.2",
     "@hookform/resolvers": "7.0.6",
     "@tanstack/react-query": "5.107.1",
     "@tanstack/react-router": "1.170.46",

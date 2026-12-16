@@ -40,7 +40,7 @@ export default function Overview() {
   return <div className="atlas-overview">
     <div className="atlas-masthead">
       <div>
-        <div className="atlas-kicker"><Radio size={15} /> SBCTL / NETWORK ATLAS</div>
+        <div className="atlas-kicker"><Radio size={15} /> 节点星图</div>
         <h1>全局总览</h1>
       </div>
       {data && <div className="atlas-snapshot">

@@ -4,6 +4,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { Alert, Button, Input } from 'antd'
 import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Server, Settings2, Sun, Users } from 'lucide-react'
 import { api, ApiError, isDemo } from '@/api/client'
+import palette from '@/styles/palette.json'
 import type { Node, Operation, User } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DataState } from '@/components/business/data-state'
@@ -28,14 +29,14 @@ function clearSessionWorkspaceState() {
 }
 
 const nav = [
-  { to: '/', label: '总览', short: '总览', icon: LayoutDashboard, group: '工作台' },
-  { to: '/nodes', label: '节点与协议', short: '节点', icon: Server, group: '工作台' },
-  { to: '/users', label: '用户与授权', short: '用户', icon: Users, group: '工作台' },
-  { to: '/usage', label: '流量统计', short: '流量', icon: ArrowDownUp, group: '工作台' },
-  { to: '/alerts', label: '告警中心', short: '告警', icon: Bell, group: '运维' },
-  { to: '/operations', label: '操作记录', short: '记录', icon: ListChecks, group: '运维' },
-  { to: '/settings', label: '系统与安全', short: '设置', icon: Settings2, group: '系统' },
-  ...(isDemo ? [{ to: '/components', label: '组件验收', short: '组件', icon: Blocks, group: '系统' } as const] : []),
+  { to: '/', label: '总览', icon: LayoutDashboard, group: '工作台' },
+  { to: '/nodes', label: '节点与协议', icon: Server, group: '工作台' },
+  { to: '/users', label: '用户与授权', icon: Users, group: '工作台' },
+  { to: '/usage', label: '流量统计', icon: ArrowDownUp, group: '工作台' },
+  { to: '/alerts', label: '告警中心', icon: Bell, group: '运维' },
+  { to: '/operations', label: '操作记录', icon: ListChecks, group: '运维' },
+  { to: '/settings', label: '系统与安全', icon: Settings2, group: '系统' },
+  ...(isDemo ? [{ to: '/components', label: '组件验收', icon: Blocks, group: '系统' } as const] : []),
 ] as const
 
 function activeRoute(path: string) {
@@ -118,8 +119,8 @@ function Breadcrumb({ pathname }: { pathname: string }) {
 
 type AccountProps = { displayName: string; onLogout: () => void; loggingOut: boolean; logoutError: Error | null }
 
-function ConsoleNavigation({ pathname, compact, mobile, atlas, onNavigate, account }: {
-  pathname: string; compact?: boolean; mobile?: boolean; atlas?: boolean; onNavigate?: () => void; account: AccountProps
+function ConsoleNavigation({ pathname, compact, mobile, onNavigate, account }: {
+  pathname: string; compact?: boolean; mobile?: boolean; onNavigate?: () => void; account: AccountProps
 }) {
   const active = activeRoute(pathname)
   return <div className="console-nav-content">
@@ -135,9 +136,9 @@ function ConsoleNavigation({ pathname, compact, mobile, atlas, onNavigate, accou
             onClick={event => {
               if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) onNavigate?.()
             }}>
-            <item.icon size={17} strokeWidth={1.8} aria-hidden="true" /><span>{atlas ? item.short : item.label}</span>
+            <item.icon size={17} strokeWidth={1.8} aria-hidden="true" /><span>{item.label}</span>
           </Link>
-          return <li key={item.to}>{(compact || atlas)
+          return <li key={item.to}>{compact
             ? <Tooltip><TooltipTrigger render={link} /><TooltipContent side="right">{item.label}</TooltipContent></Tooltip>
             : link}</li>
         })}</ul>
@@ -147,7 +148,7 @@ function ConsoleNavigation({ pathname, compact, mobile, atlas, onNavigate, accou
       <div className="profile">
         <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
         <div className="profile-text"><strong title={account.displayName}>{account.displayName}</strong>{account.displayName !== '管理员' && <small>管理员</small>}</div>
-        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} color="#bac7bd" />} loading={account.loggingOut} onClick={account.onLogout} />
+        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} color={palette.chrome.sidebarMuted} />} loading={account.loggingOut} onClick={account.onLogout} />
       </div>
       {account.logoutError && <p role="alert" className="field-error">{account.logoutError.message}</p>}
     </div>
@@ -185,9 +186,9 @@ function ConsoleLayout(account: AccountProps) {
     }
   }, [])
 
-  return <div className="console-shell" data-atlas={pathname === '/' || undefined} data-compact={compact || undefined}>
+  return <div className="console-shell" data-compact={compact || undefined}>
     <a className="skip-link" href="#main-content">跳到主要内容</a>
-    {!isMobile && <aside className="console-sidebar"><ConsoleNavigation pathname={pathname} compact={compact} atlas={pathname === '/'} account={account} /></aside>}
+    {!isMobile && <aside className="console-sidebar"><ConsoleNavigation pathname={pathname} compact={compact} account={account} /></aside>}
     {isMobile && <Suspense fallback={null}><NavigationDrawer rootClassName="console-drawer" open={menuOpen} placement="left" size={280}
       title={<Brand />} focusable={{ trap: true, focusTriggerAfterClose: false }} closable={{ 'aria-label': '关闭导航' }}
       onClose={() => { navigateFromMenu.current = false; setMenuOpen(false) }}

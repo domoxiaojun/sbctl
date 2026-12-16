@@ -78,7 +78,7 @@ function BillingBar({ node }: { node: Node }) {
   return <div className="min-w-36">
     <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
       <span>{partial && '至少 '}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
-      <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-amber-600 dark:text-amber-400' : ''}>{partial && '≥ '}{b.used_percent.toFixed(1)}%</strong>
+      <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-warning' : ''}>{partial && '≥ '}{b.used_percent.toFixed(1)}%</strong>
     </div>
     <Progress percent={barWidth} size={['100%', 5]} showInfo={false} strokeColor={tone} railColor="var(--muted)" aria-label="账期流量使用比例" />
     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
@@ -214,17 +214,16 @@ export function NodesPage() {
     { id: 'protocol', label: '协议入口', render: n => <ProtocolSummary node={n} /> },
     { id: 'users', label: '授权用户', render: n => <span className="tabular-nums">{n.users_count} 位</span> },
   ], [listSearch])
-  return <div className="signal-node-workspace">
-    <p className="signal-kicker"><span aria-hidden="true" />FLEET INVENTORY</p>
+  return <div className="node-workspace">
     <PageHeader title="节点与协议" description="查看连接状态与配额，进入单个节点管理协议和任务。" action={<div className="flex flex-wrap items-center gap-2">
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />添加节点</Link>
     </div>} />
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <section className="panel signal-node-directory overflow-hidden" aria-label="节点目录">
-      <header className="signal-section-head">
+    <section className="panel node-directory overflow-hidden" aria-label="节点目录">
+      <header className="directory-head">
         <h2><Server size={17} />节点目录</h2>
-        {query.data && !query.error && <span className="signal-node-count">匹配 <strong>{query.data.total}</strong> 台</span>}
+        {query.data && !query.error && <span className="directory-count">匹配 <strong>{query.data.total}</strong> 台</span>}
       </header>
       <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={true} />
       <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>
@@ -286,10 +285,9 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const back = <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>
   if (!n) return <>{back}<DataState loading={nodeQuery.isPending} error={nodeQuery.error} retry={() => nodeQuery.refetch()} /></>
 
-  return <div className="signal-node-workspace">
+  return <div className="node-workspace">
     {back}
-    <div className="signal-node-identity">
-      <p className="signal-kicker"><span aria-hidden="true" />NODE WORKSPACE</p>
+    <div className="workspace-identity">
       <PageHeader title={n.name} description={`${n.id} · ${n.location}`} action={<div className="flex flex-wrap items-center gap-2">
       <NodeStatusBadge node={n} />
       <Link to="/usage" search={{ node: nodeId, traffic_view: 'ledger' }} className="workspace-link">查看节点流量 <ArrowUpRight size={15} /></Link>
