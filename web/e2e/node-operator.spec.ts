@@ -305,3 +305,102 @@ test('确认重启时管理版本已变，不能重启新绑定的节点', async
   await expect(dialog).not.toContainText('其他管理员的新绑定')
   expect(jobs).toEqual(['check'])
 })
+
+for (const width of [375, 1440]) test(`重试重启先复核失败回执，丢失确认时沿用同一请求标识 ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 950 })
+  const stamp = '2026-10-03T10:13:55.500001Z'
+  const job = { id: 'njob_restart_example', kind: 'restart', state: 'failed', node_id: 'sg-01', created_at: stamp, updated_at: stamp, message: '连接未恢复' }
+  const keys: string[] = []
+  await nodePage(page, (route, path) => {
+    if (path.endsWith('/jobs')) return route.fulfill({ json: [job] })
+    if (path === '/node-jobs/' + job.id + '/retry') {
+      keys.push(route.request().headers()['idempotency-key'])
+      if (keys.length === 1) return route.abort('failed')
+      job.state = 'completed'
+      job.message = '重启已完成'
+      return route.fulfill({ status: 202, json: { job_id: job.id } })
+    }
+  })
+  await page.getByRole('navigation', { name: '节点工作区' }).getByRole('button', { name: '管理任务' }).click()
+  const tasks = page.getByRole('region', { name: '节点管理任务' })
+  const open = tasks.getByRole('button', { name: '重试原任务' })
+  const dialog = page.getByRole('dialog')
+  const confirm = dialog.getByRole('button', { name: '确认重试' })
+  await open.click()
+  await expect(dialog).toContainText('重启 sing-box')
+  await expect(dialog).toContainText(job.id)
+  await expect(dialog).toContainText('中断现有连接')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  expect(keys).toHaveLength(0)
+  job.updated_at = '2026-10-03T10:13:55.500002Z'
+  await open.click()
+  await expect(dialog.getByRole('alert')).toContainText('任务状态已变化')
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole('button', { name: '取消' }).click()
+  expect(keys).toHaveLength(0)
+  await open.click()
+  await confirm.click()
+  await expect(tasks.getByRole('alert')).toContainText('重试结果未确认')
+  expect(keys).toHaveLength(1)
+  await tasks.getByRole('button', { name: '刷新任务' }).click()
+  await open.click()
+  await confirm.click()
+  await expect(tasks).toContainText('重启已完成')
+  await expect(open).toHaveCount(0)
+  expect(keys).toHaveLength(2)
+  expect(keys[0]).toBeTruthy()
+  expect(keys[0]).toBe(keys[1])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+test('历史检查按任务编号读取，不把其他回执或当前节点状态当成本次结果', async ({ page }) => {
+  const stamp = new Date().toISOString()
+  const job = { id: 'njob_old', kind: 'check', state: 'completed', node_id: 'sg-01', created_at: stamp, updated_at: stamp, message: '操作已完成' }
+  let reads = 0
+  await nodePage(page, (route, path) => {
+    if (path.endsWith('/jobs')) return route.fulfill({ json: [job] })
+    if (path === '/node-jobs/' + job.id) {
+      reads++
+      return route.fulfill({ json: reads === 1 ? { ...job, id: 'njob_other', result: { ready: true } }
+        : { ...job, result: { ready: false, checks: [{ status: 'failed', name: '统计通道', message: '当时未上报' }] } } })
+    }
+  })
+  await page.getByRole('navigation', { name: '节点工作区' }).getByRole('button', { name: '管理任务' }).click()
+  const tasks = page.getByRole('region', { name: '节点管理任务' })
+  await tasks.getByRole('button', { name: '查看本次回执' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('回执与所选检查不符')
+  await expect(dialog).not.toContainText('节点检查通过')
+  await dialog.getByRole('button', { name: '重试' }).click()
+  await expect(dialog.getByRole('alert')).toContainText('统计通道：当时未上报')
+  await dialog.getByRole('button', { name: '返回任务列表' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(reads).toBe(2)
+})
+
+test('重启已接收但回执暂不可读，保持锁定且只重读原任务', async ({ page }) => {
+  const job = { id: 'njob_confirmed', node_id: 'sg-01', kind: 'restart', state: 'completed' }
+  let submissions = 0, reads = 0
+  await nodePage(page, (route, path) => {
+    if (path === '/node-jobs') {
+      submissions++
+      return route.fulfill({ status: 202, json: { job_id: job.id } })
+    }
+    if (path === '/node-jobs/' + job.id) {
+      reads++
+      return route.fulfill({ json: reads === 1 ? { ...job, node_id: 'wrong' } : job })
+    }
+  })
+  const panel = page.getByRole('region', { name: 'sing-box 管理' })
+  const restart = panel.getByRole('button', { name: '重启 sing-box', exact: true })
+  await restart.click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认重启' }).click()
+  await expect(panel.getByRole('alert')).toContainText('暂时读不到回执')
+  await expect(panel).not.toContainText('重启任务：已完成')
+  await expect(restart).toBeDisabled()
+  await panel.getByRole('button', { name: '重新读取回执' }).click()
+  await expect(panel).toContainText('重启任务：已完成')
+  await expect(restart).toBeEnabled()
+  expect(submissions).toBe(1)
+  expect(reads).toBe(2)
+})

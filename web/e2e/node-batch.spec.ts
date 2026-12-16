@@ -173,9 +173,9 @@ test('键盘勾选、确认框焦点与提交后的焦点', async ({ page }) => 
   expect((await saved(page)).jobs).toEqual(['check:sg-01'])
 })
 
-test('演示后端拒绝其中一台时，其余节点照常完成', async ({ page }) => {
-  // The saved binding of sg-02 names a node the demo backend does not know, so its restart is refused on submit.
-  await page.addInitScript(() => { if (!sessionStorage.getItem('sbctl-demo-node-management-v1')) sessionStorage.setItem('sbctl-demo-node-management-v1', JSON.stringify({ jobs: [], requests: [], configurations: [['sg-02', { draft: { id: 'sg-unknown', name: '新加坡 02' }, version: 4, binding: {}, checked_at: null, last_check: null, protocol_catalog: null }]] })) })
+test('配置指向错误的节点时不提交，其他节点照常完成', async ({ page }) => {
+  // Even a valid other node must never receive a restart meant for sg-02.
+  await page.addInitScript(() => { if (!sessionStorage.getItem('sbctl-demo-node-management-v1')) sessionStorage.setItem('sbctl-demo-node-management-v1', JSON.stringify({ jobs: [], requests: [], configurations: [['sg-02', { draft: { id: 'sg-03', name: '新加坡 02' }, version: 4, binding: {}, checked_at: null, last_check: null, protocol_catalog: null }]] })) })
   await page.goto('/nodes?region=sg')
   await pick(page, '新加坡 01', 'sg-01').check()
   await pick(page, '新加坡 02', 'sg-02').check()
@@ -183,7 +183,7 @@ test('演示后端拒绝其中一台时，其余节点照常完成', async ({ pa
   await page.getByRole('dialog').getByRole('button', { name: '确认重启', exact: true }).click()
   await expect(line(page, '新加坡 01')).toContainText('已完成')
   await expect(line(page, '新加坡 02')).toContainText('失败')
-  await expect(line(page, '新加坡 02')).toContainText('节点不存在')
+  await expect(line(page, '新加坡 02')).toContainText('读取的配置与所选节点不符或版本无效，未提交任务')
   await expect(progress(page).getByRole('status')).toHaveText('已全部结束：1 台完成，1 台失败。')
   expect((await saved(page)).jobs).toEqual(['restart:sg-01'])
 })
@@ -216,9 +216,11 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   await restart.click()
   await page.getByRole('dialog').getByRole('button', { name: '确认重启', exact: true }).click()
   await expect(progress(page).getByRole('listitem')).toHaveCount(6)
-  for (const [name, reason] of [['新加坡 02', '节点仍有配置或授权任务，请完成后操作'], ['新加坡 03', '无法连接管理服务，请稍后重试。'], ['新加坡 05', '节点管理版本已变化，请重新读取'], ['新加坡 06', '提交结果未确认，任务可能已经保存。']]) { await expect(line(page, name)).toContainText('失败'); await expect(line(page, name)).toContainText(reason) }
+  for (const [name, reason] of [['新加坡 02', '节点仍有配置或授权任务，请完成后操作'], ['新加坡 03', '无法连接管理服务，请稍后重试。'], ['新加坡 05', '节点管理版本已变化，请重新读取']]) { await expect(line(page, name)).toContainText('失败'); await expect(line(page, name)).toContainText(reason) }
   for (const name of ['新加坡 01', '新加坡 04']) { await expect(line(page, name)).toContainText('排队'); await expect(line(page, name)).toContainText('任务已保存，等待执行') }
-  await expect(progress(page).getByRole('status')).toHaveText('正在执行，4/6 台已结束。')
+  await expect(line(page, '新加坡 06')).toContainText('待核对')
+  await expect(line(page, '新加坡 06')).toContainText('提交结果未确认，任务可能已经保存。')
+  await expect(progress(page).getByRole('status')).toHaveText('正在执行，3/6 台已结束。另有 1 台待核对。')
   for (const button of [check, restart, clear]) await expect(button).toBeDisabled()
   expect(submits.map(s => s.id).sort()).toEqual(['sg-01', 'sg-02', 'sg-04', 'sg-05', 'sg-06'])
   for (const s of submits) expect(s).toMatchObject({ kind: 'restart', version: Number(s.id.slice(-1)) + 10, inspection: '' })
@@ -228,7 +230,7 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   Object.assign(jobs['njob_sg-04'], { state: 'failed', error_code: 'NODE_UNREACHABLE', message: '节点连接失败，请恢复后重试' })
   await expect(line(page, '新加坡 04')).toContainText('失败')
   await expect(line(page, '新加坡 04')).toContainText('节点连接失败，请恢复后重试')
-  await expect(progress(page).getByRole('status')).toHaveText('正在执行，5/6 台已结束。')
+  await expect(progress(page).getByRole('status')).toHaveText('正在执行，4/6 台已结束。另有 1 台待核对。')
   await expect(line(page, '新加坡 01')).toContainText('执行中')
   for (const button of [check, restart, clear]) await expect(button).toBeDisabled()
   // Begin just after a regular 5s inventory poll so it cannot race the
@@ -238,9 +240,10 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   Object.assign(jobs['njob_sg-01'], { state: 'completed', message: '操作已完成' })
   await expect(line(page, '新加坡 01')).toContainText('已完成')
   await expect(line(page, '新加坡 01')).toContainText('操作已完成')
-  await expect(progress(page).getByRole('status')).toHaveText('已全部结束：1 台完成，5 台失败。')
+  await expect(progress(page).getByRole('status')).toHaveText('1 台完成，4 台失败，1 台待核对。')
   await expect.poll(() => listed).toBe(before + 1)
-  for (const button of [check, restart, clear]) await expect(button).toBeEnabled()
+  for (const button of [check, restart]) await expect(button).toBeDisabled()
+  await expect(clear).toBeEnabled()
   // Polling stops with the last job, and until then it runs about once a second for each job.
   const counted = JSON.stringify(polls)
   await page.waitForTimeout(2500)
@@ -253,6 +256,7 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   await page.screenshot({ path: testInfo.outputPath(`node-batch-failures-${width}.png`), fullPage: true })
   await clear.click()
   await expect(progress(page)).toHaveCount(0)
+  for (const button of [check, restart]) await expect(button).toBeEnabled()
 })
 
 test('批量检查区分执行完成和节点就绪，不把失联节点计入通过数', async ({ page }) => {
@@ -261,7 +265,7 @@ test('批量检查区分执行完成和节点就绪，不把失联节点计入�
     if (name === 'submit') return { value: { job_id: (arg as { draft: { id: string } }).draft.id } }
     if (name === 'job') {
       const ready = arg === 'sg-01'
-      return { value: { id: arg, kind: 'check', state: 'completed', result: { ready, checks: [
+      return { value: { id: arg, node_id: arg, kind: 'check', state: 'completed', result: { ready, checks: [
         { name: '管理通道', ok: ready, message: ready ? '在线' : '节点未连接' },
         { name: '客户端互通', status: 'not_run' },
       ] } } }
@@ -297,4 +301,40 @@ test('超过 20 台时提示并禁用批量操作', async ({ page }) => {
   await expect(page.getByRole('alert').filter({ hasText: '最多同时选择 20 台节点' })).toHaveCount(0)
   await expect(check).toBeEnabled()
   await expect(restart).toBeEnabled()
+})
+
+test('管理接口丢回执或返回其他节点时，核对只重读已知任务，不重发重启', async ({ page }) => {
+  let recovered = false
+  const reads: string[] = [], submits: string[] = []
+  await script(page, (name, arg) => {
+    if (name === 'config') return { value: { draft: { id: arg }, version: 0 } }
+    if (name === 'submit') {
+      const id = (arg as { draft: { id: string } }).draft.id
+      submits.push(id)
+      if (id === 'sg-01') return { value: {} }
+      if (id === 'sg-02') return { error: { code: 'UPSTREAM', status: 500, message: '写入结果未知' } }
+      return { value: { job_id: id } }
+    }
+    if (name === 'job') {
+      reads.push(String(arg))
+      if (!recovered && arg === 'sg-03') return { error: { code: 'NOT_FOUND', status: 404, message: '读不到回执' } }
+      return { value: { id: arg, node_id: recovered ? arg : 'other', kind: 'restart', state: 'completed', message: '重启完成' } }
+    }
+    return {}
+  })
+  await page.goto('http://127.0.0.1:14186/nodes?region=sg')
+  for (const i of ['01', '02', '03', '04']) await pick(page, '新加坡 ' + i, 'sg-' + i).check()
+  const restart = bar(page).getByRole('button', { name: '批量重启所选节点' })
+  await restart.click()
+  await page.getByRole('dialog').getByRole('button', { name: '确认重启' }).click()
+  await expect(progress(page).getByRole('status')).toHaveText('0 台完成，4 台待核对。')
+  await expect(restart).toBeDisabled()
+  expect(reads.sort()).toEqual(['sg-03', 'sg-04'])
+  recovered = true
+  await progress(page).getByRole('button', { name: '重新读取回执' }).click()
+  await expect(progress(page).getByRole('status')).toHaveText('2 台完成，2 台待核对。')
+  await expect(progress(page).getByRole('button', { name: '重新读取回执' })).toHaveCount(0)
+  await expect(restart).toBeDisabled()
+  expect(submits.sort()).toEqual(['sg-01', 'sg-02', 'sg-03', 'sg-04'])
+  expect(reads.sort()).toEqual(['sg-03', 'sg-03', 'sg-04', 'sg-04'])
 })
