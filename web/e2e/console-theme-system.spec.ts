@@ -14,11 +14,19 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
   await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(p.sidebar))
   await expect(page.locator('body')).toHaveCSS('color', rgb(p.foreground))
   const fontStatus = await page.evaluate(async () => {
-    const loaded = await document.fonts.load('400 14px "Noto Sans SC Variable"', '节点与协议')
-    return { loaded: loaded.some(face => face.status === 'loaded'), computed: getComputedStyle(document.body).fontFamily }
+    const faces = await Promise.all([
+      document.fonts.load('400 14px "LXGW 975 Yuan SC"', '节点与协议'),
+      document.fonts.load('600 18px "LXGW 975 Yuan SC"', '授权与订阅'),
+      document.fonts.load('500 24px "Nunito"', '0.42 Mb/s'),
+    ])
+    return {
+      loaded: faces.map(group => group.some(face => face.status === 'loaded')),
+      computed: getComputedStyle(document.body).fontFamily,
+    }
   })
-  expect(fontStatus.loaded).toBe(true)
-  expect(fontStatus.computed).toContain('Noto Sans SC Variable')
+  expect(fontStatus.loaded).toEqual([true, true, true])
+  expect(fontStatus.computed).toContain('LXGW 975 Yuan SC')
+  expect(fontStatus.computed).toContain('Nunito')
   await expect(page.locator('.atlas-globe')).toBeVisible()
   await page.waitForFunction(() => {
     const canvas = document.querySelector<HTMLCanvasElement>('.atlas-globe')

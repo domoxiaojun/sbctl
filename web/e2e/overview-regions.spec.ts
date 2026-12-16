@@ -41,7 +41,15 @@ for (const width of [375, 1440]) test(`下方并列显示所有已部署地区�
 
   const health = page.getByRole('region', { name: '网络状态', exact: true })
   await expect(health.locator('.atlas-health-figure')).toHaveText('13/15')
-  await expect(page.getByRole('region', { name: '板块入口' })).toContainText('14 活跃连接')
+  const telemetry = page.getByRole('region', { name: '板块入口' })
+  await expect(telemetry).toContainText('14 活跃连接')
+  await expect(telemetry.locator('.atlas-rate-total')).toHaveText('100 B/s')
+  await expect(telemetry).toContainText('速率覆盖 2/15 台')
+  await page.evaluate(() => document.fonts.ready)
+  const hero = await telemetry.boundingBox()
+  const map = await page.locator('.atlas-view').boundingBox()
+  if (width === 375) expect(map!.y).toBeGreaterThan(hero!.y + hero!.height)
+  else expect(map!.x).toBeGreaterThanOrEqual(hero!.x + hero!.width - 1)
   const positions = await page.evaluate(() => ({
     global: document.querySelector('.atlas-surface')!.getBoundingClientRect().bottom,
     local: document.querySelector('.atlas-region-digest')!.getBoundingClientRect().top,
@@ -50,6 +58,7 @@ for (const width of [375, 1440]) test(`下方并列显示所有已部署地区�
   expect(positions.local).toBeGreaterThan(positions.global)
   expect(positions.fits).toBe(true)
   await expect(page).toHaveURL(/\/$/)
+  await page.screenshot({ path: info.outputPath('overview-live.png'), animations: 'disabled', fullPage: true })
   await digest.screenshot({ path: info.outputPath('regional-live.png'), animations: 'disabled' })
 })
 
@@ -61,6 +70,7 @@ test('没有登记节点时，不展示空地区统计', async ({ page }) => {
   })), data)
   await page.goto('/')
   await expect(page.getByText('尚未登记节点', { exact: true })).toBeVisible()
+  await expect(page.locator('.atlas-rate-total')).toHaveCount(0)
   await expect(page.getByRole('region', { name: '地区实时总况', exact: true })).toHaveCount(0)
 })
 

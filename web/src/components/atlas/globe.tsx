@@ -63,17 +63,15 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
   ctx.fillStyle = aura
   ctx.fillRect(0, 0, w, h)
 
-  // The surrounding rings are instrument markings, not physical links or measured traffic.
+  // One quiet orbital guide; no implied links between regions.
   ctx.save()
   ctx.translate(cx, cy)
-  ctx.rotate(-.20)
-  for (const [scale, color] of [[1.15, tone.ring1], [1.27, tone.ring2], [1.39, tone.ring3]] as const) {
-    ctx.beginPath()
-    ctx.ellipse(0, 0, Math.min(r * scale, w * .495), r * scale * .71, 0, 0, Math.PI * 2)
-    ctx.strokeStyle = color
-    ctx.setLineDash(scale === 1.27 ? [2, 7] : [])
-    ctx.stroke()
-  }
+  ctx.rotate(-.2)
+  ctx.beginPath()
+  ctx.ellipse(0, 0, Math.min(r * 1.35, w * .49), r * .32, 0, 0, Math.PI * 2)
+  ctx.strokeStyle = tone.ring
+  ctx.lineWidth = 1
+  ctx.stroke()
   ctx.restore()
 
   const globe = ctx.createRadialGradient(cx - r * .29, cy - r * .32, r * .07, cx + r * .14, cy + r * .16, r * 1.15)

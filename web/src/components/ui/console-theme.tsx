@@ -27,7 +27,7 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
         colorBgElevated: p.popover,
         colorBorder: p.input,
         colorBorderSecondary: p.border,
-        controlOutline: mode === 'dark' ? '#9ac3ff50' : '#2d64c143',
+        controlOutline: `${p.ring}44`,
         fontFamily: 'var(--console-font)',
         fontSize: 14,
         borderRadius: 10,

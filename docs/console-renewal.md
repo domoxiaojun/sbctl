@@ -27,7 +27,8 @@
 
 - 所有工作区、登录、菜单和弹窗共享一套蓝灰日/夜色板。侧栏底色贯通整列，内层控件随滚动吸顶；星图面板、经纬线和地区标记也随主题切换。
 - 表单、表格和自定义界面从 `web/src/styles/palette.json` 读取同一套语义色。修改色板后执行 `pnpm --dir web theme:generate`；构建会检查生成文件是否同步。
-- 正文及标题使用本地托管的 [Noto Sans SC](https://fontsource.org/fonts/noto-sans-sc/about) 可变字体，按 Unicode 范围加载；品牌和大数字使用 Geist，技术标识保留等宽。字体未加载时使用平台字体，样式无需外部字体服务。两份 OFL 许可一同打包在 `web/public/licenses/`。
+- 界面中文使用[霞鹜 975 圆体 SC](https://github.com/lxgw/975Yuan/tree/37b753f408b25d3ab3d25cbddb5dd9dacca0289a/TTF)常规体（400W），强调文字使用 500W；英文和数字使用 [Nunito](https://github.com/google/fonts/tree/99c71a05dd6b9e1224bd42d3ecef52ad91f72f65/ofl/nunito) 可变字体，技术标识保留等宽。三个 WOFF2 子集走同源加载，运行时返回的生僻字和未收录字符回退到平台字体。两份 OFL 随包放在 `web/public/licenses/`。
+- 更新界面文案后可运行 `python3 web/scripts/subset-console-fonts.py <字体目录>` 重建静态字体。输入为上述两个版本的 `LXGW975YuanSC-400W.ttf`、`LXGW975YuanSC-500W.ttf` 和 `Nunito[wght].ttf`。脚本仅供维护使用，常规构建和部署不需要 Python 或下载字体。
 - 主题偏好展示真实色板。明暗切换只改变显示，不修改数据、时区或运行配置。
 
 ## 实现边界

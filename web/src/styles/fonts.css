@@ -1,0 +1,25 @@
+/* Local WOFF2 subsets. See scripts/subset-console-fonts.py for pinned sources. */
+@font-face {
+  font-family: 'Nunito';
+  src: url('./fonts/nunito-latin.woff2') format('woff2');
+  font-weight: 200 1000;
+  font-display: swap;
+  unicode-range: U+0020-00FF, U+2000-206F, U+20AC, U+2212;
+}
+
+@font-face {
+  font-family: 'LXGW 975 Yuan SC';
+  src: url('./fonts/yuan-regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF01-FF60;
+}
+
+/* Map stronger labels to the real 500W cut rather than synthesizing heavy CJK strokes. */
+@font-face {
+  font-family: 'LXGW 975 Yuan SC';
+  src: url('./fonts/yuan-medium.woff2') format('woff2');
+  font-weight: 500 700;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF01-FF60;
+}
