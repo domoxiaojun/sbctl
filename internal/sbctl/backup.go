@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/binary"
@@ -59,11 +60,11 @@ func controllerBackup(s Settings, parent string, keep int) string {
 	if encrypted := str(control.Value("SELECT token_ciphertext FROM subscriptions LIMIT 1")); encrypted != "" {
 		v.Decrypt(encrypted)
 	}
-	sums := map[string]string{}
-	for _, source := range []struct {
+	sources := []struct {
 		name string
 		conn *sql.Conn
-	}{{"control.db", controlConn}, {"traffic.db", trafficConn}} {
+	}{{"control.db", controlConn}, {"traffic.db", trafficConn}}
+	for _, source := range sources {
 		dst := filepath.Join(dir, source.name)
 		uri := (&url.URL{Scheme: "file", Path: dst}).String()
 		check(source.conn.Raw(func(raw any) error {
@@ -88,6 +89,13 @@ func controllerBackup(s Settings, parent string, keep int) string {
 		}))
 		(&DB{source.conn}).Exec("ROLLBACK")
 		check(os.Chmod(dst, 0600))
+	}
+	// Check the completed copies after releasing both WAL snapshots. A
+	// digest alone can authenticate a copy that restore would reject.
+	sums := map[string]string{}
+	for _, source := range sources {
+		dst := filepath.Join(dir, source.name)
+		validateBackupDB(dst, source.name)
 		sums[source.name] = backupDigest(dst, io.Discard)
 	}
 	manifest := backupManifest{Kind: "sbctl-controller-backup-v1", CreatedAt: point, AuditSequence: auditSeq, Version: Version, Settings: s, Files: sums}
@@ -104,7 +112,10 @@ func controllerBackup(s Settings, parent string, keep int) string {
 // Prune only authenticated, finished snapshots in the selected directory. Unrelated
 // files, snapshots with extra files, and snapshots sealed by another key are preserved.
 func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
-	type candidate struct{ dir, created string }
+	type candidate struct {
+		dir, created string
+		files        map[string]string
+	}
 	var older []candidate
 	entries, err := os.ReadDir(parent)
 	check(err)
@@ -145,16 +156,51 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 		if _, incomplete := backupFileStatus(dir, manifest); incomplete {
 			continue // Do not count damaged snapshots against retention.
 		}
-		older = append(older, candidate{dir, manifest.CreatedAt})
+		older = append(older, candidate{dir, manifest.CreatedAt, manifest.Files})
+	}
+	if len(older) < keep {
+		return // No deletion possible, so avoid reading every database.
 	}
 	sort.Slice(older, func(i, j int) bool { return older[i].created > older[j].created })
-	for _, old := range older[min(keep-1, len(older)):] {
+	remaining := keep - 1 // The just-created snapshot already occupies one slot.
+	for _, old := range older {
+		// Health polls only inspect headers. Before deleting any recovery
+		// point, verify the actual bytes; preserve damaged copies separately.
+		if err := Attempt(func() {
+			for name, want := range old.files {
+				if backupDigest(filepath.Join(old.dir, name), io.Discard) != want {
+					fail("BACKUP_INVALID", "数据库校验值不匹配")
+				}
+			}
+		}); err != nil {
+			continue
+		}
+		if remaining > 0 {
+			remaining--
+			continue
+		}
 		for _, name := range []string{"manifest.enc", "traffic.db", "control.db"} {
 			check(os.Remove(filepath.Join(old.dir, name)))
 		}
 		check(os.Remove(old.dir))
 	}
 	syncBackupDir(parent)
+}
+
+// Only for finalized, standalone SQLite copies. Opening an ordinary WAL
+// database read-only can still create -wal/-shm files in the backup directory.
+func validateBackupDB(path, name string) {
+	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}
+	db, err := sql.Open("sqlite", u.String())
+	check(err)
+	defer db.Close()
+	conn, err := db.Conn(context.Background())
+	check(err)
+	defer conn.Close()
+	d := &DB{conn}
+	if !matchesControllerDB(d, name) || str(d.Value("PRAGMA quick_check(1)")) != "ok" || d.Value("SELECT 1 FROM pragma_foreign_key_check LIMIT 1") != nil {
+		fail("BACKUP_INVALID", "数据库完整性检查失败")
+	}
 }
 
 // Read only SQLite headers on health polls. The online backup API writes
@@ -301,13 +347,7 @@ func restoreController(src, dest, keyPath string) Settings {
 			}
 			check(out.Sync())
 			check(out.Close())
-			db, conn := connectMode(path, "ro")
-			defer db.Close()
-			defer conn.Close()
-			d := &DB{conn}
-			if str(d.Value("PRAGMA quick_check")) != "ok" || d.One("PRAGMA foreign_key_check") != nil {
-				fail("BACKUP_INVALID", "数据库完整性检查失败")
-			}
+			validateBackupDB(path, name)
 		}()
 	}
 	s := manifest.Settings
@@ -327,9 +367,9 @@ func restoreController(src, dest, keyPath string) Settings {
 	c := NewControl(s)
 	defer invalidatePooledDB(s.ControlDB)
 	defer invalidatePooledDB(s.TrafficDB)
-	c.Initialize()
+	c.initialize(false)
 	traffic := Traffic{s.TrafficDB, s.TrafficSnapshot}
-	traffic.Initialize()
+	traffic.initialize(false)
 	traffic.setConnectionRetention(s.ConnectionRetentionDays)
 	transaction(s.ControlDB, true, func(d *DB) {
 		d.Exec("DELETE FROM sessions")

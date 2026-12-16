@@ -11,7 +11,8 @@ fail() {
 }
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == Linux && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || fail 'Requires a disposable GitHub-hosted Linux runner.'
 controller=${1:?controller binary required}
-base=http://100.64.35.1:18891
+base=http://127.0.0.1:18891
+agent_base=http://100.64.35.1:18891
 container=sbctl-compose-ci
 project=/opt/sbctl/node-deployment
 config=/opt/sbctl/managed/compose-ci
@@ -42,7 +43,7 @@ export SBCTL_CONFIG="$work/server.toml"
 cat > "$SBCTL_CONFIG" <<TOML
 public_base_url = "https://subscriptions.test.invalid"
 allowed_origins = ["$base"]
-agent_control_url = "$base"
+agent_control_url = "$agent_base"
 secure_cookie = false
 control_db = "$work/control.db"
 traffic_db = "$work/traffic.db"
@@ -53,10 +54,11 @@ inventory_file = "$work/inventory.json"
 discovery_file = "$work/discovery.json"
 TOML
 "$controller" initialize --password-file "$work/password" >/dev/null
-"$controller" serve --listen 100.64.35.1:18891 >"$work/controller.log" 2>&1 &
+"$controller" serve --listen 127.0.0.1:18891 --agent-listen 100.64.35.1:18891 >"$work/controller.log" 2>&1 &
 server_pid=$!
 http=(curl --noproxy '*' -fsS --max-time 8)
-"${http[@]}" --retry 15 --retry-connrefused --retry-delay 1 "$base/healthz" >/dev/null
+"${http[@]}" --retry 15 --retry-connrefused --retry-delay 1 "$base/readyz" >/dev/null
+"${http[@]}" --retry 15 --retry-connrefused --retry-delay 1 "$agent_base/healthz" >/dev/null
 http+=(-H "Origin: $base" -b "$work/cookies" -c "$work/cookies")
 csrf=$(jq -Rs '{login_name:"admin", password:rtrimstr("\n")}' "$work/password" | "${http[@]}" --json @- "$base/api/v1/session" | jq -er .csrf_token)
 http+=(-H "X-CSRF-Token: $csrf")

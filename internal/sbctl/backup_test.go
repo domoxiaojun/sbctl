@@ -122,3 +122,44 @@ func TestBackupListingAndRetentionRejectIncompleteSnapshots(t *testing.T) {
 	check(os.WriteFile(path, data, 0600))
 	expectFault(t, "BACKUP_INVALID", func() { restoreController(bad, filepath.Join(parent, "restore"), c.Settings.KeyFile) })
 }
+
+func TestRetentionCountsOnlyMatchingBackupDigests(t *testing.T) {
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
+	parent := t.TempDir()
+	good := controllerBackup(c.Settings, parent, 0)
+	bad := controllerBackup(c.Settings, parent, 0)
+	path := filepath.Join(bad, "traffic.db")
+	data := read(path)
+	data[len(data)-1] ^= 1 // same header and size, different content
+	check(os.WriteFile(path, data, 0600))
+	next := controllerBackup(c.Settings, parent, 2)
+	if !exists(good) || !exists(bad) {
+		t.Fatal("same-size corruption displaced a recovery point or was silently removed")
+	}
+	restoreController(good, filepath.Join(parent, "restore"), c.Settings.KeyFile)
+	controllerBackup(c.Settings, parent, 2)
+	if exists(good) || !exists(next) || !exists(bad) {
+		t.Fatal("retention must resume once two intact backups exist")
+	}
+}
+
+func TestUnrestorableSourceCannotReplaceLastBackup(t *testing.T) {
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
+	parent := t.TempDir()
+	good := controllerBackup(c.Settings, parent, 0)
+	// Simulate an inconsistent offline import. A byte-for-byte copy can
+	// match its own digest and still fail the restore foreign-key check.
+	db, conn := connectMode(c.Settings.ControlDB, "rw")
+	d := &DB{conn}
+	d.Exec("PRAGMA foreign_keys=OFF")
+	d.Exec("INSERT INTO group_nodes VALUES ('grp_hk','missing_node')")
+	check(conn.Close())
+	check(db.Close())
+	expectFault(t, "BACKUP_INVALID", func() { controllerBackup(c.Settings, parent, 1) })
+	if list := listControllerBackups(parent, c.Vault); len(list) != 1 || list[0]["path"] != good {
+		t.Fatalf("failed snapshot should not be published or pruned: %v", list)
+	}
+	restoreController(good, filepath.Join(parent, "restore"), c.Settings.KeyFile)
+}

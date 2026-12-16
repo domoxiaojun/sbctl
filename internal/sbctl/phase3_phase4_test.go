@@ -24,6 +24,7 @@ import (
 
 func TestPhase3LiveConnectionRateAndSorting(t *testing.T) {
 	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	reg := c.CreateAgentRegistration("admin", "phase3-live-reg-001", "node_hk")
 	tok := str(c.AgentRegister(M{
 		"node_id":           "node_hk",
@@ -37,7 +38,7 @@ func TestPhase3LiveConnectionRateAndSorting(t *testing.T) {
 	sendLive := func(sampledAt time.Time, seq int64, items []TrafficConnection) {
 		snap := historySnapshot(seq, sampledAt.Format(time.RFC3339Nano), "1000", "2000")
 		c.AgentTelemetry(tok, M{
-			"node_id": "node_hk",
+			"node_id":  "node_hk",
 			"snapshot": snap,
 			"live": M{
 				"sampled_at":         sampledAt.Format(time.RFC3339Nano),
@@ -555,5 +556,5 @@ func TestPhase4GroupManagementRoutesFiveInOneAndContracts(t *testing.T) {
 	validate("/api/v1/users/{id}/subscription-access", "get", callAPI("GET", "/api/v1/users/"+uid+"/subscription-access", nil, "", "", ""))
 }
 
-func int64Ptr(v int64) *int64   { return &v }
+func int64Ptr(v int64) *int64 { return &v }
 func strPtr(v string) *string { return &v }

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"sbctl/contracts"
 	"strconv"
@@ -180,13 +181,22 @@ func ControllerMain(args []string) int {
 			if *fromStdin == (*file != "") {
 				fail("CLI_USAGE", "选择 --password-stdin 或 --password-file")
 			}
-			if !exists(s.KeyFile) {
+			if filepath.Clean(s.ControlDB) == filepath.Clean(s.TrafficDB) {
+				fail("CONFIG_INVALID", "控制库与流量库需要不同的文件")
+			}
+			// Allow an interrupted admin setup to resume, but never synthesize
+			// one half of an existing deployment or replace a lost key.
+			fresh := !exists(s.ControlDB) && !exists(s.TrafficDB)
+			if !fresh {
+				preflightControllerDB(s.TrafficDB, "traffic")
+				preflightControllerDB(s.ControlDB, "control")
+			}
+			if fresh && !exists(s.KeyFile) {
 				CreateKey(s.KeyFile)
 			}
 			c := NewControl(s)
-			c.Initialize()
-			t := Traffic{s.TrafficDB, s.TrafficSnapshot}
-			t.Initialize()
+			c.initialize(fresh)
+			Traffic{s.TrafficDB, s.TrafficSnapshot}.initialize(fresh)
 			password := ""
 			if *fromStdin {
 				password = strings.TrimSuffix(string(stdin(8192)), "\n")
@@ -249,8 +259,11 @@ func ControllerMain(args []string) int {
 			}
 			emit(RotateMasterKey(s, *newKey, *generate))
 		case "ledger-history", "register-replacement-ledger":
+			if cmd == "register-replacement-ledger" {
+				preflightControllerDB(s.ControlDB, "control")
+			}
 			t := Traffic{s.TrafficDB, s.TrafficSnapshot}
-			t.Initialize()
+			t.initialize(false)
 			if cmd == "ledger-history" {
 				parsed(argsFor(cmd, rest), rest, 1)
 				emit(t.LedgerHistory(rest[0]))
@@ -262,7 +275,7 @@ func ControllerMain(args []string) int {
 			validIdentity(previousID)
 			validIdentity(expectedID)
 			c := NewControl(s)
-			c.Initialize()
+			c.initialize(false)
 			var connection NodeConnection
 			transaction(s.ControlDB, false, func(d *DB) {
 				node := d.One("SELECT connection_json FROM nodes WHERE id=?", nodeID)
@@ -279,8 +292,11 @@ func ControllerMain(args []string) int {
 			t.RegisterReplacement(nodeID, previousID, snapshot)
 			emit(M{"node_id": nodeID, "previous_ledger_id": previousID, "ledger_id": expectedID})
 		default:
+			if cmd == "serve" || cmd == "worker" || cmd == "sync" {
+				preflightControllerDB(s.TrafficDB, "traffic")
+			}
 			c := NewControl(s)
-			c.Initialize()
+			c.initialize(false)
 			switch cmd {
 			case "serve":
 				f := argsFor(cmd, rest)
@@ -302,7 +318,7 @@ func ControllerMain(args []string) int {
 					}
 				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
-				t.Initialize()
+				t.initialize(false)
 				t.setConnectionRetention(s.connectionRetentionDays())
 				_ = c.Doctor()
 				serveCtx, serveCancel := context.WithCancel(ctx)
@@ -363,7 +379,7 @@ func ControllerMain(args []string) int {
 					fail("CLI_USAGE", "并行数必须在 1 到 32 之间")
 				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
-				t.Initialize()
+				t.initialize(false)
 				t.setConnectionRetention(s.connectionRetentionDays())
 				var syncWG sync.WaitGroup
 				syncWG.Add(1)

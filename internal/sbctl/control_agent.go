@@ -69,12 +69,14 @@ type liveSample struct {
 
 type NodeLiveState struct {
 	liveSample
-	ReceivedAt        time.Time            `json:"-"`
-	History           []LivePoint          `json:"history"`
-	RuntimeEpoch      string               `json:"-"`
-	ConfigEventSeq    int64                `json:"-"`
-	SemanticHash      string               `json:"-"`
-	ConfigExternal    bool                 `json:"-"`
+	ReceivedAt        time.Time   `json:"-"`
+	History           []LivePoint `json:"history"`
+	RuntimeEpoch      string      `json:"-"`
+	ConfigEventSeq    int64       `json:"-"`
+	SemanticHash      string      `json:"-"`
+	ConfigExternal    bool        `json:"-"`
+	registeredAt      time.Time
+	configObservedAt  time.Time
 	prevConnSampledAt time.Time            `json:"-"`
 	prevConnBytes     map[string][2]uint64 `json:"-"`
 	connRates         map[string][2]int64  `json:"-"`
@@ -303,6 +305,12 @@ func (h *AgentHub) invalidateAgentAuth(nodeID string) {
 }
 
 func (h *AgentHub) removeNode(nodeID string) {
+	h.resetNode(nodeID, false)
+}
+
+// A replacement is a new live session even when its logical node ID persists.
+// Keep durable snapshots, traffic history, command rows and other nodes intact.
+func (h *AgentHub) resetNode(nodeID string, registered bool) {
 	if nodeID == "" {
 		return
 	}
@@ -319,6 +327,9 @@ func (h *AgentHub) removeNode(nodeID string) {
 		delete(h.pollSessions, nodeID)
 	}
 	delete(h.liveNodes, nodeID)
+	if registered {
+		h.liveNodes[nodeID] = &NodeLiveState{registeredAt: time.Now().UTC()}
+	}
 	delete(h.cmdSignals, nodeID)
 	h.liveFrames = map[string]cachedLiveFrame{}
 	h.liveSeq++
@@ -497,7 +508,13 @@ func (h *AgentHub) applyLive(nodeID string, sample liveSample, valid bool, recei
 			st = &NodeLiveState{}
 			h.liveNodes[nodeID] = st
 		}
-		if eventSeq > 0 {
+		// A report already being ingested during re-registration or during
+		// a newer report cannot restore the previous runtime's fast path.
+		if received.Before(st.registeredAt) {
+			return nil
+		}
+		if eventSeq > 0 && !received.Before(st.configObservedAt) {
+			st.configObservedAt = received
 			st.ConfigEventSeq = eventSeq
 			st.SemanticHash = semHash
 			st.RuntimeEpoch = epoch
@@ -616,7 +633,8 @@ func readLiveSample(raw M, received time.Time) (liveSample, bool) {
 func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, string, bool) {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	if st, ok := h.liveNodes[nodeID]; ok {
+	// Polls keep the agent online, but cannot refresh old config evidence.
+	if st := h.liveNodes[nodeID]; st != nil && time.Since(st.configObservedAt) <= agentHeartbeatTimeoutSecs*time.Second {
 		return st.ConfigEventSeq, st.SemanticHash, st.RuntimeEpoch, st.ConfigExternal
 	}
 	return 0, "", "", false
@@ -973,7 +991,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 		}
 		audit(d, "agent", "agent_register", req.NodeID, "节点内置 sing-box 控制通道注册成功")
 	})
-	c.hub().invalidateAgentAuth(req.NodeID)
+	c.hub().resetNode(req.NodeID, true)
 	c.hub().NotifyWork()
 	return M{"node_id": req.NodeID, "agent_token": agentToken, "control_path": "/api/v1/agent/poll"}
 }
@@ -1011,6 +1029,12 @@ func (c *Control) authenticateAgentPeer(tok, peer string) cachedAgentAuth {
 	c.hub().storeAgentAuth(tokHash, entry, gen)
 	verifyAgentPeerAddress(peer, entry.managementAddress)
 	return entry
+}
+
+func requireCurrentAgent(d *DB, nodeID, tokenHash string) {
+	if d.Value("SELECT node_id FROM agents WHERE node_id=? AND token_hash=?", nodeID, tokenHash) == nil {
+		fail("AGENT_UNAUTHORIZED", "Agent 凭据已变更", 401)
+	}
 }
 
 func (c *Control) releaseClaimedCommand(nodeID, cmdID string) {
@@ -1077,14 +1101,10 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 			}
 			ts := timestamp()
 			expireStaleAgentCommands(d, ts)
-			if d.Value("SELECT node_id FROM agents WHERE node_id=? AND token_hash=?", nodeID, tokHash) == nil {
-				fail("AGENT_UNAUTHORIZED", "Agent 凭据已变更", 401)
-			}
-			if needsHeartbeat || ready {
-				stamped = now()
-				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
-				lastHeartbeat = time.Now()
-			}
+			requireCurrentAgent(d, nodeID, tokHash)
+			stamped = now()
+			d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
+			lastHeartbeat = time.Now()
 			row := d.One("SELECT id,action,body_ciphertext FROM agent_commands WHERE node_id=? AND ((state='queued' AND (expires_at=0 OR expires_at>=?)) OR (state='running' AND lease_until<? AND (expires_at=0 OR expires_at>=?))) ORDER BY created_at,id LIMIT 1", nodeID, ts, ts, ts)
 			if row == nil {
 				return
@@ -1092,10 +1112,7 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 			payload := mapping(c.Vault.Decrypt(str(row["body_ciphertext"])))
 			timeout := actionTimeout(mapping(payload["body"]))
 			lease := ts + timeout.Seconds() + 30
-			stamped = now()
 			d.Exec("UPDATE agent_commands SET state='running',lease_until=?,updated_at=? WHERE id=?", lease, stamped, row["id"])
-			d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
-			lastHeartbeat = time.Now()
 			cmd = M{"id": row["id"], "action": row["action"], "request": payload}
 		})
 		if stamped != "" {
@@ -1153,8 +1170,12 @@ func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
 	if req.CommandID == "" || len(req.CommandID) > 128 {
 		fail("INVALID_REQUEST", "缺少 Agent 命令 ID", 422)
 	}
-	stamped := now()
+	tokenHash := hashToken(tok)
+	var stamped string
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		// Authentication may have raced a replacement registration. Validate
+		// against the same durable state in which we settle this command.
+		requireCurrentAgent(d, nodeID, tokenHash)
 		row := d.One("SELECT state,error_code,response_ciphertext FROM agent_commands WHERE id=? AND node_id=?", req.CommandID, nodeID)
 		if row == nil {
 			fail("NOT_FOUND", "Agent 命令不存在", 404)
@@ -1163,6 +1184,7 @@ func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
 		if state != "running" && !(state == "failed" && str(row["error_code"]) == "NODE_UNREACHABLE" && row["response_ciphertext"] == nil) {
 			return
 		}
+		stamped = now()
 		if req.Error != nil {
 			d.Exec("UPDATE agent_commands SET state='failed',error_code=?,response_ciphertext=?,updated_at=?,lease_until=0 WHERE id=?", str(req.Error["code"]), c.Vault.Encrypt(req.Error), stamped, req.CommandID)
 		} else {
@@ -1174,7 +1196,9 @@ func (c *Control) AgentReceiptPeer(tok, peer string, input M) M {
 		}
 		d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=?", stamped, nodeID)
 	})
-	c.hub().touchAgentAuthLastSeen(hashToken(tok), stamped)
+	if stamped != "" {
+		c.hub().touchAgentAuthLastSeen(tokenHash, stamped)
+	}
 	c.hub().notifyReceipt(req.CommandID)
 	return M{"accepted": true, "command_id": req.CommandID}
 }
@@ -1186,6 +1210,7 @@ func (c *Control) AgentTelemetry(tok string, input M) M {
 }
 
 func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
+	received := time.Now().UTC()
 	auth := c.authenticateAgentPeer(tok, peer)
 	nodeID := auth.nodeID
 	if str(input["node_id"]) != "" && str(input["node_id"]) != nodeID {
@@ -1198,6 +1223,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		tokenHash := hashToken(tok)
 		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			requireCurrentAgent(d, nodeID, tokenHash)
 			stamped = now()
 			// Recheck under the write lock so concurrent reports cannot duplicate
 			// an update or overwrite a replacement registration's version.
@@ -1217,10 +1243,8 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 
 	t := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	if !exists(t.Path) {
-		t.Initialize()
-		t.setConnectionRetention(c.Settings.connectionRetentionDays())
+		fail("DATABASE_MISSING", "流量库缺失，请核对数据卷或恢复备份", 503)
 	}
-	received := time.Now().UTC()
 	sample, valid := readLiveSample(mapping(input["live"]), received)
 	var measured *liveSample
 	if valid {
@@ -1384,7 +1408,13 @@ func (t AgentTransport) resolveNodeID(link NodeConnection, body M) string {
 			nodeID = str(d.Value("SELECT node_id FROM agents WHERE node_id=? AND state='online' AND last_seen>?", targetID, lastSeenAfter))
 		}
 		if targetID == "" && link.Address != "" {
-			nodeID = str(d.Value("SELECT a.node_id FROM agents a JOIN nodes n ON n.id=a.node_id WHERE n.management_address=? AND a.state='online' AND a.last_seen>?", link.Address, lastSeenAfter))
+			rows := d.Rows("SELECT n.id,a.state,a.last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id WHERE n.management_address=? LIMIT 2", link.Address)
+			if len(rows) > 1 {
+				fail("NODE_IDENTITY", "管理地址对应多个节点，请先核对节点登记", 409)
+			}
+			if len(rows) == 1 && agentOnline(str(rows[0]["state"]), str(rows[0]["last_seen"])) {
+				nodeID = str(rows[0]["id"])
+			}
 		}
 	})
 	return nodeID

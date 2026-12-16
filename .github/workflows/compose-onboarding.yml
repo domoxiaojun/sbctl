@@ -2,10 +2,10 @@ name: Compose onboarding
 
 on:
   pull_request:
-    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', '.github/workflows/compose-onboarding.yml']
+    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', 'scripts/production-smoke.sh', '.github/workflows/compose-onboarding.yml']
   push:
     branches: [main]
-    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', '.github/workflows/compose-onboarding.yml']
+    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', 'scripts/production-smoke.sh', '.github/workflows/compose-onboarding.yml']
   workflow_dispatch:
 
 permissions:
@@ -29,5 +29,7 @@ jobs:
           cache: false
       - name: Build controller from this revision
         run: go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sbctl-compose-test" ./cmd/sbctl
+      - name: Check split listeners, two simulated Agents and isolated restore
+        run: bash scripts/production-smoke.sh "$RUNNER_TEMP/sbctl-compose-test"
       - name: Exercise the generated installer with the pinned release image
         run: bash scripts/compose-onboarding-smoke.sh "$RUNNER_TEMP/sbctl-compose-test"

@@ -12,6 +12,8 @@
 sudo bash /opt/sbctl/backup-docker.sh --verify
 ```
 
+脚本要求同一个 Compose 项目只有一个正在运行的 `api`。在 Docker 宿主机操作；`--verify` 从这个容器读取实际镜像 ID、备份卷与主密钥挂载，用同一镜像离线验证本次备份，不按 `.env` 中待升级的镜像或 `latest` 重新拉取。只有命令退出码为 0 且出现 `Restore dry-run verification succeeded` 才算演练通过，单独输出备份路径不代表成功。此演练不验证候选版本兼容性或远端节点状态。
+
 ### 方式二：控制台 Web 触发
 
 管理员可在控制台「系统与安全」页面点击「立即创建备份」（调用 `POST /api/v1/system/backup`），在配置的 `backup_dir` 目录中创建带时间戳的一致性快照并实时列出历史备份。

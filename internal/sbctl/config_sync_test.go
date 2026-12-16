@@ -15,6 +15,7 @@ type configBridge struct {
 	settingsPath string
 	lostReply    bool
 	beforeAdopt  func()
+	alterReceipt func(M)
 	adopts       int
 	lastError    string
 }
@@ -63,6 +64,10 @@ func (b *configBridge) Call(_ NodeConnection, body M, _ bool) M {
 		b.a.Settings = next
 		b.e.s = next
 		b.adopts++
+		if b.alterReceipt != nil {
+			b.alterReceipt(result)
+			b.alterReceipt = nil
+		}
 		if b.lostReply {
 			b.lostReply = false
 			fail("NODE_UNREACHABLE", "simulated lost reply", 503)
@@ -244,6 +249,73 @@ func TestConfigSyncRecoversLostAdoptionReply(t *testing.T) {
 		t.Fatal("recovery created extra generations")
 	}
 }
+func TestConfigSyncRecoversLostAdoptionAcrossRestart(t *testing.T) {
+	for _, interrupted := range []bool{false, true} {
+		name := "restarted"
+		if interrupted {
+			name = "restarting"
+		}
+		t.Run(name, func(t *testing.T) {
+			c, w, b, user := syncFixture(t)
+			writeManual(b, func(config M) {
+				in := findInbound(config, "anytls-in")
+				in["listen_port"] = 5443
+				for _, raw := range array(in["users"]) {
+					if mapping(raw)["name"] == user {
+						mapping(raw)["password"] = "changed-before-restart"
+					}
+				}
+			}, true)
+			b.lostReply = true
+			w.SyncConfigSnapshots()
+			if syncState(c) != "pending_sync" || b.adopts != 1 {
+				t.Fatal("expected a lost adoption receipt")
+			}
+			requestID := mapping(b.a.Status()["latest"])["id"]
+			if interrupted {
+				b.e.stopped = true
+				w.SyncConfigSnapshots()
+				b.e.stopped = false
+			}
+			b.e.Restart()
+			w.SyncConfigSnapshots()
+			rows := credentialRows(c, user)
+			if syncState(c) != "synced" || b.adopts != 2 || mapping(b.a.Status()["latest"])["id"] != requestID {
+				t.Errorf("expected the original request to be confirmed after restart, got state=%s, adopts=%d", syncState(c), b.adopts)
+			}
+			if len(rows) != 2 || integer(rows[0]["generation"]) != 2 || mapping(c.Vault.Decrypt(str(rows[0]["secret_ciphertext"])))["password"] != "changed-before-restart" {
+				t.Fatal("controller did not recover the node's credentials exactly once")
+			}
+			transaction(c.Settings.ControlDB, false, func(d *DB) {
+				if decodeEndpoints(d.Value("SELECT endpoints_json FROM nodes WHERE id='node_hk'"))[0].Port != 5443 {
+					t.Fatal("controller lost the new inbound port")
+				}
+			})
+			w.SyncConfigSnapshots()
+			if b.adopts != 2 {
+				t.Fatal("repeated adoption after a confirmed recovery")
+			}
+		})
+	}
+}
+
+func TestConfigSyncRejectsMismatchedRuntimeReceipt(t *testing.T) {
+	c, w, b, user := syncFixture(t)
+	before := digest(credentialRows(c, user))
+	writeManual(b, func(config M) {
+		findInbound(config, "anytls-in")["listen_port"] = 5443
+	}, true)
+	b.alterReceipt = func(result M) { mapping(result["probe_verification"])["runtime_epoch"] = "different" }
+	w.SyncConfigSnapshots()
+	if syncState(c) != "pending_sync" || digest(credentialRows(c, user)) != before {
+		t.Fatal("unverified runtime receipt changed the controller")
+	}
+	w.SyncConfigSnapshots()
+	if syncState(c) != "synced" || b.adopts != 2 {
+		t.Fatal("valid receipt did not recover adoption")
+	}
+}
+
 func TestConfigSyncUnknownIdentityIsAtomic(t *testing.T) {
 	c, w, b, user := syncFixture(t)
 	before := digest(credentialRows(c, user))

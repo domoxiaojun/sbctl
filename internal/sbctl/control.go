@@ -151,7 +151,10 @@ func (c *Control) clearEphemeralForActor(actor string) {
 	}
 }
 func (c *Control) Initialize() {
-	initialize(c.Settings.ControlDB, "control")
+	c.initialize(true)
+}
+func (c *Control) initialize(create bool) {
+	initializeDB(c.Settings.ControlDB, "control", create, c.Vault)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		checkMasterKey(d, c.Vault)
 		expireStaleAgentCommands(d, timestamp())
@@ -706,6 +709,9 @@ func (c *Control) Register(v M) {
 		if d.One("SELECT 1 FROM nodes WHERE id=?", id) != nil {
 			fail("NODE_EXISTS", "节点已登记，拒绝覆盖")
 		}
+		if d.One("SELECT 1 FROM nodes WHERE management_address=?", link.Address) != nil {
+			fail("NODE_EXISTS", "该 Tailscale 地址已绑定其他节点", 409)
+		}
 		publicHost := str(v["public_host"])
 		if publicHost == "" && len(eps) > 0 {
 			publicHost = eps[0].Server
@@ -737,7 +743,7 @@ func (c *Control) Readiness() (bool, M) {
 	ready := true
 	if err := Attempt(func() {
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
-			_ = d.Value("SELECT count(*) FROM sqlite_master")
+			requireControllerDB(d, "control")
 		})
 	}); err != nil {
 		ready = false
@@ -745,19 +751,15 @@ func (c *Control) Readiness() (bool, M) {
 	} else {
 		checks["control_db"] = "ok"
 	}
-	if exists(c.Settings.TrafficDB) {
-		if err := Attempt(func() {
-			transaction(c.Settings.TrafficDB, false, func(d *DB) {
-				_ = d.Value("SELECT count(*) FROM sqlite_master")
-			})
-		}); err != nil {
-			ready = false
-			checks["traffic_db"] = "error:" + PublicFault(err).Code
-		} else {
-			checks["traffic_db"] = "ok"
-		}
+	if err := Attempt(func() {
+		transaction(c.Settings.TrafficDB, false, func(d *DB) {
+			requireControllerDB(d, "traffic")
+		})
+	}); err != nil {
+		ready = false
+		checks["traffic_db"] = "error:" + PublicFault(err).Code
 	} else {
-		checks["traffic_db"] = "uninitialized"
+		checks["traffic_db"] = "ok"
 	}
 	running, alive, lastBeat, uptimeSecs := c.hub().workerStatus()
 	if running && !alive {
@@ -864,9 +866,6 @@ func (c *Control) TriggerBackup(actor, key string) M {
 		})
 		if out != nil {
 			return
-		}
-		if !exists(c.Settings.TrafficDB) {
-			Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 		}
 		dir := controllerBackup(c.Settings, c.Settings.backupDir(), 14)
 		backups := listControllerBackups(c.Settings.backupDir(), c.Vault)

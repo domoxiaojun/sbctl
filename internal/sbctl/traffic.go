@@ -63,7 +63,10 @@ func SyncNodes(ctx context.Context, t Traffic, transport Transport, nodes []any,
 	}
 }
 
-func (t Traffic) Initialize() { initialize(t.Path, "traffic") }
+func (t Traffic) Initialize() { t.initialize(true) }
+func (t Traffic) initialize(create bool) {
+	initializeDB(t.Path, "traffic", create, nil)
+}
 func (t Traffic) Ingest(node string, s Snapshot) bool {
 	return t.ingest(node, s, "", true)
 }

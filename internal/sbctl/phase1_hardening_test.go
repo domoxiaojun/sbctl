@@ -220,6 +220,7 @@ func TestOrphanedQueuedAgentCommandsExpireAcrossRestart(t *testing.T) {
 
 func TestAgentPeerAddressBindingRejectsLateralSpoofing(t *testing.T) {
 	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	handler := API(c)
 
 	reg := c.CreateAgentRegistration("admin", "lateral-bind-reg-001", "node_hk")

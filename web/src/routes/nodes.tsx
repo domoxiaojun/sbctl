@@ -36,7 +36,7 @@ function LiveRateSummary({ node }: { node: Node }) {
 }
 
 function NodeStatusSummary({ node }: { node: Node }) {
-  const management = !node.enabled ? '已暂停排空 · 不参与新授权' : node.agent_state === 'online' ? '管理通道在线' : node.agent_state === 'offline' ? '管理通道失联' : '管理通道未登记'
+  const management = node.agent_state === 'online' ? '管理通道在线' : node.agent_state === 'offline' ? '管理通道失联' : '管理通道未登记'
   return <div className="space-y-1.5"><NodeStatusBadge node={node} /><p className="text-xs text-muted-foreground">{management}</p><DataFreshness quality={node.quality} compact /></div>
 }
 
@@ -221,8 +221,13 @@ export function NodesPage() {
 }
 
 export function NodeDetail() {
+  const { nodeId = '' } = useParams({ strict: false })
+  return <NodeDetailContent key={nodeId} nodeId={nodeId} />
+}
+
+function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const client = useQueryClient()
-  const { nodeId = '' } = useParams({ strict: false }), query = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
+  const query = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
   const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), refetchInterval: 10_000 })
   const [historyOpen, setHistoryOpen] = useState(false)
   const [ledgerNotice, setLedgerNotice] = useState('')
@@ -304,7 +309,7 @@ export function NodeDetail() {
             <KeyValue label="Tailscale 地址"><code>{n.management_address}</code></KeyValue>
             <KeyValue label="公网端点"><code>{n.public_host || '—'}</code></KeyValue>
             <KeyValue label="内核版本">sing-box {n.version}</KeyValue>
-            <KeyValue label="已应用版本">revision {n.revision}</KeyValue>
+            <KeyValue label="目标版本">revision {n.revision}</KeyValue>
             <KeyValue label="配置同步">{n.config_sync_state === 'synced' ? '已同步' : n.config_sync_state === 'pending_restart' ? '外部修改待热重载' : n.config_sync_state === 'pending_sync' ? '正在同步外部修改' : n.config_sync_state === 'unknown' ? '等待首次同步' : '需处理'}</KeyValue>
             {n.config_sync_error && <KeyValue label="同步错误"><code>{n.config_sync_error}</code></KeyValue>}
             {n.live_sampled_at && <KeyValue label="实时采样时间">{formatTime(n.live_sampled_at, true)}</KeyValue>}

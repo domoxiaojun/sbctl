@@ -9,6 +9,7 @@ import (
 
 func TestLiveRateWindowThroughTelemetryAndViews(t *testing.T) {
 	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	v := Views{c.Settings}
 	reg := c.CreateAgentRegistration("admin", "rate-semantics-registration", "node_hk")
 	tok := str(c.AgentRegister(M{"node_id": "node_hk", "registration_code": reg["registration_code"], "public_key": strings.Repeat("a", 40)}, "100.70.0.10")["agent_token"])

@@ -117,7 +117,7 @@ func agentOnline(state, lastSeen string) bool {
 func (w *Worker) SyncConfigSnapshots() {
 	var nodes []M
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.runtime_epoch,cs.checked_at,cs.state,a.state AS agent_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id")
+		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.runtime_epoch,cs.checked_at,cs.state,cs.error_code,a.state AS agent_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id")
 	})
 	_, isAgent := w.Transport.(AgentTransport)
 	// Older agents omit runtime_epoch. Bound reuse of their last verified
@@ -135,17 +135,20 @@ func (w *Worker) SyncConfigSnapshots() {
 		if epoch == "" {
 			sameRuntime = str(n["checked_at"]) >= legacyCutoff
 		}
-		if sameRuntime && obsSeq > 0 && !obsExt && str(n["state"]) == "synced" && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash {
+		if sameRuntime && obsSeq > 0 && !obsExt && str(n["state"]) == "synced" && str(n["error_code"]) == "" && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash {
 			continue
 		}
-		conn := parseConnection(object([]byte(str(n["connection_json"]))))
 		sem <- struct{}{}
 		wg.Add(1)
-		go func(nodeID string, link NodeConnection) {
+		go func(nodeID, rawConnection string) {
 			defer wg.Done()
 			defer func() { <-sem }()
 			defer recoverRuntimePanic("config_sync_node")
-			if err := Attempt(func() { w.syncNodeConfig(nodeID, link) }); err != nil {
+			if err := Attempt(func() {
+				// A malformed saved connection must not abort the rest of the fleet.
+				link := parseConnection(object([]byte(rawConnection)))
+				w.syncNodeConfig(nodeID, link)
+			}); err != nil {
 				code := PublicFault(err).Code
 				if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
 					if dbErr := Attempt(func() {
@@ -157,7 +160,7 @@ func (w *Worker) SyncConfigSnapshots() {
 					}
 				}
 			}
-		}(id, conn)
+		}(id, str(n["connection_json"]))
 	}
 	wg.Wait()
 }
@@ -169,7 +172,7 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 	defer unlock()
 	var base string
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) { base = syncContext(d, id) })
-	snap := parseNodeSnapshot(w.Transport.Call(link, M{"action": "config_snapshot"}, false))
+	snap := parseNodeSnapshot(w.Transport.Call(link, M{"action": "config_snapshot", "node_id": id}, false))
 	if snap.NodeID != id {
 		fail("NODE_IDENTITY", "配置快照节点不一致", 409)
 	}
@@ -184,19 +187,29 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 		if old != nil && snap.EventSeq == integer(old["event_seq"]) && snap.SemanticHash != str(old["semantic_hash"]) {
 			fail("CONFIG_SEQUENCE_CONFLICT", "相同配置事件内容不同", 409)
 		}
-		if old != nil && snap.EventSeq == integer(old["event_seq"]) && snap.RuntimeEpoch == str(old["runtime_epoch"]) && old["state"] == "synced" {
-			d.Exec("UPDATE node_config_snapshots SET checked_at=? WHERE node_id=?", now(), id)
+		sameEvent := old != nil && snap.EventSeq == integer(old["event_seq"])
+		sameRuntime := sameEvent && snap.RuntimeEpoch == str(old["runtime_epoch"])
+		if sameRuntime && old["state"] == "synced" {
+			d.Exec("UPDATE node_config_snapshots SET checked_at=?,error_code=NULL WHERE node_id=?", now(), id)
 			return
 		}
-		if old != nil && snap.EventSeq == integer(old["event_seq"]) && snap.RuntimeEpoch == str(old["runtime_epoch"]) && (old["state"] == "conflict" || (old["state"] == "pending_restart" && !snap.Applied)) {
+		retry := sameEvent && old["state"] == "pending_sync"
+		if (retry && !snap.Applied) || (sameRuntime && (old["state"] == "conflict" || (old["state"] == "pending_restart" && !snap.Applied))) {
 			d.Exec("UPDATE node_config_snapshots SET checked_at=? WHERE node_id=?", now(), id)
 			return
 		}
 		state, code := "pending_restart", ""
 		if snap.Applied {
-			if old != nil && old["state"] == "pending_sync" && snap.EventSeq == integer(old["event_seq"]) && snap.RuntimeEpoch == str(old["runtime_epoch"]) {
+			if retry {
+				// A node may have committed before its receipt was lost, then
+				// restarted and cleared External. Keep the sealed request and
+				// credential IDs; only bind it to the re-verified runtime.
 				saved := mapping(c.Vault.Decrypt(str(old["projection_ciphertext"])))
 				decode(canonical(saved["plan"]), &plan)
+				if snap.NodeRevision > plan.Adoption.Request.NodeRevision {
+					fail("CONFIG_CHANGED", "节点配置版本已更新，暂停重放旧接管请求", 409)
+				}
+				plan.Adoption.RuntimeEpoch = snap.RuntimeEpoch
 				work = true
 				state = "pending_sync"
 			} else if !snap.External {
@@ -230,14 +243,18 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 	if !work {
 		return
 	}
-	result := w.Transport.Call(link, M{"action": "adopt_config", "adoption": plan.Adoption}, false)
-	if str(result["request_id"]) != plan.Adoption.Request.RequestID || integer(result["event_seq"]) != snap.EventSeq || result["semantic_hash"] != snap.SemanticHash || result["template_hash"] != plan.Adoption.Request.TemplateHash {
+	result := w.Transport.Call(link, M{"action": "adopt_config", "node_id": id, "adoption": plan.Adoption}, false)
+	proof := mapping(result["probe_verification"])
+	if result["node_id"] != id || str(result["request_id"]) != plan.Adoption.Request.RequestID ||
+		integer(result["node_revision"]) != plan.Adoption.Request.NodeRevision || integer(result["event_seq"]) != snap.EventSeq ||
+		result["semantic_hash"] != snap.SemanticHash || result["template_hash"] != plan.Adoption.Request.TemplateHash ||
+		proof["runtime_epoch"] != snap.RuntimeEpoch || proof["config_hash"] != snap.ConfigHash {
 		fail("NODE_RESPONSE", "配置接管回执不一致", 409)
 	}
 	affected := []string{}
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		row := d.One("SELECT event_seq,semantic_hash,state FROM node_config_snapshots WHERE node_id=?", id)
-		if integer(row["event_seq"]) != snap.EventSeq || row["semantic_hash"] != snap.SemanticHash {
+		row := d.One("SELECT event_seq,semantic_hash,runtime_epoch,state FROM node_config_snapshots WHERE node_id=?", id)
+		if integer(row["event_seq"]) != snap.EventSeq || row["semantic_hash"] != snap.SemanticHash || row["runtime_epoch"] != snap.RuntimeEpoch {
 			fail("CONFIG_CHANGED", "配置同步已被新事件替代", 409)
 		}
 		if row["state"] == "synced" {

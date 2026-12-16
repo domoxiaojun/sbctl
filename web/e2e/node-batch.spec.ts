@@ -251,6 +251,29 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   await expect(progress(page)).toHaveCount(0)
 })
 
+test('批量检查区分执行完成和节点就绪，不把失联节点计入通过数', async ({ page }) => {
+  await script(page, (name, arg) => {
+    if (name === 'config') return { value: { draft: { id: arg }, version: 1 } }
+    if (name === 'submit') return { value: { job_id: (arg as { draft: { id: string } }).draft.id } }
+    if (name === 'job') {
+      const ready = arg === 'sg-01'
+      return { value: { id: arg, kind: 'check', state: 'completed', result: { ready, checks: [
+        { name: '管理通道', ok: ready, message: ready ? '在线' : '节点未连接' },
+        { name: '客户端互通', status: 'not_run' },
+      ] } } }
+    }
+    return {}
+  })
+  await page.goto('http://127.0.0.1:14186/nodes?region=sg')
+  await pick(page, '新加坡 01', 'sg-01').check()
+  await pick(page, '新加坡 02', 'sg-02').check()
+  await bar(page).getByRole('button', { name: '批量检查所选节点' }).click()
+  await expect(line(page, '新加坡 01')).toContainText('1 项检查通过')
+  await expect(line(page, '新加坡 02')).toContainText('管理通道：节点未连接')
+  await expect(line(page, '新加坡 02')).not.toContainText('已完成')
+  await expect(progress(page).getByRole('status')).toHaveText('已全部结束：1 台完成，1 台需处理。')
+})
+
 test('超过 20 台时提示并禁用批量操作', async ({ page }) => {
   const nodes = fixtures(Date.now()).nodes
   nodes.push({ ...nodes[0], id: 'sg-21', name: '新加坡 21' })

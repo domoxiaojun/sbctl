@@ -415,25 +415,70 @@ var schemaMigrations = map[string][]schemaMigration{
 	},
 }
 
+// Schema versions are shared, so a swapped mount or two paths pointing at
+// the same file must also be distinguished by the original core tables.
+func matchesControllerDB(d *DB, name string) bool {
+	tables := d.Rows("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('nodes','snapshots')")
+	return len(tables) == 1 && ((name == "control.db" && tables[0]["name"] == "nodes") ||
+		(name == "traffic.db" && tables[0]["name"] == "snapshots"))
+}
+
+func requireControllerDB(d *DB, kind string) {
+	if !matchesControllerDB(d, kind+".db") {
+		fail("DATABASE_INVALID", kind+" 数据库为空或挂载错误，请核对数据卷或恢复备份", 503)
+	}
+	if version := str(d.Value("SELECT value FROM meta WHERE key='schema_version'")); version != schemaVersion && version != "2" {
+		fail("SCHEMA_MISMATCH", "数据库版本不兼容", 503)
+	}
+}
+
+// Check the second mount before allowing migrations on the first.
+func preflightControllerDB(path, kind string) {
+	if !exists(path) {
+		fail("DATABASE_MISSING", kind+" 数据库缺失，请核对数据卷或恢复备份", 503)
+	}
+	db, conn := connectMode(path, "ro")
+	defer db.Close()
+	defer conn.Close()
+	requireControllerDB(&DB{conn}, kind)
+}
+
 func initialize(path, kind string) {
-	check(os.MkdirAll(filepath.Dir(path), 0755))
+	initializeDB(path, kind, true, nil)
+}
+
+func initializeDB(path, kind string, create bool, controlVault *Vault) {
+	modeStr := "rw"
+	if create {
+		check(os.MkdirAll(filepath.Dir(path), 0755))
+		modeStr = "rwc"
+	} else if !exists(path) {
+		fail("DATABASE_MISSING", kind+" 数据库缺失，请核对数据卷或恢复备份", 503)
+	}
 	unlock := fileLock(path+".migration.lock", 5*time.Second)
 	defer unlock()
 	invalidatePooledDB(path)
-	db, conn := connectMode(path, "rwc")
+	db, conn := connectMode(path, modeStr)
 	defer db.Close()
 	defer conn.Close()
 	d := &DB{conn}
-	if integer(d.Value("SELECT count(*) FROM sqlite_master")) == 0 {
+	if !create {
+		requireControllerDB(d, kind)
+	}
+	empty := integer(d.Value("SELECT count(*) FROM sqlite_master")) == 0
+	if empty {
 		d.Exec("PRAGMA auto_vacuum=INCREMENTAL")
 	}
-	modeStr := str(d.Value("PRAGMA journal_mode=WAL"))
-	if modeStr != "wal" && modeStr != "memory" {
+	journal := str(d.Value("PRAGMA journal_mode=WAL"))
+	if journal != "wal" && journal != "memory" {
 		fail("JOURNAL_MODE", "无法设置 WAL 日志模式", 503)
 	}
 	d.Exec("PRAGMA wal_autocheckpoint=1000")
 	d.Exec("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY,value TEXT NOT NULL)")
 	existing := d.Value("SELECT value FROM meta WHERE key='schema_version'")
+	if controlVault != nil && !empty {
+		checkMasterKey(d, controlVault)
+	}
 	if existing != nil && str(existing) != schemaVersion && str(existing) != "2" {
 		fail("SCHEMA_MISMATCH", "旧数据版本不兼容，请使用新的数据目录", 503)
 	}
@@ -445,6 +490,11 @@ func initialize(path, kind string) {
 	}
 	d.Exec("BEGIN IMMEDIATE")
 	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	// Pin the key with the first schema commit, not only after rotation.
+	// Never infer a binding from an unverified key on an older deployment.
+	if empty && kind == "control" && controlVault != nil {
+		putMeta(d, masterKeyFingerprint, hash(controlVault.key))
+	}
 	if kind == "control" && str(existing) == "2" {
 		d.Exec("ALTER TABLE credentials RENAME TO credentials_v2")
 	}

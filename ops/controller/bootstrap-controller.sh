@@ -30,9 +30,23 @@ COMPOSE_SRC=${SBCTL_COMPOSE_FILE:-$SCRIPT_DIR/compose.yaml}
 [[ -f "$COMPOSE_SRC" ]] || { echo "Missing compose.yaml at $COMPOSE_SRC" >&2; exit 1; }
 
 install -d -m 0755 "$ROOT" "$ROOT/config" "$ROOT/data" "$ROOT/backups"
-if command -v flock >/dev/null 2>&1; then
-  exec 9>"$ROOT/.bootstrap.lock"
-  flock -n 9 || { echo "Another bootstrap-controller.sh run is already in progress." >&2; exit 1; }
+command -v flock >/dev/null || { echo "flock is required for exclusive initialization." >&2; exit 1; }
+exec 9>"$ROOT/.bootstrap.lock"
+flock -n 9 || { echo "Another bootstrap-controller.sh run is already in progress." >&2; exit 1; }
+
+# initialize writes the databases before the staged key and password are
+# installed. A retry must not create a new key or open a partial data set.
+for pending in "$ROOT/data/control"/.init.*; do
+  [[ ! -e "$pending" ]] || { echo "Interrupted initialization at $pending; recover and verify before retrying." >&2; exit 1; }
+done
+if [[ -e "$ROOT/data/control/control.db" ]]; then
+  for required in data/control/control.db data/traffic/traffic.db config/master.key config/server.toml; do
+    [[ -f "$ROOT/$required" && -s "$ROOT/$required" ]] || { echo "Incomplete controller state: check $ROOT/$required before startup." >&2; exit 1; }
+  done
+else
+  for existing in config/master.key config/admin.initial data/control/control.db-{wal,shm} data/traffic/traffic.db{,-wal,-shm}; do
+    [[ ! -e "$ROOT/$existing" ]] || { echo "Refusing to initialize over $ROOT/$existing without control.db" >&2; exit 1; }
+  done
 fi
 
 install -d -m 0700 -o 10001 -g 10001 "$ROOT/data/control" "$ROOT/data/traffic" "$ROOT/backups/controller"
@@ -91,10 +105,14 @@ fi
 
 if [[ ! -f "$ROOT/data/control/control.db" ]]; then
   umask 077
-  test ! -e "$ROOT/config/master.key" || { echo "Refusing to overwrite existing $ROOT/config/master.key without control.db" >&2; exit 1; }
-  test ! -e "$ROOT/config/admin.initial" || { echo "Refusing to overwrite existing $ROOT/config/admin.initial" >&2; exit 1; }
+  # The operator may already have pinned a different image in .env.
+  init_image=$(docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" config --images api | sort -u)
+  [[ -n "$init_image" && "$init_image" != *[[:space:]]* ]] || { echo "Expected one api image from Compose." >&2; exit 1; }
   init_out="$(mktemp -d "$ROOT/data/control/.init.XXXXXX")"
-  cleanup_init() { rm -rf "$init_out"; }
+  cleanup_init() {
+    # Never delete the only copy of the key if initialization was interrupted.
+    rmdir "$init_out" 2>/dev/null || echo "Initialization failed; preserve $init_out and both databases for offline recovery." >&2
+  }
   trap cleanup_init EXIT
   chown 10001:10001 "$init_out"
   chmod 0700 "$init_out"
@@ -106,11 +124,14 @@ if [[ ! -f "$ROOT/data/control/control.db" ]]; then
     -v "$ROOT/data/publication:/data/publication:rw" \
     -v "$ROOT/data/telemetry:/data/telemetry:rw" \
     -v "$ROOT/data/inventory:/data/inventory:rw" \
-    --entrypoint /bin/sh "$IMAGE" -ceu '
+    --entrypoint /bin/sh "$init_image" -ceu '
       awk "{gsub(\"/run/secrets/master.key\", \"/init-out/master.key\"); print}" /init-config/server.toml > /tmp/init-server.toml
       SBCTL_CONFIG=/tmp/init-server.toml /opt/sbctl/bin/sbctl initialize --password-file /init-out/admin.initial
       rm -f /tmp/init-server.toml
     '
+  for generated in "$init_out/master.key" "$init_out/admin.initial" "$ROOT/data/control/control.db" "$ROOT/data/traffic/traffic.db"; do
+    [[ -s "$generated" && -f "$generated" ]] || { echo "Incomplete initialization: $generated" >&2; exit 1; }
+  done
   install -o 10001 -g 10001 -m 0600 "$init_out/master.key" "$ROOT/config/master.key"
   install -o 0 -g 0 -m 0600 "$init_out/admin.initial" "$ROOT/config/admin.initial"
   rm -rf "$init_out"

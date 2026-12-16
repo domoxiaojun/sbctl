@@ -13,7 +13,7 @@
 
 worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel N`（1–32）调整。同一节点的授权任务仍然逐个执行，改动节点的维护任务与该节点的授权任务互斥；worker 始终留一路给授权与撤销，节点任务最多占用 N-1 路，因此一台节点的长时间维护或失联不再拖住其它节点的撤销。sync 并行拉取、串行入库。需要恢复逐台串行时在 Compose 的 `command` 中加 `--parallel 1`。
 
-稳定主控可按 `latest` 或 `v0.13.5` 标签拉取，配套 `v1.14.4-sbctl.3` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
+Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中的主控镜像摘要固定 `SBCTL_IMAGE`。配套 `v1.14.4-sbctl.3` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
 
 | 请求 | 后端地址 |
 | --- | --- |
@@ -26,17 +26,26 @@ worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel 
 ## 单主控、多节点上线验收
 
 - **部署边界**：一套 [Compose](compose.yaml) 运行一个写入 SQLite 的主控和一个只读订阅服务，不启动多份主控共享数据卷。每台 VPS 使用独立节点 ID、Tailscale 地址、一次性注册码和持久状态卷。不要复制另一台的 Agent 身份或账本。
-- **本地预检**：在仓库根目录执行 `go test -race ./internal/sbctl -run 'Test(AgentFleetConfigAndReconnect|AgentTelemetryThrottlesUnchangedVersions|BackupListingAndRetentionRejectIncompleteSnapshots)$' -count=1`，再执行 `go build -o ./sbctl ./cmd/sbctl && bash scripts/production-smoke.sh ./sbctl`。前者模拟两个 Agent 与真实主控队列交互，后者使用临时目录和本机端口验证备份、缺件告警及隔离恢复。两者不替代容器与实际网络验收。
-- **放量前**：固定主控和节点镜像摘要，先在测试环境接入 A、B，确认两者独立上线、采样、配置同步。停止 A 时 B 仍能执行只读检查；保留原卷重启 A，核对两台的身份、账本连续性和配置状态。支持 `runtime_epoch` 的 Agent 更换运行实例后触发快照复核；仅上报配置序号与哈希的旧版最多复用 5 分钟，再按同步周期复核。
+- **本地预检**：在仓库根目录执行 `go test -race ./internal/sbctl -run 'Test(AgentFleetConfigAndReconnect|AgentTelemetryThrottlesUnchangedVersions|BackupListingAndRetentionRejectIncompleteSnapshots)$' -count=1`，再执行 `go build -o ./sbctl ./cmd/sbctl && bash scripts/production-smoke.sh ./sbctl`。前者模拟两个 Agent 与真实主控队列交互，后者需要 `curl` 和 `jq`，在独立的本机管理、Agent 和订阅端口实跑主控，模拟两个节点注册、A→B→A 轮询，再检查缺件告警、隔离恢复与节点数量。两者都不替代真实节点验收。
+- **放量前**：固定主控和节点镜像摘要，先在测试环境接入 A、B，确认两者独立上线、采样、配置同步。只在测试环境停止 A，等主控明确显示 A 离线后，让 B 完成一次新的只读检查并确认采样时间前进。保留原卷重启 A，核对两台身份和各自的 `ledger_id` 不变、`snapshot_seq` 继续增长，A 的 `source_epoch` 更新，B 不受影响。支持 `runtime_epoch` 的 Agent 更换运行实例后触发快照复核；仅上报配置序号与哈希的旧版最多复用 5 分钟，再按同步周期复核。
 - **回退**：升级前按[隔离恢复指南](backup.md)执行 `backup-docker.sh --verify`，另存密钥、配置、节点卷和旧镜像摘要。若任一节点串号、账本异常或恢复演练失败，停止放量。回退时先停相关写入，恢复配套版本与状态；核对备份点之后的授权和撤销记录再开放流量。
 
 ## 从零冷启动主控
 
 仓库提供了全自动化一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)，以及生产反代配置模板（[nginx-site.example.conf](nginx-site.example.conf) / [Caddyfile.example](Caddyfile.example)）（早期宿主初始化脚本 `prepare_control.sh` 等已归档至 [../legacy/](../legacy/)）：
 
-1. 运行 `sudo SBCTL_DOMAIN=panel.example.com SBCTL_TAILSCALE_IP=100.64.0.9 bash ops/controller/bootstrap-controller.sh`：自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码，规避只读空文件挂载问题后拉起 `api` 与 `subscriptions` 两个容器，最后联合检查 `127.0.0.1:18100/readyz`、`127.0.0.1:18101/healthz` 与 Tailscale Agent 端口就绪。
+1. 核对所选版本的 GitHub Release、提交号与 `release.json` 后，在装有 Docker Compose v2 和 `flock` 的 Linux 主机执行（替换域名及 Tailscale 地址）：
+
+   ```sh
+   image=$(jq -er '.image | select(test("^ghcr[.]io/domoxiaojun/sbctl@sha256:[0-9a-f]{64}$"))' release.json) &&
+     sudo SBCTL_IMAGE="$image" SBCTL_DOMAIN=panel.example.com SBCTL_TAILSCALE_IP=100.64.0.9 bash ops/controller/bootstrap-controller.sh
+   ```
+
+   脚本自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码，规避只读空文件挂载问题后拉起 `api` 与 `subscriptions` 两个容器，最后联合检查 `127.0.0.1:18100/readyz`、`127.0.0.1:18101/healthz` 与 Tailscale Agent 端口就绪。
 2. 如需自定义主控参数，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，可配置 `max_connection_rows`、`tls_auto_check_hours`、`alert_webhook_secret` 等）后重启主控服务。
 3. 参考 [nginx-site.example.conf](nginx-site.example.conf) 或 [Caddyfile.example](Caddyfile.example) 配置公网 HTTPS 反向代理（显式对 `/api/v1/agent` 及 `/api/v1/agent/*`、`/metrics` 返回 `403`，开启 TLS 1.2/1.3 与 HSTS，为 `/api/v1/traffic/live/stream` 关闭 `gzip` 与缓冲并延长 `proxy_read_timeout`，将 `/s/` 转发到 `18101` 并配置限流与关闭访问日志）。
+
+若初始化中断，先保留 `data/control/.init.*`、双库及对应 WAL、配置和密钥，不要删除暂存目录强制重试。脚本会在暂存目录未处理或现有部署缺文件时停止；先在隔离目录核对主密钥和数据库，必要时按[恢复指南](backup.md)恢复一整套。已有 `.env` 不会由脚本改写，升级需核对文件中的固定摘要及 shell 覆盖值。
 
 订阅服务每 5 秒将请求数和审计队列丢弃数原子写入共享访问目录的 `.metrics.json`。主控只读采集，快照缺失、异常或超过 20 秒时，`sbctl_subscription_metrics_up` 为 0，省略对应计数。独立部署时两个进程应配置同一访问目录，订阅进程可写，主控只读。重启订阅服务会重置计数。
 
@@ -46,14 +55,14 @@ worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel 
 
 - **控制台「系统与安全」中心**（`/settings`）：集中展示主控版本/运行时间、SQLite WAL 状态、Worker 心跳、Agent 在线统计、未处理告警与 Webhook 状态；支持**一键在线创建一致性备份**（`POST /api/v1/system/backup`，落盘至 `backup_dir`，默认 `/data/backups`），支持控制台**修改管理员密码**（自动注销其余会话）、**注销其他活动会话**，以及**标准 RFC 6238 TOTP 两步验证**（含 8 个一次性备用恢复码）。若 TOTP 验证器与恢复码全部遗失，可在宿主机/容器执行紧急维护命令清除：
   ```sh
-  docker compose exec api sbctl reset-totp --login-name admin
+  docker compose exec api /opt/sbctl/bin/sbctl reset-totp --login-name admin
   ```
 - **零 SSH 多协议首启与 TLS 自动续期目录挂载**：新增节点“新 VPS 快速部署”支持开箱即用选择免证书协议（**VLESS + Reality** 自动生成 X25519 密钥对与 ShortID、**Shadowsocks 2022** 自动生成 PSK）及共享 TLS 协议（**TUIC v5**、**Hysteria2**、**Trojan**、**VMess**），还支持通过 `server.toml` 的 `allowed_agent_image_prefixes` 开放私有镜像仓库前缀；TLS 挂载新增**目录挂载（`mount_dir: true`）**以直接兼容 `/etc/letsencrypt/` 符号链接与 `acme.sh` 原子覆盖续期。
 - **Web 确认账本换代、TLS 证书到期检测与批量建用户**：发生 `LEDGER_CHANGED` 断档时（例如节点重装/换卷）在节点详情展示「账本换代待确认」卡片，管理员点击即可确认并延续历史用量（不再强制登录宿主操作）；节点详情提供**「TLS 证书到期检测」**（<14 天预警、过期触发高危告警、QUIC/UDP 自动跳过）与用户页**「批量添加」**（单次 1–50 位用户聚合下发，仅触发一次容器配置变更）。
 
 HTTPS 站点由用户部署。应用仍允许配置来源如 `https://sbctl.example.com`，会话 Cookie 带 Secure 属性，浏览器登录必须通过该 HTTPS 来源。主控本机可通过 HTTP 回环地址查看页面和健康状态，但不支持登录。**安全提醒**：公网反代仅应暴露管理界面与 `/s/` 订阅路径，务必屏蔽或拒绝转发 `/api/v1/agent` 及 `/metrics`——新版 Compose 采用 `network_mode: host` 并通过 `--agent-listen "${SBCTL_TAILSCALE_IP:?}:18100"` 将 Agent 控制通道独立绑定至 Tailscale 网卡，管理端口（`127.0.0.1:18100`）不再挂载 `/api/v1/agent/*`，同时 `AgentAPI` 强制直连源 IP 校验并拒绝任何 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 代理转发头。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_TAILSCALE_IP`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
 
-登录限流在 15 分钟窗口内按三层计数：同一来源对同一账号 10 次、同一来源 30 次、同一账号全部来源合计 100 次。单个来源耗尽的只是自己的额度，不会把管理员从其它地址锁在外面。API 默认以 TCP 对端作为来源；经反代访问时所有人都表现为反代地址，需要在 `server.toml` 设置 `trusted_proxies`，填写反代到达 API 时的地址或网段，并确认站点的根反代带有 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。反代经 `127.0.0.1:18100` 访问时，API 看到的通常是 Compose 网络的网关，可在 ovhus 用 `docker network inspect sbctl-control_default --format '{{(index .IPAM.Config 0).Gateway}}'` 查看。只有对端属于该列表时才读取转发头，并且只采用反代追加的部分。该配置项随本次修复加入；回退到 0.10.4 及更早的程序前须先删除，否则旧程序会拒绝未知配置项。未配置时仍按对端地址计数。
+登录限流在 15 分钟窗口内按三层计数：同一来源对同一账号 10 次、同一来源 30 次、同一账号全部来源合计 100 次。单个来源耗尽的只是自己的额度，不会把管理员从其它地址锁在外面。API 默认以 TCP 对端作为来源；经反代访问时所有人都表现为反代地址，需要在 `server.toml` 设置 `trusted_proxies`，填写反代到达 API 时的地址或网段，并确认站点的根反代带有 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。当前 Compose 使用宿主机网络，本机反代经 `127.0.0.1:18100` 访问时，API 看到的对端是回环地址，不要额外信任整个 Docker 网段。只有对端属于该列表时才读取转发头，并且只采用反代追加的部分。该配置项随本次修复加入；回退到 0.10.4 及更早的程序前须先删除，否则旧程序会拒绝未知配置项。未配置时仍按对端地址计数。
 
 2026-11-16 真实验收发现，现有站点仅将根路径转发到 18100，导致 `/s/` 返回“页面不存在”；内部订阅服务 18101 正常。用户明确选择继续自行管理站点。本仓库提供 [OpenResty 订阅反代配置](sbctl-subscriptions.nginx.conf)，可在受控站点目录中校验并热加载 OpenResty。`proxy_pass` 地址末尾不加 `/`，以保留完整的 `/s/令牌/文件名` 路径；页面与管理 API 仍使用已有根反代。公网订阅可读性待用户配置后验证。
 
@@ -97,7 +106,7 @@ curl http://127.0.0.1:18101/healthz
 3. **确认上线。** 主控分别显示 Agent 注册、自动只读检查和累计采样。如需首次部署时同时开通业务，可在「免 SSH 首启协议预设」中直接勾选 VLESS Reality、Shadowsocks 2022，或启用“部署首个 AnyTLS 入口 / 共享 TLS 证书”并填入公网域名、端口（仅使用共享 TLS 预设时 AnyTLS 端口可设 0）及证书/私钥绝对路径。推荐保持“目录挂载（`mount_dir`）”勾选以直接挂载 `/etc/letsencrypt` 或父目录，兼容 Certbot / acme.sh 自动续期。初始用户列表为空；授权或批量添加用户后即可交付订阅。仅管理模式的初始配置只包含 direct 出站。
 4. **已有部署和升级。** 新机安装命令会保护原配置、持久卷和同名容器；已有定制容器使用原 Compose 加入主控地址、节点 ID、注册码与状态卷后选择“检查与接管在线容器”。换镜像或更名由目标 VPS 的 Compose 完成，随后核对节点身份、构建标识、账本连续性和采样。
 
-GitHub 的 [Compose 接入验收](../../.github/workflows/compose-onboarding.yml) 使用当前主控源码生成安装命令，启动固定的已发布节点镜像，验证 TLS、注册、自动检查、重复安装与容器重建后的身份及账本。runner 通过临时网卡模拟 Tailscale 私有地址；真实 tailnet 的节点连通性由部署环境验收。
+GitHub 的 [Compose 接入验收](../../.github/workflows/compose-onboarding.yml) 先验证双模拟 Agent 和隔离恢复，再用当前主控源码分开监听管理与 Agent 地址，生成安装命令并启动一个固定的已发布节点镜像，验证 TLS、注册、自动检查、重复安装与容器重建后的身份及账本。runner 通过临时网卡模拟 Tailscale 私有地址；真实 tailnet 的节点连通性由部署环境验收。
 
 ### VPS 网卡计量
 

@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { ListChecks, RefreshCw } from 'lucide-react'
 import { api, ApiError } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
+import { nodeCheck } from '@/lib/node-check'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -20,11 +21,9 @@ const limit = 20
 const runKey = ['node-batch']
 const titles = { check: '批量检查', restart: '批量重启' }
 // StatusBadge prints a status it does not know as is, in its in-progress style; its own label for queued is “已接收”.
-const marks = { submitting: '提交中', queued: '排队', running: 'running', completed: 'completed', failed: 'failed' }
+const marks = { submitting: '提交中', queued: '排队', running: 'running', completed: 'completed', failed: 'failed', attention: '需处理' }
 // The submit buttons stay focusable while they are unavailable, so :disabled styles do not reach them.
 const dimmed = 'aria-disabled:pointer-events-none aria-disabled:opacity-50'
-const asRecord = (v: unknown): Record<string, unknown> => v && typeof v === 'object' ? v as Record<string, unknown> : {}
-const text = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : ''
 const jobQuery = (id: string) => queryOptions({ queryKey: ['node-job', id], queryFn: ({ signal }) => api.nodeJob(id, signal), refetchInterval: q => ['completed', 'failed'].includes(q.state.data?.state ?? '') ? false : 1000 })
 function outcome(kind: Kind, row: Row, job?: Job, unread = false): Outcome {
   if (row.error) return { mark: 'failed', note: row.error, tone: 'bad' }
@@ -32,10 +31,11 @@ function outcome(kind: Kind, row: Row, job?: Job, unread = false): Outcome {
   const state = job?.state ?? 'queued'
   if (state === 'failed') return { mark: state, note: job?.message || '任务失败，请进入节点详情查看。', tone: 'bad' }
   if (state !== 'completed') return unread ? { mark: state, note: '暂时无法读取任务状态，正在重试…', tone: 'warn' } : { mark: state, note: state === 'running' ? '正在与节点通信，请稍候…' : job?.message || '任务已保存，等待执行' }
-  // A check job completes even when the node fails its checks, so the finding has to come from the result.
-  const result = asRecord(job?.result), checks = Array.isArray(result.checks) ? result.checks.map(asRecord) : [], problems = checks.filter(c => c.status === 'failed' || c.ok === false)
-  if (kind === 'check' && (problems.length || result.ready === false)) return { mark: state, note: problems.length ? `需处理：${problems.map(c => [text(c.name), text(c.message)].filter(Boolean).join('：')).join('；')}` : '节点未就绪，请进入节点详情查看检查结果。', tone: 'warn' }
-  return { mark: state, note: kind === 'check' && checks.length ? `${checks.filter(c => c.ok === true).length} 项检查通过` : job?.message || '任务已完成' }
+  if (kind === 'check') {
+    const { attention, note } = nodeCheck(job?.result ?? null)
+    return attention ? { mark: 'attention', note, tone: 'warn' } : { mark: state, note }
+  }
+  return { mark: state, note: job?.message || '任务已完成' }
 }
 const Selection = createContext<{ ids: string[]; toggle: (id: string, checked: boolean) => void }>({ ids: [], toggle: () => {} })
 export function NodeSelectBox({ node }: { node: Node }) {
@@ -56,7 +56,10 @@ export function NodeBatch({ nodes, scope, children }: { nodes: Node[]; scope: st
   const submitted = run?.rows.filter(r => r.jobId) ?? []
   const jobs = useQueries({ queries: submitted.map(r => jobQuery(r.jobId!)) })
   const rows = run ? run.rows.map(row => { const job = jobs[submitted.indexOf(row)]; return { ...row, ...outcome(run.kind, row, job?.data, !!job?.error) } }) : []
-  const ended = rows.filter(r => r.mark === 'completed' || r.mark === 'failed').length, failed = rows.filter(r => r.mark === 'failed').length
+  const completed = rows.filter(r => r.mark === 'completed').length
+  const failed = rows.filter(r => r.mark === 'failed').length
+  const attention = rows.filter(r => r.mark === 'attention').length
+  const ended = completed + failed + attention
   const busy = ended < rows.length, blocked = busy || over || !chosen.length
   const wasBusy = useRef(false)
   useEffect(() => {
@@ -97,7 +100,7 @@ export function NodeBatch({ nodes, scope, children }: { nodes: Node[]; scope: st
       {over ? <p role="alert" className="field-error basis-full">最多同时选择 {limit} 台节点，请减少选择后再操作。</p> : busy && chosen.length > 0 && <p className="basis-full text-xs text-muted-foreground">批量任务进行中，全部结束后可再次提交。</p>}
     </div>
     {run && <section aria-label="批量任务进度" className="border-b p-5">
-      <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2>{titles[run.kind]}进度</h2><p className="text-xs text-muted-foreground mt-1"><span role="status">{busy ? `正在执行，${ended}/${rows.length} 台已结束。` : `已全部结束：${ended - failed} 台完成${failed ? `，${failed} 台失败` : ''}。`}</span>{busy && '已保存的任务不会因离开页面而取消，可在节点详情继续查看。'}</p></div><Button variant="ghost" aria-label="清除批量任务结果" disabled={busy} onClick={() => client.setQueryData(runKey, null)}>清除结果</Button></div>
+      <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2>{titles[run.kind]}进度</h2><p className="text-xs text-muted-foreground mt-1"><span role="status">{busy ? `正在执行，${ended}/${rows.length} 台已结束。` : `已全部结束：${completed} 台完成${attention ? `，${attention} 台需处理` : ''}${failed ? `，${failed} 台失败` : ''}。`}</span>{busy && '已保存的任务不会因离开页面而取消，可在节点详情继续查看。'}</p></div><Button variant="ghost" aria-label="清除批量任务结果" disabled={busy} onClick={() => client.setQueryData(runKey, null)}>清除结果</Button></div>
       <ul className="mt-3 divide-y">{rows.map(r => <li key={r.id} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><Link to="/nodes/$nodeId" params={{ nodeId: r.id }} search={{}} className="min-w-0 break-all font-medium hover:text-primary sm:w-44">{r.name}</Link><span className="flex sm:w-20"><StatusBadge status={marks[r.mark]} /></span><span className={`basis-full min-w-0 break-words sm:basis-0 sm:grow ${r.tone === 'bad' ? 'text-destructive' : r.tone === 'warn' ? 'text-warning' : 'text-muted-foreground'}`}>{r.note}</span></li>)}</ul>
     </section>}
     <Dialog open={confirming} onOpenChange={setConfirming}><DialogContent><DialogHeader><DialogTitle>批量重启 {chosen.length} 台节点？</DialogTitle><DialogDescription>将重建以下节点的受管容器并检查运行结果，每台节点上的现有连接会短暂中断。主控会分批并行执行，默认最多 3 台同时进行。现有配置、凭据和统计账本保留。</DialogDescription></DialogHeader><ul className="max-h-60 overflow-auto text-sm space-y-2">{chosen.map(n => <li key={n.id}>{n.name}<code className="block text-xs text-muted-foreground break-all">{n.id}</code></li>)}</ul><DialogFooter><Button variant="outline" onClick={() => setConfirming(false)}>取消</Button><Button disabled={blocked} onClick={() => { setConfirming(false); start('restart') }}>确认重启</Button></DialogFooter></DialogContent></Dialog>

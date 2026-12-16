@@ -30,35 +30,38 @@ if [[ -f "$ENV_FILE" ]]; then
   compose_args=(--env-file "$ENV_FILE" "${compose_args[@]}")
 fi
 
-result=$(docker compose "${compose_args[@]}" exec -T api /opt/sbctl/bin/sbctl backup --directory /data/backups --keep "$KEEP")
+# Resolve the running writer once. A pending .env edit or a retagged image
+# must not change the binary or the host mounts used to verify this snapshot.
+api_id=$(docker compose "${compose_args[@]}" ps -q api)
+[[ "$api_id" =~ ^[a-f0-9]{12,64}$ ]] || { echo "Expected exactly one running api container" >&2; exit 1; }
+if [[ "$VERIFY" == "true" ]]; then
+  image=$(docker container inspect --format '{{.Image}}' "$api_id")
+  host_backup_root=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/data/backups"}}{{.Source}}{{end}}{{end}}' "$api_id")
+  key_file=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/run/secrets/master.key"}}{{.Source}}{{end}}{{end}}' "$api_id")
+  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || { echo "Missing running api image ID" >&2; exit 1; }
+  [[ "$host_backup_root" == /* && -d "$host_backup_root" && "$key_file" == /* && -f "$key_file" && -s "$key_file" ]] || {
+    echo "Cannot verify the running api backup and master.key mounts on this host" >&2; exit 1;
+  }
+fi
+
+result=$(docker exec "$api_id" /opt/sbctl/bin/sbctl backup --directory /data/backups --keep "$KEEP")
 printf '%s\n' "$result"
 
 if [[ "$VERIFY" == "true" ]]; then
   backup_dir=$(printf '%s\n' "$result" | awk -F'"directory":"' 'NF>1 { split($2,a,"\""); print a[1]; exit }')
-  if [[ -z "$backup_dir" || ! "$backup_dir" =~ ^/data/backups/[A-Za-z0-9._-]+$ ]]; then
+  if [[ ! "$backup_dir" =~ ^/data/backups/sbctl-[0-9]{8}T[0-9]{6}Z-[0-9]+$ ]]; then
     echo "Refusing to verify unexpected backup directory: $backup_dir" >&2
     exit 1
   fi
   backup_name=$(basename -- "$backup_dir")
-  host_backup_root=${SBCTL_BACKUP_DIR:-}
-  if [[ -z "$host_backup_root" && -f "$ENV_FILE" ]]; then
-    host_backup_root=$(awk -F= '/^SBCTL_BACKUP_DIR=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
-  fi
-  host_backup_root=${host_backup_root:-$ROOT/backups/controller}
   host_backup_dir="$host_backup_root/$backup_name"
-  [[ -d "$host_backup_dir" ]] || { echo "Host backup directory not found: $host_backup_dir" >&2; exit 1; }
-
-  image=${SBCTL_IMAGE:-}
-  if [[ -z "$image" && -f "$ENV_FILE" ]]; then
-    image=$(awk -F= '/^SBCTL_IMAGE=/{print substr($0, index($0,$2)); exit}' "$ENV_FILE" || true)
-  fi
-  image=${image:-ghcr.io/domoxiaojun/sbctl:latest}
+  [[ -d "$host_backup_dir" && ! -L "$host_backup_dir" ]] || { echo "Host backup directory not found: $host_backup_dir" >&2; exit 1; }
 
   verify_args=(
-    --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true
+    --rm --pull=never --read-only --cap-drop ALL --security-opt no-new-privileges:true
     --user 10001:10001 --network none --tmpfs "/tmp:size=32m,mode=1777"
     -v "$host_backup_dir:/verify-backup:ro"
-    -v "$ROOT/config/master.key:/run/secrets/master.key:ro"
+    -v "$key_file:/run/secrets/master.key:ro"
     --entrypoint /bin/sh
   )
   verify_tmp=""
