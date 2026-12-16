@@ -8,7 +8,6 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
   const mode = useTheme().resolvedTheme
   const config = useMemo<ThemeConfig>(() => {
     const p = palette[mode]
-    const nav = palette.chrome
     return {
       algorithm: mode === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm,
       cssVar: { key: 'sbctl-console' },
@@ -51,8 +50,8 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
           fontWeight: 530,
         },
         Drawer: {
-          padding: 18, colorBgElevated: nav.sidebar, colorText: nav.sidebarTitle,
-          colorIcon: nav.sidebarMuted, colorIconHover: nav.sidebarTitle, colorSplit: nav.sidebarLine,
+          padding: 18, colorBgElevated: p.sidebar, colorText: p.sidebarTitle,
+          colorIcon: p.sidebarMuted, colorIconHover: p.sidebarTitle, colorSplit: p.sidebarLine,
         },
         Tag: { defaultBg: p.muted, defaultColor: p.mutedForeground },
       },

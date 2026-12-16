@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test'
+import { readFileSync } from 'node:fs'
+import type PaletteShape from '../src/styles/palette.json'
 import { fixtures } from '../src/demo/fixtures'
+
+const palette = JSON.parse(readFileSync(new URL('../src/styles/palette.json', import.meta.url), 'utf8')) as typeof PaletteShape
+const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16)).join(', ')})`
 
 for (const width of [375, 1440]) {
   test(`网络状态可筛选节点、返回保留来源视图，布局适配 ${width}px`, async ({ page }, info) => {
@@ -22,7 +27,7 @@ for (const width of [375, 1440]) {
     const directory = page.getByRole('region', { name: '节点目录' })
     await expect(directory.locator('.directory-count')).toHaveText(`匹配 ${degraded.length} 台`)
     if (width >= 1200) {
-      await expect(page.getByRole('button', { name: '退出登录', exact: true }).locator('svg')).toHaveCSS('stroke', 'rgb(156, 174, 204)')
+      await expect(page.getByRole('button', { name: '退出登录', exact: true }).locator('svg')).toHaveCSS('stroke', rgb(palette.light.sidebarMuted))
     }
     if (degraded.length) {
       await directory.getByRole('link', { name: new RegExp(degraded[0].name) }).click()

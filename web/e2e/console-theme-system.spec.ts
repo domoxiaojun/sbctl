@@ -11,7 +11,7 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
   const p = palette[mode]
-  await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(palette.chrome.sidebar))
+  await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(p.sidebar))
   await expect(page.locator('body')).toHaveCSS('color', rgb(p.foreground))
   const fontStatus = await page.evaluate(async () => {
     const loaded = await document.fonts.load('400 14px "Noto Sans SC Variable"', '节点与协议')
@@ -24,13 +24,25 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
     const canvas = document.querySelector<HTMLCanvasElement>('.atlas-globe')
     return !!canvas?.getContext('2d')?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3]
   })
+  await expect(page.locator('.atlas-telemetry')).toHaveCSS('background-color', rgb(p.atlasInset))
+  const geometry = await page.evaluate(() => ({
+    page: document.querySelector('.console-shell')!.getBoundingClientRect().height,
+    rail: document.querySelector('.console-sidebar')!.getBoundingClientRect().height,
+    viewport: innerHeight,
+  }))
+  expect(geometry.page).toBeGreaterThan(geometry.viewport)
+  expect(geometry.rail).toBeCloseTo(geometry.page, 0)
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
+  await expect(nav.getByRole('link', { name: '总览', exact: true })).toBeInViewport()
+  await expect(page.getByRole('button', { name: '退出登录' })).toBeInViewport()
+  await page.evaluate(() => window.scrollTo(0, 0))
   await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
 
   for (const route of ['节点与协议', '用户与授权', '流量统计', '告警中心', '操作记录', '系统与安全']) {
     await nav.getByRole('link', { name: route, exact: true }).click()
     await expect(page.getByRole('heading', { name: route, exact: true })).toBeVisible()
-    await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(palette.chrome.sidebar))
-    await expect(page.locator('.console-nav-link[data-selected=true]')).toHaveCSS('background-color', rgb(palette.chrome.sidebarAccent))
+    await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(p.sidebar))
+    await expect(page.locator('.console-nav-link[data-selected=true]')).toHaveCSS('background-color', rgb(p.sidebarAccent))
     await expect(page.getByRole('heading', { name: route, exact: true })).toHaveCSS('font-family', fontStatus.computed)
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
     if (route === '节点与协议') {

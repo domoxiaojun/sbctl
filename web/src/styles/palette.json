@@ -1,33 +1,49 @@
 {
   "light": {
-    "background": "#eef2f8", "foreground": "#162742",
-    "card": "#fbfcff", "popover": "#ffffff", "muted": "#e9eff8", "mutedForeground": "#51637f",
+    "background": "#eef2f8", "foreground": "#162742", "card": "#fbfcff",
+    "popover": "#ffffff", "muted": "#e9eff8", "mutedForeground": "#51637f",
     "primary": "#2657ad", "primaryForeground": "#ffffff", "primaryHover": "#1f4894",
-    "secondary": "#e2ebf8", "secondaryForeground": "#2a4166",
-    "accent": "#dfebff", "accentForeground": "#214b96",
-    "border": "#d5dfed", "input": "#b7c7df", "ring": "#2d64c1",
-    "destructive": "#a32843", "warning": "#86520f", "success": "#12715f",
-    "chart1": "#2865c6", "chart2": "#16838c", "chart3": "#7359bd", "chart4": "#a5641b", "chart5": "#647a9a",
-    "violet": "#644ba3", "offline": "#7387a7"
+    "secondary": "#e2ebf8", "secondaryForeground": "#2a4166", "accent": "#dfebff",
+    "accentForeground": "#214b96", "border": "#d5dfed", "input": "#b7c7df",
+    "ring": "#2d64c1", "destructive": "#a32843", "warning": "#86520f",
+    "success": "#12715f", "chart1": "#2865c6", "chart2": "#16838c",
+    "chart3": "#7359bd", "chart4": "#a5641b", "chart5": "#647a9a",
+    "violet": "#644ba3", "offline": "#7387a7", "sidebar": "#e4edf9",
+    "sidebarForeground": "#354c71", "sidebarMuted": "#526989", "sidebarTitle": "#142a4e",
+    "sidebarLine": "#cbd9eb", "sidebarHover": "#d8e6f9", "sidebarAccent": "#cfe0fa",
+    "sidebarAccentLine": "#a7c2ec", "sidebarAccentForeground": "#163d7d", "atlasInk": "#162d51",
+    "atlasMuted": "#4a6285", "atlasLine": "#c3d4eb", "atlasLink": "#2356a1",
+    "atlasBlue": "#2664ba", "atlasGreen": "#087d73", "atlasGold": "#914e11",
+    "atlasGray": "#617b9f", "atlasDeep": "#e4eefc", "atlasSurface": "#f6faff",
+    "atlasInset": "#edf4ff", "atlasControl": "#f3f7ff", "atlasControlHover": "#e0edff",
+    "atlasControlActive": "#d2e3fd", "atlasControlActiveInk": "#163f81", "atlasEdge": "#c4d5ed",
+    "atlasDanger": "#a32843", "atlasUp": "#6645a1"
   },
   "dark": {
-    "background": "#101827", "foreground": "#e9f1fe",
-    "card": "#172337", "popover": "#1d2c45", "muted": "#202f48", "mutedForeground": "#adbed8",
+    "background": "#101827", "foreground": "#e9f1fe", "card": "#172337",
+    "popover": "#1d2c45", "muted": "#202f48", "mutedForeground": "#adbed8",
     "primary": "#9ac3ff", "primaryForeground": "#122242", "primaryHover": "#b4d4ff",
-    "secondary": "#263855", "secondaryForeground": "#e0ecff",
-    "accent": "#263e66", "accentForeground": "#d1e6ff",
-    "border": "#2c4061", "input": "#42608b", "ring": "#9ac3ff",
-    "destructive": "#ffabb6", "warning": "#f6ca89", "success": "#81dec9",
-    "chart1": "#9ac4ff", "chart2": "#68d6dc", "chart3": "#c9b6ff", "chart4": "#f6ca89", "chart5": "#a0b4d0",
-    "violet": "#c3adff", "offline": "#90a4c1"
+    "secondary": "#263855", "secondaryForeground": "#e0ecff", "accent": "#263e66",
+    "accentForeground": "#d1e6ff", "border": "#2c4061", "input": "#42608b",
+    "ring": "#9ac3ff", "destructive": "#ffabb6", "warning": "#f6ca89",
+    "success": "#81dec9", "chart1": "#9ac4ff", "chart2": "#68d6dc",
+    "chart3": "#c9b6ff", "chart4": "#f6ca89", "chart5": "#a0b4d0",
+    "violet": "#c3adff", "offline": "#90a4c1", "sidebar": "#101a2d",
+    "sidebarForeground": "#bfcee5", "sidebarMuted": "#9caecc", "sidebarTitle": "#edf5ff",
+    "sidebarLine": "#283a59", "sidebarHover": "#203252", "sidebarAccent": "#264471",
+    "sidebarAccentLine": "#476b9e", "sidebarAccentForeground": "#e2efff", "atlasInk": "#f0f6ff",
+    "atlasMuted": "#b5c7df", "atlasLine": "#2c4367", "atlasLink": "#acd6ff",
+    "atlasBlue": "#80bbff", "atlasGreen": "#78f6ea", "atlasGold": "#ffd089",
+    "atlasGray": "#8ca0bb", "atlasDeep": "#0e1728", "atlasSurface": "#152644",
+    "atlasInset": "#0d1728", "atlasControl": "#15243d", "atlasControlHover": "#20395d",
+    "atlasControlActive": "#2b4778", "atlasControlActiveInk": "#f2f7ff", "atlasEdge": "#38537a",
+    "atlasDanger": "#ffafa9", "atlasUp": "#afaaff"
   },
   "chrome": {
-    "sidebar": "#101a2d", "sidebarForeground": "#bfcee5", "sidebarMuted": "#9caecc",
-    "sidebarTitle": "#edf5ff", "sidebarLine": "#283a59", "sidebarHover": "#203252",
-    "sidebarAccent": "#264471", "sidebarAccentLine": "#476b9e", "sidebarAccentForeground": "#e2efff",
-    "brandFill": "#abd2ff", "brandInk": "#10203a",
-    "atlasInk": "#f0f6ff", "atlasMuted": "#b5c7df", "atlasLine": "#2c4367", "atlasLink": "#acd6ff",
-    "atlasBlue": "#80bbff", "atlasGreen": "#78f6ea", "atlasGold": "#ffd089", "atlasGray": "#8ca0bb",
-    "atlasDeep": "#0e1728", "atlasSurface": "#152644"
+    "brandFill": "#abd2ff", "brandInk": "#10203a"
+  },
+  "globe": {
+    "light": {"auraCore": "#7ea9e068", "auraMiddle": "#77a8ff40", "auraOuter": "#77a8ff00", "shellCore": "#f5f9ff", "shellMiddle": "#e2edff", "shellEdge": "#c2d7f5", "shellStroke": "#7f9fc8", "ring1": "#a8c1e1", "ring2": "#a6bfdf", "ring3": "#c0d1e8", "grid": "#6f95cb63", "landLow": "#87a4c4", "landMid": "#6189bf", "landHigh": "#3269b0", "haloGood": "#16a99b7d", "haloWarn": "#c277377d", "haloGoodClear": "#16a99b00", "haloWarnClear": "#c2773700"},
+    "dark": {"auraCore": "#1f5ebe73", "auraMiddle": "#185cd33d", "auraOuter": "#1f5bd100", "shellCore": "#17335e", "shellMiddle": "#102545", "shellEdge": "#081326", "shellStroke": "#557db5", "ring1": "#274573", "ring2": "#1e3760", "ring3": "#213458", "grid": "#89aef12e", "landLow": "#4274ac", "landMid": "#689de8", "landHigh": "#90bbfb", "haloGood": "#5aeece9c", "haloWarn": "#eeb4699c", "haloGoodClear": "#5aeece00", "haloWarnClear": "#eeb46900"}
   }
 }

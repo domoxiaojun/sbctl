@@ -4,7 +4,6 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { Alert, Button, Input } from 'antd'
 import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Server, Settings2, Sun, Users } from 'lucide-react'
 import { api, ApiError, isDemo } from '@/api/client'
-import palette from '@/styles/palette.json'
 import type { Node, Operation, User } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { DataState } from '@/components/business/data-state'
@@ -148,7 +147,7 @@ function ConsoleNavigation({ pathname, compact, mobile, onNavigate, account }: {
       <div className="profile">
         <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
         <div className="profile-text"><strong title={account.displayName}>{account.displayName}</strong>{account.displayName !== '管理员' && <small>管理员</small>}</div>
-        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} color={palette.chrome.sidebarMuted} />} loading={account.loggingOut} onClick={account.onLogout} />
+        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} color="var(--sidebar-muted)" />} loading={account.loggingOut} onClick={account.onLogout} />
       </div>
       {account.logoutError && <p role="alert" className="field-error">{account.logoutError.message}</p>}
     </div>

@@ -81,7 +81,8 @@
 @layer components {
   .console-shell { display: grid; grid-template-columns: 178px minmax(0,1fr); min-height: 100svh; }
   .console-shell[data-compact=true] { grid-template-columns: 68px minmax(0,1fr); }
-  .console-sidebar { align-self: start; position: sticky; top: 0; height: 100dvh; min-width: 0; border-right: 1px solid var(--sidebar-line); background: var(--sidebar); color: var(--sidebar-foreground); }
+  .console-sidebar { align-self: stretch; min-width: 0; border-right: 1px solid var(--sidebar-line); background: var(--sidebar); color: var(--sidebar-foreground); }
+  .console-sidebar > .console-nav-content { position: sticky; top: 0; height: 100dvh; }
   .console-nav-content { display: flex; flex-direction: column; height: 100%; min-height: 0; }
   .console-nav-brand { padding: 20px 16px 13px; }
   .brand { display: flex; align-items: center; gap: 11px; white-space: nowrap; text-align: left; }
@@ -101,7 +102,7 @@
   .console-nav-link:focus-visible, .console-account button:focus-visible { outline: 2px solid var(--brand-fill); outline-offset: 0; }
   .console-account { padding: 13px 12px max(13px,env(safe-area-inset-bottom)); border-top: 1px solid var(--sidebar-line); color: var(--sidebar-title); }
   .profile { display: flex; align-items: center; gap: 8px; }
-  .console-account-monogram { background: var(--sidebar-hover); color: var(--sidebar-accent-foreground); border-radius: 9px; width: 34px; height: 34px; display: grid; place-items: center; font-weight: 650; flex: none; }
+  .console-account-monogram { background: var(--sidebar-accent); color: var(--sidebar-accent-foreground); border-radius: 9px; width: 34px; height: 34px; display: grid; place-items: center; font-weight: 650; flex: none; }
   .profile-text { min-width: 0; flex: 1; }
   .profile-text strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 650; }
   .profile-text small { color: var(--sidebar-muted); font-size: 11px; }

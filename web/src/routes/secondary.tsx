@@ -416,7 +416,7 @@ function ThemeSample({ mode }: { mode: 'light' | 'dark' | 'system' }) {
     {variants.map(variant => {
       const p = palette[variant]
       return <span className="theme-sample-window" key={variant} style={{ background: p.background, borderColor: p.border }}>
-        <i style={{ background: palette.chrome.sidebar }} />
+        <i style={{ background: p.sidebar }} />
         <span><b style={{ background: p.primary }} /><em style={{ background: p.card, borderColor: p.border }} /></span>
       </span>
     })}

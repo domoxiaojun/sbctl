@@ -1,6 +1,7 @@
 import { useEffect, useRef, type PointerEvent } from 'react'
 import landRows from './land-mask.json'
-import { chrome } from '@/styles/palette.json'
+import palette from '@/styles/palette.json'
+import { useTheme } from '@/lib/theme'
 
 export type Region = { id: string; name: string; node_count: number; online_count: number }
 export type View = { lon: number; lat: number }
@@ -48,15 +49,17 @@ function bulb(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
 }
 type Hotspot = { x: number; y: number; id: string }
 type DrawProps = { regions: Region[]; selectedId: string; view: View }
-function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, selectedId, view }: DrawProps): Hotspot[] {
+function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, selectedId, view }: DrawProps, mode: 'light' | 'dark'): Hotspot[] {
+  const tone = palette.globe[mode]
+  const semantic = palette[mode]
   ctx.clearRect(0, 0, w, h)
   const cx = w * .5, cy = h * .5
   const r = Math.max(12, Math.min(w * .43, h * .447))
   const tr = project(view)
   const aura = ctx.createRadialGradient(cx - r * .14, cy - r * .08, r * .42, cx, cy, Math.min(r * 1.35, h * .498))
-  aura.addColorStop(0, 'rgba(31,94,190,.45)')
-  aura.addColorStop(.58, 'rgba(24,92,211,.24)')
-  aura.addColorStop(1, 'rgba(31,91,209,0)')
+  aura.addColorStop(0, tone.auraCore)
+  aura.addColorStop(.58, tone.auraMiddle)
+  aura.addColorStop(1, tone.auraOuter)
   ctx.fillStyle = aura
   ctx.fillRect(0, 0, w, h)
 
@@ -64,7 +67,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
   ctx.save()
   ctx.translate(cx, cy)
   ctx.rotate(-.20)
-  for (const [scale, color] of [[1.15, '#274573'], [1.27, '#1e3760'], [1.39, '#213458']] as const) {
+  for (const [scale, color] of [[1.15, tone.ring1], [1.27, tone.ring2], [1.39, tone.ring3]] as const) {
     ctx.beginPath()
     ctx.ellipse(0, 0, Math.min(r * scale, w * .495), r * scale * .71, 0, 0, Math.PI * 2)
     ctx.strokeStyle = color
@@ -74,18 +77,18 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
   ctx.restore()
 
   const globe = ctx.createRadialGradient(cx - r * .29, cy - r * .32, r * .07, cx + r * .14, cy + r * .16, r * 1.15)
-  globe.addColorStop(0, '#17335e')
-  globe.addColorStop(.67, '#102545')
-  globe.addColorStop(1, '#081326')
+  globe.addColorStop(0, tone.shellCore)
+  globe.addColorStop(.67, tone.shellMiddle)
+  globe.addColorStop(1, tone.shellEdge)
   bulb(ctx, cx, cy, r)
   ctx.fillStyle = globe
   ctx.fill()
-  ctx.strokeStyle = '#557db5'
+  ctx.strokeStyle = tone.shellStroke
   ctx.lineWidth = 1.05
   ctx.stroke()
   ctx.save()
   ctx.clip()
-  ctx.strokeStyle = 'rgba(137,174,241,.18)'
+  ctx.strokeStyle = tone.grid
   ctx.lineWidth = .7
   for (const line of graticule) {
     ctx.beginPath()
@@ -99,7 +102,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     ctx.stroke()
   }
   // Use three paths (not thousands of DOM nodes); the geographic mask never needs a network request.
-  for (const [min, max, fill] of [[0, .34, '#4274ac'], [.34, .68, '#689de8'], [.68, 1.01, '#90bbfb']] as const) {
+  for (const [min, max, fill] of [[0, .34, tone.landLow], [.34, .68, tone.landMid], [.68, 1.01, tone.landHigh]] as const) {
     ctx.beginPath()
     for (const p of land) {
       const [x, y, z] = tr(p)
@@ -124,10 +127,10 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     const px = cx + r * x, py = cy + r * y
     dots.push({ x: px, y: py, id: region.id })
     const active = region.id === selectedId, incomplete = region.online_count < region.node_count
-    const color = incomplete ? chrome.atlasGold : chrome.atlasGreen
+    const color = incomplete ? semantic.atlasGold : semantic.atlasGreen
     const halo = ctx.createRadialGradient(px, py, 1, px, py, active ? 24 : 17)
-    halo.addColorStop(0, incomplete ? '#eeb4699c' : '#5aeece9c')
-    halo.addColorStop(1, incomplete ? '#eeb46900' : '#5aeece00')
+    halo.addColorStop(0, incomplete ? tone.haloWarn : tone.haloGood)
+    halo.addColorStop(1, incomplete ? tone.haloWarnClear : tone.haloGoodClear)
     ctx.fillStyle = halo
     ctx.fillRect(px - 25, py - 25, 50, 50)
     bulb(ctx, px, py, active ? 12 : 7)
@@ -149,7 +152,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     ctx.strokeStyle = color
     ctx.lineWidth = .85
     ctx.stroke()
-    ctx.fillStyle = chrome.atlasInk
+    ctx.fillStyle = semantic.atlasInk
     ctx.font = '600 11px monospace'
     ctx.textAlign = direction > 0 ? 'left' : 'right'
     ctx.fillText(label, ox + direction * 4, oy - 6)
@@ -161,6 +164,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
   onSpin: (x: number, y: number) => void
   onSelect: (id: string) => void
 }) {
+  const mode = useTheme().resolvedTheme
   const canvas = useRef<HTMLCanvasElement>(null)
   const hotspots = useRef<Hotspot[]>([])
   const renderedView = useRef(view)
@@ -188,7 +192,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
       const eased = 1 - (1 - progress) ** 3
       const current = progress >= 1 ? view : { lon: previous.lon + lonDelta * eased, lat: previous.lat + latDelta * eased }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      hotspots.current = paint(ctx, width, height, { regions, selectedId, view: current })
+      hotspots.current = paint(ctx, width, height, { regions, selectedId, view: current }, mode)
       renderedView.current = current
       if (progress < 1) frame = requestAnimationFrame(draw)
     }
@@ -200,7 +204,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
     const observer = new ResizeObserver(render)
     observer.observe(element)
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
-  }, [regions, selectedId, view])
+  }, [regions, selectedId, view, mode])
 
   function start(e: PointerEvent<HTMLCanvasElement>) {
     if (!e.isPrimary || e.button !== 0) return
