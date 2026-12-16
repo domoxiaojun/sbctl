@@ -238,7 +238,32 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/overview') {
       const reporting = state.nodes.filter(n => n.live_fresh)
       const measured = reporting.filter(n => n.live_rate_valid !== false)
-      return json({ fresh_node_count: reporting.length, rate_node_count: measured.length, node_count: state.nodes.length, online_count: state.nodes.filter(n => n.status === 'online').length, degraded_count: state.nodes.filter(n => n.status === 'degraded').length, offline_count: state.nodes.filter(n => n.status === 'offline').length, user_count: state.users.filter(u => u.status !== 'disabled').length, pending_count: state.operations.filter(op => op.state !== 'completed').length, upload_bps: measured.reduce((s, n) => s + n.upload_bps, 0), download_bps: measured.reduce((s, n) => s + n.download_bps, 0), active_connections: reporting.reduce((s, n) => s + n.active_connections, 0), regions: [...new Set(state.nodes.map(n => n.region))].map(id => ({ id, name: state.nodes.find(n => n.region === id)!.location, node_count: state.nodes.filter(n => n.region === id).length, online_count: state.nodes.filter(n => n.region === id && n.status === 'online').length })), operations: state.operations.slice(0, 3), alerts: state.alerts.filter(a => a.state === 'open'), as_of: new Date(now()).toISOString() } satisfies Schema['Overview'])
+      const regions = [...new Set(state.nodes.map(n => n.region))].map(id => {
+        const nodes = state.nodes.filter(n => n.region === id)
+        const fresh = nodes.filter(n => n.live_fresh)
+        const rates = fresh.filter(n => n.live_rate_valid !== false)
+        return {
+          id, name: nodes[0].location, node_count: nodes.length,
+          online_count: nodes.filter(n => n.status === 'online').length,
+          snapshot: {
+            degraded_count: nodes.filter(n => n.status === 'degraded').length,
+            offline_count: nodes.filter(n => n.status === 'offline').length,
+            fresh_node_count: fresh.length, rate_node_count: rates.length,
+            upload_bps: rates.reduce((s, n) => s + n.upload_bps, 0),
+            download_bps: rates.reduce((s, n) => s + n.download_bps, 0),
+            active_connections: fresh.reduce((s, n) => s + n.active_connections, 0),
+          },
+        }
+      })
+      return json({
+        fresh_node_count: reporting.length, rate_node_count: measured.length,
+        node_count: state.nodes.length, online_count: state.nodes.filter(n => n.status === 'online').length,
+        degraded_count: state.nodes.filter(n => n.status === 'degraded').length, offline_count: state.nodes.filter(n => n.status === 'offline').length,
+        user_count: state.users.filter(u => u.status !== 'disabled').length, pending_count: state.operations.filter(op => op.state !== 'completed').length,
+        upload_bps: measured.reduce((s, n) => s + n.upload_bps, 0), download_bps: measured.reduce((s, n) => s + n.download_bps, 0),
+        active_connections: reporting.reduce((s, n) => s + n.active_connections, 0), regions, operations: state.operations.slice(0, 3),
+        alerts: state.alerts.filter(a => a.state === 'open'), as_of: new Date(now()).toISOString(),
+      } satisfies Schema['Overview'])
     }
     if (p === '/traffic') { try { return json(demoTraffic(state, url.searchParams, now())) } catch { return fail('DATE_RANGE_INVALID', '日期范围无效。', 422) } }
     if (p === '/traffic/interface') {

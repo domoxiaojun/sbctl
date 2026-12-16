@@ -18,6 +18,7 @@
 ## Network Atlas 仪表台
 
 - 首屏合并节点健康、地区地球、待办和吞吐，不用卡片墙。真实地区统计可点选，也可用键盘可操作的下拉和列表。无识别坐标的地区仍可查看，不随意定位服务器。
+- 总览下方并列展示所有已登记地区的实时总况，不切换或过滤全局仪表台。各地区统计包含该地区全部节点，不受目录分页影响；分别显示节点状态、上下行速率及新鲜/有效采样覆盖。地区以登记代码为准，非标准代码按原配置显示，不依据 IP 猜城市。IP 双库的评估见 [城市级 IP 定位](ip-geolocation-evaluation.md)。
 - 底图为 [Natural Earth 1:110m land](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_110m_land.geojson)，[公共领域](https://www.naturalearthdata.com/about/terms-of-use/)。按 2° 网格离线生成；不展示行政边界，点位是地区参考，不是实际服务器坐标。地球旁的刻度环并非传输链路。
 - 数据源 SHA-256：`9e0729ee253ca7d7a5c4ae9395fb1902264c5377c52e224d13dd85010e2835d9`。重建：`python3 web/scripts/generate-atlas-land.py <ne_110m_land.geojson> web/src/components/atlas/land-mask.json`。
 - Canvas 只在尺寸、数据、视角变化时重绘；视角切换动画约 380 ms，遵守减少动态效果的系统设置。没有外部瓦片、GPU 服务或新的生产运行时；切换列表不创建 Canvas。

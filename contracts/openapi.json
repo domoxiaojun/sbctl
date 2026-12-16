@@ -6234,6 +6234,57 @@
         ],
         "title": "Quality"
       },
+      "RegionSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "degraded_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "需关注的节点数。"
+          },
+          "offline_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "失联或待登记的节点数。"
+          },
+          "fresh_node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "具有新鲜采样的节点数，包括只上报连接数的节点。"
+          },
+          "rate_node_count": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "具有新鲜采样和有效速率窗口的节点数。"
+          },
+          "upload_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "有效速率窗口的上传总和，字节每秒。"
+          },
+          "download_bps": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "有效速率窗口的下载总和，字节每秒。"
+          },
+          "active_connections": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "新鲜采样中的活跃连接总和。"
+          }
+        },
+        "required": [
+          "degraded_count",
+          "offline_count",
+          "fresh_node_count",
+          "rate_node_count",
+          "upload_bps",
+          "download_bps",
+          "active_connections"
+        ],
+        "title": "RegionSnapshot"
+      },
       "Region": {
         "properties": {
           "id": {
@@ -6253,6 +6304,10 @@
             "type": "integer",
             "minimum": 0,
             "title": "Online Count"
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/RegionSnapshot",
+            "description": "总览同一快照中该登记地区的全部节点统计。"
           }
         },
         "additionalProperties": false,

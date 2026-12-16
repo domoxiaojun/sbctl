@@ -102,8 +102,10 @@ echo "[5/6] Registering two simulated Agents and backing up via API..."
 admin=("${CURL[@]}" -b "$WORK/cookies" -H "Origin: $BASE" -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json')
 for n in 1 2; do
   id="node_smoke_$n"
-  jq -n --arg id "$id" --arg ip "100.64.10.$n" \
-    '{draft:{id:$id,name:$id,region:"test",location:"test",group_id:"grp_smoke",group_name:"Smoke",connection:{address:$ip}}}' |
+  region=us
+  if [[ "$n" == 2 ]]; then region=sg; fi
+  jq -n --arg id "$id" --arg ip "100.64.10.$n" --arg region "$region" \
+    '{draft:{id:$id,name:$id,region:$region,location:$region,group_id:"grp_smoke",group_name:"Smoke",connection:{address:$ip}}}' |
     "${admin[@]}" -H "Idempotency-Key: smoke-enroll-node-$n" -d @- "$BASE/api/v1/nodes/enroll" |
     jq -e --arg id "$id" 'select(.node_id == $id) | {node_id,registration_code,public_key:("local-smoke-synthetic-public-key-" + $id)}' |
     "${CURL[@]}" -H 'Content-Type: application/json' -d @- "$AGENT_BASE/api/v1/agent/register" |
@@ -113,6 +115,19 @@ for id in node_smoke_1 node_smoke_2 node_smoke_1; do
   "${CURL[@]}" -H "@$WORK/$id.header" "$AGENT_BASE/api/v1/agent/poll?wait=0" |
     jq -e --arg id "$id" '.node_id == $id' >/dev/null
 done
+
+# The overview groups the same live snapshot by registered region.
+sampled_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+jq -n --arg at "$sampled_at" '{live:{sampled_at:$at,rate_valid:true,upload_bps:10,download_bps:25,active_connections:2}}' |
+  "${CURL[@]}" -H "@$WORK/node_smoke_1.header" -H 'Content-Type: application/json' -d @- "$AGENT_BASE/api/v1/agent/telemetry" >/dev/null
+jq -n --arg at "$sampled_at" '{live:{sampled_at:$at,rate_valid:false,upload_bps:0,download_bps:0,active_connections:4}}' |
+  "${CURL[@]}" -H "@$WORK/node_smoke_2.header" -H 'Content-Type: application/json' -d @- "$AGENT_BASE/api/v1/agent/telemetry" >/dev/null
+"${CURL[@]}" -b "$WORK/cookies" "$BASE/api/v1/overview" | jq -e '
+  .node_count == 2 and .active_connections == 6 and .rate_node_count == 1
+  and ([.regions[].id] == ["sg", "us"])
+  and ([.regions[] | select(.id == "us") | .snapshot | select(.upload_bps == 10 and .download_bps == 25 and .rate_node_count == 1 and .active_connections == 2)] | length == 1)
+  and ([.regions[] | select(.id == "sg") | .snapshot | select(.fresh_node_count == 1 and .rate_node_count == 0 and .active_connections == 4)] | length == 1)
+  ' >/dev/null
 
 BACKUP_HTTP=$(curl --noproxy '*' -sS -w '\n%{http_code}' --max-time 15 -b "$WORK/cookies" -H "Origin: $BASE" -H "X-CSRF-Token: $CSRF" -H "Idempotency-Key: smoke-backup-key-0001" -X POST "$BASE/api/v1/system/backup")
 BACKUP_CODE=$(tail -n 1 <<<"$BACKUP_HTTP")
@@ -145,4 +160,4 @@ SUB_PID=""
 DOC_BODY=$(SBCTL_CONFIG="$WORK/restored/server.toml" "$BIN" doctor)
 jq -e '.language == "go" and .counts.nodes == 2' <<<"$DOC_BODY" >/dev/null || { echo "unexpected doctor output: $DOC_BODY" >&2; exit 1; }
 
-echo "PASS: split listeners, two simulated Agent registrations and polls, online backup and isolated restore of both nodes"
+echo "PASS: split listeners, two simulated Agent registrations and polls, independent region snapshots, online backup and isolated restore of both nodes"

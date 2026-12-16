@@ -151,3 +151,32 @@
     .atlas-history li a > svg { grid-area: 1 / 3 / span 2; }
   }
 }
+
+@layer components {
+  .atlas-region-digest {
+    margin-top: 18px; overflow: hidden; border: 1px solid var(--border); border-radius: var(--console-panel-radius);
+    background: var(--card); box-shadow: var(--panel-shadow);
+  }
+  .atlas-digest-header {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px;
+    min-height: 51px; padding: 8px clamp(12px,1.6cqi,21px); border-bottom: 1px solid var(--border);
+  }
+  .atlas-digest-header h2 { display: flex; align-items: center; gap: 8px; }
+  .atlas-digest-header svg { color: var(--primary); }
+  .atlas-digest-header > span { color: var(--muted-foreground); font-size: var(--console-caption); }
+  .atlas-digest-grid { display: grid; gap: 1px; grid-template-columns: repeat(auto-fit,minmax(min(100%,max(235px,31%)),1fr)); background: var(--border); }
+  .atlas-digest-region { min-width: 0; background: var(--card); padding: 13px clamp(12px,1.6cqi,21px) 14px; }
+  .atlas-digest-title { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: 5px 10px; }
+  .atlas-digest-title h3 { min-width: 0; font-weight: 630; overflow-wrap: anywhere; }
+  .atlas-digest-title > span, .atlas-digest-meta { font-size: 12px; color: var(--muted-foreground); }
+  .atlas-digest-title b { color: var(--foreground); font-family: var(--console-display); font-variant-numeric: tabular-nums; }
+  .atlas-digest-rates { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 17px; margin: 10px 0 9px; }
+  .atlas-digest-rates > div { display: flex; flex: 1 1 90px; align-items: baseline; flex-wrap: wrap; gap: 3px 6px; min-width: 0; }
+  .atlas-digest-rates dt { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted-foreground); }
+  .atlas-digest-rates dt svg { color: var(--chart-1); }
+  .atlas-digest-rates > div + div dt svg { color: var(--chart-3); }
+  .atlas-digest-rates dd { font: 620 clamp(17px,1.65cqi,24px)/1.15 var(--console-display); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; letter-spacing: -.035em; }
+  .atlas-digest-meta { display: flex; flex-wrap: wrap; gap: 3px 10px; }
+  .atlas-digest-meta > span:first-child { color: var(--foreground); }
+  .atlas-digest-missing { color: var(--muted-foreground); font-size: 13px; margin: 12px 0; }
+}

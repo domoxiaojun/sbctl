@@ -536,6 +536,75 @@ func (v Views) Subscription(id string) M {
 	return out
 }
 
+type overviewCounters struct {
+	nodeCount, online, degraded, offline           int64
+	fresh, measured, upload, download, connections int64
+}
+
+// A node can have a fresh connection count before it has a valid rate window.
+func (s *overviewCounters) add(node M) {
+	s.nodeCount++
+	switch str(node["status"]) {
+	case "online":
+		s.online++
+	case "degraded":
+		s.degraded++
+	case "offline":
+		s.offline++
+	}
+	if !boolean(node["live_fresh"]) {
+		return
+	}
+	s.fresh++
+	s.connections += integer(node["active_connections"])
+	if boolean(node["live_rate_valid"]) {
+		s.measured++
+		s.upload += integer(node["upload_bps"])
+		s.download += integer(node["download_bps"])
+	}
+}
+
+func (s overviewCounters) snapshot() M {
+	return M{
+		"degraded_count": s.degraded, "offline_count": s.offline,
+		"fresh_node_count": s.fresh, "rate_node_count": s.measured,
+		"upload_bps": s.upload, "download_bps": s.download, "active_connections": s.connections,
+	}
+}
+
+func summarizeOverviewNodes(nodes []M) (overviewCounters, []M) {
+	type group struct {
+		name     string
+		counters overviewCounters
+	}
+	var fleet overviewCounters
+	groups := make(map[string]*group)
+	for _, node := range nodes {
+		fleet.add(node)
+		id := str(node["region"])
+		entry := groups[id]
+		if entry == nil {
+			name := str(node["location"])
+			if name == "" {
+				name = id
+			}
+			entry = &group{name: name}
+			groups[id] = entry
+		}
+		entry.counters.add(node)
+	}
+	regions := make([]M, 0, len(groups))
+	for id, entry := range groups {
+		stats := entry.counters
+		regions = append(regions, M{
+			"id": id, "name": entry.name, "node_count": stats.nodeCount, "online_count": stats.online,
+			"snapshot": stats.snapshot(),
+		})
+	}
+	sort.Slice(regions, func(i, j int) bool { return str(regions[i]["id"]) < str(regions[j]["id"]) })
+	return fleet, regions
+}
+
 func (v Views) Overview() M {
 	nodes := v.Nodes()
 	var userCount, pendingCount int64
@@ -547,61 +616,15 @@ func (v Views) Overview() M {
 	})
 	recentOps := v.operationsLimit(5)
 
-	var upBps, downBps, activeConns int64
-	r := M{
-		"node_count":         len(nodes),
-		"online_count":       0,
-		"offline_count":      0,
-		"degraded_count":     0,
-		"user_count":         userCount,
-		"pending_count":      pendingCount,
-		"upload_bps":         int64(0),
-		"download_bps":       int64(0),
-		"active_connections": int64(0),
-		"fresh_node_count":   0,
-		"rate_node_count":    0,
-		"as_of":              now(),
-	}
-	regions := map[string]M{}
-	for _, n := range nodes {
-		status := str(n["status"])
-		r[status+"_count"] = integer(r[status+"_count"]) + 1
-		if boolean(n["live_fresh"]) {
-			r["fresh_node_count"] = integer(r["fresh_node_count"]) + 1
-		}
-		if boolean(n["live_rate_valid"]) {
-			r["rate_node_count"] = integer(r["rate_node_count"]) + 1
-		}
-		upBps += integer(n["upload_bps"])
-		downBps += integer(n["download_bps"])
-		activeConns += integer(n["active_connections"])
-		region := str(n["region"])
-		if regions[region] == nil {
-			name := str(n["location"])
-			if name == "" {
-				name = region
-			}
-			regions[region] = M{"id": region, "name": name, "node_count": 0, "online_count": 0}
-		}
-		rr := regions[region]
-		rr["node_count"] = integer(rr["node_count"]) + 1
-		if status == "online" {
-			rr["online_count"] = integer(rr["online_count"]) + 1
-		}
-	}
-	r["upload_bps"] = upBps
-	r["download_bps"] = downBps
-	r["active_connections"] = activeConns
-
-	rs := []M{}
-	for _, rr := range regions {
-		rs = append(rs, rr)
-	}
-	sort.Slice(rs, func(i, j int) bool { return str(rs[i]["id"]) < str(rs[j]["id"]) })
+	fleet, regions := summarizeOverviewNodes(nodes)
+	r := merge(fleet.snapshot(), M{
+		"node_count": fleet.nodeCount, "online_count": fleet.online,
+		"user_count": userCount, "pending_count": pendingCount, "as_of": now(),
+	})
 	if openAlerts == nil {
 		openAlerts = []M{}
 	}
-	r["regions"] = rs
+	r["regions"] = regions
 	r["operations"] = recentOps
 	r["alerts"] = openAlerts
 	return r

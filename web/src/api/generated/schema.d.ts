@@ -1435,6 +1435,23 @@ export interface components {
             /** Synced At */
             synced_at: string | null;
         };
+        /** RegionSnapshot */
+        RegionSnapshot: {
+            /** @description 需关注的节点数。 */
+            degraded_count: number;
+            /** @description 失联或待登记的节点数。 */
+            offline_count: number;
+            /** @description 具有新鲜采样的节点数，包括只上报连接数的节点。 */
+            fresh_node_count: number;
+            /** @description 具有新鲜采样和有效速率窗口的节点数。 */
+            rate_node_count: number;
+            /** @description 有效速率窗口的上传总和，字节每秒。 */
+            upload_bps: number;
+            /** @description 有效速率窗口的下载总和，字节每秒。 */
+            download_bps: number;
+            /** @description 新鲜采样中的活跃连接总和。 */
+            active_connections: number;
+        };
         /** Region */
         Region: {
             /** Id */
@@ -1445,6 +1462,8 @@ export interface components {
             node_count: number;
             /** Online Count */
             online_count: number;
+            /** @description 总览同一快照中该登记地区的全部节点统计。 */
+            snapshot?: components["schemas"]["RegionSnapshot"];
         };
         /** Session */
         Session: {

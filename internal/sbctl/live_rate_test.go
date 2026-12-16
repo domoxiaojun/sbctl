@@ -25,6 +25,14 @@ func TestLiveRateWindowThroughTelemetryAndViews(t *testing.T) {
 		summary := v.Overview()
 		frame := c.hub().LiveSnapshot([]string{"node_hk"})
 		row := mapping(array(frame["nodes"])[0])
+		regions := array(summary["regions"])
+		if len(regions) != 1 || mapping(regions[0])["id"] != "hk" {
+			t.Fatalf("unexpected overview regions: %v", regions)
+		}
+		local := mapping(mapping(regions[0])["snapshot"])
+		if integer(local["active_connections"]) != int64(connections) || integer(local["upload_bps"]) != int64(speed) || integer(local["rate_node_count"]) != int64(coverage) || integer(local["fresh_node_count"]) != 1 {
+			t.Fatalf("regional snapshot did not track telemetry: %v", local)
+		}
 		if n["live_rate_valid"] != want || n["live_fresh"] != true || integer(n["active_connections"]) != int64(connections) || integer(n["upload_bps"]) != int64(speed) || integer(summary["rate_node_count"]) != int64(coverage) || integer(summary["fresh_node_count"]) != 1 || integer(summary["active_connections"]) != int64(connections) || integer(frame["rate_node_count"]) != int64(coverage) || row["rate_valid"] != want || integer(frame["active_connections"]) != int64(connections) {
 			t.Fatalf("valid=%v node=%v summary=%v frame=%v", want, n, summary, frame)
 		}

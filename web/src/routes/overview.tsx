@@ -5,6 +5,7 @@ import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bell, CircleAlert, Clock3
 import { api } from '@/api/client'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { AtlasView } from '@/components/atlas/atlas-view'
+import { RegionOverview } from '@/components/atlas/region-overview'
 import { StatusBadge } from '@/components/business/status'
 import '@/styles/atlas.css'
 import { formatRate, formatTime, operationNames } from '@/lib/format'
@@ -140,6 +141,8 @@ export default function Overview() {
           <Link to="/nodes" search={{}}>全部节点 <ArrowUpRight size={17} /></Link>
         </section>
       </div>
+
+      <RegionOverview regions={data.regions} />
 
       <section className="atlas-history" aria-labelledby="atlas-history">
         <header><h2 id="atlas-history"><Clock3 size={16} />最近操作</h2><Link to="/operations" search={{}}>全部记录 <ArrowUpRight size={15} /></Link></header>
