@@ -87,7 +87,7 @@ func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 			status = http.StatusOK
 		}
 		dur := time.Since(start)
-		globalMetrics.observeHTTP(r.Method, r.URL.Path, status, dur)
+		globalMetrics.observeHTTP(r.Method, r.Pattern, status, dur)
 		safePath := sanitizeLogPath(r.URL.Path)
 		attrs := []any{"method", r.Method, "path", safePath, "status", status, "duration_ms", dur.Milliseconds(), "bytes", sw.bytes, "request_id", reqID}
 		switch {

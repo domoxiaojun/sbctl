@@ -1,0 +1,120 @@
+name: Promote audited sbctl stable release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published stable tag (vX.Y.Z, not RC)
+        required: true
+        type: string
+      commit:
+        description: Full source commit SHA from release.json
+        required: true
+        type: string
+      digest:
+        description: Candidate GHCR sha256 digest from release.json
+        required: true
+        type: string
+      previous_latest:
+        description: Expected old GHCR sha256 digest (absent only if first promotion)
+        required: true
+        type: string
+      approve_latest:
+        description: Approve promotion against the matching reviewed evidence committed on main
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sbctl-stable-latest
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    if: github.repository == 'domoxiaojun/sbctl' && github.ref == 'refs/heads/main' && inputs.approve_latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check operator evidence and promote the exact digest
+        env:
+          VERSION: ${{ inputs.version }}
+          CANDIDATE_COMMIT: ${{ inputs.commit }}
+          CANDIDATE_DIGEST: ${{ inputs.digest }}
+          PREVIOUS_LATEST: ${{ inputs.previous_latest }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # shellcheck source=scripts/release-gate.sh
+          source scripts/release-gate.sh
+          [[ "$VERSION" =~ $release_version_re ]]
+          [[ "$CANDIDATE_COMMIT" =~ ^[a-f0-9]{40}$ ]]
+          release_digest "$CANDIDATE_DIGEST"
+          test "$(git rev-parse "refs/tags/$VERSION^{commit}")" = "$CANDIDATE_COMMIT"
+          git merge-base --is-ancestor "$CANDIDATE_COMMIT" HEAD
+          work=$(mktemp -d)
+          evidence="ops/controller/evidence/stable/$VERSION.json"
+          git show "HEAD:$evidence" > "$work/evidence.json"
+          gh release view "$VERSION" --json isDraft,isPrerelease,tagName |
+            jq -e --arg v "$VERSION" '(.tagName == $v) and (.isDraft == false) and (.isPrerelease == false)'
+          gh release download "$VERSION" --pattern release.json --pattern manifest.json --dir "$work"
+          release_assert_promotion "$VERSION" "$CANDIDATE_COMMIT" "$CANDIDATE_DIGEST" "$PREVIOUS_LATEST" \
+            "$work/release.json" "$work/manifest.json" "$work/evidence.json"
+          git show "$CANDIDATE_COMMIT:internal/sbctl/node_bootstrap.go" > "$work/bootstrap.go"
+          test "$(release_pair_image "$work/bootstrap.go")" = "$(jq -er .agent_image "$work/release.json")"
+
+          exact_ref="$release_image:$VERSION"
+          latest_ref="$release_image:latest"
+          test "$(release_registry_digest "$exact_ref")" = "$CANDIDATE_DIGEST"
+          docker buildx imagetools inspect "$release_image@$CANDIDATE_DIGEST" --raw > "$work/registry-manifest.json"
+          jq -cS . "$work/manifest.json" > "$work/expected.json"
+          jq -cS . "$work/registry-manifest.json" > "$work/observed.json"
+          cmp -s "$work/expected.json" "$work/observed.json"
+
+          current=absent
+          if found=$(release_registry_digest "$latest_ref"); then
+            current="$found"
+          else
+            status=$?
+            test "$status" -eq 4
+          fi
+          release_assert_predecessor "$current" "$PREVIOUS_LATEST" "$CANDIDATE_DIGEST"
+          current_release=absent
+          if found_release=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' 2>&1); then
+            current_release="$found_release"
+          else
+            # Missing is only expected for the first promotion (or its retry).
+            [[ "$PREVIOUS_LATEST" == absent ]]
+            grep -Fxq 'gh: Not Found (HTTP 404)' <<< "$found_release"
+          fi
+          release_assert_forward "$current_release" "$VERSION"
+          if [[ "$current" != "$CANDIDATE_DIGEST" ]]; then
+            docker buildx imagetools create --tag "$latest_ref" "$release_image@$CANDIDATE_DIGEST"
+          fi
+          test "$(release_registry_digest "$latest_ref")" = "$CANDIDATE_DIGEST"
+
+          # GHCR and GitHub Releases cannot change atomically. Fail this run
+          # unless both match. An identical re-run reconciles a partial success.
+          if ! gh release edit "$VERSION" --latest ||
+             ! gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' > "$work/latest-release.txt" ||
+             [[ "$(cat "$work/latest-release.txt")" != "$VERSION" ]]; then
+            echo 'GHCR latest is at the candidate, but GitHub Latest is unconfirmed. Review and re-run the same authorized promotion; do not auto-rollback.' >&2
+            exit 1
+          fi
+          test "$(release_registry_digest "$latest_ref")" = "$CANDIDATE_DIGEST"
+          printf 'Promoted %s (%s) to both Latest pointers. Evidence: %s at %s.\n' "$VERSION" "$CANDIDATE_DIGEST" "$evidence" "$(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"

@@ -44,6 +44,7 @@ jobs:
         with:
           node-version-file: .node-version
       - name: Verify Go and frontend
+        id: verify
         env:
           ARCH: ${{ matrix.arch }}
         run: |
@@ -58,6 +59,7 @@ jobs:
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "dist/linux-$ARCH/sbctl" ./cmd/sbctl
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
           test "v$("dist/linux-$ARCH/sbctl" version | jq -r .version)" = "$GITHUB_REF_NAME"
+          printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Verify browser lifecycle
         if: matrix.arch == 'amd64'
         working-directory: web
@@ -88,7 +90,7 @@ jobs:
           push: true
           tags: ${{ env.IMAGE }}:build-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.arch }}
           build-args: |
-            BUILD_REVISION=${{ github.sha }}
+            BUILD_REVISION=${{ steps.verify.outputs.commit }}
             BUILD_VERSION=${{ github.ref_name }}
           provenance: mode=min
           sbom: true
@@ -96,11 +98,13 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
           DIGEST: ${{ steps.candidate.outputs.digest }}
+          COMMIT: ${{ steps.verify.outputs.commit }}
         run: |
           [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           docker pull --platform "linux/$ARCH" "$IMAGE@$DIGEST"
           docker tag "$IMAGE@$DIGEST" sbctl:candidate
           printf '%s@%s\n' "$IMAGE" "$DIGEST" > "release/image-$ARCH.txt"
+          printf '%s\n' "$COMMIT" > "release/commit-$ARCH.txt"
           test "v$(docker run --rm --network none sbctl:candidate version | jq -r .version)" = "$GITHUB_REF_NAME"
           sub_tmp="$(mktemp -d)"
           ctrl_tmp="$(mktemp -d)"
@@ -261,6 +265,9 @@ jobs:
       contents: write
       packages: write
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           pattern: release-*
@@ -277,26 +284,52 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # shellcheck source=scripts/release-gate.sh
+          source scripts/release-gate.sh
           (cd release && sha256sum -c ./*.sha256)
-          image_tags=(--tag "$IMAGE:$GITHUB_REF_NAME")
-          release_flags=()
-          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
-            release_flags+=(--prerelease --latest=false)
+          commit=$(git rev-parse HEAD)
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          agent_image=$(release_pair_image internal/sbctl/node_bootstrap.go)
+          for arch in amd64 arm64; do
+            test "$(cat "release/commit-$arch.txt")" = "$commit"
+            ref=$(cat "release/image-$arch.txt")
+            [[ "$ref" == "$IMAGE@"* ]]
+            release_digest "${ref#*@}"
+            docker buildx imagetools inspect "$ref" --raw > "release/build-index-$arch.json"
+            release_arch_manifest "release/build-index-$arch.json" "$arch" "${ref#*@}" > "release/manifest-digest-$arch.txt"
+          done
+          stage="$IMAGE:index-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          docker buildx imagetools create --tag "$stage" "$(cat release/image-amd64.txt)" "$(cat release/image-arm64.txt)"
+          digest=$(release_registry_digest "$stage")
+          docker buildx imagetools inspect "$IMAGE@$digest" --raw > release/manifest.json
+          platforms=$(release_candidate_platforms release/manifest.json)
+          for arch in amd64 arm64; do
+            test "$(jq -r --arg platform "linux/$arch" '.[$platform]' <<< "$platforms")" = "$(cat "release/manifest-digest-$arch.txt")"
+          done
+          jq -n --arg version "$GITHUB_REF_NAME" --arg commit "$commit" --arg image "$IMAGE@$digest" --arg agent "$agent_image" \
+            --argjson manifests "$platforms" '{version:$version,commit:$commit,image:$image,agent_image:$agent,platforms:["linux/amd64","linux/arm64"],platform_manifests:$manifests}' > release/release.json
+
+          version_ref="$IMAGE:$GITHUB_REF_NAME"
+          if current=$(release_registry_digest "$version_ref"); then
+            release_assert_exact_tag "$current" "$digest"
           else
-            image_tags+=(--tag "$IMAGE:latest")
+            status=$?
+            test "$status" -eq 4
+            docker buildx imagetools create --tag "$version_ref" "$IMAGE@$digest"
           fi
-          docker buildx imagetools create "${image_tags[@]}" "$(cat release/image-amd64.txt)" "$(cat release/image-arm64.txt)"
-          docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" --raw > release/manifest.json
-          jq -e '[.manifests[] | select(.annotations["vnd.docker.reference.type"] != "attestation-manifest") | .platform | .os + "/" + .architecture] | sort == ["linux/amd64", "linux/arm64"]' release/manifest.json
-          digest="$(docker buildx imagetools inspect "$IMAGE:$GITHUB_REF_NAME" | awk '$1 == "Digest:" {print $2; exit}')"
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          jq -n --arg version "$GITHUB_REF_NAME" --arg commit "$GITHUB_SHA" --arg image "$IMAGE@$digest" '{version:$version,commit:$commit,image:$image,platforms:["linux/amd64","linux/arm64"]}' > release/release.json
+          test "$(release_registry_digest "$version_ref")" = "$digest"
+
+          release_flags=(--latest=false)
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
+            release_flags+=(--prerelease)
+          fi
           {
             printf '# sbctl %s\n\n' "$GITHUB_REF_NAME"
             printf 'Go 主控及 React 控制台。主控通过 Agent 通道管理单容器节点，提供实时速率流、出站流量趋势与月度流量配额。\n\n'
             # shellcheck disable=SC2016
             printf '镜像：`%s:%s`\n\n固定引用：`%s@%s`\n\n' "$IMAGE" "$GITHUB_REF_NAME" "$IMAGE" "$digest"
-            printf '提供主控 Linux amd64/arm64 静态程序与 SHA-256 校验文件。节点需要含内嵌 sbctl Agent 的配套镜像。v1.14.4-sbctl.1 仅提供旧版统计接口。升级旧主控前请阅读 ops/controller/release.md。\n'
+            printf '配套节点镜像：`%s`。\n\n' "$agent_image"
+            printf '提供主控 Linux amd64/arm64 静态程序与 SHA-256 校验文件。本次仅发布精确版本，不提升 Latest。升级旧主控前请阅读 ops/controller/release.md。\n'
           } > release/notes.md
           gh release create "$GITHUB_REF_NAME" "${release_flags[@]}" --verify-tag --title "sbctl $GITHUB_REF_NAME" --notes-file release/notes.md release/*.tar.gz release/*.sha256 release/release.json release/manifest.json
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"

@@ -2,9 +2,11 @@ package sbctl
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"testing"
@@ -12,7 +14,7 @@ import (
 )
 
 func TestAcceptanceRequiresActualInboundTraffic(t *testing.T) {
-	baseline := M{"nodes": []M{{"id": "node_hk", "quality": M{"freshness": "current", "sampled_at": "2026-01-01T00:00:00Z"}, "inbounds": []M{{"tag": "anytls-in", "protocol": "anytls", "active": true, "upload_bytes": "100", "download_bytes": "200"}}}}}
+	baseline := M{"nodes": []M{{"id": "node_hk", "quality": M{"freshness": "current", "integrity_state": "ok", "sampled_at": "2026-01-01T00:00:00Z"}, "inbounds": []M{{"tag": "anytls-in", "protocol": "anytls", "active": true, "upload_bytes": "100", "download_bytes": "200"}}}}}
 	targets := []any{M{"node_id": "node_hk"}}
 	if acceptanceTrafficReady(baseline, baseline, targets) {
 		t.Fatal("old cumulative traffic cannot pass a new acceptance")
@@ -23,8 +25,20 @@ func TestAcceptanceRequiresActualInboundTraffic(t *testing.T) {
 	quality["sampled_at"] = "2026-01-01T00:00:15Z"
 	inbound := mapping(array(node["inbounds"])[0])
 	inbound["upload_bytes"], inbound["download_bytes"] = "854", "3713"
+	quality["sampled_at"] = "2026-01-01T08:00:00.015+08:00"
 	if !acceptanceTrafficReady(report, baseline, targets) {
 		t.Fatal("fresh, bidirectional increments should pass the node sampling check")
+	}
+	if acceptanceTrafficReady(report, M{}, targets) {
+		t.Fatal("lifetime counters with no previous observation are not test increments")
+	}
+	inbound["inbound_id"] = "replacement"
+	if acceptanceTrafficReady(report, baseline, targets) {
+		t.Fatal("same tag on a new inbound cannot be used as a matching counter")
+	}
+	delete(inbound, "inbound_id")
+	if acceptanceTargetsCover([]any{M{"node_id": "node_hk", "state": "verified"}}, append(targets, M{"node_id": "node_other"})) {
+		t.Fatal("missing a required revoke target must fail")
 	}
 	const uid = "usr_acceptance"
 	measured := M{"id": uid, "quota_state": "unconfigured", "quota_upload_bytes": "0", "quota_download_bytes": "0"}
@@ -85,7 +99,16 @@ func (f *acceptanceTransport) Call(n NodeConnection, body M, stats bool) M {
 func acceptanceAPI(t *testing.T, wrap func(http.Handler) http.Handler) (*Control, []string, string) {
 	t.Helper()
 	c := testControl(t)
-	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
+	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	tr.Initialize()
+	initial := time.Now().UTC().Add(-time.Second).Format(time.RFC3339Nano)
+	snap := Snapshot{
+		SchemaVersion: 1, NodeID: "node_hk", LedgerID: "ledger_acceptance", Seq: 1, StartedAt: initial, SampledAt: &initial,
+		Quality:  DataQuality{Integrity: "ok"},
+		Inbounds: []LedgerInbound{{Tag: "anytls-in", Protocol: "anytls", Upload: "0", Download: "0", StartedAt: initial, Active: true}},
+	}
+	snap.Seal()
+	tr.Ingest("node_hk", snap)
 	CreateAdmin(c.Settings, "admin", "管理员", "only-a-test-password")
 	handler := API(c)
 	if wrap != nil {
@@ -98,7 +121,7 @@ func acceptanceAPI(t *testing.T, wrap func(http.Handler) http.Handler) (*Control
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
-		w := NewWorker(c, &acceptanceTransport{control: c, started: now()})
+		w := NewWorker(c, &acceptanceTransport{control: c, started: initial, seq: 1})
 		for {
 			select {
 			case <-stop:
@@ -129,10 +152,17 @@ func TestAcceptanceLifecycleAgainstActualAPI(t *testing.T) {
 		t.Fatalf("test did not preserve its managed-user evidence: %+v", ev)
 	}
 	raw := string(read(report))
-	for _, private := range []string{"example.test", "100.70.0.10", "only-a-test-password", "management_address", "public_host", "anytls-in", "sbctl_session"} {
+	for _, private := range []string{"node_hk", "香港", "Go 功能验收", "example.test", "100.70.0.10", "only-a-test-password", "management_address", "public_host", "anytls-in", "sbctl_session"} {
 		if strings.Contains(raw, private) {
 			t.Fatalf("report leaked fixture detail %q", private)
 		}
+	}
+	ops, build := mapping(r["operations"]), mapping(r["build"])
+	if !acceptanceID(str(r["run_id"]), "run") || stamp(str(r["started_at"])).After(stamp(str(r["checked_at"]))) ||
+		!acceptanceID(str(ops["create"]), "op") || !acceptanceID(str(ops["disable"]), "op") ||
+		mapping(array(r["nodes"])[0])["id"] != "node-01" || build["controller_api_version"] != Version ||
+		build["controller_source_revision"] != "unknown" || mapping(build["agent_digests"])["node-01"] != "unknown" {
+		t.Fatal("must identify the observed API and opaque test operation without guessing runtime builds", r)
 	}
 }
 
@@ -203,6 +233,7 @@ func TestAcceptanceCleanupAfterCreateAckOrOperationReadLost(t *testing.T) {
 }
 
 func TestAcceptanceCleanupDoesNotAcceptPartialRevocation(t *testing.T) {
+	const opID = "op_11111111111111111111111111111111"
 	state := acceptanceMutations{userID: "usr_acceptance", revokeKey: "only-the-revoke-key"}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
@@ -214,15 +245,76 @@ func TestAcceptanceCleanupDoesNotAcceptPartialRevocation(t *testing.T) {
 		}
 		switch path {
 		case "/requests/only-the-revoke-key":
-			return 200, M{"operation_id": "op_acceptance"}
-		case "/operations/op_acceptance":
-			return 200, M{"id": "op_acceptance", "user_id": "usr_acceptance", "kind": "disable_user", "state": "partial", "subscription_state": "revoked", "targets": []M{{"node_id": "node_a", "state": "verified"}, {"node_id": "node_b", "state": "unreachable"}}}
+			return 200, M{"operation_id": opID}
+		case "/operations/" + opID:
+			return 200, M{"id": opID, "user_id": "usr_acceptance", "kind": "disable_user", "state": "partial", "subscription_state": "revoked", "targets": []M{{"node_id": "node_a", "state": "verified"}, {"node_id": "node_b", "state": "unreachable"}}}
 		default:
 			t.Fatalf("unexpected read: %s", path)
 			return 0, nil
 		}
 	})
-	if err == nil || state.revokeVerified || state.revokeOperation != "op_acceptance" || calls != 2 {
+	if err == nil || state.revokeVerified || state.revokeOperation != opID || calls != 2 {
 		t.Fatalf("expected an explicit incomplete result with exact operation ID, calls=%d state=%+v err=%v", calls, state, err)
+	}
+}
+
+func TestAcceptanceBuildEvidenceIsBoundAndAllowlisted(t *testing.T) {
+	const version = "1.2.3"
+	revision := strings.Repeat("a", 40)
+	image := "sha256:" + strings.Repeat("b", 64)
+	build := &debug.BuildInfo{Settings: []debug.BuildSetting{{Key: "vcs", Value: "git"}, {Key: "vcs.modified", Value: "false"}, {Key: "vcs.revision", Value: revision}}}
+	aliases := map[string]string{"private-host-a": "node-01", "private-host-b": "node-02"}
+	data := M{
+		"controller_version": version, "controller_source_revision": revision, "controller_image_id": image,
+		"controller_index_digest": image, "agent_digests": M{"private-host-a": image, "private-host-b": image},
+	}
+	got := acceptanceBuildEvidence(build, version, version, aliases, canonical(data))
+	if got["controller_api_version"] != version || got["cli_source_revision"] != revision ||
+		got["controller_source_revision"] != revision || got["controller_image_id"] != image ||
+		got["deployment_evidence"] != "operator_inspection_not_attested" || mapping(got["agent_digests"])["node-02"] != image ||
+		strings.Contains(string(canonical(got)), "private-host") {
+		t.Fatal(got)
+	}
+	for _, tc := range []struct {
+		name, after string
+		edit        func(M)
+	}{
+		{"Changed server version", "1.2.4", func(M) {}},
+		{"Different clean CLI revision", version, func(m M) { m["controller_source_revision"] = strings.Repeat("c", 40) }},
+		{"Unrelated agent", version, func(m M) { m["agent_digests"] = M{"private-host-a": image, "private-host-c": image} }},
+		{"Unmanifested agent", version, func(m M) { mapping(m["agent_digests"])["private-host-b"] = "private-token" }},
+		{"Unexpected field", version, func(m M) { m["secret"] = "private-token" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			candidate := object(canonical(data))
+			tc.edit(candidate)
+			got := acceptanceBuildEvidence(build, version, tc.after, aliases, canonical(candidate))
+			if got["deployment_evidence"] != "unknown" || got["controller_image_id"] != "unknown" || mapping(got["agent_digests"])["node-01"] != "unknown" ||
+				strings.Contains(string(canonical(got)), "private-token") {
+				t.Fatal(got)
+			}
+		})
+	}
+	build.Settings[1].Value = "true"
+	if got := acceptanceBuildEvidence(build, version, version, aliases, nil); got["cli_source_revision"] != "unknown" {
+		t.Fatal("dirty tree claimed a clean CLI revision", got)
+	}
+}
+
+type acceptanceBrokenTransport struct{}
+
+func (acceptanceBrokenTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, errors.New("fixture network unavailable")
+}
+
+func TestAcceptanceSubscriptionErrorsDoNotExposeCredentialPath(t *testing.T) {
+	client := &http.Client{Transport: acceptanceBrokenTransport{}}
+	for _, raw := range []string{"/s/private-token/surge.conf", "/s/private-token/%zz"} {
+		err := Attempt(func() {
+			acceptanceSubscriptionStatus(client, "http://127.0.0.1:1", raw)
+		})
+		if err == nil || PublicFault(err).Code != "ACCEPTANCE_SUBSCRIPTION" || strings.Contains(err.Error(), "private-token") {
+			t.Fatal("subscription error did not safely redact its URL")
+		}
 	}
 }

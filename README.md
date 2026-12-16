@@ -2,7 +2,7 @@
 
 源码仓库与 GHCR 镜像均已公开。默认镜像 `ghcr.io/domoxiaojun/sbctl:latest` 支持匿名拉取，提供 Linux amd64/arm64 两种架构。
 
-集中管理 sing-box 节点、用户授权、实时/多维流量与订阅的控制台。主控使用 **Go**（单二进制 `cmd/sbctl`），前端使用 React；受管节点采用**零 SSH 单容器自研 sing-box 架构**（无需安装宿主机 `sbctl-node` 二进制、无需配置 SSH 密钥或双系统账号，由单容器内嵌监管器经 Tailscale 主动连接主控领取配置并上报实时遥测）。部署说明见 [主控说明](ops/controller/README.md) 与单容器示例 [sing-box.compose.example.yaml](ops/controller/sing-box.compose.example.yaml)。
+集中管理 sing-box 节点、用户授权、实时/多维流量与订阅的控制台。主控使用 **Go**（单二进制 `cmd/sbctl`），前端使用 React；受管节点采用**零 SSH 单容器自研 sing-box 架构**（无需安装宿主机 `sbctl-node` 二进制、无需配置 SSH 密钥或双系统账号，由单容器内嵌监管器经 Tailscale 主动连接主控领取配置并上报实时遥测）。从 [运维速查](docs/operator-quick-reference.md) 开始；安装见 [主控说明](ops/controller/README.md)，节点见 [单容器示例](ops/controller/sing-box.compose.example.yaml)，发行和回退见 [发行手册](ops/controller/release.md)。
 
 v0.11.x 宿主节点架构记录（历史归档）：配置守卫不再锁定整份 JSON 的字节哈希。管理员手工修改节点配置并重启后，主控自动发现并更新入口、受管凭据和订阅；尚未重启的修改标记为待重启，全量快照加密保存（该架构现已由上文零 SSH 单容器架构取代）。
 

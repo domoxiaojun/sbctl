@@ -5369,6 +5369,14 @@
       },
       "Alert": {
         "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "config_sync",
+              "certificate",
+              "subscription"
+            ]
+          },
           "id": {
             "type": "string",
             "title": "Id"
@@ -10685,9 +10693,155 @@
         ],
         "additionalProperties": false
       },
+      "SystemQueueHealth": {
+        "type": "object",
+        "properties": {
+          "pending": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "oldest_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          }
+        },
+        "required": [
+          "pending",
+          "oldest_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "SystemOperationalHealth": {
+        "type": "object",
+        "properties": {
+          "lifecycle": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemQueueHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revoke": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemQueueHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "publication": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SystemQueueHealth"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disk_available_bytes": {
+            "type": "object",
+            "properties": {
+              "control": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "traffic": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "backup": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              }
+            },
+            "required": [
+              "control",
+              "traffic",
+              "backup"
+            ],
+            "additionalProperties": false
+          },
+          "subscription_store": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "readable",
+                  "empty",
+                  "unavailable",
+                  "unknown"
+                ]
+              },
+              "sampled": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "state",
+              "sampled"
+            ],
+            "additionalProperties": false
+          },
+          "restore_state": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "unverified",
+              "unknown"
+            ]
+          },
+          "last_restore_verified_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "last_restore_backup_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "lifecycle",
+          "revoke",
+          "publication",
+          "disk_available_bytes",
+          "subscription_store",
+          "restore_state",
+          "last_restore_verified_at",
+          "last_restore_backup_at"
+        ],
+        "additionalProperties": false
+      },
       "SystemHealth": {
         "type": "object",
         "properties": {
+          "operational": {
+            "$ref": "#/components/schemas/SystemOperationalHealth"
+          },
           "version": {
             "type": "string"
           },

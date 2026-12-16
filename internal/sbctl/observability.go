@@ -216,8 +216,18 @@ func routeGroup(rawPath string) string {
 	}
 }
 
-func (m *metricsRegistry) observeHTTP(method, rawPath string, status int, dur time.Duration) {
-	group := routeGroup(rawPath)
+func (m *metricsRegistry) observeHTTP(method, pattern string, status int, dur time.Duration) {
+	// ServeMux supplies the matched template. Never derive metric labels from
+	// arbitrary paths, query strings, identifiers or unrecognized methods.
+	group := "/unmatched"
+	if _, path, ok := strings.Cut(pattern, " "); ok {
+		group = routeGroup(strings.ReplaceAll(path, "{id}", ":id"))
+	}
+	switch method {
+	case "GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS":
+	default:
+		method = "OTHER"
+	}
 	class := fmt.Sprintf("%dxx", status/100)
 	key := method + "\x00" + class + "\x00" + group
 	us := uint64(max(int64(0), dur.Microseconds()))
@@ -349,8 +359,9 @@ func renderPrometheus(c *Control) string {
 	hub.mu.RUnlock()
 
 	var totalNodes, onlineAgents, offlineAgents, openAlerts, outboxPending int64
-	cutoff := time.Now().Add(-agentHeartbeatTimeoutSecs * time.Second)
-	_ = Attempt(func() {
+	at := time.Now()
+	cutoff := at.Add(-agentHeartbeatTimeoutSecs * time.Second)
+	readErr := Attempt(func() {
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			nodes := d.Rows("SELECT n.id,COALESCE(a.state,'') AS agent_raw_state,a.last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id")
 			totalNodes = int64(len(nodes))
@@ -389,13 +400,22 @@ func renderPrometheus(c *Control) string {
 	fmt.Fprintf(&b, "# HELP sbctl_worker_running Whether background worker is running.\n# TYPE sbctl_worker_running gauge\nsbctl_worker_running %d\n", boolVal(running))
 	fmt.Fprintf(&b, "# HELP sbctl_worker_alive Whether background worker heartbeat is fresh.\n# TYPE sbctl_worker_alive gauge\nsbctl_worker_alive %d\n", boolVal(alive))
 	fmt.Fprintf(&b, "# HELP sbctl_worker_heartbeat_timestamp_seconds Last worker heartbeat unix timestamp.\n# TYPE sbctl_worker_heartbeat_timestamp_seconds gauge\nsbctl_worker_heartbeat_timestamp_seconds %d\n", lastBeat)
-	fmt.Fprintf(&b, "# HELP sbctl_agents_total Total managed nodes by agent state.\n# TYPE sbctl_agents_total gauge\nsbctl_agents_total{state=\"online\"} %d\nsbctl_agents_total{state=\"offline\"} %d\nsbctl_agents_total{state=\"unregistered\"} %d\n", onlineAgents, offlineAgents, unregisteredAgents)
+	fmt.Fprintf(&b, "# HELP sbctl_control_db_metrics_up Whether the controller counters could be queried.\n# TYPE sbctl_control_db_metrics_up gauge\nsbctl_control_db_metrics_up %d\n", boolVal(readErr == nil))
+	if readErr == nil {
+		fmt.Fprintf(&b, "# HELP sbctl_agents_total Total managed nodes by agent state.\n# TYPE sbctl_agents_total gauge\nsbctl_agents_total{state=\"online\"} %d\nsbctl_agents_total{state=\"offline\"} %d\nsbctl_agents_total{state=\"unregistered\"} %d\n", onlineAgents, offlineAgents, unregisteredAgents)
+		fmt.Fprintf(&b, "# HELP sbctl_open_alerts Open alerts count.\n# TYPE sbctl_open_alerts gauge\nsbctl_open_alerts %d\n", openAlerts)
+		fmt.Fprintf(&b, "# HELP sbctl_outbox_pending Pending outbox tasks count.\n# TYPE sbctl_outbox_pending gauge\nsbctl_outbox_pending %d\n", outboxPending)
+	}
 	fmt.Fprintf(&b, "# HELP sbctl_live_stream_subscribers Active SSE live telemetry subscribers.\n# TYPE sbctl_live_stream_subscribers gauge\nsbctl_live_stream_subscribers %d\n", liveSubs)
 	fmt.Fprintf(&b, "# HELP sbctl_poll_sessions_active Active agent long-poll sessions.\n# TYPE sbctl_poll_sessions_active gauge\nsbctl_poll_sessions_active %d\n", pollSessions)
 	fmt.Fprintf(&b, "# HELP sbctl_live_nodes_cached Cached live telemetry nodes in memory.\n# TYPE sbctl_live_nodes_cached gauge\nsbctl_live_nodes_cached %d\n", liveNodes)
-	fmt.Fprintf(&b, "# HELP sbctl_open_alerts Open alerts count.\n# TYPE sbctl_open_alerts gauge\nsbctl_open_alerts %d\n", openAlerts)
-	fmt.Fprintf(&b, "# HELP sbctl_outbox_pending Pending outbox tasks count.\n# TYPE sbctl_outbox_pending gauge\nsbctl_outbox_pending %d\n", outboxPending)
-	fmt.Fprintf(&b, "# HELP sbctl_db_size_bytes SQLite file plus WAL size in bytes.\n# TYPE sbctl_db_size_bytes gauge\nsbctl_db_size_bytes{db=\"control\"} %d\nsbctl_db_size_bytes{db=\"traffic\"} %d\n", fileSizeBytes(c.Settings.ControlDB), fileSizeBytes(c.Settings.TrafficDB))
+	b.WriteString("# HELP sbctl_db_size_bytes SQLite file plus WAL size in bytes.\n# TYPE sbctl_db_size_bytes gauge\n")
+	for _, db := range []struct{ name, path string }{{"control", c.Settings.ControlDB}, {"traffic", c.Settings.TrafficDB}} {
+		if st, err := os.Stat(db.path); err == nil && st.Mode().IsRegular() {
+			fmt.Fprintf(&b, "sbctl_db_size_bytes{db=%q} %d\n", db.name, fileSizeBytes(db.path))
+		}
+	}
+	writeOperationalMetrics(&b, c.operationalHealth(at))
 	sub, fresh := readSubscriptionMetrics(c.Public)
 	fmt.Fprintf(&b, "# HELP sbctl_subscription_metrics_up Fresh public subscription metrics snapshot.\n# TYPE sbctl_subscription_metrics_up gauge\nsbctl_subscription_metrics_up %d\n", boolVal(fresh))
 	if fresh {
@@ -473,6 +493,67 @@ func renderPrometheus(c *Control) string {
 		}
 	}
 	return b.String()
+}
+
+func writeOperationalMetrics(b *strings.Builder, health operationalHealth) {
+	type sample struct {
+		labels string
+		value  string
+	}
+	emit := func(field, help string, samples ...sample) {
+		if len(samples) == 0 {
+			return
+		}
+		fmt.Fprintf(b, "# HELP sbctl_%s %s\n# TYPE sbctl_%s gauge\n", field, help, field)
+		for _, s := range samples {
+			fmt.Fprintf(b, "sbctl_%s%s %s\n", field, s.labels, s.value)
+		}
+	}
+	// A known empty queue reports count zero; no age is emitted for an empty
+	// queue or when any pending item's age could not be determined.
+	var up, count, oldest, disks []sample
+	for _, queue := range []struct {
+		kind string
+		h    *queueHealth
+	}{{"lifecycle", health.Lifecycle}, {"revoke", health.Revoke}, {"publication", health.Publication}} {
+		labels := fmt.Sprintf("{queue=%q}", queue.kind)
+		if queue.h == nil {
+			up = append(up, sample{labels, "0"})
+			continue
+		}
+		up = append(up, sample{labels, "1"})
+		count = append(count, sample{labels, fmt.Sprint(queue.h.Pending)})
+		if queue.h.OldestSeconds != nil {
+			oldest = append(oldest, sample{labels, fmt.Sprint(*queue.h.OldestSeconds)})
+		}
+	}
+	emit("queue_metrics_up", "Whether the queue could be read.", up...)
+	emit("queue_pending", "Unfinished work items in the queue.", count...)
+	emit("queue_oldest_pending_seconds", "Time since the oldest unfinished item entered the queue.", oldest...)
+	for _, disk := range []struct {
+		kind  string
+		bytes *uint64
+	}{{"control", health.DiskAvailableBytes.Control}, {"traffic", health.DiskAvailableBytes.Traffic}, {"backup", health.DiskAvailableBytes.Backup}} {
+		if disk.bytes != nil {
+			disks = append(disks, sample{fmt.Sprintf("{scope=%q}", disk.kind), fmt.Sprint(*disk.bytes)})
+		}
+	}
+	emit("disk_available_bytes", "Bytes available to an unprivileged process on the configured storage path.", disks...)
+	emit("subscription_store_status", "State of the local subscription read-only sample; does not probe public HTTP.", sample{fmt.Sprintf("{state=%q}", health.SubscriptionStore.State), "1"})
+	emit("restore_verification_status", "State of the recorded isolated restore verification.", sample{fmt.Sprintf("{state=%q}", health.RestoreState), "1"})
+	for _, receipt := range []struct {
+		name, help string
+		at         *string
+	}{
+		{"restore_verified_timestamp_seconds", "Time of the last verified local restore receipt.", health.LastRestoreVerifiedAt},
+		{"restore_verified_backup_timestamp_seconds", "Backup snapshot time associated with the last verified local restore.", health.LastRestoreBackupAt},
+	} {
+		if receipt.at != nil {
+			if parsed, err := time.Parse(time.RFC3339Nano, *receipt.at); err == nil {
+				emit(receipt.name, receipt.help, sample{value: fmt.Sprint(parsed.Unix())})
+			}
+		}
+	}
 }
 
 func sortedMapKeys[V any](m map[string]V) []string {

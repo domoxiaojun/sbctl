@@ -1,6 +1,6 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Card, Progress, Tag } from 'antd'
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RefreshCw, Server, ShieldAlert, Trash2, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -282,6 +282,14 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
   const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: 10_000 })
   const n = nodeQuery.data
+  const hash = useRouterState({ select: state => state.location.hash })
+  const loadedNodeId = n?.id
+  useEffect(() => {
+    // The hash can precede the node data; repeat only for opt-in anchors.
+    if (loadedNodeId && view === 'status' && (hash === 'node-sync' || hash === 'node-certificates')) {
+      document.getElementById(hash)?.scrollIntoView({ block: 'start' })
+    }
+  }, [hash, loadedNodeId, view])
   const back = <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>
   if (!n) return <>{back}<DataState loading={nodeQuery.isPending} error={nodeQuery.error} retry={() => nodeQuery.refetch()} /></>
 
@@ -404,7 +412,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
       </HealthCard>
     </div>
     <div className="grid min-w-0 gap-4 min-[1180px]:grid-cols-2">
-      <section className="panel min-w-0 p-4 sm:p-5 space-y-3" aria-label="节点资料">
+      <section id="node-sync" className="panel min-w-0 p-4 sm:p-5 space-y-3 scroll-mt-20" aria-label="节点资料">
         <h2>节点资料</h2>
         <dl>
           <KeyValue label="节点 ID"><code className="wrap-anywhere">{n.id}</code></KeyValue>
@@ -484,7 +492,7 @@ function NodeCertificates({ nodeId, ledger, ledgerError, retryLedger }: { nodeId
   })
   const latest = ledger?.tls_check
   const result = check.data && (!latest || Date.parse(check.data.checked_at) > Date.parse(latest.checked_at)) ? check.data : latest
-  return <section className="panel min-w-0 overflow-hidden" aria-label="TLS 证书到期检测">
+  return <section id="node-certificates" className="panel min-w-0 overflow-hidden scroll-mt-20" aria-label="TLS 证书到期检测">
     <div className="p-4 sm:p-5 space-y-3">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>

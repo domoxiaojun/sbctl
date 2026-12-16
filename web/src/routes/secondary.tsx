@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { DataState, FilterBar, FilterSelect, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
+import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
 import { useTheme } from '@/lib/theme'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
 
@@ -160,6 +161,21 @@ function SettingsHeader({ title, description, action }: { title: string; descrip
   </header>
 }
 
+function QueueMetric({ queue }: { queue: Schema['SystemQueueHealth'] | null }) {
+  if (!queue || !knownCount(queue.pending)) return <>读取不可用</>
+  if (queue.pending === 0) return <>无待处理</>
+  return <><span className="tabular-nums">{queue.pending} 项</span>
+    <span className="block text-xs text-muted-foreground">{knownCount(queue.oldest_seconds)
+      ? `最久等待 ${formatUptime(queue.oldest_seconds)}` : '最久等待时间未知'}</span></>
+}
+
+const subscriptionStorageLabel = {
+  readable: '抽样发布文件校验通过',
+  empty: '暂无可抽样的已发布订阅',
+  unavailable: '发布存储不可读或文件校验不一致',
+  unknown: '读取不可用',
+} satisfies Record<Schema['SystemOperationalHealth']['subscription_store']['state'], string>
+
 function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
   const client = useQueryClient()
   const [backupNotice, setBackupNotice] = useState('')
@@ -172,6 +188,10 @@ function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
     },
   })
   const h = health.data
+  const operational = h?.operational
+  const restore = restorePoint(operational, health.dataUpdatedAt)
+  const restoreLabel = 'backupAt' in restore ? formatTime(restore.backupAt, true)
+    : restore.state === 'unverified' ? '未记录隔离恢复验证' : '暂无可确认的隔离恢复回执'
   const refresh = () => { void health.refetch() }
   const refreshAction = <Button icon={<RefreshCw size={14} />} size="small" loading={health.isFetching} onClick={refresh}>刷新</Button>
   const startupError = !h && <DataState loading={health.isPending} error={health.error} retry={refresh} />
@@ -186,12 +206,35 @@ function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
           <KeyValue label="运行时长">{formatUptime(h.uptime_seconds)}</KeyValue>
           <KeyValue label="后台 Worker"><span className={h.worker_running && h.worker_alive ? 'text-success' : 'text-warning'}>{h.worker_running ? (h.worker_alive ? '运行正常' : '心跳超期') : '未启动'}</span>{h.worker_last_beat && <span className="block text-xs text-muted-foreground">最近心跳 {formatTime(h.worker_last_beat, true)}</span>}</KeyValue>
           <KeyValue label="数据库占用"><span className="block">control.db {formatBytes(String(h.storage.control_db_bytes))}</span><span className="block">traffic.db {formatBytes(String(h.storage.traffic_db_bytes))}</span></KeyValue>
+          {operational && <KeyValue label="数据盘剩余">
+            <span className="block text-xs leading-5 text-muted-foreground">按各目录所在文件系统显示，不能相加。</span>
+            {([['control', '主控库'], ['traffic', '流量库'], ['backup', '备份']] as const).map(([name, label]) => {
+              const value = operational.disk_available_bytes?.[name]
+              return <span key={name} className="block tabular-nums">{label} {knownCount(value) ? formatBytes(String(value)) : '未知'}</span>
+            })}
+          </KeyValue>}
+          {operational && <KeyValue label="最近验证的恢复点">
+            <Link to="/settings" search={{ settings_view: 'backup' }} className="text-primary hover:underline">{restoreLabel}</Link>
+            {restore.state === 'old' && <span className="block text-xs text-warning">备份已超建议的 {restorePointHours} 小时恢复点窗口</span>}
+          </KeyValue>}
+
         </dl>
         <dl className="min-w-0 px-4 py-3 sm:px-5">
           <KeyValue label="Agent 通道">在线 {h.agents.online} / 总 {h.agents.total}<span className="block text-xs text-muted-foreground">离线 {h.agents.offline} · 待登记 {h.agents.unregistered}</span></KeyValue>
           <KeyValue label="数据规模">{h.counts.nodes} 节点 · {h.counts.users} 用户 · {h.counts.operations} 操作</KeyValue>
           <KeyValue label="待处理告警"><Link to="/alerts" search={{ status: 'open' }} className="text-primary hover:underline">{h.open_alerts} 条 · 查看告警</Link></KeyValue>
           <KeyValue label="告警 Webhook">{h.alert_webhook.configured ? `已配置 · 待发 ${h.alert_webhook.pending} / 重试 ${h.alert_webhook.retrying}` : '未配置（可在 server.toml 开启）'}</KeyValue>
+          {operational && <>
+            <KeyValue label="生命周期任务"><QueueMetric queue={operational.lifecycle} /></KeyValue>
+            <KeyValue label="授权撤销任务"><QueueMetric queue={operational.revoke} /></KeyValue>
+            <KeyValue label="订阅发布任务"><QueueMetric queue={operational.publication} /></KeyValue>
+            <KeyValue label="本地订阅存储">
+              {operational.subscription_store.state === 'readable' && !operational.subscription_store.sampled
+                ? '未完成文件抽样' : subscriptionStorageLabel[operational.subscription_store.state] ?? '读取不可用'}
+              <span className="block text-xs text-muted-foreground">不代表公网订阅地址可达。</span>
+            </KeyValue>
+          </>}
+
         </dl>
       </div>}
     </section> : <section className="panel" aria-label="主控一致性备份">
@@ -205,6 +248,15 @@ function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
           <span className="min-w-0">备份目录：<code className="break-all">{h.backup_dir}</code></span>
           {refreshAction}
         </div>
+        {operational && <section aria-label="隔离恢复验证" className="rounded-lg border bg-muted/20 px-3 py-2.5">
+          <h3 className="text-sm font-semibold">隔离恢复验证</h3>
+          {restore.state === 'verified' || restore.state === 'old' ? <div className="mt-1 space-y-1 text-xs">
+            <p>已验证备份的数据时间：<time dateTime={restore.backupAt}>{formatTime(restore.backupAt, true)}</time></p>
+            <p>校验完成时间：<time dateTime={restore.verifiedAt}>{formatTime(restore.verifiedAt, true)}</time></p>
+            {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时恢复点窗口。</p>}
+          </div> : <p className="mt-1 text-xs text-warning">{restoreLabel}。</p>}
+          <p className="mt-1 text-xs text-muted-foreground">仅指在隔离目录成功还原并检查双库，不代表异地副本或线上接管已验证。</p>
+        </section>}
         {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">当前目录尚无历史备份记录。</p> : <>
           <p className="text-xs text-muted-foreground">最近 {Math.min(6, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
           <ul className="divide-y rounded-md border">

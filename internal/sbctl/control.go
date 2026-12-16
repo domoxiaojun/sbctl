@@ -850,6 +850,7 @@ func (c *Control) SystemHealth() M {
 		"alert_webhook": wh,
 		"backup_dir":    c.Settings.backupDir(),
 		"backups":       backups,
+		"operational":   c.operationalHealth(time.Now()),
 	}
 	if lastBeat != "" {
 		out["worker_last_beat"] = lastBeat

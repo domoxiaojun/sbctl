@@ -6,6 +6,7 @@ import { api } from '@/api/client'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { AtlasView } from '@/components/atlas/atlas-view'
 import { RegionOverview } from '@/components/atlas/region-overview'
+import { OverviewTasks } from '@/components/business/overview-tasks'
 import { StatusBadge } from '@/components/business/status'
 import '@/styles/atlas.css'
 import { formatRate, formatTime, operationNames } from '@/lib/format'
@@ -27,6 +28,16 @@ export default function Overview() {
     enabled: hasPending,
     refetchInterval: hasPending ? 15_000 : false,
   })
+  const hasDegraded = (data?.degraded_count ?? 0) > 0
+  const attentionFilters = { status: 'degraded', page: 1, page_size: 10 } as const
+  const attentionNodes = useQuery({
+    queryKey: ['nodes', attentionFilters], queryFn: ({ signal }) => api.nodes(attentionFilters, signal),
+    enabled: hasDegraded, refetchInterval: hasDegraded ? 30_000 : false,
+  })
+  const health = useQuery({
+    queryKey: ['system-health'], queryFn: ({ signal }) => api.systemHealth(signal),
+    enabled: !!data, refetchInterval: 60_000, staleTime: 30_000,
+  })
   const alerts = data?.alerts.filter(alert => alert.state === 'open') ?? []
   const recentAlerts = alerts.slice(0, 3)
   const partialData = hasPending ? partial.data : undefined
@@ -37,13 +48,15 @@ export default function Overview() {
   const refresh = () => {
     void query.refetch()
     if (hasPending) void partial.refetch()
+    if (hasDegraded) void attentionNodes.refetch()
+    if (data) void health.refetch()
   }
 
   return <div className="atlas-overview">
     <div className="atlas-masthead">
       <div className="atlas-title">
         <h1>全局总览</h1>
-        {(hasPending || alerts.length > 0) && <a href="#overview-attention"><Bell size={15} />查看待办与告警</a>}
+        {(hasPending || alerts.length > 0 || hasDegraded || health.data?.operational) && <a href="#overview-attention"><Bell size={15} />查看待办与告警</a>}
       </div>
       {data && <div className="atlas-snapshot">
         <span>{query.error ? '上次快照' : '快照'} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time> · {tzLabel}</span>
@@ -95,6 +108,9 @@ export default function Overview() {
         <RegionOverview regions={data.regions} />
         <section className="atlas-attention" aria-labelledby="overview-attention">
           <header><h2 id="overview-attention" tabIndex={-1}>待办与告警</h2><Bell size={16} aria-hidden="true" /></header>
+          <OverviewTasks data={data} operations={[...data.operations, ...(partialData?.items ?? [])]}
+            nodes={hasDegraded ? attentionNodes.data : undefined} health={health.data}
+            readError={!!(query.error || health.error || (hasDegraded && attentionNodes.error) || (hasPending && partial.error))} />
           <div className="atlas-queue">
             <div className="atlas-queue-block">
               <div className="flex items-center justify-between gap-2">

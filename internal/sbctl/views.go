@@ -501,11 +501,23 @@ func (v Views) Groups() []M {
 	return out
 }
 
+// Project fixed categories instead of exposing internal alert keys, which
+// may contain an account or node identifier.
+const alertViewColumns = `id,title,description,severity,state,node_id,created_at,
+ CASE WHEN dedupe_key LIKE 'config-sync:%' THEN 'config_sync'
+      WHEN dedupe_key LIKE 'tls-expiry:%' THEN 'certificate'
+      WHEN dedupe_key LIKE 'subscription:%' THEN 'subscription' END AS category`
+
 func (v Views) Alerts() []M {
 	var rows []M
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		rows = d.Rows("SELECT id,title,description,severity,state,node_id,created_at FROM alerts ORDER BY created_at DESC LIMIT 10000")
+		rows = d.Rows("SELECT " + alertViewColumns + " FROM alerts ORDER BY created_at DESC LIMIT 10000")
 	})
+	for _, row := range rows {
+		if row["category"] == nil {
+			delete(row, "category")
+		}
+	}
 	return rows
 }
 
@@ -616,7 +628,7 @@ func (v Views) Overview() M {
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		userCount = integer(d.Value("SELECT count(*) FROM users WHERE status='active'"))
 		pendingCount = integer(d.Value("SELECT count(*) FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') AND state NOT IN ('completed','failed','superseded')"))
-		openAlerts = d.Rows("SELECT id,title,description,severity,state,node_id,created_at FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 5")
+		openAlerts = d.Rows("SELECT " + alertViewColumns + " FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 5")
 	})
 	recentOps := v.operationsLimit(5)
 
@@ -630,6 +642,11 @@ func (v Views) Overview() M {
 	}
 	r["regions"] = regions
 	r["operations"] = recentOps
+	for _, row := range openAlerts {
+		if row["category"] == nil {
+			delete(row, "category")
+		}
+	}
 	r["alerts"] = openAlerts
 	return r
 }

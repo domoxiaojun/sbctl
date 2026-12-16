@@ -7,7 +7,10 @@ source ops/controller/bootstrap-controller.sh
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export SITE="$work/site" OTHER="$work/other" CALLED="$work/exec"
-mkdir -p "$SITE/data/control" "$OTHER/data/control" "$work/bin"
+export SNAPSHOT=sbctl-20261216T020000Z-42 RECORDED="$work/recorded"
+export TEST_IMAGE="sha256:$(printf '%064d' 1)"
+mkdir -p "$SITE/data/control" "$OTHER/data/control" "$work/bin" "$SITE/backups/$SNAPSHOT" "$SITE/config"
+printf 'fixture, never a real key\n' > "$SITE/config/master.key"
 unset SBCTL_COMPOSE_FILE SBCTL_ENV_FILE SBCTL_AGENT_LISTEN SBCTL_IMAGE SBCTL_ROOT SBCTL_TAILSCALE_IP
 # If the Compose plugin is installed, also validate the real template model.
 # "config" only resolves the YAML and variables, without creating any services.
@@ -42,8 +45,25 @@ case "$*" in
   'container ls -aq --filter label=com.docker.compose.project=sbctl-control') echo "${MEMBERS-abcdef012345}" ;;
   'container inspect '*working_dir*) echo "${OWNER:-$SITE}" ;;
   'container inspect '*/data/control*) echo "${CONTROL_DIR:-$SITE/data/control}" ;;
+  'container inspect '*/data/backups*) echo "$SITE/backups" ;;
+  'container inspect '*/run/secrets/master.key*) echo "$SITE/config/master.key" ;;
+  'container inspect '*'.Image'*) echo "$TEST_IMAGE" ;;
   'compose '*' ps -q api') echo abcdef012345 ;;
-  'exec abcdef012345 /opt/sbctl/bin/sbctl backup '*) touch "$CALLED"; echo '{}' ;;
+  "exec abcdef012345 /opt/sbctl/bin/sbctl backup --directory /data/backups --keep ${EXPECT_BACKUP_KEEP:-14}")
+    touch "$CALLED"; printf '{"directory":"/data/backups/%s"}\n' "$SNAPSHOT"
+    ;;
+  'run '*)
+    [[ "$*" == *"--network none"* && "$*" == *"--read-only"* && "$*" != *"$SITE/data/control"* &&
+       "$*" == *"$SITE/backups/$SNAPSHOT:/verify-backup:ro"* &&
+       "$*" == *"$TEST_IMAGE verify-backup --from /verify-backup --to /restore-verify/isolated --key-file /run/secrets/master.key" ]]
+    if [[ "${VERIFY_FAIL:-}" == "1" ]]; then echo "simulated isolated restore failure" >&2; exit 1; fi
+    echo "${VERIFY_PROOF-v2:fixture-proof}"
+    ;;
+  "exec -i abcdef012345 /opt/sbctl/bin/sbctl record-backup-verification --directory /data/backups --snapshot $SNAPSHOT --keep 1")
+    [[ "$(cat)" == "v2:fixture-proof" ]]
+    if [[ "${RECORD_FAIL:-}" == "1" ]]; then echo "simulated record failure" >&2; exit 1; fi
+    touch "$RECORDED"
+    ;;
   *) echo 'Unexpected Docker command' >&2; exit 1 ;;
 esac
 SH
@@ -79,3 +99,12 @@ CONTROL_DIR=$OTHER/data/control reject 'different Compose project' backup --veri
 backup >/dev/null
 [[ -f "$CALLED" ]]
 echo 'PASS controller preflight: local listener, saved image, project ownership, control volume and backup target'
+
+[[ ! -e "$RECORDED" ]]
+EXPECT_BACKUP_KEEP=0 VERIFY_FAIL=1 reject 'simulated isolated restore failure' backup --verify --keep 1
+EXPECT_BACKUP_KEEP=0 VERIFY_PROOF='not a sealed receipt' reject 'Missing authenticated recovery verification' backup --verify --keep 1
+EXPECT_BACKUP_KEEP=0 RECORD_FAIL=1 reject 'simulated record failure' backup --verify --keep 1
+[[ ! -e "$RECORDED" ]]
+output=$(EXPECT_BACKUP_KEEP=0 backup --verify --keep 1)
+[[ "$output" == *'Restore dry-run verification succeeded'* && "$output" != *'v2:fixture-proof'* && -f "$RECORDED" ]]
+echo 'PASS synthetic backup verification: exact read-only snapshot, gated private recording, no receipt in output'

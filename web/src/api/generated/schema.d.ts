@@ -1160,6 +1160,8 @@ export interface components {
         };
         /** Alert */
         Alert: {
+            /** @enum {string} */
+            category?: "config_sync" | "certificate" | "subscription";
             /** Id */
             id: string;
             /** Title */
@@ -2473,7 +2475,33 @@ export interface components {
             incomplete: boolean;
             size_bytes: number;
         };
+        SystemQueueHealth: {
+            pending: number;
+            oldest_seconds: number | null;
+        };
+        SystemOperationalHealth: {
+            lifecycle: components["schemas"]["SystemQueueHealth"] | null;
+            revoke: components["schemas"]["SystemQueueHealth"] | null;
+            publication: components["schemas"]["SystemQueueHealth"] | null;
+            disk_available_bytes: {
+                control: number | null;
+                traffic: number | null;
+                backup: number | null;
+            };
+            subscription_store: {
+                /** @enum {string} */
+                state: "readable" | "empty" | "unavailable" | "unknown";
+                sampled: boolean;
+            };
+            /** @enum {string} */
+            restore_state: "verified" | "unverified" | "unknown";
+            /** Format: date-time */
+            last_restore_verified_at: string | null;
+            /** Format: date-time */
+            last_restore_backup_at: string | null;
+        };
         SystemHealth: {
+            operational?: components["schemas"]["SystemOperationalHealth"];
             version: string;
             sqlite: string;
             journal: string;

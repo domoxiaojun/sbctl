@@ -167,7 +167,7 @@ func ControllerMain(args []string) int {
 				fail("HEALTHCHECK_FAILED", fmt.Sprintf("HTTP %d", resp.StatusCode), 503)
 			}
 			return
-		case "restore":
+		case "restore", "verify-backup":
 			f := argsFor(cmd, rest)
 			from := f.String("from", "", "")
 			dest := f.String("to", "", "")
@@ -175,6 +175,11 @@ func ControllerMain(args []string) int {
 			parsed(f, rest, 0)
 			if *from == "" || *dest == "" || *key == "" {
 				fail("CLI_USAGE", "需要 --from、--to 和 --key-file")
+			}
+			if cmd == "verify-backup" {
+				_, err := fmt.Fprintln(os.Stdout, verifyControllerBackup(*from, *dest, *key))
+				check(err)
+				return
 			}
 			restored := restoreController(*from, *dest, *key)
 			emit(M{"restored": true, "control_db": restored.ControlDB})
@@ -209,6 +214,17 @@ func ControllerMain(args []string) int {
 				fail("CLI_USAGE", "需要 --directory 备份目录")
 			}
 			emit(M{"directory": controllerBackup(s, *parent, *keep)})
+		case "record-backup-verification":
+			f := argsFor(cmd, rest)
+			parent := f.String("directory", "", "")
+			snapshot := f.String("snapshot", "", "")
+			keep := f.Int("keep", 0, "")
+			parsed(f, rest, 0)
+			if *parent == "" || !match(backupSnapshotName, *snapshot) {
+				fail("CLI_USAGE", "需要 --directory 和 --snapshot，并从标准输入读取恢复验证凭据")
+			}
+			recorded := recordBackupVerification(*parent, *snapshot, strings.TrimSpace(string(stdin(4096))), *keep, NewVault(s.KeyFile))
+			emit(M{"recorded": recorded})
 		case "initialize":
 			f := argsFor(cmd, rest)
 			name := f.String("login-name", "admin", "")

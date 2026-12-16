@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "version": "v0.0.0",
+  "commit": "0000000000000000000000000000000000000000",
+  "image": "ghcr.io/domoxiaojun/sbctl@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "agent_image": "ghcr.io/domoxiaojun/sing-box@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "previous_latest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "approved_for_latest": false,
+  "checked_at": "2000-01-01T00:00:00Z",
+  "checks": {
+    "compose_amd64": "not_run",
+    "compose_arm64": "not_run",
+    "paired_native": "not_run",
+    "restore_rollback": "not_run",
+    "two_node_canary": "not_run"
+  }
+}

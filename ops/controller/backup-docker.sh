@@ -24,6 +24,7 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+[[ "$KEEP" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo "Invalid backup retention count" >&2; exit 1; }
 
 # A bind mount checked on this host cannot validate a remote Docker context.
 unset DOCKER_CONTEXT
@@ -55,7 +56,11 @@ if [[ "$VERIFY" == "true" ]]; then
   }
 fi
 
-result=$(docker exec "$api_id" /opt/sbctl/bin/sbctl backup --directory /data/backups --keep "$KEEP")
+backup_keep=$KEEP
+# Do not let an unverified candidate displace the previous recovery point.
+# Verify-mode retention runs only after the authenticated receipt is recorded.
+if [[ "$VERIFY" == "true" ]]; then backup_keep=0; fi
+result=$(docker exec "$api_id" /opt/sbctl/bin/sbctl backup --directory /data/backups --keep "$backup_keep")
 printf '%s\n' "$result"
 
 if [[ "$VERIFY" == "true" ]]; then
@@ -73,7 +78,7 @@ if [[ "$VERIFY" == "true" ]]; then
     --user 10001:10001 --network none --tmpfs "/tmp:size=32m,mode=1777"
     -v "$host_backup_dir:/verify-backup:ro"
     -v "$key_file:/run/secrets/master.key:ro"
-    --entrypoint /bin/sh
+    --entrypoint /opt/sbctl/bin/sbctl
   )
   verify_tmp=""
   if [[ "$(id -u)" -eq 0 ]]; then
@@ -86,10 +91,12 @@ if [[ "$VERIFY" == "true" ]]; then
     verify_args+=(--tmpfs "/restore-verify:rw,uid=10001,gid=10001,mode=0700,size=512m")
   fi
 
-  docker run "${verify_args[@]}" "$image" -ceu '
-    /opt/sbctl/bin/sbctl restore --from /verify-backup --to /restore-verify/isolated --key-file /run/secrets/master.key
-    SBCTL_CONFIG=/restore-verify/isolated/server.toml /opt/sbctl/bin/sbctl doctor
-    rm -rf /restore-verify/isolated
-  '
+  proof=$(docker run "${verify_args[@]}" "$image" verify-backup --from /verify-backup \
+    --to /restore-verify/isolated --key-file /run/secrets/master.key)
+  [[ "${#proof}" -lt 4096 && "$proof" =~ ^v2:[A-Za-z0-9_-]+$ ]] || {
+    echo "Missing authenticated recovery verification; nothing recorded." >&2; exit 1;
+  }
+  printf '%s\n' "$proof" | docker exec -i "$api_id" /opt/sbctl/bin/sbctl record-backup-verification \
+    --directory /data/backups --snapshot "$backup_name" --keep "$KEEP" >/dev/null
   printf 'Restore dry-run verification succeeded for %s\n' "$host_backup_dir"
 fi

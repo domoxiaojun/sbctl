@@ -1,5 +1,7 @@
 # sbctl 开发文档审查记录
 
+> **历史审查记录（2026-11-14）。文中的 OpenSSH、宿主双账号及部署参数属于旧设计，请勿作为现行安装步骤。** 现行部署、验收及放量请见[运维速查](operator-quick-reference.md)。
+
 日期：2026 年 11 月 14 日。范围：[产品开发方案](product-development-plan.md) 0.3 至 0.4；审查及修订文档，不实施代码或服务器部署。
 
 结论：保留常驻管理 VPS、Tailscale 加受限 OpenSSH、节点持久记账及静态订阅的总体架构；按用户新确认的方向改为服务器端业务容器部署，保留 React、TypeScript、Vite、Tailwind CSS、shadcn/ui 后台。发现的问题已补入对应规格、任务和验收项；一项影响节点可用性的异常策略留待 M2 前决定。

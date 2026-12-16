@@ -186,3 +186,26 @@ CREATE TRIGGER IF NOT EXISTS alert_webhook_changed AFTER UPDATE OF state,severit
    SELECT * FROM alert_webhook_current WHERE alert_id=NEW.id;
   DELETE FROM alert_webhook_incidents WHERE alert_id=NEW.id AND NEW.state='resolved';
  END;
+
+-- Record when a subscription enters its current unresolved publication or
+-- withdrawal state. Never backdate pending work left by an older controller.
+CREATE TABLE IF NOT EXISTS subscription_pending_since (
+ user_id TEXT PRIMARY KEY REFERENCES subscriptions(user_id) ON DELETE CASCADE,
+ since_at TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS subscription_pending_on_insert
+AFTER INSERT ON subscriptions WHEN NEW.state IN ('pending','revoke_pending')
+BEGIN
+ INSERT INTO subscription_pending_since(user_id,since_at)
+ VALUES(NEW.user_id,strftime('%Y-%m-%dT%H:%M:%fZ','now'));
+END;
+CREATE TRIGGER IF NOT EXISTS subscription_pending_on_transition
+AFTER UPDATE OF state ON subscriptions WHEN OLD.state<>NEW.state AND (OLD.state IN ('pending','revoke_pending') OR NEW.state IN ('pending','revoke_pending'))
+BEGIN
+ DELETE FROM subscription_pending_since WHERE user_id=NEW.user_id;
+ INSERT INTO subscription_pending_since(user_id,since_at)
+ SELECT NEW.user_id,strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE NEW.state IN ('pending','revoke_pending');
+END;
+CREATE INDEX IF NOT EXISTS subscriptions_by_state ON subscriptions(state,user_id);
+CREATE INDEX IF NOT EXISTS outbox_unfinished ON outbox(operation_id,node_id) WHERE state<>'done';
+CREATE INDEX IF NOT EXISTS node_jobs_unfinished ON node_jobs(created_at) WHERE state IN ('queued','running');

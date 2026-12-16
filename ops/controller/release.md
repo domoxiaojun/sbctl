@@ -6,12 +6,20 @@
 
 ## 发行流程
 
-1. 同步 `internal/sbctl/common.go` 和 OpenAPI 的版本；Compose 默认保持 `latest`，不随补丁版本修改。
-2. 更新执行计划，按修改类型运行必要检查。推送同版本 `vX.Y.Z` 标签触发 `.github/workflows/release.yml`。
-3. CI 执行 Go 竞争检测、前端契约/测试/构建、amd64 浏览器流程、两种架构镜像启动检查，再推送各架构镜像。
-4. 两种架构都通过后发布版本标签和 `latest`，GitHub Release 提供主控静态程序包、SHA-256 校验文件及记录镜像 digest/源码提交的 `release.json`。
+1. 同步 `internal/sbctl/common.go` 和 OpenAPI 版本。推送新的 `vX.Y.Z` 或 `vX.Y.Z-rc.N` 标签触发 [Release sbctl](../../.github/workflows/release.yml)。不要复用指向不同提交的版本号。
+2. 原有 Go 竞争检测、前端检查、amd64 浏览器流程及两架构容器冒烟通过后，流水线核对每个构建的提交与架构清单。先在该次运行专用索引上检查两种平台各自的镜像摘要，再给同一索引加精确版本标签。精确版本已存在却指向其他摘要时拒绝覆盖；服务认证/网络故障不视为标签不存在。
+3. GitHub Release 提供 Linux amd64/arm64 静态程序包与各自 SHA-256、镜像 `manifest.json`、以及 `release.json`。其中 `commit` 是实际构建提交，`image` 是可直接部署的主控 OCI 摘要；`agent_image` 指向该主控源码内置的配套节点摘要，`platform_manifests` 是两份经过构建校验的实际平台清单。RC 继续标记为预发行，正式版本可按标签安装。**两种标签都不自动改变 GHCR 的 `:latest` 或 GitHub Release 的 Latest。**
 
-工作流只在 `domoxiaojun/sbctl` 的版本标签运行；所有 Actions 固定提交，发布权限限制在相应 job。构建上下文仅包含指定程序和 `web/dist`，不包含配置、密钥、数据库、运维快照或源码。不要移动已发布版本标签；失败需修改代码时使用新的补丁版本。
+工作流只在 `domoxiaojun/sbctl` 的版本标签运行；所有 Actions 固定提交，发布权限限制在相应 job。构建上下文仅包含指定程序和 `web/dist`，不包含配置、密钥、数据库或运行记录。若已写精确 OCI 标签但 GitHub Release 创建失败，先核对实际摘要；本工作流不会尝试移动标签，构建摘要不同则使用新补丁版本。
+
+## 稳定标签提升
+
+1. 在隔离环境对**相同的提交、主控镜像和配套节点镜像**完成 amd64 与 arm64 主控 Compose 冷启动、原生配对、隔离恢复/回退与双节点试点。现有 Compose 接入 CI 使用原生主控加容器节点，不等于完整主控冷启动；本机脚本预检、合成流程和未执行的检查不能作为实机回执。
+2. 从 [审批证据模板](evidence/stable.example.json) 复制一份到 `ops/controller/evidence/stable/vX.Y.Z.json`，记录核对过的精确版本、完整提交 SHA、两项固定镜像引用、核对时间和原 GHCR `:latest` 摘要（第一次且确实没有该标签才填 `absent`）。只给实做通过项填 `passed`，未执行保留 `not_run`，结果不明或失败一律不提升。不要放密码、令牌、真实用户、地址、备份内容或完整日志。按仓库评审流程确认后再设 `approved_for_latest: true` 并合并到 `main`。
+3. 有发布权限的操作者从 `main` 手动运行 [Promote audited sbctl stable release](../../.github/workflows/promote-stable.yml)，填同一版本、完整 SHA、候选 `sha256:` 摘要及审批对应的旧 `latest`，勾选确认。工作流只接收已发布的非 RC，核对 Git 标签、审批记录、发行清单、配套节点摘要以及仓库中实际镜像，旧指针已变化或版本比 GitHub Latest 旧时拒绝执行。
+4. GHCR 与 GitHub Release 是两个系统，不保证一次原子更新。只有两个指针都指向目标才报告成功。如果 GHCR 已提升但 GitHub 未确认，先对照本次运行记录和实际指针；在候选和原批准未变化时可使用**相同输入**重新运行补齐，不自动回滚。应急回退只在目标部署中选用记录的旧镜像摘要和配套恢复点；不要挪动已发布精确标签或用普通提升流程倒退 Latest。
+
+本地可运行 `bash scripts/release-gate-test.sh` 检查守卫与格式。它不调用仓库、镜像仓库、Docker 或真实节点。
 
 ## 当前单主控升级与回退
 
