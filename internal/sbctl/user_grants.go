@@ -212,11 +212,11 @@ func (c *Control) publishUserWithBatch(d *DB, u M, batch *PublicIndexBatch, usag
 	var qView UserQuotaView
 	totalsOK := false
 	if len(usage) > 0 && usage[0] != nil {
-		var ok bool
-		qView, ok = usage[0][uid]
-		if !ok {
-			qView = computeUserQuotaView(rawManagedTraffic{}, loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
-		}
+		prefetched := usage[0][uid]
+		// Only raw monotonic counters survive the wait for publication. A quota
+		// reset or edit may have committed since the cached view was computed.
+		raw := rawManagedTraffic{Upload: prefetched.RawUpload, Download: prefetched.RawDownload}
+		qView = computeUserQuotaView(raw, loadUserQuotaBaselines(d, uid)[uid], str(mgmt["quota_limit_bytes"]))
 		totalsOK = true
 	} else {
 		rawTotals, err := loadManagedUserTotals(c.Settings.TrafficDB)

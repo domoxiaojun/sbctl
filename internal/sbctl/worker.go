@@ -421,6 +421,22 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 		}
 	}
 }
+
+// A scheduled warning must not reopen an alert after a quota reset or edit.
+// Only carry the sampled counters across the gap between read and write.
+func reconcileSampledQuotaNotice(d *DB, user string, raw rawManagedTraffic) {
+	row := d.One("SELECT u.status,m.quota_limit_bytes FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", user)
+	if row == nil || row["status"] == "disabled" {
+		return
+	}
+	current := computeUserQuotaView(raw, loadUserQuotaBaselines(d, user)[user], str(row["quota_limit_bytes"]))
+	if current.State != "exceeded" {
+		reconcileUserQuotaAlert(d, user, current)
+	}
+	// An updated limit can make this sample exceed quota; the existing
+	// auto-disable path, not a warning write, owns that transition.
+}
+
 func (w *Worker) Reconcile() {
 	c := w.Control
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
@@ -513,7 +529,7 @@ func (w *Worker) Reconcile() {
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			for _, item := range quotaAlerts {
 				if item.view.State == "warning" || openQuotaAlerts["user-quota:"+item.id] {
-					reconcileUserQuotaAlert(d, item.id, item.view)
+					reconcileSampledQuotaNotice(d, item.id, rawTotals[item.id])
 				}
 			}
 		})

@@ -32,6 +32,11 @@ jobs:
           node-version-file: .node-version
       - name: Verify Go
         run: make check
+      - name: Verify HTTP lifecycle with two test Agents
+        timeout-minutes: 3
+        run: |
+          go build -o "$RUNNER_TEMP/sbctl-http-smoke" ./cmd/sbctl
+          node scripts/http-lifecycle-smoke.mjs "$RUNNER_TEMP/sbctl-http-smoke"
       - name: Verify frontend
         run: |
           npm install --global pnpm@12.18.0
