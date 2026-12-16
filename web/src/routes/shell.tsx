@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input } from 'antd'
-import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, Network, PanelLeftClose, PanelLeftOpen, Server, Settings2, Sun, Users } from 'lucide-react'
+import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Server, Settings2, Sun, Users } from 'lucide-react'
 import { api, ApiError, isDemo } from '@/api/client'
 import type { Node, Operation, User } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -44,7 +44,12 @@ function activeRoute(path: string) {
 
 export function Brand() {
   return <div className="brand">
-    <span className="brand-mark"><Network size={21} strokeWidth={1.9} /></span>
+    <span className="brand-mark" aria-hidden="true">
+      <svg viewBox="0 0 28 28" fill="none" width="26" height="26">
+        <path d="M3 16h5l3.1-8 5.1 13 3.2-7H25" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx="23" cy="8" r="1.5" fill="currentColor" />
+      </svg>
+    </span>
     <span className="brand-wordmark"><strong>sbctl</strong><small>运维控制台</small></span>
   </div>
 }
@@ -142,7 +147,7 @@ function ConsoleNavigation({ pathname, compact, mobile, onNavigate, account }: {
       <div className="profile">
         <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
         <div className="profile-text"><strong title={account.displayName}>{account.displayName}</strong>{account.displayName !== '管理员' && <small>管理员</small>}</div>
-        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} />} loading={account.loggingOut} onClick={account.onLogout} />
+        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} color="#bac7bd" />} loading={account.loggingOut} onClick={account.onLogout} />
       </div>
       {account.logoutError && <p role="alert" className="field-error">{account.logoutError.message}</p>}
     </div>
@@ -210,14 +215,14 @@ function ConsoleLayout(account: AccountProps) {
           <Breadcrumb pathname={pathname} />
         </div>
         <div className="topbar-actions">
-          {isDemo && <span className="console-preview-badge"><FlaskConical size={13} />演示环境</span>}
+          {isDemo && <span className="console-preview-badge" title="数据与操作仅供演示，不连接服务器"><FlaskConical size={13} />演示环境<span className="sr-only">，数据与操作仅供演示，不连接服务器</span></span>}
           <Button type="text" aria-label={themeLabel} title={themeLabel}
             onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
             icon={resolvedTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />} />
         </div>
       </header>
       {offline && <Alert type="warning" title="浏览器已离线。恢复联网后将自动同步。" showIcon className="mx-5 mt-4" />}
-      {isDemo && <div className="demo-banner"><FlaskConical size={14} /><span><strong>演示模式</strong><span className="demo-separator">/</span>数据与操作仅用于体验，不会连接服务器。</span></div>}
+
       <main id="main-content" tabIndex={-1} className="main-content"><PendingRequestNotice /><Outlet /></main>
       <footer className="app-footer"><span>sbctl <span className="footer-divider">/</span> 运维控制台</span><span>显示时区：{tzLabel}</span></footer>
     </div>

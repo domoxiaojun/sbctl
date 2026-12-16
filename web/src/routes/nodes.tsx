@@ -214,13 +214,18 @@ export function NodesPage() {
     { id: 'protocol', label: '协议入口', render: n => <ProtocolSummary node={n} /> },
     { id: 'users', label: '授权用户', render: n => <span className="tabular-nums">{n.users_count} 位</span> },
   ], [listSearch])
-  return <>
-    <PageHeader title="节点与协议" description="查看各节点的控制通道、实时流量和月度配额。进入节点可管理协议配置或追踪任务。" action={<div className="flex flex-wrap items-center gap-2">
+  return <div className="signal-node-workspace">
+    <p className="signal-kicker"><span aria-hidden="true" />FLEET INVENTORY</p>
+    <PageHeader title="节点与协议" description="查看连接状态与配额，进入单个节点管理协议和任务。" action={<div className="flex flex-wrap items-center gap-2">
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />添加节点</Link>
     </div>} />
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <section className="panel overflow-hidden" aria-label="节点目录">
+    <section className="panel signal-node-directory overflow-hidden" aria-label="节点目录">
+      <header className="signal-section-head">
+        <h2><Server size={17} />节点目录</h2>
+        {query.data && !query.error && <span className="signal-node-count">匹配 <strong>{query.data.total}</strong> 台</span>}
+      </header>
       <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={true} />
       <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>
         {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
@@ -247,7 +252,7 @@ export function NodesPage() {
         </>}
       </NodeBatch>
     </section>
-  </>
+  </div>
 }
 
 const nodeViews = [
@@ -281,12 +286,15 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const back = <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>
   if (!n) return <>{back}<DataState loading={nodeQuery.isPending} error={nodeQuery.error} retry={() => nodeQuery.refetch()} /></>
 
-  return <>
+  return <div className="signal-node-workspace">
     {back}
-    <PageHeader title={n.name} description={`${n.id} · ${n.location}`} action={<div className="flex flex-wrap items-center gap-2">
+    <div className="signal-node-identity">
+      <p className="signal-kicker"><span aria-hidden="true" />NODE WORKSPACE</p>
+      <PageHeader title={n.name} description={`${n.id} · ${n.location}`} action={<div className="flex flex-wrap items-center gap-2">
       <NodeStatusBadge node={n} />
       <Link to="/usage" search={{ node: nodeId, traffic_view: 'ledger' }} className="workspace-link">查看节点流量 <ArrowUpRight size={15} /></Link>
-    </div>} />
+      </div>} />
+    </div>
     {nodeQuery.error && <StaleErrorBanner error={nodeQuery.error} onRetry={() => { void nodeQuery.refetch() }} />}
     <div className="mb-4"><WorkspaceTabs label="节点工作区" options={nodeViews} value={view} onChange={select} /></div>
     <LedgerRecovery node={n} ledger={ledgerQuery.data} readError={ledgerQuery.error} showDetails={view === 'status'} onViewStatus={() => { void select('status') }} />
@@ -301,7 +309,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
       </div>
     </div>}
     {view === 'tasks' && <NodeTasks nodeId={nodeId} />}
-  </>
+  </div>
 }
 
 type LedgerStatus = Schema['NodeLedgerStatus']
