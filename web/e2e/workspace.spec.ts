@@ -16,7 +16,11 @@ for (const width of [375, 1440]) test(`板块职责、协议清单和双向跳�
   await expect(page.getByRole('button', { name: /选择统计日期/ })).toHaveCount(0)
   if (width === 375) await page.getByRole('button', { name: '打开导航', exact: true }).click()
   const nav = page.getByRole('navigation', { name: width === 375 ? '移动导航' : '主导航' })
-  for (const label of ['工作台', '运维', '系统']) await expect(nav.getByText(label, { exact: true })).toBeVisible()
+  for (const label of ['工作台', '运维', '系统']) {
+    const group = nav.getByRole('group', { name: label, exact: true })
+    await expect(group).toBeVisible()
+    expect(await group.getByRole('link').count()).toBeGreaterThan(0)
+  }
   await nav.getByRole('link', { name: '节点与协议', exact: true }).click()
   await expect(page.getByRole('heading', { name: '节点与协议' })).toBeVisible()
   await page.getByRole('textbox', { name: '搜索节点名称或编号…' }).fill(n.name)
