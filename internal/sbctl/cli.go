@@ -27,6 +27,43 @@ func stdin(limit int) []byte {
 	}
 	return b
 }
+
+// Persist the private output before committing a password change. If the
+// process dies in between, an unused file may remain, but an already committed
+// password is never lost. Retry with a new path after checking the account.
+func applyAdminPassword(path string, apply func(string)) {
+	if path == "" {
+		apply(strings.TrimSuffix(string(stdin(8192)), "\n"))
+		return
+	}
+	parent := filepath.Dir(path)
+	check(os.MkdirAll(parent, 0700))
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	if os.IsExist(err) {
+		fail("PASSWORD_FILE_EXISTS", "密码文件已存在，请指定新的路径")
+	}
+	check(err)
+	defer f.Close()
+	created, err := f.Stat()
+	check(err)
+	applied := false
+	defer func() {
+		if !applied {
+			if current, err := os.Lstat(path); err == nil && os.SameFile(created, current) {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	password := token(24)
+	_, err = f.WriteString(password + "\n")
+	check(err)
+	check(f.Sync())
+	check(f.Close())
+	syncBackupDir(parent)
+	apply(password)
+	applied = true
+}
+
 func emit(v any) { _, e := os.Stdout.Write(append(canonical(v), '\n')); check(e) }
 func argsFor(name string, args []string) *flag.FlagSet {
 	f := flag.NewFlagSet(name, flag.ContinueOnError)
@@ -197,19 +234,9 @@ func ControllerMain(args []string) int {
 			c := NewControl(s)
 			c.initialize(fresh)
 			Traffic{s.TrafficDB, s.TrafficSnapshot}.initialize(fresh)
-			password := ""
-			if *fromStdin {
-				password = strings.TrimSuffix(string(stdin(8192)), "\n")
-			} else {
-				if exists(*file) {
-					fail("PASSWORD_FILE_EXISTS", "初始密码文件已存在")
-				}
-				password = token(24)
-			}
-			CreateAdmin(s, *name, "管理员", password)
-			if *file != "" {
-				atomicWrite(*file, []byte(password+"\n"), 0600)
-			}
+			applyAdminPassword(*file, func(password string) {
+				CreateAdmin(s, *name, "管理员", password)
+			})
 			fmt.Println("管理员与控制库已初始化")
 		case "reset-password":
 			f := argsFor(cmd, rest)
@@ -220,19 +247,9 @@ func ControllerMain(args []string) int {
 			if *fromStdin == (*file != "") {
 				fail("CLI_USAGE", "选择 --password-stdin 或 --password-file")
 			}
-			password := ""
-			if *fromStdin {
-				password = strings.TrimSuffix(string(stdin(8192)), "\n")
-			} else {
-				if exists(*file) {
-					fail("PASSWORD_FILE_EXISTS", "密码文件已存在，请指定新的路径")
-				}
-				password = token(24)
-			}
-			ResetAdminPassword(s, *name, password)
-			if *file != "" {
-				atomicWrite(*file, []byte(password+"\n"), 0600)
-			}
+			applyAdminPassword(*file, func(password string) {
+				ResetAdminPassword(s, *name, password)
+			})
 			fmt.Println("管理员密码已重置，该账号的全部会话已失效")
 		case "reset-totp":
 			f := argsFor(cmd, rest)

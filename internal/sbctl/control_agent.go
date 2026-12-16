@@ -1087,6 +1087,9 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 		needsHeartbeat := lastHeartbeat.IsZero() || time.Since(lastHeartbeat) >= agentHeartbeatIntervalSecs*time.Second
 		var ready bool
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			// An idle poll can replace the active long-poll session even when
+			// there is nothing to claim. Do not rely on a pre-handoff cache.
+			requireCurrentAgent(d, nodeID, tokHash)
 			ts := timestamp()
 			ready = d.One("SELECT id FROM agent_commands WHERE node_id=? AND ((state='queued' AND (expires_at=0 OR expires_at>=?)) OR (state='running' AND lease_until<? AND (expires_at=0 OR expires_at>=?))) ORDER BY created_at,id LIMIT 1", nodeID, ts, ts, ts) != nil
 		})
@@ -1217,10 +1220,10 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		fail("NODE_IDENTITY", "遥测节点身份不匹配", 409)
 	}
 	ver := strings.TrimSpace(str(input["version"]))
+	tokenHash := hashToken(tok)
 	versionChanged := ver != "" && ver != auth.version && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00")
 	cutoff := nowMinus(agentHeartbeatIntervalSecs)
 	if versionChanged || auth.lastSeen <= cutoff {
-		tokenHash := hashToken(tok)
 		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			requireCurrentAgent(d, nodeID, tokenHash)
@@ -1290,14 +1293,23 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 
 	ifaceStatus := ""
 	var ledgerChangedErr error
+	// A report can wait behind another writer while the node is replaced.
+	// Recheck once we own the traffic writer, including between heartbeats.
+	checkRegistration := func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) { requireCurrentAgent(d, nodeID, tokenHash) })
+	}
 	if hasSnap || valid || hasIface {
 		ingestErr := Attempt(func() {
 			transaction(t.Path, true, func(d *DB) {
+				checkRegistration()
 				if hasSnap {
 					t.ingestSampleTx(d, nodeID, snap, "", measured, received)
 					ackMinute = receiveFinishedMinutesTx(d, nodeID, snap.LedgerID, completeMinutes, received)
 					if hasConns {
-						ackedSeq = ingestConnectionBatchTx(d, nodeID, snap.LedgerID, afterSeq, nextSeq, connGap, items)
+						// A replay can be behind the durable cursor. The Agent
+						// requires an exact acknowledgement of this page only.
+						cursor := ingestConnectionBatchTx(d, nodeID, snap.LedgerID, afterSeq, nextSeq, connGap, items)
+						ackedSeq = min(cursor, nextSeq)
 					}
 				} else if valid {
 					recordLiveMinute(d, nodeID, measured, received)
@@ -1357,6 +1369,9 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		} else if hasSnap {
 			c.hub().publishTelemetry(t)
 		}
+	} else {
+		// Config-only reports can also change the worker's fast path.
+		checkRegistration()
 	}
 
 	c.hub().applyLive(

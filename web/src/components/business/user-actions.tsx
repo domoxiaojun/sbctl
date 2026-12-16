@@ -16,12 +16,8 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { DataState } from './common'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
-const GIB = 1073741824n
-function gibTextToBytes(raw: string): string {
-  const n = Number(raw.trim())
-  if (!Number.isFinite(n) || n <= 0) return '0'
-  return (BigInt(Math.round(n * 100)) * GIB / 100n).toString()
-}
+import { gibToQuotaBytes } from '@/lib/quota'
+
 function localInputToRFC3339(raw: string): string | null {
   return parseDateTimeLocalInput(raw)
 }
@@ -40,7 +36,7 @@ export function CreateUserButton() {
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
   const mutation = useMutation({ mutationFn: async (data: z.infer<typeof createSchema>) => {
     const expires_at = localInputToRFC3339(data.expires_local ?? '')
-    const quota_limit_bytes = gibTextToBytes(data.quota_gib ?? '0')
+    const quota_limit_bytes = gibToQuotaBytes(data.quota_gib ?? '0')
     return submitUserRequest('create_user', key => api.createUser({
       display_name: data.display_name,
       note: data.note,
@@ -54,12 +50,12 @@ export function CreateUserButton() {
     await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } })
   } })
   return <><Button onClick={() => { mutation.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent className="sm:max-w-lg" showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>添加用户</DialogTitle><DialogDescription>分配独立身份和节点访问权限。{isDemo ? '当前操作仅作用于演示数据。' : '配置完成后可交付订阅。'}</DialogDescription></DialogHeader>
-    <form onSubmit={form.handleSubmit(data => mutation.mutate(data))} className="space-y-5" noValidate>
+    <form onSubmit={form.handleSubmit(data => mutation.mutate(data))} className="space-y-5">
       <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!form.formState.errors.display_name} aria-describedby="name-error" {...form.register('display_name')} /><p id="name-error" className="field-error" role="alert">{form.formState.errors.display_name?.message}</p></div>
       <fieldset><legend className="mb-2 text-sm font-medium">授权节点组</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <Controller name="group_ids" control={form.control} render={({ field }) => <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={field.value.includes(group.id)} onCheckedChange={checked => field.onChange(checked ? [...field.value, group.id] : field.value.filter(id => id !== group.id))} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>} />}<p className="field-error" role="alert">{form.formState.errors.group_ids?.message}</p></fieldset>
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="field"><Label htmlFor="user-expires">到期时间 <span className="text-muted-foreground font-normal">留空永不过期</span></Label><Input id="user-expires" type="datetime-local" {...form.register('expires_local')} /></div>
-        <div className="field"><Label htmlFor="user-quota-gib">流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="user-quota-gib" type="number" min="0" step="0.5" placeholder="0" {...form.register('quota_gib')} /></div>
+        <div className="field"><Label htmlFor="user-quota-gib">流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="user-quota-gib" type="number" min="0" step="any" placeholder="0" {...form.register('quota_gib')} /></div>
       </div>
       <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" {...form.register('note')} /><p className="field-error" role="alert">{form.formState.errors.note?.message}</p></div>
       {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}

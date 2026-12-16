@@ -386,7 +386,7 @@ func (v Views) User(id string) M {
 
 func (v Views) usersWhere(filterID string) []M {
 	t := v.Telemetry()
-	rawTotals := rawManagedUserTotals(v.Settings.TrafficDB)
+	rawTotals, totalsErr := loadManagedUserTotals(v.Settings.TrafficDB)
 	var users []M
 	var baselines map[string]userQuotaBaseline
 	grants, nodes, regions := map[string][]string{}, map[string][]string{}, map[string][]string{}
@@ -412,6 +412,10 @@ func (v Views) usersWhere(filterID string) []M {
 		u["archived"] = u["archived_at"] != nil
 		ns := unique(nodes[id])
 		q := computeUserQuotaView(rawTotals[id], baselines[id], str(u["quota_limit_bytes"]))
+		if totalsErr != nil {
+			// Keep the wire shape stable, but do not present missing counters as measured zero.
+			q.State = "unknown"
+		}
 		merge(u, M{
 			"group_ids":            unique(grants[id]),
 			"node_count":           len(ns),

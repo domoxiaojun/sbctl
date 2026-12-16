@@ -34,12 +34,16 @@ Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中�
 
 仓库提供了全自动化一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)，以及生产反代配置模板（[nginx-site.example.conf](nginx-site.example.conf) / [Caddyfile.example](Caddyfile.example)）（早期宿主初始化脚本 `prepare_control.sh` 等已归档至 [../legacy/](../legacy/)）：
 
-1. 核对所选版本的 GitHub Release、提交号与 `release.json` 后，在装有 Docker Compose v2 和 `flock` 的 Linux 主机执行（替换域名及 Tailscale 地址）：
+1. 核对所选版本的 GitHub Release、提交号与 `release.json` 后，在装有本地 Docker（`/var/run/docker.sock`）、Compose v2、`jq`、`flock` 和 Tailscale 的 Linux 主机执行（替换域名及 Tailscale 地址）：
 
    ```sh
    image=$(jq -er '.image | select(test("^ghcr[.]io/domoxiaojun/sbctl@sha256:[0-9a-f]{64}$"))' release.json) &&
      sudo SBCTL_IMAGE="$image" SBCTL_DOMAIN=panel.example.com SBCTL_TAILSCALE_IP=100.64.0.9 bash ops/controller/bootstrap-controller.sh
    ```
+
+   **未发布的候选代码不能用上述正式版镜像代替。** 如已在独立测试主控上构建本地候选镜像，运行脚本时显式传入 `SBCTL_IMAGE=sbctl:canary-<提交短号>` 和 `SBCTL_LOCAL_ONLY=1`。此时脚本要求镜像在本机存在且不是 `latest`，初始化与启动均使用 `--pull never`。这个开关只管本次主控引导，不替代系统构建依赖或节点镜像准备。之后手动重建测试容器也要使用 `docker compose up -d --pull never`。
+
+   首装前脚本会核对本机 Tailscale IPv4、实际 Compose 监听、镜像、配置与双库挂载，以及同名项目（包括已停容器）的所属目录。首装可通过 `SBCTL_AGENT_LISTEN=<本机 Tailscale IPv4>:<端口>` 指定其他 Agent 端口，写入 `.env`、`agent_control_url` 和启动探针。已有 `.env` 的镜像、项目名或监听与环境覆盖不一致时，先核对并修改持久配置；已有 `server.toml` 不自动改写，变更地址时同时核对 `agent_control_url` 与现有节点。不要用同机换目录的方式并行部署另一套主控。
 
    脚本自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码，规避只读空文件挂载问题后拉起 `api` 与 `subscriptions` 两个容器，最后联合检查 `127.0.0.1:18100/readyz`、`127.0.0.1:18101/healthz` 与 Tailscale Agent 端口就绪。
 2. 如需自定义主控参数，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，可配置 `max_connection_rows`、`tls_auto_check_hours`、`alert_webhook_secret` 等）后重启主控服务。
@@ -81,27 +85,23 @@ HTTPS 站点由用户部署。应用仍允许配置来源如 `https://sbctl.exam
 
 需要更换管理员密码时，在 ovhus 执行 `SBCTL_CONFIG=/opt/sbctl/config/server.host.toml sbctl reset-password --password-file /opt/sbctl/config/admin.reset`（生成新的随机密码并写入该文件，文件须不存在），或用 `--password-stdin` 从标准输入提供至少 12 个字符的密码。重置会结束该账号的全部会话并清空登录限流计数。
 
-通过已有维护连接读取初始密码：
+使用容器冷启动时不要求宿主机已安装 sbctl 或生成 `server.host.toml`。在主控宿主机的受控 root 终端读取 `config/admin.initial`，首次登录后改密并移除初始密码文件，勿写入操作日志。默认路径下检查：
 
 ```sh
-ssh ovhus 'cat /opt/sbctl/config/admin.initial'
+cd /opt/sbctl
+docker compose ps
+docker compose exec -T api /opt/sbctl/bin/sbctl doctor
+curl -fsS http://127.0.0.1:18100/readyz
+curl -fsS http://127.0.0.1:18101/healthz
 ```
 
-以下命令在 ovhus 执行：
-
-```sh
-SBCTL_CONFIG=/opt/sbctl/config/server.host.toml sbctl doctor
-docker compose -f /opt/sbctl/compose.yaml ps
-docker compose -f /opt/sbctl/compose.yaml logs --tail 30 api
-curl http://127.0.0.1:18100/healthz
-curl http://127.0.0.1:18101/healthz
-```
+另从每台测试节点检查 `http://<主控 Tailscale IPv4>:<Agent 端口>/healthz`。只在主控本机检查不代表节点能直连。运行 `bash scripts/controller-preflight-test.sh` 可离线验证引导守卫；它不用真实 Docker 启动容器，不能替代首次实机冷启动和隔离恢复。
 
 ## 单容器节点（零 SSH）
 
 每台 VPS 使用 Docker Compose 运行带内嵌 Agent 的定制 sing-box。添加节点时可选择以下流程。[Compose 模板](sing-box.compose.example.yaml)
 
-1. **准备 VPS。** 在目标 Linux VPS 安装 Docker Compose，接入 Tailscale 并确认能访问主控的管理 API。在主控配置 `agent_control_url` 可预填管理地址，未配置时界面使用浏览器当前地址，可在高级设置中更改。主控默认使用发行版配套的 `v1.14.4-sbctl.3` 镜像摘要；后续可在 `agent_image` 指定同一 GHCR 仓库的已验证 SHA-256 摘要。新设置用于此后新登记的 VPS，已有登记重签或重放时使用登记时保存的镜像。
+1. **准备 VPS。** 在目标 Linux VPS 安装 Docker Compose，接入 Tailscale 并确认能直连主控的 Agent 专用地址。分离监听时，在主控配置 `agent_control_url` 或在高级设置中显式填写该地址，不能使用浏览器管理页面的公网来源。主控默认使用发行版配套的 `v1.14.4-sbctl.3` 镜像摘要；后续可在 `agent_image` 指定同一 GHCR 仓库的已验证 SHA-256 摘要。新设置用于此后新登记的 VPS，已有登记重签或重放时使用登记时保存的镜像。
 2. **部署新节点。** 在“添加节点 → 新 VPS 快速部署”选择主机与节点组，复制生成的命令，在目标 VPS 的 root 终端粘贴一次。安装命令核对 Tailscale 地址，使用固定的双架构镜像摘要，在空目录创建初始配置和状态卷，并将 Compose 保存到 `/opt/sbctl/node-deployment/compose.yaml`。节点注册码 15 分钟有效；超时可从节点详情重签，并在同一 VPS 执行新命令。
 3. **确认上线。** 主控分别显示 Agent 注册、自动只读检查和累计采样。如需首次部署时同时开通业务，可在「免 SSH 首启协议预设」中直接勾选 VLESS Reality、Shadowsocks 2022，或启用“部署首个 AnyTLS 入口 / 共享 TLS 证书”并填入公网域名、端口（仅使用共享 TLS 预设时 AnyTLS 端口可设 0）及证书/私钥绝对路径。推荐保持“目录挂载（`mount_dir`）”勾选以直接挂载 `/etc/letsencrypt` 或父目录，兼容 Certbot / acme.sh 自动续期。初始用户列表为空；授权或批量添加用户后即可交付订阅。仅管理模式的初始配置只包含 direct 出站。
 4. **已有部署和升级。** 新机安装命令会保护原配置、持久卷和同名容器；已有定制容器使用原 Compose 加入主控地址、节点 ID、注册码与状态卷后选择“检查与接管在线容器”。换镜像或更名由目标 VPS 的 Compose 完成，随后核对节点身份、构建标识、账本连续性和采样。

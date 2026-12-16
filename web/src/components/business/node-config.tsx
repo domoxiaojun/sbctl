@@ -45,33 +45,62 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     return () => controller.abort()
   }, [nodeId])
   const config = useQuery({ queryKey: ['node-config', nodeId], queryFn: ({ signal }) => api.nodeConfig(nodeId, signal) })
-  const [view, setView] = useState<View | null>(null), [section, setSection] = useState<Section>('route'), [drafts, setDrafts] = useState<Partial<Record<Section, string>>>({})
+  const [snapshot, setSnapshot] = useState<{ view: View; version: number } | null>(null)
+  const [section, setSection] = useState<Section>('route'), [drafts, setDrafts] = useState<Partial<Record<Section, string>>>({})
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [saved, setSaved] = useState('')
-  const base = (extra: Partial<Schema['NodeJobInput']>) => ({ draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '', ...extra }) as Schema['NodeJobInput']
+  const view = snapshot?.view
+  const stale = !!snapshot && (snapshot.version !== config.data?.version || !!config.error)
   const refresh = () => { for (const query of [['node-jobs', nodeId], ['node-config', nodeId], ['node', nodeId]]) void client.invalidateQueries({ queryKey: query }) }
-  const loaded = (next: View) => { setView(next); setDrafts({}) }
-  const read = useMutation({ gcTime: 0, mutationFn: async () => (await runNodeJob(base({ kind: 'config' }), crypto.randomUUID(), abortRef.current?.signal)).result as View, onSuccess: loaded, onSettled: refresh })
-  const save = useMutation({ gcTime: 0, mutationFn: async (change: Schema['ConfigChange']) => {
-    const sig = abortRef.current?.signal
-    await runNodeJob(base({ kind: 'config_change', config_change: change }), key, sig)
-    // 保存后版本已变化；重新读取以取得下一次修改所需的版本。
-    return (await runNodeJob(base({ kind: 'config' }), crypto.randomUUID(), sig)).result as View
-  }, onSuccess: next => { loaded(next); setOpen(false); setSaved(label) }, onSettled: refresh })
+  const read = useMutation({
+    gcTime: 0,
+    mutationFn: async () => {
+      const signal = abortRef.current?.signal
+      const current = await config.refetch({ throwOnError: true })
+      if (!current.data || signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+      const { draft, version } = current.data
+      const job = await runNodeJob({ kind: 'config', draft, expected_version: version, inspection_id: '' }, crypto.randomUUID(), signal)
+      const next = job.result as View | null
+      if (!next || next.node_id !== nodeId || !next.hash || !next.sections || !Array.isArray(next.inbound_tags) || !Array.isArray(next.outbounds)) {
+        throw new Error('配置回执不完整或与当前节点不符，请重新读取。')
+      }
+      return { view: next, version }
+    },
+    onSuccess: next => { setSnapshot(next); setDrafts({}) },
+    onSettled: refresh,
+  })
+  const save = useMutation({
+    gcTime: 0,
+    mutationFn: (change: Schema['ConfigChange']) => {
+      if (!snapshot || !config.data || stale) throw new Error('节点配置已变化，请重新读取。')
+      return runNodeJob({ kind: 'config_change', config_change: change, draft: config.data.draft, expected_version: snapshot.version, inspection_id: '' }, key, abortRef.current?.signal)
+    },
+    onSuccess: () => {
+      // A completed write remains successful even if the independent read fails.
+      // Discard the stale base before offering a read-only retry.
+      setSnapshot(null)
+      setDrafts({})
+      setOpen(false)
+      setSaved(label)
+      if (!abortRef.current?.signal.aborted) read.mutate()
+    },
+    onError: refresh,
+  })
   const label = sections.find(([id]) => id === section)![1], busy = read.isPending || save.isPending
   const original = view ? pretty(view.sections[section]) : '', text = drafts[section] ?? original, parsed = parseSection(text)
   const changed = (id: Section) => { if (!view || drafts[id] === undefined) return false; const draft = parseSection(drafts[id]); return !draft.value || JSON.stringify(draft.value) !== JSON.stringify(view.sections[id]) }
   const dirty = changed(section), error = config.error ?? read.error ?? (open ? null : save.error)
   return <section className="panel p-5 sm:p-6 space-y-4" aria-labelledby="node-config-heading">
-    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 id="node-config-heading">配置片段</h2><p className="text-sm text-muted-foreground mt-2">修改路由、DNS、日志和 NTP。保存时先预检，再重建 sing-box 容器并用探针验证，启动或验证失败会自动恢复原配置。</p></div><Button variant="outline" disabled={!config.data || busy} onClick={() => { setSaved(''); read.mutate() }}><RefreshCw size={16} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button></div>
-    {error && <p role="alert" className="field-error">{error.message}</p>}
+    <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 id="node-config-heading">配置片段</h2><p className="text-sm text-muted-foreground mt-2">修改路由、DNS、日志和 NTP。保存时先预检，再重建 sing-box 容器并用探针验证，启动或验证失败会自动恢复原配置。</p></div><Button variant="outline" disabled={!config.data || busy} onClick={() => { save.reset(); setSaved(''); read.mutate() }}><RefreshCw size={16} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button></div>
+    {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}
+    {stale && !open && !error && <p role="alert" className="field-error">节点配置已变化，请重新读取。</p>}
     {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过运行检查。</p>}
     {!view ? <p className="text-sm text-muted-foreground">先读取配置，再编辑片段。读取不会改动节点。</p> : <>
       <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} className="min-h-11" variant={section === id ? 'secondary' : 'ghost'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
       <Textarea aria-label={`${label}配置 JSON`} aria-invalid={!!parsed.problem} className="font-mono text-xs min-h-72" spellCheck={false} value={text} onChange={e => { setSaved(''); setDrafts(old => ({ ...old, [section]: e.target.value })) }} />
       {parsed.problem && <p role="alert" className="field-error">{parsed.problem}</p>}
-      <div className="flex flex-wrap gap-2"><Button className="min-h-11" disabled={!dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(crypto.randomUUID()); setOpen(true) }}>保存并重启</Button><Button className="min-h-11" variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button className="min-h-11" variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
+      <div className="flex flex-wrap gap-2"><Button className="min-h-11" disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(crypto.randomUUID()); setOpen(true) }}>保存并重启</Button><Button className="min-h-11" variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button className="min-h-11" variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
       <p className="text-xs text-muted-foreground break-all">读取于 {formatTime(view.checked_at, true)}。可引用的入口：{view.inbound_tags.join('、') || '无'}；出站：{view.outbounds.map(o => `${o.tag || '未命名'}（${o.type}）`).join('、') || '无'}。入口在“协议入口”中管理；出站含凭据，暂不支持在此编辑。一次保存一个片段，其它片段的未保存修改会被丢弃。</p>
     </>}
-    <Dialog open={open} onOpenChange={next => { if (!save.isPending) setOpen(next) }}><DialogContent><DialogHeader><DialogTitle>保存{label}配置并重启 sing-box？</DialogTitle><DialogDescription>将替换「{config.data?.draft.name}」的{label}配置。通过预检后会重建受管容器，该节点上的现有连接短暂中断；启动或探针验证失败时自动恢复原配置。凭据、入口和统计账本保留。</DialogDescription></DialogHeader>{save.error && <p role="alert" className="field-error">{save.error.message}</p>}<DialogFooter><Button variant="outline" disabled={save.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={save.isPending || !view || !parsed.value} onClick={() => save.mutate({ base_hash: view!.hash, section, content: parsed.value! })}>{save.isPending ? '正在保存并验证…' : '确认保存并重启'}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={open} onOpenChange={next => { if (!save.isPending) setOpen(next) }}><DialogContent><DialogHeader><DialogTitle>保存{label}配置并重启 sing-box？</DialogTitle><DialogDescription>将替换「{config.data?.draft.name}」的{label}配置。通过预检后会重建受管容器，该节点上的现有连接短暂中断；启动或探针验证失败时自动恢复原配置。凭据、入口和统计账本保留。</DialogDescription></DialogHeader>{stale ? <p role="alert" className="field-error">节点配置已变化或读取失败，请取消后重新读取。</p> : save.error && <p role="alert" className="field-error">{save.error.message}</p>}<DialogFooter><Button variant="outline" disabled={save.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={stale || save.isPending || !view || !parsed.value} onClick={() => save.mutate({ base_hash: view!.hash, section, content: parsed.value! })}>{save.isPending ? '正在保存并验证…' : '确认保存并重启'}</Button></DialogFooter></DialogContent></Dialog>
   </section>
 }

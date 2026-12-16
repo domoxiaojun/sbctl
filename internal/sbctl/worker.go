@@ -3,7 +3,6 @@ package sbctl
 import (
 	"context"
 	"fmt"
-	"math/big"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -732,10 +731,10 @@ func (w *Worker) Reconcile() {
 			pct := integer(b["auto_drain_percent"])
 			quota := bytesInt(b["quota_bytes"])
 			used := bytesInt(b["used_bytes"])
-			belowDrain := pct == 0 || quota.Sign() == 0 || new(big.Int).Mul(used, big.NewInt(100)).Cmp(new(big.Int).Mul(quota, big.NewInt(pct))) < 0
+			belowDrain := belowDrainLimit(used, quota, pct)
 			if !boolean(n["enabled"]) {
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "telemetry:"+id)
-				if boolean(b["auto_drained"]) && belowDrain {
+				if boolean(b["auto_drained"]) && belowDrain && canResumeBilling(b, str(d.Value("SELECT value FROM meta WHERE key=?", "auto-drain:"+id))) {
 					toResume = append(toResume, id)
 				}
 				continue

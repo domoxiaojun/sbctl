@@ -25,6 +25,9 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# A bind mount checked on this host cannot validate a remote Docker context.
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix:///var/run/docker.sock
 compose_args=(-f "$COMPOSE_FILE")
 if [[ -f "$ENV_FILE" ]]; then
   compose_args=(--env-file "$ENV_FILE" "${compose_args[@]}")
@@ -34,6 +37,14 @@ fi
 # must not change the binary or the host mounts used to verify this snapshot.
 api_id=$(docker compose "${compose_args[@]}" ps -q api)
 [[ "$api_id" =~ ^[a-f0-9]{12,64}$ ]] || { echo "Expected exactly one running api container" >&2; exit 1; }
+# Compose project names are host-wide, not scoped to a working directory.
+# Even a non-verify run can prune snapshots; reject the wrong writer first.
+owner=$(docker container inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$api_id")
+control_dir=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/data/control"}}{{.Source}}{{end}}{{end}}' "$api_id")
+[[ "$owner" == /* && "$owner" -ef "$(dirname -- "$COMPOSE_FILE")" &&
+   "$control_dir" == /* && -d "$control_dir" && "$control_dir" -ef "$ROOT/data/control" ]] || {
+  echo "Refusing to back up an api container from a different Compose project directory or control volume." >&2; exit 1;
+}
 if [[ "$VERIFY" == "true" ]]; then
   image=$(docker container inspect --format '{{.Image}}' "$api_id")
   host_backup_root=$(docker container inspect --format '{{range .Mounts}}{{if eq .Destination "/data/backups"}}{{.Source}}{{end}}{{end}}' "$api_id")

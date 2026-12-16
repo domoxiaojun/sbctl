@@ -275,35 +275,11 @@ func ResetAdminPassword(s Settings, name, password string) {
 		audit(d, "maintenance", "reset_password", str(admin["id"]), "维护命令重置管理员密码并结束该账号的全部会话")
 	})
 }
+
+// Login is the password-only entry point. Follow the same credential and
+// second-factor policy as the HTTP login path; an enabled factor requires a code.
 func Login(s Settings, name, password, client string) (string, M) {
-	subjects := reserveLoginAttempt(s, name, client)
-	select {
-	case loginSlots <- struct{}{}:
-		defer func() { <-loginSlots }()
-	default:
-		fail("LOGIN_BUSY", "登录请求繁忙，请稍后再试", 429)
-	}
-	var admin M
-	transaction(s.ControlDB, false, func(d *DB) {
-		admin = d.One("SELECT * FROM admins WHERE login_name=? AND enabled=1", name)
-	})
-	valid := false
-	if admin != nil {
-		valid = passwordValid(str(admin["password_hash"]), password)
-	} else {
-		_ = passwordHash(password)
-	}
-	if !valid {
-		fail("LOGIN_FAILED", "账号或密码错误", 401)
-	}
-	t := token(48)
-	transaction(s.ControlDB, true, func(d *DB) {
-		ts := timestamp()
-		d.Exec("DELETE FROM sessions WHERE expires_at<?", ts)
-		d.Exec("DELETE FROM login_failures WHERE subject IN (?,?)", subjects[:2]...)
-		d.Exec("INSERT INTO sessions VALUES (?,?,?,?)", hash([]byte(t)), admin["id"], ts+float64(s.SessionSeconds), now())
-	})
-	return t, M{"admin_id": admin["id"], "display_name": admin["display_name"]}
+	return LoginWithTOTP(&Control{Settings: s, Vault: NewVault(s.KeyFile)}, name, password, "", client)
 }
 func Authenticate(s Settings, t string) M {
 	if t == "" || len(t) > 256 {

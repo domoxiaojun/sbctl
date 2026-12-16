@@ -57,9 +57,6 @@ func controllerBackup(s Settings, parent string, keep int) string {
 	control := &DB{controlConn}
 	checkMasterKey(control, v)
 	auditSeq := integer(control.Value("SELECT COALESCE(MAX(id),0) FROM audit"))
-	if encrypted := str(control.Value("SELECT token_ciphertext FROM subscriptions LIMIT 1")); encrypted != "" {
-		v.Decrypt(encrypted)
-	}
 	sources := []struct {
 		name string
 		conn *sql.Conn
@@ -95,7 +92,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 	sums := map[string]string{}
 	for _, source := range sources {
 		dst := filepath.Join(dir, source.name)
-		validateBackupDB(dst, source.name)
+		validateBackupDB(dst, source.name, v)
 		sums[source.name] = backupDigest(dst, io.Discard)
 	}
 	manifest := backupManifest{Kind: "sbctl-controller-backup-v1", CreatedAt: point, AuditSequence: auditSeq, Version: Version, Settings: s, Files: sums}
@@ -189,7 +186,7 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 
 // Only for finalized, standalone SQLite copies. Opening an ordinary WAL
 // database read-only can still create -wal/-shm files in the backup directory.
-func validateBackupDB(path, name string) {
+func validateBackupDB(path, name string, v *Vault) {
 	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", u.String())
 	check(err)
@@ -201,6 +198,26 @@ func validateBackupDB(path, name string) {
 	if !matchesControllerDB(d, name) || str(d.Value("PRAGMA quick_check(1)")) != "ok" || d.Value("SELECT 1 FROM pragma_foreign_key_check LIMIT 1") != nil {
 		fail("BACKUP_INVALID", "数据库完整性检查失败")
 	}
+	if name != "control.db" {
+		return
+	}
+	// SQLite cannot detect damaged ciphertext. Verify the standalone copy
+	// before retention can displace an older, usable recovery point. Stream
+	// one row at a time, outside the live databases' WAL snapshots.
+	rows, err := conn.QueryContext(context.Background(), `SELECT token_ciphertext, token_hash FROM subscriptions
+		UNION ALL SELECT secret_ciphertext, NULL FROM credentials WHERE revoked=0`)
+	check(err)
+	defer rows.Close()
+	for rows.Next() {
+		var ciphertext string
+		var tokenHash sql.NullString
+		check(rows.Scan(&ciphertext, &tokenHash))
+		plain := v.Decrypt(ciphertext)
+		if tokenHash.Valid && hash([]byte(str(plain))) != tokenHash.String {
+			fail("BACKUP_INVALID", "订阅凭据校验失败")
+		}
+	}
+	check(rows.Err())
 }
 
 // Read only SQLite headers on health polls. The online backup API writes
@@ -347,7 +364,7 @@ func restoreController(src, dest, keyPath string) Settings {
 			}
 			check(out.Sync())
 			check(out.Close())
-			validateBackupDB(path, name)
+			validateBackupDB(path, name, v)
 		}()
 	}
 	s := manifest.Settings

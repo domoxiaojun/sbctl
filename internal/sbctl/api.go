@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -194,6 +195,28 @@ func API(c *Control) http.Handler {
 
 func AdminOnlyAPI(c *Control) http.Handler {
 	return buildAPI(c, false)
+}
+
+// Compare browser origins, including default HTTP(S) ports. A different
+// listener on the same host is a valid deployment.
+func sameHTTPOrigin(a, b string) bool {
+	originKey := func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil || u.Hostname() == "" {
+			return ""
+		}
+		port := u.Port()
+		if port == "" {
+			switch u.Scheme {
+			case "http":
+				port = "80"
+			case "https":
+				port = "443"
+			}
+		}
+		return u.Scheme + "://" + net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+	}
+	return originKey(a) != "" && originKey(a) == originKey(b)
 }
 
 func buildAPI(c *Control, includeAgent bool) http.Handler {
@@ -418,12 +441,18 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 			NodeBootstrapOptions
 		}
 		decode(requestBody(w, r), &input)
-		baseURL := input.ControlURL
+		baseURL := strings.TrimRight(strings.TrimSpace(input.ControlURL), "/")
 		if baseURL == "" {
-			baseURL = c.Settings.AgentControlURL
+			baseURL = strings.TrimRight(strings.TrimSpace(c.Settings.AgentControlURL), "/")
+		}
+		adminOrigin := r.Header.Get("Origin")
+		// The split admin listener never handles Agent registration. Do not
+		// consume a node ID or issue a registration code for that destination.
+		if !includeAgent && (baseURL == "" || sameHTTPOrigin(baseURL, adminOrigin)) {
+			fail("INVALID_REQUEST", "管理端口不接受 Agent 注册，请填写独立的 Agent 控制地址或设置 agent_control_url", 422)
 		}
 		if baseURL == "" {
-			baseURL = r.Header.Get("Origin")
+			baseURL = adminOrigin
 		}
 		jsonResponse(w, 201, c.EnrollNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.Draft, input.Billing, baseURL, input.NodeBootstrapOptions))
 	})

@@ -55,8 +55,9 @@ function UserLimit({ user, evaluatedAt }: { user: User; evaluatedAt: number }) {
   const expires = user.expires_at
   const expired = expires && Date.parse(expires) <= evaluatedAt
   return <div className="space-y-1 text-xs">
-    <div className="tabular-nums">{hasQuota
-      ? formatBytes(user.quota_used_bytes) + ' / ' + formatBytes(user.quota_limit_bytes)
+    <div className="tabular-nums">{user.quota_state === 'unknown'
+      ? <span className="text-warning">用量未知{hasQuota && ' / ' + formatBytes(user.quota_limit_bytes)}</span>
+      : hasQuota ? formatBytes(user.quota_used_bytes) + ' / ' + formatBytes(user.quota_limit_bytes)
       : user.quota_used_bytes !== '0' ? formatBytes(user.quota_used_bytes) + ' · 不限' : '不限流量'}</div>
     {user.quota_state === 'exceeded' && <div className="text-destructive">配额已用完</div>}
     {user.quota_state === 'warning' && <div className="text-warning">接近配额上限</div>}
@@ -160,6 +161,7 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
   const infoTitle = useId(), usageTitle = useId()
   const hasQuota = user.quota_limit_bytes !== '0'
   const quota = user.quota_used_percent
+  const usageKnown = user.quota_state !== 'unknown'
   return <div className="grid items-start gap-4 lg:grid-cols-2">
     <section className="panel p-4 sm:p-5" aria-labelledby={infoTitle}>
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -182,17 +184,18 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
       <dl className="mt-2">
         <KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue>
         <KeyValue label="流量配额">{hasQuota ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue>
-        <KeyValue label="已用流量"><span className="tabular-nums">{formatBytes(user.quota_used_bytes)}</span>
+        <KeyValue label="已用流量">{usageKnown ? <>
+          <span className="tabular-nums">{formatBytes(user.quota_used_bytes)}</span>
           <span className="block text-xs text-muted-foreground">上传 {formatBytes(user.quota_upload_bytes)} · 下载 {formatBytes(user.quota_download_bytes)}</span>
-        </KeyValue>
+        </> : <span className="text-warning" role="status">流量库暂不可用，用量未知，暂不能重置。</span>}</KeyValue>
       </dl>
-      {hasQuota && <div className="mt-3">
+      {usageKnown && hasQuota && <div className="mt-3">
         <p className="text-sm tabular-nums">已用 {quota.toFixed(1)}%
           {user.quota_state === 'exceeded' ? <span className="ml-2 text-destructive">配额已用完</span>
             : user.quota_state === 'warning' ? <span className="ml-2 text-warning">接近配额上限</span> : null}</p>
         <Progress percent={Math.max(0, Math.min(quota, 100))} showInfo={false} status={user.quota_state === 'exceeded' ? 'exception' : 'normal'} aria-label="配额用量" />
       </div>}
-      {!stale && !user.archived && <details className="mt-3 rounded-md border px-3">
+      {usageKnown && !stale && !user.archived && <details className="mt-3 rounded-md border px-3">
         <summary className="cursor-pointer py-2.5 text-sm">配额维护</summary>
         <div className="pb-3"><ResetUserQuotaButton user={user} /></div>
       </details>}

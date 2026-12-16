@@ -340,7 +340,7 @@ func TestPhase3UserExpiryAutoDisableAndEnableGuard(t *testing.T) {
 		c.EnableUser("admin", "phase3-exp-reenable1", uid, EnableUser{Revision: int64Ptr(integer(uAfter["revision"])), Reason: "尝试启用已过期账号"})
 	})
 
-	// 清空到期时间后即可重新启用
+	// 清空到期时间后，还需要可读的账本来核验流量上限。
 	ver := integer(uAfter["metadata_version"])
 	c.EditUser("admin", "phase3-exp-edit1", uid, UserMetadata{
 		Version:         &ver,
@@ -349,6 +349,10 @@ func TestPhase3UserExpiryAutoDisableAndEnableGuard(t *testing.T) {
 		ExpiresAt:       strPtr(""),
 		QuotaLimitBytes: "10737418240",
 	})
+	expectFault(t, "TRAFFIC_UNAVAILABLE", func() {
+		c.EnableUser("admin", "phase3-exp-reenable2", uid, EnableUser{Revision: int64Ptr(integer(uAfter["revision"])), Reason: "续期恢复启用"})
+	})
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	c.EnableUser("admin", "phase3-exp-reenable2", uid, EnableUser{Revision: int64Ptr(integer(uAfter["revision"])), Reason: "续期恢复启用"})
 	w.Step()
 	uEnabled := Views{c.Settings}.User(uid)

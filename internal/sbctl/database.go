@@ -110,15 +110,17 @@ func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB
 	return db
 }
 
-func writePragmas(path string) []string {
-	return []string{"synchronous(NORMAL)", "wal_autocheckpoint(1000)"}
+func writePragmas() []string {
+	// An agent may discard its local batch as soon as a cursor is acknowledged.
+	// WAL/NORMAL can lose that commit (or a revocation) on host power loss.
+	return []string{"synchronous(FULL)", "wal_autocheckpoint(1000)"}
 }
 
 func openRawDB(path, mode string, maxConns int) *sql.DB {
 	if mode == "ro" {
 		return openPoolDB(path, mode, maxConns, "query_only(1)")
 	}
-	return openPoolDB(path, mode, maxConns, writePragmas(path)...)
+	return openPoolDB(path, mode, maxConns, writePragmas()...)
 }
 
 func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
@@ -180,7 +182,7 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
 		var chosen *sql.DB
 		if write {
 			if h.writeDB == nil {
-				h.writeDB = openPoolDB(path, "rw", 1, writePragmas(path)...)
+				h.writeDB = openPoolDB(path, "rw", 1, writePragmas()...)
 			}
 			chosen = h.writeDB
 		} else {
@@ -344,38 +346,6 @@ var schemaMigrations = map[string][]schemaMigration{
 				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='auto_drained'") == nil {
 					d.Exec("ALTER TABLE node_billing ADD COLUMN auto_drained INTEGER NOT NULL DEFAULT 0")
 				}
-				if d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_subscription_routes'") != nil &&
-					d.Value("SELECT 1 FROM pragma_table_info('node_subscription_routes') WHERE name='route_label'") == nil {
-					d.Exec("DROP TABLE node_subscription_routes")
-				}
-				d.Exec(`CREATE TABLE IF NOT EXISTS node_subscription_routes (
- node_id TEXT NOT NULL REFERENCES nodes(id),
- inbound_id TEXT NOT NULL DEFAULT '*',
- route_label TEXT NOT NULL DEFAULT '',
- server_override TEXT NOT NULL DEFAULT '',
- port_override INTEGER NOT NULL DEFAULT 0,
- updated_at TEXT NOT NULL,
- PRIMARY KEY(node_id,inbound_id)
-)`)
-				d.Exec("CREATE INDEX IF NOT EXISTS node_subscription_routes_node ON node_subscription_routes(node_id)")
-			},
-		},
-		{
-			metaKey: "migration:phase3-phase4-routes-v2",
-			apply: func(d *DB) {
-				if d.Value("SELECT 1 FROM pragma_table_info('node_subscription_routes') WHERE name='route_label'") == nil {
-					d.Exec("DROP TABLE IF EXISTS node_subscription_routes")
-					d.Exec(`CREATE TABLE IF NOT EXISTS node_subscription_routes (
- node_id TEXT NOT NULL REFERENCES nodes(id),
- inbound_id TEXT NOT NULL DEFAULT '*',
- route_label TEXT NOT NULL DEFAULT '',
- server_override TEXT NOT NULL DEFAULT '',
- port_override INTEGER NOT NULL DEFAULT 0,
- updated_at TEXT NOT NULL,
- PRIMARY KEY(node_id,inbound_id)
-)`)
-					d.Exec("CREATE INDEX IF NOT EXISTS node_subscription_routes_node ON node_subscription_routes(node_id)")
-				}
 			},
 		},
 		{
@@ -413,6 +383,40 @@ var schemaMigrations = map[string][]schemaMigration{
 			},
 		},
 	},
+}
+
+// Run before schema creation, which also creates the route index. Both old
+// migration paths used to drop the entire table if route_label was missing.
+func migrateLegacySubscriptionRoutes(d *DB) {
+	columns := d.Rows("PRAGMA table_info(node_subscription_routes)")
+	if len(columns) == 0 {
+		return
+	}
+	for _, col := range columns {
+		if col["name"] == "route_label" {
+			return
+		}
+	}
+	if d.Value("SELECT 1 FROM node_subscription_routes LIMIT 1") == nil {
+		d.Exec("DROP TABLE node_subscription_routes") // Recreated by control.sql.
+		return
+	}
+	// Only the known five-column layout can be upgraded without guessing
+	// how to interpret a populated legacy route or its inbound binding.
+	wantPK := map[string]int64{"node_id": 1, "inbound_id": 2, "server_override": 0, "port_override": 0, "updated_at": 0}
+	for _, col := range columns {
+		name := str(col["name"])
+		wantType := "TEXT"
+		if name == "port_override" {
+			wantType = "INTEGER"
+		}
+		pk, ok := wantPK[name]
+		if !ok || len(columns) != len(wantPK) || integer(col["pk"]) != pk ||
+			integer(col["notnull"]) != 1 || !strings.EqualFold(str(col["type"]), wantType) {
+			fail("SCHEMA_MISMATCH", "无法无损迁移旧订阅路由，请先备份并核对节点和入口绑定", 503)
+		}
+	}
+	d.Exec("ALTER TABLE node_subscription_routes ADD COLUMN route_label TEXT NOT NULL DEFAULT ''")
 }
 
 // Schema versions are shared, so a swapped mount or two paths pointing at
@@ -494,6 +498,10 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 	// Never infer a binding from an unverified key on an older deployment.
 	if empty && kind == "control" && controlVault != nil {
 		putMeta(d, masterKeyFingerprint, hash(controlVault.key))
+	}
+	if kind == "control" {
+		migrateLegacySubscriptionRoutes(d)
+		d.Exec("INSERT OR IGNORE INTO meta VALUES('migration:phase3-phase4-routes-v2','1')")
 	}
 	if kind == "control" && str(existing) == "2" {
 		d.Exec("ALTER TABLE credentials RENAME TO credentials_v2")

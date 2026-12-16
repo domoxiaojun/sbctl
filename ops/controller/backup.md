@@ -12,7 +12,7 @@
 sudo bash /opt/sbctl/backup-docker.sh --verify
 ```
 
-脚本要求同一个 Compose 项目只有一个正在运行的 `api`。在 Docker 宿主机操作；`--verify` 从这个容器读取实际镜像 ID、备份卷与主密钥挂载，用同一镜像离线验证本次备份，不按 `.env` 中待升级的镜像或 `latest` 重新拉取。只有命令退出码为 0 且出现 `Restore dry-run verification succeeded` 才算演练通过，单独输出备份路径不代表成功。此演练不验证候选版本兼容性或远端节点状态。
+脚本仅连接宿主机本地 Docker 套接字，要求同一个 Compose 项目只有一个正在运行的 `api`。自定义安装路径时指定对应的 `SBCTL_ROOT`。包括不带 `--verify` 的定时任务在内，备份前均核对 Compose 项目工作目录及实际控制库挂载，避免误操作其他目录下的同名项目。在 Docker 宿主机操作；`--verify` 从这个容器读取实际镜像 ID、备份卷与主密钥挂载，用同一镜像离线验证本次备份，不按 `.env` 中待升级的镜像或 `latest` 重新拉取。只有命令退出码为 0 且出现 `Restore dry-run verification succeeded` 才算演练通过，单独输出备份路径不代表成功。此演练不验证候选版本兼容性或远端节点状态。
 
 ### 方式二：控制台 Web 触发
 

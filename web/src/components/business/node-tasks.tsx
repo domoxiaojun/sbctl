@@ -13,8 +13,32 @@ import { StatusBadge } from './status'
 import { formatTime } from '@/lib/format'
 
 export function RestartNodeButton({ config }: { config: Schema['NodeConfiguration'] }) {
-  const [open, setOpen] = useState(false), [key, setKey] = useState(''), { submit, job, busy } = useNodeCommand(config.draft.id)
-  return <><Button variant="outline" disabled={busy} onClick={() => { setKey(crypto.randomUUID()); setOpen(true) }}><RefreshCw size={14} />重启 sing-box</Button><Dialog open={open} onOpenChange={v => { if (!submit.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重启 sing-box？</DialogTitle><DialogDescription>将重建「{config.draft.name}」的受管容器并检查运行结果，连接会短暂中断。现有配置、凭据和统计账本保留。</DialogDescription></DialogHeader>{submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}<DialogFooter><Button variant="outline" disabled={submit.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={submit.isPending} onClick={() => submit.mutate({ key, input: { kind: 'restart', draft: config.draft, expected_version: config.version, inspection_id: '' } }, { onSuccess: () => setOpen(false) })}>确认重启</Button></DialogFooter></DialogContent></Dialog>{job.data && job.data.kind === 'restart' && <span role="status" className="text-xs text-muted-foreground">重启任务：{job.data.state === 'completed' ? '已完成' : job.data.state === 'failed' ? '失败，见「管理任务」' : '正在执行'}</span>}</>
+  const [intent, setIntent] = useState<{ config: Schema['NodeConfiguration']; key: string } | null>(null)
+  const { submit, job, busy } = useNodeCommand(config.draft.id)
+  const stale = !!intent && (intent.config.version !== config.version || intent.config.draft.id !== config.draft.id)
+  const confirm = () => {
+    if (!intent || stale || busy) return
+    const { draft, version } = intent.config
+    submit.mutate({ key: intent.key, input: { kind: 'restart', draft, expected_version: version, inspection_id: '' } }, { onSuccess: () => setIntent(null) })
+  }
+  return <>
+    <Button variant="outline" disabled={busy} onClick={() => { submit.reset(); setIntent({ config, key: crypto.randomUUID() }) }}><RefreshCw size={14} />重启 sing-box</Button>
+    <Dialog open={!!intent} onOpenChange={open => { if (!open && !submit.isPending) setIntent(null) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>重启 sing-box？</DialogTitle>
+          <DialogDescription>将重建「{intent?.config.draft.name}」的受管容器并检查运行结果，连接会短暂中断。现有配置、凭据和统计账本保留。</DialogDescription>
+        </DialogHeader>
+        {stale ? <p role="alert" className="field-error">节点配置已变化，请取消后重新核对。</p>
+          : submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
+        <DialogFooter>
+          <Button variant="outline" disabled={submit.isPending} onClick={() => setIntent(null)}>取消</Button>
+          <Button disabled={stale || busy} onClick={confirm}>确认重启</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+    {job.data && job.data.kind === 'restart' && <span role="status" className="text-xs text-muted-foreground">重启任务：{job.data.state === 'completed' ? '已完成' : job.data.state === 'failed' ? '失败，见「管理任务」' : '正在执行'}</span>}
+  </>
 }
 type Job = Schema['NodeJob']
 const jobNames: Record<string, string> = {

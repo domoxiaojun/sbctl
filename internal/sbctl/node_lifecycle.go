@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"encoding/json"
 	"math/big"
 	"os"
 	"strings"
@@ -202,6 +203,7 @@ func (c *Control) EnableNode(actor, key, id string, req NodeEnableInput) M {
 		}
 		d.Exec("UPDATE nodes SET enabled=1 WHERE id=?", id)
 		d.Exec("UPDATE node_billing SET auto_drained=0 WHERE node_id=?", id)
+		d.Exec("DELETE FROM meta WHERE key=?", "auto-drain:"+id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "auto-drain:"+id)
 		opIDs := []string{}
 		if req.ReconcileGrants {
@@ -307,7 +309,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM agents WHERE node_id=?", id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE node_id=? AND state<>'resolved'", id)
 		d.Exec("UPDATE alerts SET node_id=NULL WHERE node_id=?", id)
-		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?)", "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "ledger-pending:"+id)
+		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "ledger-pending:"+id)
 		d.Exec("DELETE FROM nodes WHERE id=?", id)
 		out = M{"deleted": true, "node_id": id}
 		c.remember(d, actor, key, path, req, out, 200, false)
@@ -325,39 +327,84 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 	return out
 }
 
+// Store one proof alongside the pause, not a growing history. A lower
+// partial reading can result from a missing export or an interface change;
+// it is not evidence of a new billing cycle or a larger quota.
+type autoDrainEvidence struct {
+	Cycle  string `json:"cycle"`
+	Policy string `json:"policy"`
+	Used   string `json:"used"`
+}
+
+func drainEvidence(view M) autoDrainEvidence {
+	return autoDrainEvidence{
+		Cycle:  str(view["cycle_from"]),
+		Policy: digest(pick(view, "cycle_timezone", "reset_day", "source", "accounting_mode")),
+		Used:   str(view["used_bytes"]),
+	}
+}
+
+func belowDrainLimit(used, quota *big.Int, pct int64) bool {
+	return pct == 0 || quota.Sign() == 0 || new(big.Int).Mul(used, big.NewInt(100)).Cmp(new(big.Int).Mul(quota, big.NewInt(pct))) < 0
+}
+
+func canResumeBilling(view M, evidence string) bool {
+	pct := integer(view["auto_drain_percent"])
+	quota := bytesInt(view["quota_bytes"])
+	// Explicitly removing either control is an operator decision, not a measurement.
+	if pct == 0 || quota.Sign() == 0 {
+		return true
+	}
+	if (view["completeness"] != "complete" && view["completeness"] != "partial") || !belowDrainLimit(bytesInt(view["used_bytes"]), quota, pct) {
+		return false
+	}
+	var prior autoDrainEvidence
+	if json.Unmarshal([]byte(evidence), &prior) != nil {
+		return false // A legacy pause can still be released manually.
+	}
+	current := drainEvidence(view)
+	previous, err := time.Parse(time.DateOnly, prior.Cycle)
+	used, ok := new(big.Int).SetString(prior.Used, 10)
+	if err != nil || !ok || used.Sign() <= 0 || prior.Policy != current.Policy {
+		return false
+	}
+	return current.Cycle > previous.Format(time.DateOnly) ||
+		(current.Cycle == prior.Cycle && belowDrainLimit(used, quota, pct))
+}
+
+func drainConfig(d *DB, id string) NodeBilling {
+	return nodeBillingFromRow(d.One("SELECT * FROM node_billing WHERE node_id=?", id))
+}
+
+func billingWindowCurrent(view M, cfg NodeBilling) bool {
+	loc, err := time.LoadLocation(cfg.CycleTimezone)
+	if err != nil {
+		return false
+	}
+	start, _ := billingCycleWindowIn(time.Now(), cfg.ResetDay, loc)
+	return start.Format(time.DateOnly) == view["cycle_from"]
+}
+
 func autoDrainNode(c *Control, id, reason string) {
 	var cfg NodeBilling
-	hasCfg := false
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		if m, ok := loadNodeBillingMap(d)[id]; ok {
-			cfg = m
-			hasCfg = true
-		}
-	})
-	if !hasCfg || cfg.AutoDrainPercent < 50 {
+	transaction(c.Settings.ControlDB, false, func(d *DB) { cfg = drainConfig(d, id) })
+	if cfg.AutoDrainPercent < 50 || cfg.autoDrained {
 		return
 	}
 	view := computeNodeBillingView(c.Settings, id, cfg, time.Now())
 	quotaPre := bytesInt(view["quota_bytes"])
 	usedPre := bytesInt(view["used_bytes"])
-	if quotaPre.Sign() == 0 || usedPre.Sign() == 0 {
+	if belowDrainLimit(usedPre, quotaPre, int64(cfg.AutoDrainPercent)) {
 		return
 	}
 	var affected []string
 	drained := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		n := d.One("SELECT n.*,COALESCE(nb.quota_bytes,0) AS quota_bytes,COALESCE(nb.auto_drain_percent,0) AS auto_drain_percent,COALESCE(nb.accounting_mode,'both') AS accounting_mode,COALESCE(nb.source,'inbounds') AS source,COALESCE(nb.reset_day,1) AS reset_day,COALESCE(nb.cycle_timezone,'Asia/Singapore') AS cycle_timezone FROM nodes n LEFT JOIN node_billing nb ON nb.node_id=n.id WHERE n.id=?", id)
-		if n == nil || integer(n["enabled"]) == 0 || integer(n["auto_drain_percent"]) < 50 || hasMutatingNodeJob(d, id) {
+		n := d.One("SELECT name,revision,enabled FROM nodes WHERE id=?", id)
+		if n == nil || integer(n["enabled"]) == 0 || hasMutatingNodeJob(d, id) || drainConfig(d, id) != cfg || !billingWindowCurrent(view, cfg) {
 			return
 		}
-		curQuota := integer(n["quota_bytes"])
-		curPct := integer(n["auto_drain_percent"])
-		if curQuota <= 0 || str(n["accounting_mode"]) != cfg.AccountingMode || str(n["source"]) != cfg.Source || int(integer(n["reset_day"])) != cfg.ResetDay || str(n["cycle_timezone"]) != cfg.CycleTimezone {
-			return
-		}
-		if new(big.Int).Mul(usedPre, big.NewInt(100)).Cmp(new(big.Int).Mul(big.NewInt(curQuota), big.NewInt(curPct))) < 0 {
-			return
-		}
+		putMeta(d, "auto-drain:"+id, string(canonical(drainEvidence(view))))
 		affected, _ = drainNodeCredentials(d, id, str(n["name"]), integer(n["revision"]))
 		d.Exec("UPDATE node_billing SET auto_drained=1,updated_at=? WHERE node_id=?", now(), id)
 		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,1,'{}') ON CONFLICT(node_id) DO UPDATE SET version=node_management.version+1", id)
@@ -374,11 +421,22 @@ func autoDrainNode(c *Control, id, reason string) {
 }
 
 func autoResumeDrainedNode(c *Control, id, reason string) {
+	var cfg NodeBilling
+	transaction(c.Settings.ControlDB, false, func(d *DB) { cfg = drainConfig(d, id) })
+	if !cfg.autoDrained {
+		return
+	}
+	// Read telemetry outside the control write transaction; bind the decision
+	// to the same policy, cycle and atomic pause evidence before reissuing.
+	view := computeNodeBillingView(c.Settings, id, cfg, time.Now())
 	var affected []string
 	resumed := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		n := d.One("SELECT n.*,COALESCE(nb.auto_drained,0) AS auto_drained FROM nodes n LEFT JOIN node_billing nb ON nb.node_id=n.id WHERE n.id=?", id)
-		if n == nil || integer(n["enabled"]) != 0 || integer(n["auto_drained"]) == 0 || hasMutatingNodeJob(d, id) {
+		n := d.One("SELECT enabled FROM nodes WHERE id=?", id)
+		if n == nil || integer(n["enabled"]) != 0 || hasMutatingNodeJob(d, id) || drainConfig(d, id) != cfg || !billingWindowCurrent(view, cfg) {
+			return
+		}
+		if !canResumeBilling(view, str(d.Value("SELECT value FROM meta WHERE key=?", "auto-drain:"+id))) {
 			return
 		}
 		if str(d.Value("SELECT state FROM node_config_snapshots WHERE node_id=?", id)) == "conflict" {
@@ -386,6 +444,7 @@ func autoResumeDrainedNode(c *Control, id, reason string) {
 		}
 		d.Exec("UPDATE nodes SET enabled=1 WHERE id=?", id)
 		d.Exec("UPDATE node_billing SET auto_drained=0,updated_at=? WHERE node_id=?", now(), id)
+		d.Exec("DELETE FROM meta WHERE key=?", "auto-drain:"+id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key IN (?,?)", "billing:"+id, "auto-drain:"+id)
 		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,1,'{}') ON CONFLICT(node_id) DO UPDATE SET version=node_management.version+1", id)
 		affected, _ = reconcileNodeUsers(d, c, "system", id, reason)

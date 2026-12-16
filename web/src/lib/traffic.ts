@@ -91,7 +91,22 @@ export function trafficTotals(rows: { upload_bytes: string; download_bytes: stri
 }
 export function knownTrafficNodes(report: Schema['TrafficReport']) {
  const unavailable = new Set(report.periods.filter(p => p.status === 'unavailable').map(p => p.node_id))
- return report.nodes.filter(n => !unavailable.has(n.id))
+ // Lifetime counters need a real snapshot. Historical windows may be available
+ // from archived ledgers even when the current runtime has not yet sampled.
+ return report.nodes.filter(n => !unavailable.has(n.id) && (report.from || n.quality.sampled_at))
+}
+
+export function minuteNavigation(report: Pick<Schema['LiveMinuteReport'], 'from' | 'to' | 'as_of' | 'retention_days'>, minutes: number) {
+ const minute = 60_000
+ const limit = (Math.floor(Date.parse(report.as_of) / minute) + 1) * minute
+ const oldest = limit - report.retention_days * 86_400_000
+ const from = Date.parse(report.from), next = Date.parse(report.to) + minutes * minute
+ return {
+  oldest,
+  // Server windows are [from, to); as_of may have seconds inside the last bucket.
+  earlier: from > oldest ? report.from : undefined,
+  later: next < limit ? new Date(next).toISOString() : undefined,
+ }
 }
 
 export type TrafficRank = { id: string; name: string; upload_bytes: string; download_bytes: string; filter: TrafficFilters }

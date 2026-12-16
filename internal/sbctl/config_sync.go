@@ -153,7 +153,8 @@ func (w *Worker) SyncConfigSnapshots() {
 				if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
 					if dbErr := Attempt(func() {
 						transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-							d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=?", code, nodeID)
+							// Keep the cause of a conflict until a trusted snapshot resolves it.
+							d.Exec("UPDATE node_config_snapshots SET error_code=? WHERE node_id=? AND state<>'conflict'", code, nodeID)
 						})
 					}); dbErr != nil {
 						logInternalError("config_sync_error_write", dbErr, "node_id", nodeID)
@@ -172,29 +173,41 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 	defer unlock()
 	var base string
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) { base = syncContext(d, id) })
-	snap := parseNodeSnapshot(w.Transport.Call(link, M{"action": "config_snapshot", "node_id": id}, false))
+	response := w.Transport.Call(link, M{"action": "config_snapshot", "node_id": id}, false)
+	snap := parseNodeSnapshot(response)
+	_, reportsApplied := response["applied"]
 	if snap.NodeID != id {
 		fail("NODE_IDENTITY", "配置快照节点不一致", 409)
 	}
 	c := w.Control
 	var plan configSyncPlan
+	var sequenceFault *Fault
 	work := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		old := d.One("SELECT * FROM node_config_snapshots WHERE node_id=?", id)
 		if old != nil && snap.EventSeq < integer(old["event_seq"]) {
-			fail("CONFIG_SEQUENCE_OLD", "配置事件序号退回，需要恢复节点状态", 409)
+			sequenceFault = &Fault{"CONFIG_SEQUENCE_OLD", "配置事件序号退回，需要恢复节点状态", 409}
 		}
 		if old != nil && snap.EventSeq == integer(old["event_seq"]) && snap.SemanticHash != str(old["semantic_hash"]) {
-			fail("CONFIG_SEQUENCE_CONFLICT", "相同配置事件内容不同", 409)
+			sequenceFault = &Fault{"CONFIG_SEQUENCE_CONFLICT", "相同配置事件内容不同", 409}
+		}
+		sequenceConflict := old["state"] == "conflict" && (old["error_code"] == "CONFIG_SEQUENCE_OLD" || old["error_code"] == "CONFIG_SEQUENCE_CONFLICT")
+		if sequenceFault != nil {
+			// Persist the grant/dispatch gate before releasing the node lock.
+			// Never replace the high-water mark, a pending adoption or a binding conflict.
+			if old["state"] == "synced" || (sequenceConflict && old["error_code"] != sequenceFault.Code) {
+				d.Exec("UPDATE node_config_snapshots SET state='conflict',error_code=?,updated_at=? WHERE node_id=?", sequenceFault.Code, now(), id)
+			}
+			return
 		}
 		sameEvent := old != nil && snap.EventSeq == integer(old["event_seq"])
 		sameRuntime := sameEvent && snap.RuntimeEpoch == str(old["runtime_epoch"])
-		if sameRuntime && old["state"] == "synced" {
+		if sameRuntime && old["state"] == "synced" && (snap.Applied || !reportsApplied) {
 			d.Exec("UPDATE node_config_snapshots SET checked_at=?,error_code=NULL WHERE node_id=?", now(), id)
 			return
 		}
 		retry := sameEvent && old["state"] == "pending_sync"
-		if (retry && !snap.Applied) || (sameRuntime && (old["state"] == "conflict" || (old["state"] == "pending_restart" && !snap.Applied))) {
+		if (retry && !snap.Applied) || (sameRuntime && ((old["state"] == "conflict" && !sequenceConflict) || (old["state"] == "pending_restart" && !snap.Applied))) {
 			d.Exec("UPDATE node_config_snapshots SET checked_at=? WHERE node_id=?", now(), id)
 			return
 		}
@@ -240,6 +253,9 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 		d.Exec("INSERT INTO node_config_snapshots(node_id,event_seq,semantic_hash,runtime_epoch,config_ciphertext,projection_ciphertext,state,error_code,checked_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET event_seq=excluded.event_seq,semantic_hash=excluded.semantic_hash,runtime_epoch=excluded.runtime_epoch,config_ciphertext=excluded.config_ciphertext,projection_ciphertext=excluded.projection_ciphertext,state=excluded.state,error_code=excluded.error_code,checked_at=excluded.checked_at,updated_at=excluded.updated_at", id, snap.EventSeq, snap.SemanticHash, snap.RuntimeEpoch, c.Vault.Encrypt(snap.Config), c.Vault.Encrypt(projection), state, code, now(), now())
 		audit(d, "worker", "config_observed", id, "配置事件 "+str(snap.EventSeq)+"，状态 "+state)
 	})
+	if sequenceFault != nil {
+		panic(sequenceFault)
+	}
 	if !work {
 		return
 	}

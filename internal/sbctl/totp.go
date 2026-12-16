@@ -142,6 +142,20 @@ func verifyAndConsumeRecoveryCode(hashes []string, code string) (bool, []string)
 	return true, next
 }
 
+// Password verification happens outside the SQLite writer lock. Recheck the
+// account and active factor in the same transaction that issues the session,
+// so maintenance or a credential change cannot be undone by a late login.
+func currentLoginCredentials(d *DB, admin, factor M) M {
+	current := d.One(`SELECT a.password_hash, t.secret_ciphertext, t.recovery_hashes_json
+		FROM admins a LEFT JOIN admin_totp t ON t.admin_id=a.id AND t.enabled=1
+		WHERE a.id=? AND a.enabled=1`, admin["id"])
+	if current == nil || str(current["password_hash"]) != str(admin["password_hash"]) ||
+		str(current["secret_ciphertext"]) != str(factor["secret_ciphertext"]) {
+		fail("LOGIN_FAILED", "验证信息已变化，请重新登录", 401)
+	}
+	return current
+}
+
 func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string, M) {
 	s := c.Settings
 	subjects := reserveLoginAttempt(s, name, client)
@@ -168,7 +182,7 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 		fail("LOGIN_FAILED", "账号或密码错误", 401)
 	}
 
-	var updatedHashes *[]string
+	var usedRecovery bool
 	var matchedStep int64
 	var usedTOTP bool
 	var totpAccountSubj string
@@ -186,11 +200,8 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 		} else {
 			var hashes []string
 			decode([]byte(str(totpRow["recovery_hashes_json"])), &hashes)
-			matched, nextHashes := verifyAndConsumeRecoveryCode(hashes, trimmedCode)
-			if matched {
-				ok = true
-				updatedHashes = &nextHashes
-			}
+			usedRecovery, _ = verifyAndConsumeRecoveryCode(hashes, trimmedCode)
+			ok = usedRecovery
 		}
 		if !ok {
 			recordAccountTOTPFailure(s, totpAccountSubj)
@@ -200,16 +211,13 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 
 	t := token(48)
 	transaction(s.ControlDB, true, func(d *DB) {
+		fresh := currentLoginCredentials(d, admin, totpRow)
 		ts := timestamp()
 		if usedTOTP {
 			consumeTOTPStep(d, str(admin["id"]), matchedStep, 401)
 		}
-		if updatedHashes != nil {
+		if usedRecovery {
 			// Re-verify inside the write transaction to prevent concurrent reuse of the same recovery code.
-			fresh := d.One("SELECT recovery_hashes_json FROM admin_totp WHERE admin_id=? AND enabled=1", admin["id"])
-			if fresh == nil {
-				fail("TOTP_INVALID", "动态验证码或备用恢复码无效", 401)
-			}
 			var hashes []string
 			decode([]byte(str(fresh["recovery_hashes_json"])), &hashes)
 			matched, nextHashes := verifyAndConsumeRecoveryCode(hashes, strings.TrimSpace(totpCode))

@@ -6555,11 +6555,13 @@
           },
           "quota_state": {
             "type": "string",
+            "description": "unknown 表示流量库不可用，此时用量和百分数字段为占位值，不得视为实测零用量。",
             "enum": [
               "unconfigured",
               "normal",
               "warning",
-              "exceeded"
+              "exceeded",
+              "unknown"
             ]
           },
           "subscription_generation": {

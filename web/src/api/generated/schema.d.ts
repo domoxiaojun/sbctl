@@ -1542,8 +1542,11 @@ export interface components {
             quota_download_bytes: string;
             quota_used_bytes: string;
             quota_used_percent: number;
-            /** @enum {string} */
-            quota_state: "unconfigured" | "normal" | "warning" | "exceeded";
+            /**
+             * @description unknown 表示流量库不可用，此时用量和百分数字段为占位值，不得视为实测零用量。
+             * @enum {string}
+             */
+            quota_state: "unconfigured" | "normal" | "warning" | "exceeded" | "unknown";
             subscription_generation: number;
         };
         /** UserPage */

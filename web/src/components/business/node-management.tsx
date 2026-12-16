@@ -14,6 +14,7 @@ import { DataState, FilterSelect, KeyValue, PageHeader } from './common'
 import { StatusBadge } from './status'
 import { RestartNodeButton } from './node-tasks'
 import { copyText, formatTime } from '@/lib/format'
+import { gibToQuotaBytes, quotaBytesToGib } from '@/lib/quota'
 import { nodeCheck } from '@/lib/node-check'
 import { nodeListSearch } from '@/lib/node-view'
 
@@ -26,7 +27,6 @@ type Job = Schema['NodeJob']
 type NodeIntent = { kind: 'edit' | 'lifecycle' | 'delete'; enabled: boolean; version: number; name: string }
 type RecordValue = Record<string, unknown>
 
-const GIB = 1073741824n
 const asRecord = (v: unknown): RecordValue => v && typeof v === 'object' ? v as RecordValue : {}
 const text = (v: unknown) => typeof v === 'string' || typeof v === 'number' ? String(v) : ''
 const emptyDraft = (): Draft => ({
@@ -52,24 +52,6 @@ const defaultBilling = (): Billing => ({
   auto_drain_percent: 0,
 })
 
-function bytesToGibText(bytes: string): string {
-  try {
-    const n = BigInt(bytes || '0')
-    if (n <= 0n) return '0'
-    return (Number(n * 100n / GIB) / 100).toString()
-  } catch {
-    return '0'
-  }
-}
-
-function gibTextToBytes(gibText: string): string {
-  const trimmed = gibText.trim()
-  if (!trimmed || Number(trimmed) <= 0) return '0'
-  const num = Number(trimmed)
-  if (!Number.isFinite(num) || num < 0) return '0'
-  return (BigInt(Math.round(num * 100)) * GIB / 100n).toString()
-}
-
 function useNodeJob(id: string) {
   return useQuery({
     queryKey: ['node-job', id],
@@ -84,7 +66,7 @@ function Field({ name, label, value, onChange, onBlur, required = false, hint, p
 }
 
 function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (next: Billing) => void }) {
-  const [gibInput, setGibInput] = useState(() => bytesToGibText(billing.quota_bytes))
+  const [gibInput, setGibInput] = useState(() => quotaBytesToGib(billing.quota_bytes))
   const [warnInput, setWarnInput] = useState(() => String(billing.warn_percent))
   const [drainInput, setDrainInput] = useState(() => String(billing.auto_drain_percent ?? 0))
   const [resetInput, setResetInput] = useState(() => String(billing.reset_day))
@@ -94,19 +76,24 @@ function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (nex
       <p className="text-xs text-muted-foreground mt-1">按 sing-box 入口累计字节计算用量，达到阈值时提醒。填 0 可关闭配额提醒。</p>
     </div>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <Field
-        name="billing-quota-gib"
-        label="代理入口月配额 (GiB)"
-        type="number"
-        value={gibInput}
-        onChange={val => {
-          setGibInput(val)
-          onChange({ ...billing, quota_bytes: gibTextToBytes(val) })
-        }}
-        onBlur={() => setGibInput(bytesToGibText(billing.quota_bytes))}
-        placeholder="0 关闭提醒，例如 1024"
-        hint="1024 GiB = 1 TiB"
-      />
+      <div className="field">
+        <Label htmlFor="billing-quota-gib">代理入口月配额 (GiB)</Label>
+        <Input id="billing-quota-gib" type="number" min="0" step="any" required value={gibInput}
+          onChange={event => {
+            const input = event.currentTarget
+            setGibInput(input.value)
+            input.setCustomValidity('')
+            if (!input.value) return
+            try {
+              const bytes = gibToQuotaBytes(input.value)
+              if (BigInt(bytes) > 9223372036854775807n) throw new Error('月配额超出节点计数范围。')
+              onChange({ ...billing, quota_bytes: bytes })
+            } catch (error) {
+              input.setCustomValidity(error instanceof Error ? error.message : '月配额无效。')
+            }
+          }} />
+        <p className="text-xs text-muted-foreground">1024 GiB = 1 TiB，按整字节向下取整。输入 0 关闭提醒。</p>
+      </div>
       <Field
         name="billing-reset-day"
         label="每月重置日 (1-31)"

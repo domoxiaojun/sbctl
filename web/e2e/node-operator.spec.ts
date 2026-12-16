@@ -193,3 +193,115 @@ test('账本换代确认锁定前后身份，有新回执时必须重新核对',
   await expect(warning).toHaveCount(0)
   expect(requestBodies).toEqual([{ previous_ledger_id: 'ledger-a', ledger_id: 'ledger-c' }])
 })
+
+test('协议入口编辑期间清单刷新，不得用新哈希提交原入口草稿', async ({ page }) => {
+  const data = fixtures(Date.now()), node = data.nodes[0], configPath = `/nodes/${node.id}/config`
+  const config = await createNodeManagementDemo(() => data)(new Request(`http://localhost${configPath}`), configPath)
+  const snapshot = await config!.json()
+  snapshot.protocol_catalog = { node_id: node.id, checked_at: new Date().toISOString(), hash: 'a'.repeat(64), items: [
+    { tag: '原标签', inbound_id: 'old', protocol: 'vless', enabled: true, port: 443, listen: '::', tls: true },
+  ] }
+  let finish!: () => void
+  const finished = new Promise<void>(resolve => { finish = resolve })
+  const writes: unknown[] = []
+  await nodePage(page, (route, path) => {
+    if (path === configPath) return route.fulfill({ json: snapshot })
+    if (path === '/node-jobs') {
+      const req = route.request().postDataJSON()
+      if (req.kind !== 'check') writes.push(req)
+      return route.fulfill({ status: 202, json: { job_id: 'refresh' } })
+    }
+    if (path === '/node-jobs/refresh') return finished.then(() => route.fulfill({ json: {
+      id: 'refresh', kind: 'check', state: 'completed', node_id: node.id, result: { ready: true },
+    } }))
+  })
+  await page.getByRole('button', { name: '检查节点', exact: true }).click()
+  const region = page.getByRole('region', { name: '协议入口', exact: true })
+  await region.getByRole('button', { name: '编辑', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('监听端口', { exact: true }).fill('24000')
+  snapshot.protocol_catalog.hash = 'b'.repeat(64)
+  snapshot.protocol_catalog.items[0].inbound_id = 'replacement'
+  snapshot.protocol_catalog.items[0].port = 8443
+  finish()
+  await expect(region).toContainText('8443')
+  await dialog.getByLabel('监听端口', { exact: true }).press('Enter')
+  await expect(dialog.getByRole('button', { name: '确认编辑' })).toBeDisabled()
+  await expect(dialog.getByRole('alert')).toContainText('协议配置已变化')
+  expect(writes).toEqual([])
+})
+
+test('配置片段已应用但回读失败时，不得提示重复重启', async ({ page }) => {
+  const jobs: string[] = []
+  await nodePage(page, (route, path) => {
+    if (path === '/node-jobs') {
+      const { kind } = route.request().postDataJSON()
+      jobs.push(kind)
+      if (jobs.length === 3) return route.fulfill({ status: 503, json: { code: 'READ_FAILED', message: '回读暂不可用' } })
+    }
+  })
+  const panel = page.getByRole('region', { name: '配置片段' })
+  await panel.getByRole('button', { name: '读取配置', exact: true }).click()
+  await panel.getByRole('textbox', { name: '路由配置 JSON' }).fill('{"final":"block","rules":[]}')
+  await panel.getByRole('button', { name: '保存并重启', exact: true }).click()
+  await page.getByRole('button', { name: '确认保存并重启', exact: true }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(panel.getByRole('status')).toContainText('路由配置已保存')
+  await expect(panel.getByRole('alert')).toContainText('回读暂不可用')
+  await expect(panel.getByRole('button', { name: '保存并重启', exact: true })).toHaveCount(0)
+  await panel.getByRole('button', { name: /读取配置|重新读取/ }).click()
+  await expect(panel.getByRole('textbox', { name: '路由配置 JSON' })).toHaveValue(/"final": "block"/)
+  expect(jobs).toEqual(['config', 'config_change', 'config', 'config'])
+})
+
+test('节点月配额：非法输入不允许提交，小额配额保留到字节', async ({ page }) => {
+  const quotas: string[] = []
+  await nodePage(page, (route, path) => {
+    if (path.endsWith('/metadata')) {
+      quotas.push(route.request().postDataJSON().billing.quota_bytes)
+      return route.fulfill({ status: 422, json: { code: 'TEST', message: '已记录提交内容' } })
+    }
+  })
+  await page.getByRole('button', { name: '编辑信息', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  const quota = dialog.getByLabel(/代理入口月配额/), save = dialog.getByRole('button', { name: '保存信息' })
+  for (const invalid of ['-1', '0.00000000001', '']) {
+    await quota.fill(invalid)
+    await save.click()
+    expect(await quota.evaluate(field => (field as HTMLInputElement).validity.valid)).toBe(false)
+  }
+  await quota.fill('0.001')
+  await save.click()
+  await expect(dialog).toContainText('已记录提交内容')
+  expect(quotas).toEqual(['1073741'])
+})
+
+test('确认重启时管理版本已变，不能重启新绑定的节点', async ({ page }) => {
+  const data = fixtures(Date.now()), node = data.nodes[0], path = `/nodes/${node.id}/config`
+  const config = await createNodeManagementDemo(() => data)(new Request(`http://localhost${path}`), path)
+  const snapshot = await config!.json()
+  let finish!: () => void
+  const finished = new Promise<void>(resolve => { finish = resolve })
+  const jobs: string[] = []
+  await nodePage(page, (route, url) => {
+    if (url === path) return route.fulfill({ json: snapshot })
+    if (url === '/node-jobs') {
+      jobs.push(route.request().postDataJSON().kind)
+      return route.fulfill({ status: 202, json: { job_id: 'refresh' } })
+    }
+    if (url === '/node-jobs/refresh') return finished.then(() => route.fulfill({ json: {
+      id: 'refresh', node_id: node.id, kind: 'check', state: 'completed', result: { ready: true },
+    } }))
+  })
+  await page.getByRole('button', { name: '检查节点', exact: true }).click()
+  await page.getByRole('button', { name: '重启 sing-box', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText(snapshot.draft.name)
+  snapshot.version++
+  snapshot.draft.name = '其他管理员的新绑定'
+  finish()
+  await expect(dialog.getByRole('alert')).toContainText('节点配置已变化')
+  await expect(dialog.getByRole('button', { name: '确认重启' })).toBeDisabled()
+  await expect(dialog).not.toContainText('其他管理员的新绑定')
+  expect(jobs).toEqual(['check'])
+})

@@ -5,6 +5,7 @@ import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatRate, formatTime } from '@/lib/format'
+import { minuteNavigation } from '@/lib/traffic'
 import type { AnalysisSearch } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
 const AnalysisChart = lazy(() => import('./analysis-chart'))
@@ -44,8 +45,9 @@ export function TrafficMinutes({ node, search, update }: Props) {
     staleTime: 50_000,
     refetchInterval: search.minute_to ? false : 60_000,
   })
-  const now = Date.parse(query.data?.as_of ?? '') || openedAt, end = search.minute_to ? Date.parse(search.minute_to) : now
-  const earliest = now - 7 * 86_400_000, span = range * 60_000
+  const now = Date.parse(query.data?.as_of ?? '') || openedAt
+  const paging = query.data ? minuteNavigation(query.data, range) : undefined
+  const earliest = paging?.oldest ?? now - 7 * 86_400_000
   return <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="分钟回看">
     <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
       <div><h2>分钟回看</h2><p className="mt-1 text-xs text-muted-foreground">速率、活跃连接与采样覆盖。未测到的时段留空。</p></div>
@@ -56,8 +58,8 @@ export function TrafficMinutes({ node, search, update }: Props) {
     </header>
     <div className="flex flex-wrap items-end justify-between gap-2 border-b px-3 py-3 sm:px-4">
       <div className="flex flex-wrap gap-1.5">
-        <Button className="min-h-10" size="sm" variant="outline" disabled={end - span <= earliest} onClick={() => update({ minute_to: new Date(end - span).toISOString() })}>更早</Button>
-        <Button className="min-h-10" size="sm" variant="outline" disabled={!search.minute_to} onClick={() => update({ minute_to: end + span >= now ? undefined : new Date(end + span).toISOString() })}>更晚</Button>
+        <Button className="min-h-10" size="sm" variant="outline" disabled={!paging?.earlier} onClick={() => update({ minute_to: paging?.earlier })}>更早</Button>
+        <Button className="min-h-10" size="sm" variant="outline" disabled={!search.minute_to || !paging} onClick={() => update({ minute_to: paging?.later })}>更晚</Button>
         {search.minute_to && <Button className="min-h-10" size="sm" variant="ghost" onClick={() => update({ minute_to: undefined })}>回到最近</Button>}
       </div>
       <MinuteEndInput key={search.minute_to ?? 'current'} stamp={search.minute_to} earliest={earliest} now={now} onSelect={minute_to => update({ minute_to })} />

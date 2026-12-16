@@ -69,8 +69,8 @@ func recoverMasterKey(s Settings) M {
 	return M{"recovered": true, "rotated": committed, "backup_key": journal.Backup}
 }
 
-// Use a dedicated FULL-synchronous connection so the database commit is
-// durable before the key switch even when normal writes use WAL/NORMAL.
+// Explicitly require a durable commit before switching the master key,
+// independently of any future pool tuning.
 func rotationTransaction(path string, fn func(*DB)) {
 	db, conn := connectMode(path, "rw")
 	defer db.Close()

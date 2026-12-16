@@ -2,34 +2,104 @@
 # Bootstrap a containerized sbctl controller on a Linux host without installing a host sbctl binary.
 set -euo pipefail
 
+# Inspect the same Compose model that will run. Never source an operator's .env
+# as shell code. Only return the project, image and private listener.
+controller_target() {
+  local root=$1 env_file=$2 compose_file=$3
+  docker compose --project-directory "$root" --env-file "$env_file" -f "$compose_file" config --format json |
+    jq -er --arg root "$root" '
+      .services.api as $api |
+      ($api.command | index("--agent-listen")) as $idx |
+      ($api.volumes | map({key: .target, value: .source}) | from_entries) as $mounts |
+      select($idx != null and ($api.image | length) > 0 and
+        $api.image == .services.subscriptions.image and
+        $mounts["/data/control"] == ($root + "/data/control") and
+        $mounts["/data/traffic"] == ($root + "/data/traffic") and
+        $mounts["/opt/sbctl/config/server.toml"] == ($root + "/config/server.toml") and
+        $mounts["/run/secrets/master.key"] == ($root + "/config/master.key")) |
+      [.name, $api.image, $api.command[$idx + 1]] | @tsv'
+}
+
+check_controller_target() {
+  local root=$1 env_file=$2 compose_file=$3 ip=$4 target persisted project image listen members id owner
+  target=$(controller_target "$root" "$env_file" "$compose_file") || {
+    echo 'Check Compose controller mounts, image and Agent listener against SBCTL_ROOT.' >&2; return 1;
+  }
+  persisted=$(unset SBCTL_IMAGE SBCTL_AGENT_LISTEN SBCTL_TAILSCALE_IP SBCTL_ROOT COMPOSE_PROJECT_NAME
+    controller_target "$root" "$env_file" "$compose_file") || {
+    echo 'The saved .env must work without shell overrides.' >&2; return 1;
+  }
+  [[ "$target" == "$persisted" ]] || {
+    echo 'Compose project, image or Agent listener differs from .env; update .env or unset the override before retrying.' >&2; return 1;
+  }
+  read -r project image listen <<< "$target"
+  [[ -n "$project" && -n "$image" && "${listen%:*}" == "$ip" && "${listen##*:}" =~ ^[1-9][0-9]{0,4}$ && "${listen##*:}" -le 65535 ]] || {
+    echo 'The Compose Agent listener must match the controller Tailscale address and a valid port.' >&2; return 1;
+  }
+  # Host networking and a fixed project name mean a different root does not
+  # isolate a second deployment. Check stopped containers as well.
+  members=$(docker container ls -aq --filter "label=com.docker.compose.project=$project") || return 1
+  while read -r id; do
+    [[ -n "$id" ]] || continue
+    owner=$(docker container inspect --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$id") || return 1
+    [[ "$owner" == /* && "$owner" -ef "$root" ]] || {
+      echo "Refusing to replace Compose project $project owned by another directory." >&2; return 1;
+    }
+  done <<< "$members"
+  printf '%s\t%s\n' "$image" "$listen"
+}
+
+controller_ip() {
+  local requested=$1 addresses=''
+  if command -v ip >/dev/null 2>&1; then
+    addresses=$(ip -o -4 addr show dev tailscale0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}') || addresses=''
+  fi
+  if [[ -z "$addresses" ]] && command -v tailscale >/dev/null 2>&1; then
+    addresses=$(tailscale ip -4 2>/dev/null) || addresses=''
+  fi
+  [[ -n "$requested" ]] || requested=${addresses%%$'\n'*}
+  [[ "$requested" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && grep -Fxq -- "$requested" <<< "$addresses" || {
+    echo 'SBCTL_TAILSCALE_IP must be a local Tailscale IPv4 address. Check tailscale0 or tailscale ip -4.' >&2; return 1;
+  }
+  printf '%s\n' "$requested"
+}
+
+check_local_image() {
+  local image=$1
+  [[ "$image" == "${SBCTL_IMAGE:-}" && "${image##*/}" == *:* && "$image" != *:latest ]] || {
+    echo 'SBCTL_LOCAL_ONLY=1 requires an explicit SBCTL_IMAGE tag (not latest) or digest.' >&2; return 1;
+  }
+  docker image inspect "$image" >/dev/null || {
+    echo 'Controller image not found locally; build or load the exact candidate first.' >&2; return 1;
+  }
+}
+
+# The preflight functions are also exercised without root or Docker in CI.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+
 [[ ${EUID:-$(id -u)} -eq 0 ]] || { echo "Please run as root (need chown 10001/10003 and Docker access)." >&2; exit 1; }
+command -v jq >/dev/null || { echo "jq is required to validate the Compose model." >&2; exit 1; }
+# Host paths and interface checks below refer to this machine, not a remote context.
+unset DOCKER_CONTEXT
+export DOCKER_HOST=unix:///var/run/docker.sock
 command -v docker >/dev/null || { echo "docker is required." >&2; exit 1; }
 docker compose version >/dev/null || { echo "docker compose v2 plugin is required." >&2; exit 1; }
 
 SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-ROOT=${SBCTL_ROOT:-/opt/sbctl}
+ROOT=$(realpath -m -- "${SBCTL_ROOT:-/opt/sbctl}")
+[[ "$ROOT" != / ]] || { echo "Refusing to install at filesystem root." >&2; exit 1; }
 IMAGE=${SBCTL_IMAGE:-ghcr.io/domoxiaojun/sbctl:latest}
 DOMAIN=${SBCTL_DOMAIN:-}
 PUBLIC_BASE_URL=${SBCTL_PUBLIC_BASE_URL:-${DOMAIN:+https://$DOMAIN}}
-TAILSCALE_IP=${SBCTL_TAILSCALE_IP:-}
-
-if [[ -z "$TAILSCALE_IP" ]] && command -v tailscale >/dev/null 2>&1; then
-  TAILSCALE_IP=$(tailscale ip -4 2>/dev/null | head -n1 || true)
-fi
-if [[ -z "$TAILSCALE_IP" ]] && command -v ip >/dev/null 2>&1; then
-  TAILSCALE_IP=$(ip -o -4 addr show dev tailscale0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}' | head -n1 || true)
-fi
+TAILSCALE_IP=$(controller_ip "${SBCTL_TAILSCALE_IP:-}")
 
 [[ -n "$DOMAIN" ]] || { echo "Set SBCTL_DOMAIN (e.g. panel.example.com) before running." >&2; exit 1; }
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid SBCTL_DOMAIN format: $DOMAIN" >&2; exit 1; }
 [[ -n "$PUBLIC_BASE_URL" ]] || { echo "Set SBCTL_PUBLIC_BASE_URL (e.g. https://panel.example.com)." >&2; exit 1; }
-[[ -n "$TAILSCALE_IP" ]] || { echo "Set SBCTL_TAILSCALE_IP (tailscale0 IPv4 address of this controller)." >&2; exit 1; }
-[[ "$TAILSCALE_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid SBCTL_TAILSCALE_IP format: $TAILSCALE_IP" >&2; exit 1; }
-
 COMPOSE_SRC=${SBCTL_COMPOSE_FILE:-$SCRIPT_DIR/compose.yaml}
 [[ -f "$COMPOSE_SRC" ]] || { echo "Missing compose.yaml at $COMPOSE_SRC" >&2; exit 1; }
 
-install -d -m 0755 "$ROOT" "$ROOT/config" "$ROOT/data" "$ROOT/backups"
+mkdir -p -- "$ROOT"
 command -v flock >/dev/null || { echo "flock is required for exclusive initialization." >&2; exit 1; }
 exec 9>"$ROOT/.bootstrap.lock"
 flock -n 9 || { echo "Another bootstrap-controller.sh run is already in progress." >&2; exit 1; }
@@ -49,6 +119,36 @@ else
   done
 fi
 
+env_file="$ROOT/.env"
+if [[ ! -f "$env_file" ]]; then
+  env_file=$(mktemp "$ROOT/.env.init.XXXXXX")
+  trap 'rm -f -- "$env_file"' EXIT
+  cat > "$env_file" <<EOF
+SBCTL_ROOT=$ROOT
+SBCTL_IMAGE=$IMAGE
+SBCTL_TAILSCALE_IP=$TAILSCALE_IP
+SBCTL_AGENT_LISTEN=${SBCTL_AGENT_LISTEN:-$TAILSCALE_IP:18100}
+SBCTL_TRUSTED_PROXIES=${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
+SBCTL_BACKUP_DIR=$ROOT/backups/controller
+EOF
+fi
+target=$(check_controller_target "$ROOT" "$env_file" "$COMPOSE_SRC" "$TAILSCALE_IP")
+read -r init_image agent_listen <<< "$target"
+pull_args=()
+case "${SBCTL_LOCAL_ONLY:-0}" in
+  0) ;;
+  1) check_local_image "$init_image"; pull_args=(--pull never) ;;
+  *) echo 'SBCTL_LOCAL_ONLY must be 0 or 1.' >&2; exit 1 ;;
+esac
+if [[ "$env_file" != "$ROOT/.env" ]]; then
+  chown 0:10001 "$env_file"
+  chmod 0640 "$env_file"
+  mv -- "$env_file" "$ROOT/.env"
+  trap - EXIT
+fi
+
+install -d -m 0755 "$ROOT/config" "$ROOT/backups"
+install -d -m 0710 -o 0 -g 10001 "$ROOT/data"
 install -d -m 0700 -o 10001 -g 10001 "$ROOT/data/control" "$ROOT/data/traffic" "$ROOT/backups/controller"
 install -d -m 0755 -o 10001 -g 10001 "$ROOT/data/publication" "$ROOT/data/publication/subscriptions" "$ROOT/data/inventory" "$ROOT/data/telemetry"
 install -d -m 0755 -o 10003 -g 10003 "$ROOT/data/subscription-access"
@@ -61,24 +161,11 @@ if [[ -f "$SCRIPT_DIR/backup-docker.sh" && "$SCRIPT_DIR/backup-docker.sh" != "$R
   install -m 0750 -o 0 -g 0 "$SCRIPT_DIR/backup-docker.sh" "$ROOT/backup-docker.sh"
 fi
 
-if [[ ! -f "$ROOT/.env" ]]; then
-  cat > "$ROOT/.env" <<EOF
-SBCTL_ROOT=$ROOT
-SBCTL_IMAGE=$IMAGE
-SBCTL_TAILSCALE_IP=$TAILSCALE_IP
-SBCTL_AGENT_LISTEN=$TAILSCALE_IP:18100
-SBCTL_TRUSTED_PROXIES=${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
-SBCTL_BACKUP_DIR=$ROOT/backups/controller
-EOF
-  chown 0:10001 "$ROOT/.env"
-  chmod 0640 "$ROOT/.env"
-fi
-
 if [[ ! -f "$ROOT/config/server.toml" ]]; then
   cat > "$ROOT/config/server.toml" <<EOF
 public_base_url = "$PUBLIC_BASE_URL"
 allowed_origins = ["https://$DOMAIN"]
-agent_control_url = "http://$TAILSCALE_IP:18100"
+agent_control_url = "http://$agent_listen"
 control_db = "/data/control/control.db"
 traffic_db = "/data/traffic/traffic.db"
 traffic_snapshot = "/data/telemetry/traffic.json"
@@ -105,9 +192,6 @@ fi
 
 if [[ ! -f "$ROOT/data/control/control.db" ]]; then
   umask 077
-  # The operator may already have pinned a different image in .env.
-  init_image=$(docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" config --images api | sort -u)
-  [[ -n "$init_image" && "$init_image" != *[[:space:]]* ]] || { echo "Expected one api image from Compose." >&2; exit 1; }
   init_out="$(mktemp -d "$ROOT/data/control/.init.XXXXXX")"
   cleanup_init() {
     # Never delete the only copy of the key if initialization was interrupted.
@@ -116,7 +200,7 @@ if [[ ! -f "$ROOT/data/control/control.db" ]]; then
   trap cleanup_init EXIT
   chown 10001:10001 "$init_out"
   chmod 0700 "$init_out"
-  docker run --rm --user 10001:10001 \
+  docker run --rm "${pull_args[@]}" --user 10001:10001 \
     -v "$ROOT/config/server.toml:/init-config/server.toml:ro" \
     -v "$init_out:/init-out:rw" \
     -v "$ROOT/data/control:/data/control:rw" \
@@ -138,13 +222,13 @@ if [[ ! -f "$ROOT/data/control/control.db" ]]; then
   trap - EXIT
 fi
 
-docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d
+docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d "${pull_args[@]}"
 
 probe_ready=false
 for _ in $(seq 1 30); do
   if docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:18100/readyz >/dev/null 2>&1 \
     && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T subscriptions /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:18101/healthz >/dev/null 2>&1 \
-    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck "http://${TAILSCALE_IP}:18100/healthz" >/dev/null 2>&1; then
+    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck "http://${agent_listen}/healthz" >/dev/null 2>&1; then
     probe_ready=true
     break
   fi
@@ -152,7 +236,7 @@ for _ in $(seq 1 30); do
 done
 
 if [[ "$probe_ready" == "true" ]]; then
-  printf 'sbctl controller is ready at http://127.0.0.1:18100 (subscriptions: 127.0.0.1:18101, agent: %s:18100)\n' "$TAILSCALE_IP"
+  printf 'sbctl controller is ready at http://127.0.0.1:18100 (subscriptions: 127.0.0.1:18101, agent: %s)\n' "$agent_listen"
   if [[ -f "$ROOT/config/admin.initial" ]]; then
     printf 'Initial admin password file: %s/config/admin.initial (change after first login and delete the file)\n' "$ROOT"
   fi

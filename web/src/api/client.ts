@@ -78,7 +78,9 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
   if (key) headers['Idempotency-Key'] = key
 
   const composed = composeSignal(requestTimeoutMs(path), signal)
-  let response: Response
+  const sessionAtStart = csrfToken
+  let response: Response | undefined
+  let result: { code?: string; message?: string }
   try {
     response = await transport(new Request(new URL(`/api/v1${path}`, location.origin), {
       method,
@@ -88,30 +90,36 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
       signal: composed.signal,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     }))
+    // fetch() resolves at the headers. Keep both cancellation and the deadline
+    // active until the response body has actually been consumed.
+    if (response.status === 204 && path === '/session' && method === 'DELETE') return undefined as T
+    if (!response.headers.get('content-type')?.includes('application/json')) {
+      throw new ApiError('API_UNAVAILABLE', '管理 API 尚未接入或暂不可用，请检查服务连接。', response.status)
+    }
+    result = await response.json()
+    if (!result || typeof result !== 'object') {
+      throw new ApiError('API_UNAVAILABLE', '管理 API 返回异常响应，请检查反代或服务状态。', response.status)
+    }
   } catch (error) {
     if (composed.isTimeout() || (error instanceof Error && error.name === 'TimeoutError')) {
       throw new ApiError('REQUEST_TIMEOUT', '请求超时，请检查主控负载或网络连接。', 0)
     }
-    if (error instanceof Error && error.name === 'AbortError') throw error
+    if (error instanceof ApiError || (error instanceof Error && error.name === 'AbortError')) throw error
+    if (response) throw new ApiError('API_UNAVAILABLE', '管理 API 返回异常响应，请检查反代或服务状态。', response.status)
     throw new ApiError('API_UNAVAILABLE', '无法连接管理服务，请稍后重试。')
   } finally {
     composed.cleanup()
   }
 
-  if (response.status === 204) return undefined as T
-  if (!response.headers.get('content-type')?.includes('application/json')) {
-    throw new ApiError('API_UNAVAILABLE', '管理 API 尚未接入或暂不可用，请检查服务连接。', response.status)
-  }
-
-  let result: { code?: string; message?: string }
-  try {
-    result = await response.json() as { code?: string; message?: string }
-  } catch {
-    throw new ApiError('API_UNAVAILABLE', '管理 API 返回异常响应，请检查反代或服务状态。', response.status)
-  }
-
   if (!response.ok) {
-    if (response.status === 401 && path !== '/session' && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code ?? '')) {
+    // Logout is complete if this session has already expired. Let the normal
+    // success handler discard cached data, drafts and in-flight query state.
+    if (path === '/session' && method === 'DELETE' && response.status === 401 && result.code === 'UNAUTHENTICATED') {
+      return undefined as T
+    }
+    const recheckingSession = path === '/session' && method === 'GET' && !!sessionAtStart
+    if (response.status === 401 && sessionAtStart === csrfToken && (path !== '/session' || recheckingSession)
+      && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code ?? '')) {
       csrfToken = ''
       emitSessionExpired()
     }
@@ -119,7 +127,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
       try {
         await refreshSessionSingleFlight(signal)
       } catch (refreshError) {
-        if (refreshError instanceof ApiError && refreshError.status === 401) {
+        if (refreshError instanceof ApiError && refreshError.status === 401 && sessionAtStart === csrfToken) {
           csrfToken = ''
           emitSessionExpired()
         }

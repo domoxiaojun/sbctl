@@ -91,9 +91,6 @@ func cloneManagedUserTotals(src map[string]rawManagedTraffic) map[string]rawMana
 
 func parseManagedUsersDoc(doc string) map[string]rawManagedTraffic {
 	out := map[string]rawManagedTraffic{}
-	if strings.TrimSpace(doc) == "" {
-		return out
-	}
 	var partial struct {
 		ManagedUsers []LedgerLocalUser `json:"managed_users"`
 	}
@@ -126,31 +123,16 @@ func mergeManagedUserTotals(into, src map[string]rawManagedTraffic) {
 }
 
 func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, error) {
-	if strings.TrimSpace(trafficDB) == "" {
-		return map[string]rawManagedTraffic{}, nil
-	}
+	// A healthy ledger may contain no samples. A missing mount, an empty file,
+	// or the wrong database is not a measurement of zero usage.
 	var totals map[string]rawManagedTraffic
-	missing := false
 	err := Attempt(func() {
 		info, statErr := os.Stat(trafficDB)
-		if statErr != nil {
-			if os.IsNotExist(statErr) {
-				missing = true
-				return
-			}
-			check(statErr)
-		}
+		check(statErr)
 		ino := inode(info)
 		readTrafficDB(trafficDB, func(d *DB) {
-			hasRep := d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='ledger_replacements'") != nil
-			hasSnap := d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='snapshots'") != nil
-			var repMeta, snapMeta []M
-			if hasRep {
-				repMeta = d.Rows("SELECT node_id,ledger_id,source_checksum,registered_at,length(document) AS doc_len FROM ledger_replacements ORDER BY node_id,ledger_id")
-			}
-			if hasSnap {
-				snapMeta = d.Rows("SELECT node_id,ledger_id,seq,checksum,synced_at,length(document) AS doc_len FROM snapshots ORDER BY node_id")
-			}
+			repMeta := d.Rows("SELECT node_id,ledger_id,source_checksum,registered_at,length(document) AS doc_len FROM ledger_replacements ORDER BY node_id,ledger_id")
+			snapMeta := d.Rows("SELECT node_id,ledger_id,seq,checksum,synced_at,length(document) AS doc_len FROM snapshots ORDER BY node_id")
 			replSig := digest(repMeta)
 			fullSig := digest(M{"r": replSig, "s": snapMeta})
 
@@ -173,10 +155,8 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 			replChanged := !hasBase || baseEntry.replSig != replSig
 			nextReplTotals := map[string]rawManagedTraffic{}
 			if replChanged {
-				if hasRep {
-					for _, row := range d.Rows("SELECT document FROM ledger_replacements") {
-						mergeManagedUserTotals(nextReplTotals, parseManagedUsersDoc(str(row["document"])))
-					}
+				for _, row := range d.Rows("SELECT document FROM ledger_replacements") {
+					mergeManagedUserTotals(nextReplTotals, parseManagedUsersDoc(str(row["document"])))
 				}
 			} else {
 				nextReplTotals = baseEntry.replTotals
@@ -197,7 +177,7 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 				}
 				dirtyNodes = append(dirtyNodes, nid)
 			}
-			if len(dirtyNodes) > 0 && hasSnap {
+			if len(dirtyNodes) > 0 {
 				ph := make([]string, len(dirtyNodes))
 				args := make([]any, len(dirtyNodes))
 				for i, nid := range dirtyNodes {
@@ -248,19 +228,7 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 	if err != nil {
 		return nil, err
 	}
-	if missing {
-		return map[string]rawManagedTraffic{}, nil
-	}
 	return totals, nil
-}
-
-func rawManagedUserTotals(trafficDB string) map[string]rawManagedTraffic {
-	totals, err := loadManagedUserTotals(trafficDB)
-	if err != nil {
-		logInternalError("managed_user_totals", err)
-		return map[string]rawManagedTraffic{}
-	}
-	return totals
 }
 
 func loadUserQuotaBaselines(d *DB, filterID string) map[string]userQuotaBaseline {
@@ -430,9 +398,6 @@ func shouldSyncUserinfo(d *DB, userID, liveUserinfo, nextUserinfo string) bool {
 func (c *Control) ResetUserQuota(actor, key, id string, req ResetUserQuota) M {
 	req.Validate()
 	rawTotals, err := loadManagedUserTotals(c.Settings.TrafficDB)
-	if err != nil {
-		fail("TRAFFIC_UNAVAILABLE", "流量统计库暂不可用，无法安全重置用户配额，请稍后重试", 503)
-	}
 	path := "/users/" + id + "/quota-reset"
 	var out M
 	var status string
@@ -441,6 +406,9 @@ func (c *Control) ResetUserQuota(actor, key, id string, req ResetUserQuota) M {
 		if out = c.replay(d, actor, key, path, req); out != nil {
 			replayed = true
 			return
+		}
+		if err != nil {
+			fail("TRAFFIC_UNAVAILABLE", "流量统计库暂不可用，无法安全重置用户配额，请稍后重试", 503)
 		}
 		u := userManagement(d, id)
 		if integer(u["metadata_version"]) != *req.Version {

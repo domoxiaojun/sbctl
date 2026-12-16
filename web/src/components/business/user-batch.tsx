@@ -13,13 +13,8 @@ import { Textarea } from '@/components/ui/textarea'
 import { DataState } from '@/components/business/common'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
+import { gibToQuotaBytes } from '@/lib/quota'
 
-const GIB = 1073741824n
-function batchGibToBytes(raw: string): string {
-  const n = Number(raw.trim())
-  if (!Number.isFinite(n) || n <= 0) return '0'
-  return (BigInt(Math.round(n * 100)) * GIB / 100n).toString()
-}
 function parseBatchUserLines(text: string): { display_name: string; note: string }[] {
   return text
     .split(/\r?\n/)
@@ -45,7 +40,7 @@ export function BatchCreateUsersButton() {
   const mutation = useMutation({
     mutationFn: () => {
       const expires_at = parseDateTimeLocalInput(expiresLocal) ?? undefined
-      const quota_limit_bytes = batchGibToBytes(quotaGib)
+      const quota_limit_bytes = gibToQuotaBytes(quotaGib)
       return submitUserRequest('batch_create_users', key => api.batchCreateUsers({
         users: parsed,
         group_ids: groupIDs,
@@ -105,7 +100,7 @@ export function BatchCreateUsersButton() {
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="field"><Label htmlFor="batch-expires">统一到期时间 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="batch-expires" type="datetime-local" value={expiresLocal} onChange={e => setExpiresLocal(e.target.value)} /></div>
-            <div className="field"><Label htmlFor="batch-quota-gib">统一流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="batch-quota-gib" type="number" min="0" step="0.5" value={quotaGib} onChange={e => setQuotaGib(e.target.value)} /></div>
+            <div className="field"><Label htmlFor="batch-quota-gib">统一流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="batch-quota-gib" type="number" min="0" step="any" value={quotaGib} onChange={e => setQuotaGib(e.target.value)} /></div>
           </div>
           {(formError || mutation.error) && <p role="alert" className="field-error">{formError || mutation.error?.message}</p>}
           {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}
@@ -134,7 +129,7 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
       set_expires_at: setExpires,
       ...(setExpires ? { expires_at: permanent ? null : parseDateTimeLocalInput(expiresLocal) } : {}),
       set_quota_limit: setQuota,
-      ...(setQuota ? { quota_limit_bytes: batchGibToBytes(quotaGib) } : {}),
+      ...(setQuota ? { quota_limit_bytes: gibToQuotaBytes(quotaGib) } : {}),
       reason: reason.trim(),
     }, key),
     onSuccess: async () => {
@@ -188,7 +183,7 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
             {setQuota && (
               <div className="field pt-1">
                 <Label htmlFor="batch-edit-quota">配额上限（0 表示不限流量）</Label>
-                <Input id="batch-edit-quota" required type="number" min="0" step="0.5" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(crypto.randomUUID()) }} />
+                <Input id="batch-edit-quota" required type="number" min="0" step="any" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(crypto.randomUUID()) }} />
               </div>
             )}
           </div>

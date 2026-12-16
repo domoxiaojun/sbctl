@@ -116,26 +116,30 @@ func billingCycleWindowIn(nowTime time.Time, resetDay int, loc *time.Location) (
 func loadNodeBillingMap(d *DB) map[string]NodeBilling {
 	out := map[string]NodeBilling{}
 	for _, r := range d.Rows("SELECT node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,auto_drained FROM node_billing") {
-		src := str(r["source"])
-		if src == "" {
-			src = "inbounds"
-		}
-		tz := str(r["cycle_timezone"])
-		if tz == "" {
-			tz = "Asia/Singapore"
-		}
-		out[str(r["node_id"])] = NodeBilling{
-			QuotaBytes:       str(r["quota_bytes"]),
-			ResetDay:         int(integer(r["reset_day"])),
-			AccountingMode:   str(r["accounting_mode"]),
-			WarnPercent:      int(integer(r["warn_percent"])),
-			Source:           src,
-			CycleTimezone:    tz,
-			AutoDrainPercent: int(integer(r["auto_drain_percent"])),
-			autoDrained:      integer(r["auto_drained"]) != 0,
-		}
+		out[str(r["node_id"])] = nodeBillingFromRow(r)
 	}
 	return out
+}
+
+func nodeBillingFromRow(r M) NodeBilling {
+	src := str(r["source"])
+	if src == "" {
+		src = "inbounds"
+	}
+	tz := str(r["cycle_timezone"])
+	if tz == "" {
+		tz = "Asia/Singapore"
+	}
+	return NodeBilling{
+		QuotaBytes:       str(r["quota_bytes"]),
+		ResetDay:         int(integer(r["reset_day"])),
+		AccountingMode:   str(r["accounting_mode"]),
+		WarnPercent:      int(integer(r["warn_percent"])),
+		Source:           src,
+		CycleTimezone:    tz,
+		AutoDrainPercent: int(integer(r["auto_drain_percent"])),
+		autoDrained:      integer(r["auto_drained"]) != 0,
+	}
 }
 
 func saveNodeBilling(d *DB, nodeID string, b *NodeBilling) {
@@ -241,7 +245,10 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 							continue
 						}
 						if hr.Before(cycleStart) || hrEnd.After(cycleEnd) {
+							// A fractional-hour reset (e.g. Asia/Kolkata) cannot
+							// apportion a whole hourly bucket between two cycles.
 							splitWithoutHours = true
+							continue
 						}
 						if hDoc := mapping(hoursDoc[hr.Format("15")]); len(hDoc) > 0 {
 							addDoc(hDoc, hr, hrEnd)
@@ -261,6 +268,39 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 	return upSum, downSum, boundaryUp, boundaryDown, completeness
 }
 
+// NIC counters are persisted by UTC+8 day, even when the billing timezone
+// differs. Never charge an indivisible day to both cycles. Midnight deltas
+// have their own bucket and can still be proven inside a cycle independently.
+type interfaceCycleTotals struct {
+	rx, tx  big.Int
+	covered int64
+	partial bool
+}
+
+func (t *interfaceCycleTotals) add(r M, start, end time.Time) {
+	day, err := time.ParseInLocation(time.DateOnly, str(r["day"]), trafficZone)
+	if err != nil {
+		t.partial = true
+		return
+	}
+	if day.Before(start) || day.AddDate(0, 0, 1).After(end) {
+		t.partial = true
+	} else {
+		t.rx.Add(&t.rx, bytesInt(r["rx"]))
+		t.tx.Add(&t.tx, bytesInt(r["tx"]))
+		t.covered += integer(r["covered_ns"])
+	}
+	// A contiguous crossing sample is never longer than maxHostInterfaceInterval.
+	if !day.Add(-maxHostInterfaceInterval).Before(start) && !day.Add(maxHostInterfaceInterval).After(end) {
+		t.rx.Add(&t.rx, bytesInt(r["boundary_rx"]))
+		t.tx.Add(&t.tx, bytesInt(r["boundary_tx"]))
+		t.covered += integer(r["boundary_ns"])
+	} else if integer(r["boundary_ns"]) > 0 {
+		t.partial = true
+	}
+	t.partial = t.partial || integer(r["gaps"]) > 0
+}
+
 func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart, cycleEnd, nowTime time.Time) (rxSum, txSum *big.Int, completeness string) {
 	rxSum, txSum = new(big.Int), new(big.Int)
 	completeness = "unavailable"
@@ -272,9 +312,8 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 	if tz == "" {
 		tz = "Asia/Singapore"
 	}
-	// Current Asia/Singapore cycles reuse Views.hostInterface when ControlDB matches so
-	// billing and interface panels always read identical continuity numbers.
-	if isCurrent && tz == "Asia/Singapore" {
+	// Use the same continuity and freshness checks as the interface panel.
+	if isCurrent {
 		dbReset, dbTz := 1, "Asia/Singapore"
 		reqReset := cfg.ResetDay
 		if reqReset == 0 {
@@ -292,8 +331,9 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 				}
 			})
 		})
-		expStart, expEnd := billingCycleWindowIn(nowTime, dbReset, trafficZone)
-		if dbReset == reqReset && dbTz == tz && cycleStart.Equal(expStart) && cycleEnd.Equal(expEnd) {
+		loc, err := time.LoadLocation(tz)
+		expStart, expEnd := billingCycleWindowIn(nowTime, dbReset, loc)
+		if err == nil && dbReset == reqReset && dbTz == tz && cycleStart.Equal(expStart) && cycleEnd.Equal(expEnd) {
 			var info M
 			if err := Attempt(func() { info = Views{s}.hostInterface(url.Values{"node": {nodeID}}, nowTime) }); err == nil && info != nil {
 				if info["cycle_rx_bytes"] != nil {
@@ -336,33 +376,19 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 	if len(rows) == 0 {
 		return rxSum, txSum, "unavailable"
 	}
-	hasGap := false
-	partialBoundary := false
+	var sums interfaceCycleTotals
 	for _, r := range rows {
-		dayKey := str(r["day"])
-		dayStart, err := time.ParseInLocation(time.DateOnly, dayKey, trafficZone)
-		if err != nil {
-			continue
-		}
-		dayEnd := dayStart.AddDate(0, 0, 1)
-		if dayStart.Before(cycleStart) || dayEnd.After(cycleEnd) {
-			partialBoundary = true
-		}
-		rxSum.Add(rxSum, bytesInt(r["rx"]))
-		txSum.Add(txSum, bytesInt(r["tx"]))
-		if dayKey != firstDaySG {
-			rxSum.Add(rxSum, bytesInt(r["boundary_rx"]))
-			txSum.Add(txSum, bytesInt(r["boundary_tx"]))
-		}
-		if integer(r["gaps"]) > 0 || integer(r["boundary_ns"]) > 0 {
-			hasGap = true
-		}
+		sums.add(r, cycleStart, cycleEnd)
 	}
+	if sums.covered == 0 {
+		return rxSum, txSum, "unavailable"
+	}
+	rxSum, txSum = &sums.rx, &sums.tx
 	expectedDays := 0
 	for day := startOfTrafficDay(cycleStart); !day.After(startOfTrafficDay(endCap)); day = day.AddDate(0, 0, 1) {
 		expectedDays++
 	}
-	if !partialBoundary && !hasGap && len(rows) >= expectedDays {
+	if !sums.partial && len(rows) >= expectedDays && (isCurrent || sums.covered >= cycleEnd.Sub(cycleStart).Nanoseconds()) {
 		completeness = "complete"
 	} else {
 		completeness = "partial"

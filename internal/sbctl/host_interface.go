@@ -174,8 +174,10 @@ func (v Views) hostInterface(q url.Values, at time.Time) M {
 	}
 	cycle, end := billingCycleWindowIn(at, resetDay, loc)
 	startDay := cycle.Format(time.DateOnly)
-	today := at.In(loc).Format(time.DateOnly)
-	hf, ht := startDay, today
+	// Only the billing labels use loc. The persisted history keys are UTC+8.
+	firstDay := cycle.In(trafficZone).Format(time.DateOnly)
+	today := at.In(trafficZone).Format(time.DateOnly)
+	hf, ht := firstDay, today
 	if from, to := trafficDates(q); !from.IsZero() {
 		hf, ht = from.Format(time.DateOnly), to.AddDate(0, 0, -1).Format(time.DateOnly)
 	}
@@ -238,22 +240,14 @@ func (v Views) hostInterface(q url.Values, at time.Time) M {
 			out["state"] = "baseline"
 		}
 		days := []M{}
-		rx, tx := new(big.Int), new(big.Int)
-		var covered int64
-		rows = d.Rows("SELECT * FROM host_interface_days WHERE node_id=? AND name=? AND ((day BETWEEN ? AND ?) OR (day BETWEEN ? AND ?)) ORDER BY day", node, name, startDay, today, hf, ht)
+		var sums interfaceCycleTotals
+		rows = d.Rows("SELECT * FROM host_interface_days WHERE node_id=? AND name=? AND ((day BETWEEN ? AND ?) OR (day BETWEEN ? AND ?)) ORDER BY day", node, name, firstDay, today, hf, ht)
 		for _, r := range rows {
 			day := str(r["day"])
 			duration := integer(r["covered_ns"])
 			boundary := integer(r["boundary_ns"])
-			if day >= startDay && day <= today {
-				covered += duration
-				rx.Add(rx, bytesInt(r["rx"]))
-				tx.Add(tx, bytesInt(r["tx"]))
-				if day > startDay {
-					covered += boundary
-					rx.Add(rx, bytesInt(r["boundary_rx"]))
-					tx.Add(tx, bytesInt(r["boundary_tx"]))
-				}
+			if day >= firstDay && day <= today {
+				sums.add(r, cycle, end)
 			}
 			if day >= hf && day <= ht {
 				entry := M{"day": day, "rx_bytes": nil, "tx_bytes": nil, "boundary_rx_bytes": nil, "boundary_tx_bytes": nil, "sample_count": r["samples"], "gap_count": r["gaps"], "covered_seconds": time.Duration(duration).Seconds()}
@@ -267,11 +261,11 @@ func (v Views) hostInterface(q url.Values, at time.Time) M {
 			}
 		}
 		out["days"] = days
-		if covered > 0 {
-			out["cycle_rx_bytes"], out["cycle_tx_bytes"] = rx.String(), tx.String()
+		if covered := sums.covered; covered > 0 {
+			out["cycle_rx_bytes"], out["cycle_tx_bytes"] = sums.rx.String(), sums.tx.String()
 			out["cycle_covered_seconds"] = min(time.Duration(covered).Seconds(), at.Sub(cycle).Seconds())
 			out["cycle_coverage"] = "partial"
-			if out["state"] == "fresh" && covered >= last-cycle.UnixNano() {
+			if !sums.partial && out["state"] == "fresh" && covered >= last-cycle.UnixNano() {
 				out["cycle_coverage"] = "complete"
 			}
 		}

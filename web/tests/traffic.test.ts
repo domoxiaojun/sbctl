@@ -43,7 +43,7 @@ describe('流量查询', () => {
  })
 })
 
-import { trafficRankings } from '../src/lib/traffic'
+import { knownTrafficNodes, minuteNavigation, trafficRankings } from '../src/lib/traffic'
 import { demoTraffic } from '../src/demo/traffic'
 import { fixtures } from '../src/demo/fixtures'
 it('本地用户排行保持节点身份分离和大整数精度', () => {
@@ -176,4 +176,34 @@ it('连接排行 CSV 只导出当前维度，保留超大精确字节并中和�
  expect(csv).toContain('"\' =HYPERLINK(""x,y"")\n"')
  expect(csv).toContain('17,9007199254740993,420,9007199254741413,')
  expect(csv).toMatch(/,1,未标记\r\n$/)
+})
+
+
+it('累计账本排除无快照节点，但保留实测零与历史账本', () => {
+ const now = Date.parse('2026-11-29T06:44:12Z'), seed = fixtures(now)
+ const report = demoTraffic(seed, new URLSearchParams(), now)
+ const [waiting, zero] = report.nodes
+ waiting.quality = { ...waiting.quality, sampled_at: null }
+ zero.quality = { ...zero.quality, sampled_at: report.as_of }
+ zero.inbounds = []
+ expect(knownTrafficNodes(report)).not.toContain(waiting)
+ expect(trafficRankings(report).nodes.find(n => n.id === zero.id)?.upload_bytes).toBe('0')
+ const history = demoTraffic(seed, new URLSearchParams({ from: '2026-11-29', to: '2026-11-29' }), now)
+ history.nodes[0].quality = waiting.quality
+ expect(knownTrafficNodes(history)).toContain(history.nodes[0])
+})
+
+it('分钟翻页使用服务端排他边界，跨 UTC+8 午夜不丢样、保留期末不再向前查询', async () => {
+ const { demoTrafficMinutes } = await import('../src/demo/traffic')
+ const now = Date.parse('2026-11-29T16:05:12Z'), seed = fixtures(now)
+ const recent = demoTrafficMinutes(seed, new URLSearchParams(), now)
+ const { earlier, oldest } = minuteNavigation(recent, 60)
+ expect(earlier).toBe('2026-11-29T15:06:00.000Z')
+ const prev = demoTrafficMinutes(seed, new URLSearchParams({ to: earlier! }), now)
+ expect(prev.to).toBe(recent.from)
+ expect(Date.parse(prev.points.at(-1)!.timestamp) + 60_000).toBe(Date.parse(recent.points[0].timestamp))
+ expect(minuteNavigation(prev, 60).later).toBeUndefined()
+ const first = demoTrafficMinutes(seed, new URLSearchParams({ to: new Date(oldest + 120_000).toISOString() }), now)
+ expect(first.points).toHaveLength(2)
+ expect(minuteNavigation(first, 60).earlier).toBeUndefined()
 })
