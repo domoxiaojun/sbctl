@@ -11,9 +11,9 @@ const gaps: Record<NonNullable<Report['last_gap_reason']>, string> = { interface
 const coverageLabels = { complete: '完整', partial: '部分覆盖', unavailable: '无有效区间' }
 const bytes = (value: string | null) => value == null ? '未知' : formatBytes(value)
 
-export function NodeInterfaceTraffic({ nodeId, cycleTimezone }: { nodeId: string; cycleTimezone?: string }) {
+export function NodeInterfaceTraffic({ nodeId, cycleTimezone, active = true }: { nodeId: string; cycleTimezone?: string; active?: boolean }) {
   const [selected, setSelected] = useState('')
-  const query = useQuery({ queryKey: ['host-interface', nodeId, selected], queryFn: ({ signal }) => api.hostInterface(nodeId, selected || undefined, signal), staleTime: 10_000, refetchInterval: 15_000 })
+  const query = useQuery({ queryKey: ['host-interface', nodeId, selected], queryFn: ({ signal }) => api.hostInterface(nodeId, selected || undefined, signal), enabled: active, staleTime: 10_000, refetchInterval: 15_000 })
   const data = query.data
   const tzLabel = cycleTimezone || 'Asia/Singapore'
   return <section className="panel p-4 sm:p-5 space-y-4" aria-label="VPS 网卡计量">

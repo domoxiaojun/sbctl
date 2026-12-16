@@ -4,12 +4,22 @@ import { analysisSearch, dimensions, metrics, searchText, type Dimension, type M
 
 export type TrafficFilters = AnalysisSearch & {
  q?: string; node?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
- from?: string; to?: string; scope?: 'inbounds' | 'local' | 'outbounds'; sort?: 'name' | 'bytes' | 'created'; granularity?: 'hour' | 'month'
+ from?: string; to?: string; scope?: 'inbounds' | 'local' | 'outbounds'; sort?: 'name' | 'bytes' | 'created'; granularity?: 'hour' | 'month';
+ traffic_view?: TrafficView
 }
+export const trafficViews = [
+ { value: 'live', label: '实时' },
+ { value: 'minutes', label: '分钟' },
+ { value: 'connections', label: '历史连接' },
+ { value: 'ledger', label: '用量账本' },
+] as const
+export type TrafficView = (typeof trafficViews)[number]['value']
+
 export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
  const text = (key: string) => searchText(raw[key], 100)
  return {
   ...analysisSearch(raw),
+  traffic_view: trafficViews.find(({ value }) => value === raw.traffic_view)?.value,
   local_user: text('local_user'),
   outbound: text('outbound'),
   node: text('node'),
@@ -19,6 +29,31 @@ export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
   to: text('to'),
   scope: ['inbounds', 'local', 'outbounds'].includes(String(raw.scope)) ? raw.scope as TrafficFilters['scope'] : undefined,
   granularity: raw.granularity === 'hour' || raw.granularity === 'month' ? raw.granularity : undefined,
+ }
+}
+
+// Bookmarks from the combined page have no view parameter. Keep their
+// filters intact and open the view they most specifically refer to.
+export function resolveTrafficView(search: TrafficFilters, hash = ''): TrafficView {
+ if (search.traffic_view) return search.traffic_view
+ if (hash.replace(/^#/, '') === 'connection-analysis') return 'connections'
+ if (search.minute_range || search.minute_to) return 'minutes'
+ if (Object.entries(search).some(([key, value]) => key.startsWith('conn_') && value !== undefined)) return 'connections'
+ if (search.live_dimension) return 'live'
+ if (search.node || search.from || search.to || search.scope || search.protocol || search.outbound || search.q || search.activity || search.local_user || search.granularity || search.sort) return 'ledger'
+ return 'live'
+}
+
+export function updateTrafficSearch(previous: TrafficFilters, next: TrafficFilters, view: TrafficView): TrafficFilters {
+ const resetPage = (['node', 'protocol', 'outbound', 'from', 'to'] as const)
+  .some(key => Object.hasOwn(next, key) && (previous[key] || '') !== (next[key] || ''))
+ return {
+  ...trafficSearch(previous),
+  q: previous.q,
+  sort: previous.sort,
+  traffic_view: view,
+  ...(resetPage ? { conn_page: undefined } : {}),
+  ...next,
  }
 }
 export function calendarDate(value = Date.now()) { return new Date(value + 8 * 3600_000).toISOString().slice(0, 10) }

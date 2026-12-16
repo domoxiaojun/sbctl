@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { calendarDate, dateError, presetDates, sortTraffic, trafficSearch, trafficTotals } from '../src/lib/traffic'
+import { calendarDate, dateError, presetDates, resolveTrafficView, sortTraffic, trafficSearch, trafficTotals, updateTrafficSearch } from '../src/lib/traffic'
+
+describe('流量工作区深链', () => {
+ it('显式板块优先，兼容区间、分钟、目标、连接和节点书签', () => {
+  expect(resolveTrafficView(trafficSearch({}))).toBe('live')
+  expect(resolveTrafficView(trafficSearch({ traffic_view: 'fake', node: 'sg-01' }))).toBe('ledger')
+  expect(resolveTrafficView(trafficSearch({ granularity: 'hour' }))).toBe('ledger')
+  expect(resolveTrafficView(trafficSearch({ node: 'sg-01', minute_to: '2026-06-01T02:03:00Z' }))).toBe('minutes')
+  expect(resolveTrafficView(trafficSearch({ node: 'sg-01', conn_port: 443 }))).toBe('connections')
+  expect(resolveTrafficView(trafficSearch({ node: 'sg-01', minute_range: 60 }), '#connection-analysis')).toBe('connections')
+  expect(resolveTrafficView(trafficSearch({ node: 'sg-01', live_dimension: 'destination_ips' }))).toBe('live')
+  expect(resolveTrafficView(trafficSearch({ traffic_view: 'ledger', conn_domain: 'example.test', minute_range: 360 }), '#connection-analysis')).toBe('ledger')
+ })
+
+ it('切换板块保留日期、账本分类和各视图条件，只在新范围重置连接页码', () => {
+  const current = trafficSearch({ node: 'sg-01', from: '2026-07-07', to: '2026-07-09', scope: 'outbounds', outbound: 'warp-out', traffic_view: 'connections', minute_range: 360, conn_page: 2, conn_domain: 'example.test' })
+  const next = updateTrafficSearch(current, { traffic_view: 'ledger' }, 'connections')
+  expect(next).toMatchObject({ ...current, traffic_view: 'ledger' })
+  expect(updateTrafficSearch(next, { node: 'sg-01' }, 'ledger').conn_page).toBe(2)
+  expect(updateTrafficSearch(next, { to: '2026-07-10' }, 'ledger')).toMatchObject({ node: 'sg-01', from: '2026-07-07', conn_domain: 'example.test', conn_page: undefined, traffic_view: 'ledger' })
+ })
+})
+
 describe('流量查询', () => {
  it('按 UTC+8 提供包含结束日的快捷日期', () => {
   const now=Date.parse('2026-01-31T16:15:00Z')

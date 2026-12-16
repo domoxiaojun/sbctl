@@ -1,5 +1,88 @@
+import { useCallback, useEffect, useRef } from 'react'
+import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { api } from '@/api/client'
 import { PageHeader } from '@/components/business/common'
-import { TrafficExplorer } from '@/components/business/traffic-explorer'
+import { TrafficConnections } from '@/components/business/traffic-connections'
+import { TrafficNodeSelector } from '@/components/business/traffic-context'
+import { TrafficDatePicker } from '@/components/business/traffic-date-picker'
+import { TrafficLedger } from '@/components/business/traffic-explorer'
+import { TrafficLivePanel } from '@/components/business/traffic-live'
+import { TrafficMinutes } from '@/components/business/traffic-minutes'
+import { WorkspaceTabs } from '@/components/business/workspace-tabs'
+import { dateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters } from '@/lib/traffic'
+
+async function trafficNodes(signal: AbortSignal) {
+  const props = { page_size: 50, sort: 'name' } as const
+  const first = await api.nodes({ ...props, page: 1 }, signal)
+  const byID = new Map(first.items.map(({ id, name }) => [id, { id, name }]))
+  const pages = Math.ceil(first.total / first.page_size)
+  for (let page = 2; page <= pages; page++) {
+    const batch = await api.nodes({ ...props, page }, signal)
+    if (!batch.items.length) break
+    for (const { id, name } of batch.items) byID.set(id, { id, name })
+  }
+  return [...byID.values()]
+}
+
 export default function UsagePage() {
- return <><PageHeader title="流量统计" description="查看实时目标、分钟速率、历史连接与节点流量账本。"/><TrafficExplorer/></>
+  const search = useSearch({ strict: false })
+  const hash = useLocation({ select: location => location.hash })
+  const navigate = useNavigate()
+  const view = resolveTrafficView(search, hash)
+  const viewContainer = useRef<HTMLElement>(null)
+  const followDrill = useRef(false)
+  const update = useCallback((next: TrafficFilters) => {
+    void navigate({
+      to: '/usage',
+      hash: '',
+      search: old => updateTrafficSearch(old, next, view),
+      resetScroll: false,
+    })
+  }, [navigate, view])
+  const drill = (target: 'domains' | 'destination_ips', name: string) => {
+    followDrill.current = true
+    update({
+      traffic_view: 'connections',
+      conn_domain: target === 'domains' ? name : undefined,
+      conn_ip: target === 'destination_ips' ? name : undefined,
+      conn_dimension: target,
+      conn_page: undefined,
+    })
+  }
+  useEffect(() => {
+    if (view === 'connections' && followDrill.current) {
+      followDrill.current = false
+      viewContainer.current?.focus()
+    }
+  }, [view])
+  // Only the ledger needs its dimensional catalog. Other views fetch
+  // node choices without prefetching ledger trends or history.
+  const inventory = useQuery({
+    queryKey: ['traffic-node-options'],
+    queryFn: ({ signal }) => trafficNodes(signal),
+    enabled: view !== 'ledger',
+    staleTime: 60_000,
+  })
+  const error = view === 'connections' ? dateError(search.from, search.to) : ''
+  return <div className="min-w-0">
+    <PageHeader title="流量统计" description="查看节点实时速率、追踪连接，或按账本核对用量。" />
+    <WorkspaceTabs label="流量视图" value={view} options={trafficViews} onChange={traffic_view => update({ traffic_view })} />
+    <section ref={viewContainer} className="mt-4 min-w-0 space-y-4 rounded-md focus-visible:outline-2 focus-visible:outline-ring scroll-mt-20" tabIndex={-1} aria-label={trafficViews.find(option => option.value === view)?.label}>
+      {view !== 'ledger' && <section aria-label="分析范围" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 sm:px-4">
+        <TrafficNodeSelector nodes={inventory.data ?? []} node={search.node} onChange={node => {
+          if (node !== search.node) update({ node, local_user: undefined })
+        }} />
+        {view === 'connections'
+          ? <TrafficDatePicker mode="connections" from={search.from} to={search.to} onChange={update} />
+          : <p className="text-xs text-muted-foreground">{view === 'live' ? '最近 5 分钟 · 实时采样' : '最近 7 天 · 每分钟留存'}</p>}
+        {inventory.isError && <p className="w-full text-xs text-muted-foreground">节点列表暂不可用。当前选择仍然有效。<button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void inventory.refetch() }}>重试</button></p>}
+      </section>}
+      {error && <p className="notice notice-warning" role="alert">{error}</p>}
+      {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
+      {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
+      {view === 'connections' && !error && <TrafficConnections search={search} update={update} />}
+      {view === 'ledger' && <TrafficLedger search={search} update={update} />}
+    </section>
+  </div>
 }

@@ -1,58 +1,173 @@
-import type { CSSProperties } from 'react'
+import type { ReactNode } from 'react'
+import { Button, Progress } from 'antd'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ArrowDownUp, ArrowRight, ArrowUpRight, Bell, CircleAlert, Globe2, ListChecks, RefreshCw, Server, Users } from 'lucide-react'
+import { Activity, ArrowDown, ArrowDownUp, ArrowRight, ArrowUp, Bell, CircleAlert, ListChecks, RefreshCw, Server, Users } from 'lucide-react'
 import { api } from '@/api/client'
-import { Button } from '@/components/ui/button'
-import { Card, CardContent } from '@/components/ui/card'
 import { DataState, PageHeader, StaleErrorBanner } from '@/components/business/common'
 import { OperationProgress } from '@/components/business/operation-progress'
-import { formatRate, formatTime } from '@/lib/format'
+import { formatRate, formatTime, operationNames } from '@/lib/format'
 import { useTimezone } from '@/lib/timezone'
+
+const partialSearch = { status: 'partial' } as const
+const partialPage = { ...partialSearch, page: 1, page_size: 8 }
+const shortcuts = [
+  { to: '/nodes', label: '节点与协议', icon: Server },
+  { to: '/users', label: '用户与授权', icon: Users },
+  { to: '/usage', label: '流量统计', icon: ArrowDownUp },
+] as const
+
+function Metric({ label, icon, value, children }: { label: string; icon: ReactNode; value: ReactNode; children: ReactNode }) {
+  return <div className="metric-card min-w-0 rounded-none bg-card p-4 sm:p-5">
+    <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">{icon}{label}</div>
+    <div className="my-2 min-h-7 break-words text-lg font-semibold leading-tight tabular-nums sm:text-2xl">{value}</div>
+    <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">{children}</div>
+  </div>
+}
+
+const attentionLink = 'group flex min-h-11 min-w-0 items-center justify-between gap-3 py-2.5 text-sm hover:text-primary'
+const sectionLink = 'inline-flex min-h-9 shrink-0 items-center gap-1.5 text-xs font-medium text-primary hover:underline'
 
 export default function Overview() {
   const { label: tzLabel } = useTimezone()
   const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: 5_000 })
-  if (query.isPending || (!query.data && query.error)) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
-  const data = query.data!
-  const rateNodes = data.rate_node_count ?? data.fresh_node_count
-  const onlinePercent = data.node_count ? data.online_count / data.node_count * 100 : 0
-  const degradedEnd = data.node_count ? (data.online_count + data.degraded_count) / data.node_count * 100 : 0
+  const data = query.data
+  const hasPending = (data?.pending_count ?? 0) > 0
+  const partial = useQuery({
+    queryKey: ['operations', partialPage],
+    queryFn: ({ signal }) => api.operations(partialPage, signal),
+    enabled: hasPending,
+    refetchInterval: hasPending ? 15_000 : false,
+  })
+  const alerts = data?.alerts.filter(alert => alert.state === 'open') ?? []
+  const recentAlerts = alerts.slice(0, 3)
+  const partialData = hasPending ? partial.data : undefined
+  const rateNodes = data?.rate_node_count
+  const hasRate = rateNodes !== undefined && rateNodes > 0
+
+  const refresh = () => {
+    void query.refetch()
+    if (hasPending) void partial.refetch()
+  }
 
   return <>
-    <PageHeader title="全局总览" description="查看单容器节点运行状况、实时吞吐与待办事项。" action={<><Button variant="outline" aria-label="刷新总览" disabled={query.isFetching} onClick={() => { void query.refetch() }}><RefreshCw className={query.isFetching ? 'animate-spin' : ''} /><span className="hide-small">刷新数据</span></Button></>} />
-    {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <div className="metric-grid">
-      <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">已登记节点<span className="metric-icon"><Server /></span></div><div className="metric-value">{data.node_count}<small>个节点</small></div><div className="metric-meta"><span className="metric-pill"><span className="online-dot" />{data.online_count} 在线</span><span>分布在 {data.regions.length} 个地区</span></div></CardContent></Card>
-      <Card className="metric-card gap-0 py-0"><CardContent className="p-5">
-        <div className="metric-label">实时总吞吐<span className="metric-icon"><Activity /></span></div>
-        <div className="metric-value tabular-nums text-xl sm:text-2xl">{rateNodes > 0 ? `↓ ${formatRate(data.download_bps)}` : data.fresh_node_count > 0 ? '等待下一次速率采样' : '暂无实时采样'}</div>
-        <div className="metric-meta flex-wrap">
-          {rateNodes > 0 && <span className="tabular-nums">↑ {formatRate(data.upload_bps)}</span>}
-          {data.fresh_node_count > 0 && <span>{data.active_connections} 活跃连接</span>}
-          <span>采样覆盖 {data.fresh_node_count}/{data.node_count} 台</span>
-          {rateNodes !== data.fresh_node_count && <span>速率覆盖 {rateNodes}/{data.node_count} 台</span>}
+    <PageHeader title="全局总览" description="先处理待办，再查看节点状态和流量采样。" />
+    {data && query.error && <StaleErrorBanner error={query.error} onRetry={refresh} />}
+    {!data ? <DataState loading={query.isPending} error={query.error} retry={refresh} /> : <>
+      <section className="panel mb-5" aria-labelledby="overview-attention">
+        <header className="flex min-w-0 items-center justify-between gap-3 border-b px-4 py-3 sm:px-5">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
+            <h2 id="overview-attention">待办与告警</h2>
+            <span className="text-xs text-muted-foreground">快照 {formatTime(data.as_of, true)} · {tzLabel}</span>
+          </div>
+          <Button aria-label="刷新总览" size="small" icon={<RefreshCw size={14} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh}><span className="hide-small">刷新</span></Button>
+        </header>
+        <div className="grid min-w-0 divide-y md:grid-cols-2 md:divide-x md:divide-y-0">
+          <div className="min-w-0 p-4 sm:px-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2"><Bell size={16} className="text-muted-foreground" />待处理告警</h3>
+              <Link to="/alerts" search={{ status: 'open' }} className={sectionLink}>前往告警中心<ArrowRight size={14} /></Link>
+            </div>
+            {recentAlerts.length ? <ul className="divide-y">
+              {recentAlerts.map(alert => <li key={alert.id}>
+                <Link to="/alerts" search={{ status: 'open', q: alert.id }} className={attentionLink}>
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <span className={`text-[11px] font-semibold ${alert.severity === 'high' ? 'text-destructive' : alert.severity === 'medium' ? 'text-warning' : 'text-muted-foreground'}`}>{alert.severity === 'high' ? '高危' : alert.severity === 'medium' ? '关注' : '提示'}</span>
+                      <span className="min-w-0 break-words font-medium">{alert.title}</span>
+                    </span>
+                    <span className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{alert.description}</span>
+                  </span>
+                  <ArrowRight size={14} className="shrink-0 text-muted-foreground group-hover:text-primary" />
+                </Link>
+              </li>)}
+            </ul> : <p className="py-3 text-sm text-muted-foreground">没有待处理告警。</p>}
+            {recentAlerts.length > 0 && <p className="mt-1.5 text-xs text-muted-foreground">这里只显示最新 {recentAlerts.length} 条。</p>}
+          </div>
+          <div className="min-w-0 p-4 sm:px-5">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2"><ListChecks size={16} className="text-muted-foreground" />执行进度</h3>
+              <Link to="/operations" search={{}} className={sectionLink}>查看操作记录<ArrowRight size={14} /></Link>
+            </div>
+            <p className="mt-1 text-sm text-muted-foreground">{hasPending ? `${data.pending_count} 项操作尚未结束` : '没有进行中的操作。'}</p>
+            {hasPending && partial.error && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs" role="alert">
+              <span className="text-warning">{partialData ? '部分完成列表未能刷新，以下为上次快照。' : '未能读取部分完成的操作。'}</span>
+              <Button size="small" onClick={() => { void partial.refetch() }}>重试</Button>
+            </div>}
+            {hasPending && partial.isPending && <p className="mt-2 text-xs text-muted-foreground" role="status">正在读取部分完成的操作…</p>}
+            {partialData && partialData.total > 0 && <>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning"><CircleAlert size={13} />部分完成 {partialData.total} 项</span>
+                <Link to="/operations" search={partialSearch} className={sectionLink}>筛选部分完成<ArrowRight size={14} /></Link>
+              </div>
+              <ul className="divide-y">
+                {partialData.items.filter(operation => operation.state === 'partial').slice(0, 2).map(operation => <li key={operation.id}>
+                  <Link to="/operations/$operationId" params={{ operationId: operation.id }} search={partialSearch} className={attentionLink}>
+                    <span className="min-w-0 break-words font-medium">{operationNames[operation.kind]} · {operation.subject}
+                      <span className="mt-0.5 block text-xs font-normal text-muted-foreground">{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 个节点已验证` : '查看订阅状态和回执'}</span>
+                    </span>
+                    <ArrowRight size={14} className="shrink-0 text-muted-foreground group-hover:text-primary" />
+                  </Link>
+                </li>)}
+              </ul>
+            </>}
+          </div>
         </div>
-      </CardContent></Card>
-      <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">已启用用户<span className="metric-icon violet"><Users /></span></div><div className="metric-value">{data.user_count}<small>位用户</small></div><div className="metric-meta"><Users size={13} /><span>独立身份，按组授权</span></div></CardContent></Card>
-      <Card className="metric-card gap-0 py-0"><CardContent className="p-5"><div className="metric-label">需关注与待办<span className="metric-icon amber"><ListChecks /></span></div><div className="metric-value">{data.degraded_count + data.offline_count + data.pending_count}<small>项</small></div><div className="metric-meta"><span>{data.degraded_count + data.offline_count} 节点关注 · </span><Link to="/operations" className="metric-action">{data.pending_count} 待办 <ArrowRight /></Link></div></CardContent></Card>
-    </div>
-    {data.pending_count > 0 && <Link to="/operations" search={{ status: 'partial' }} className="attention-banner"><span className="attention-icon"><CircleAlert size={18} /></span><div><strong>{data.pending_count} 项操作需要关注</strong><span>有节点仍待处理，查看各节点进度。</span></div><span className="attention-action">查看进度<ArrowRight size={16} /></span></Link>}
-    <section className="grid gap-3 mb-6 md:grid-cols-3" aria-label="板块入口">
-      {[
-        { to: '/nodes', title: '节点与协议', description: '单容器 sing-box 热重载、协议入口与月流量账单', icon: Server },
-        { to: '/users', title: '用户与授权', description: '用户身份、节点组授权与订阅交付', icon: Users },
-        { to: '/usage', title: '流量与实时监控', description: '实时速率流、活跃连接、入口与出站多维趋势排行', icon: ArrowDownUp },
-      ].map(item => <Link key={item.to} to={item.to} search={{}} className="panel p-5 flex items-start gap-3 hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring"><item.icon className="text-primary shrink-0 mt-0.5" size={20} /><div className="flex-1"><h2 className="text-sm">{item.title}</h2><p className="text-xs text-muted-foreground mt-2 leading-5">{item.description}</p></div><ArrowUpRight size={16} className="text-muted-foreground shrink-0" /></Link>)}
-    </section>
-    <div className="overview-grid">
-      <section className="panel network-panel"><div className="panel-header"><div><h2>网络状态</h2><p>节点健康与地区分布</p></div><Link to="/nodes" search={{}}>全部节点<ArrowUpRight size={15} /></Link></div><div className="network-summary"><div className="health-donut" role="img" aria-label={`${data.online_count} 在线，${data.degraded_count} 需关注，${data.offline_count} 失联或待登记`} style={{ '--online-end': `${onlinePercent}%`, '--degraded-end': `${degradedEnd}%` } as CSSProperties}><div><strong>{data.online_count}<small>/{data.node_count}</small></strong><span>运行正常</span></div></div><div className="health-legend"><span><i className="good" />运行正常<strong>{data.online_count}</strong></span><span><i className="warn" />需要关注<strong>{data.degraded_count}</strong></span><span><i className="bad" />失联或待登记<strong>{data.offline_count}</strong></span></div></div><div className="region-list">{data.regions.map(region => <Link key={region.id} to="/nodes" search={{ region: region.id }}><span className="region-code">{region.id.toUpperCase()}</span><span className="region-name">{region.name}</span><div className="region-progress"><span style={{ width: `${region.node_count ? region.online_count / region.node_count * 100 : 0}%` }} /></div><span className="region-health">{region.online_count}<small> / {region.node_count}</small></span><Chevron /></Link>)}</div></section>
-      <section className="panel"><div className="panel-header"><div><h2><ListChecks size={17} />最近操作</h2><p>跟踪用户与授权变更</p></div><Link to="/operations">全部记录<ArrowUpRight size={15} /></Link></div>{data.operations.length ? data.operations.map(operation => <OperationProgress operation={operation} key={operation.id} />) : <p className="p-5 text-sm text-muted-foreground">暂无操作记录。</p>}</section>
-    </div>
-    <div className="mb-6">
-      <section className="panel"><div className="panel-header"><div><h2><Bell size={17} />待关注事项<span className="count-badge">{data.alerts.length}</span></h2><p>需要你了解的运行与月配额情况</p></div><Link to="/alerts">查看全部<ArrowUpRight size={15} /></Link></div><div className="overview-alerts">{!data.alerts.length && <p className="p-5 text-sm text-muted-foreground">暂无待关注事项。</p>}{data.alerts.slice(0, 3).map(alert => <Link key={alert.id} to="/alerts"><span className={`alert-symbol ${alert.severity}`}><CircleAlert size={17} /></span><div><h3>{alert.title}</h3><p>{alert.description}</p><time>{formatTime(alert.created_at)}</time></div><ArrowUpRight size={15} /></Link>)}</div></section>
-    </div>
-    <p className="as-of"><span className="online-dot" />最近汇总 {formatTime(data.as_of, true)}<span>{tzLabel}</span><Globe2 size={13} /></p>
+      </section>
+
+      <section className="panel mb-5" aria-label="运行摘要">
+        <div className="grid grid-cols-2 gap-px bg-border md:grid-cols-4">
+          <Metric label="已登记节点" icon={<Server size={15} />} value={data.node_count}>
+            <span>{data.regions.length} 个地区</span>
+          </Metric>
+          <Metric label="运行正常" icon={<Activity size={15} />} value={data.online_count}>
+            <span>{data.degraded_count} 需关注</span><span>{data.offline_count} 失联或待登记</span>
+          </Metric>
+          <Metric label="实时总吞吐" icon={<ArrowDownUp size={15} />} value={hasRate ?
+            <span className="inline-flex items-center gap-1"><ArrowDown size={16} aria-label="下载" />{formatRate(data.download_bps)}</span> :
+            <span className="text-sm font-medium">{data.fresh_node_count === 0 ? '暂无实时采样' : rateNodes === undefined ? '速率覆盖未知' : '等待下一次速率采样'}</span>}>
+            {hasRate && <span className="inline-flex items-center gap-1 tabular-nums"><ArrowUp size={13} aria-label="上传" />{formatRate(data.upload_bps)}</span>}
+            {data.fresh_node_count > 0 && <span>{data.active_connections} 活跃连接</span>}
+            <span>采样覆盖 {data.fresh_node_count}/{data.node_count} 台</span>
+            {rateNodes !== undefined && rateNodes !== data.fresh_node_count && <span>速率覆盖 {rateNodes}/{data.node_count} 台</span>}
+          </Metric>
+          <Metric label="已启用用户" icon={<Users size={15} />} value={data.user_count}>
+            <Link to="/users" search={{}} className="font-medium text-primary hover:underline">管理授权</Link>
+          </Metric>
+        </div>
+        <section className="flex flex-wrap gap-x-5 gap-y-1 border-t px-4 py-1 sm:px-5" aria-label="板块入口">
+            {shortcuts.map(({ to, label, icon: Icon }) => <Link key={to} to={to} search={{}} className={sectionLink}><Icon size={14} />{label}<ArrowRight size={13} /></Link>)}
+        </section>
+      </section>
+
+      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+        <section className="panel" aria-labelledby="overview-regions">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:px-5">
+            <h2 id="overview-regions">地区分布</h2>
+            <Link to="/nodes" search={{}} className={sectionLink}>全部节点<ArrowRight size={14} /></Link>
+          </header>
+          {data.regions.length ? <ul className="divide-y px-4 sm:px-5">
+            {data.regions.map(region => <li key={region.id}>
+              <Link to="/nodes" search={{ region: region.id }} className="group flex min-h-11 items-center gap-3 py-2 text-sm hover:text-primary">
+                <span className="min-w-[2.2rem] shrink-0 rounded border bg-muted px-1.5 py-0.5 text-center text-[11px] tracking-wide text-muted-foreground">{region.id.toUpperCase()}</span>
+                <span className="min-w-0 grow break-words font-medium">{region.name}</span>
+                <span className="hidden w-16 shrink-0 sm:inline-block">
+                  {region.node_count > 0 && <Progress aria-label={`${region.name} 运行正常比例`} size={['100%', 4]} status="normal" percent={100 * region.online_count / region.node_count} showInfo={false} />}
+                </span>
+                <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{region.online_count} / {region.node_count} 正常</span>
+                <ArrowRight size={14} className="shrink-0 text-muted-foreground group-hover:text-primary" />
+              </Link>
+            </li>)}
+          </ul> : <p className="px-5 py-4 text-sm text-muted-foreground">还没有已登记的节点。</p>}
+        </section>
+        <section className="panel" aria-labelledby="overview-recent">
+          <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-2 sm:px-5">
+            <h2 id="overview-recent">最近操作</h2>
+            <Link to="/operations" search={{}} className={sectionLink}>全部记录<ArrowRight size={14} /></Link>
+          </header>
+          {data.operations.length > 0 ? data.operations.map(operation => <OperationProgress operation={operation} key={operation.id} />) : <p className="px-5 py-4 text-sm text-muted-foreground">暂无操作记录。</p>}
+        </section>
+      </div>
+    </>}
   </>
 }
-function Chevron() { return <ArrowUpRight size={14} className="region-arrow" /> }

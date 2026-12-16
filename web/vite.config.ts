@@ -20,7 +20,14 @@ function blockDemoInProduction(): Plugin {
 
 export default defineConfig({
   plugins: [blockDemoInProduction(), react(), tailwindcss()],
-  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  resolve: {
+    dedupe: ['react', 'react-dom'],
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
+  // The mobile drawer loads separately in production. Prebundle its subpath
+  // during development so the first mobile navigation does not re-optimize
+  // shared React modules while the tab still holds the previous module graph.
+  optimizeDeps: { include: ['antd', 'antd/es/drawer'] },
   server: { port: 5186, strictPort: true, ...(process.env.SBCTL_E2E === '1' ? { watch: null, hmr: false } : {}) },
   preview: { port: 4186, strictPort: true },
 })

@@ -4,7 +4,7 @@ import { fixtures } from '../src/demo/fixtures'
 const nodeId = fixtures(Date.now()).nodes[0].id
 
 async function openSections(page: Page) {
- await page.goto(`/nodes/${nodeId}`)
+ await page.goto(`/nodes/${nodeId}?node_view=config`)
  const panel = page.getByRole('region', { name: '配置片段' })
  await expect(panel).toBeVisible()
  await panel.getByRole('button', { name: '读取配置', exact: true }).click()
@@ -27,6 +27,11 @@ test('配置片段：读取、校验、保存并重启、还原', async ({ page 
  await panel.getByRole('button', { name: '还原', exact: true }).click()
  await expect(editor).toHaveValue(/"final": "direct"/)
  await editor.fill('{"final":"block","rules":[]}')
+ const views = page.getByRole('navigation', { name: '节点工作区' })
+ await views.getByRole('button', { name: '运行状态', exact: true }).click()
+ await expect(editor).not.toBeVisible()
+ await views.getByRole('button', { name: '配置与协议', exact: true }).click()
+ await expect(editor).toHaveValue('{"final":"block","rules":[]}')
  await panel.getByRole('button', { name: '格式化', exact: true }).click()
  await expect(editor).toHaveValue('{\n  "final": "block",\n  "rules": []\n}')
  await expect(panel.getByRole('button', { name: /^路由/ })).toContainText('•')
@@ -44,9 +49,10 @@ test('配置片段：读取、校验、保存并重启、还原', async ({ page 
  const reloaded = page.getByRole('region', { name: '配置片段' })
  await reloaded.getByRole('button', { name: '读取配置', exact: true }).click()
  await expect(reloaded.getByRole('textbox', { name: '路由配置 JSON' })).toHaveValue(/"final": "block"/)
- await expect(page.getByRole('region', { name: '节点管理任务' })).toContainText('变更配置片段')
  await reloaded.getByRole('button', { name: 'DNS', exact: true }).click()
  await expect(reloaded.getByRole('textbox', { name: 'DNS配置 JSON' })).toHaveValue(/"servers"/)
+ await views.getByRole('button', { name: '管理任务', exact: true }).click()
+ await expect(page.getByRole('region', { name: '节点管理任务' })).toContainText('变更配置片段')
  expect(errors).toEqual([])
 })
 

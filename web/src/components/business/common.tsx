@@ -1,4 +1,4 @@
-import { AlertCircle, ArrowLeft, ArrowUpDown, ChevronLeft, ChevronRight, Inbox, RefreshCw, Search, X } from 'lucide-react'
+import { AlertCircle, ArrowLeft, ArrowUpDown, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -6,8 +6,9 @@ import { api } from '@/api/client'
 import type { Filters } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Skeleton } from '@/components/ui/skeleton'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+
+export { DataState } from './data-state'
 
 const PAGE_SIZE_KEY = 'sbctl-page-size'
 const ALLOWED_PAGE_SIZES = [8, 20, 50] as const
@@ -64,13 +65,7 @@ function RegionFilterSelect({ value, onChange, extraOptions }: { value: string; 
 }
 
 export function PageHeader({ title, description, action }: { title: string; description: string; action?: ReactNode; eyebrow?: string }) {
-  return <div className="page-heading"><div><h1>{title}</h1><p>{description}</p></div>{action && <div className="page-actions">{action}</div>}</div>
-}
-
-export function DataState({ error, loading, retry, title }: { error?: Error | null; loading?: boolean; retry?: () => void; title?: string }) {
-  if (loading) return <div aria-label="正在加载" role="status" className="space-y-4 p-6"><Skeleton className="h-6 w-40" /><Skeleton className="h-40 w-full" /><Skeleton className="h-12 w-full" /></div>
-  const Icon = error ? AlertCircle : Inbox
-  return <div className="empty-state" role={error ? 'alert' : 'status'}><div className="empty-icon"><Icon size={25} /></div><h3>{title ?? (error ? '暂时无法读取数据' : '没有匹配的记录')}</h3><p>{error?.message ?? '尝试调整筛选条件，或添加第一条记录。'}</p>{retry && <Button variant="outline" onClick={retry}><RefreshCw />重试</Button>}</div>
+  return <header className="page-heading"><div className="min-w-0"><h1 className="wrap-break-word">{title}</h1>{description && <p>{description}</p>}</div>{action && <div className="page-actions">{action}</div>}</header>
 }
 
 export function StaleErrorBanner({ error, onRetry }: { error?: Error | null; onRetry?: () => void }) {
@@ -111,7 +106,7 @@ export function useFilters() {
       page_size: next.page_size !== undefined ? next.page_size : search.page_size,
       ...(mergedArchived !== undefined ? { archived: mergedArchived } : {}),
     }
-    return navigate({ to: '.', search: nextSearch })
+    return navigate({ to: '.', search: nextSearch, resetScroll: false })
   }
   return { filters, update }
 }
@@ -123,7 +118,7 @@ export function FilterSelect({ label, value, onChange, options, icon }: { label:
   </Select></div>
 }
 
-export function FilterBar({ placeholder, filters, onChange, statuses = [], regions = false, sort = true }: { placeholder: string; filters: Filters; onChange: (filters: Partial<Filters>) => void; statuses?: [string, string][]; regions?: boolean | { value: string; label: string }[]; sort?: boolean }) {
+export function FilterBar({ placeholder, filters, onChange, statuses = [], regions = false, sort = true, archive = false }: { placeholder: string; filters: Filters; onChange: (filters: Partial<Filters>) => void; statuses?: [string, string][]; regions?: boolean | { value: string; label: string }[]; sort?: boolean; archive?: boolean }) {
   const externalQ = filters.q ?? ''
   const [prevExternalQ, setPrevExternalQ] = useState(externalQ)
   const [draftQ, setDraftQ] = useState(externalQ)
@@ -154,8 +149,12 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
     }, 300)
   }
 
-  const hasFilters = !!(draftQ || filters.q || filters.status || filters.region)
-  return <div className="filter-bar"><div className="search-field"><Search size={17} /><Input
+  const hasFilters = !!(draftQ || filters.q || filters.status || filters.region || (sort && filters.sort && filters.sort !== 'created') || (archive && filters.archived && filters.archived !== 'false'))
+  const applyFilter = (next: Partial<Filters>) => {
+    window.clearTimeout(timerRef.current)
+    onChange({ q: composingRef.current ? externalQ : draftQ, ...next })
+  }
+  return <div role="search" aria-label="列表筛选" className="filter-bar"><div className="search-field"><Search size={17} /><Input
     className="pl-10 pr-9"
     aria-label={placeholder}
     value={draftQ}
@@ -176,10 +175,17 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
       if (!composingRef.current) scheduleQuery(val)
     }}
   />{draftQ && <button type="button" aria-label="清空搜索" onClick={() => { setDraftQ(''); commitQuery('') }}><X size={14} /></button>}</div><div className="filter-options">
-    {statuses.length > 0 && <FilterSelect label="筛选状态" value={filters.status || 'all'} onChange={status => onChange({ status: status === 'all' ? '' : status })} options={[{ value: 'all', label: '全部状态' }, ...statuses.map(([value, label]) => ({ value, label }))]} />}
-    {regions && <RegionFilterSelect value={filters.region || 'all'} onChange={region => onChange({ region: region === 'all' ? '' : region })} extraOptions={Array.isArray(regions) ? regions : undefined} />}
-    {sort && <FilterSelect label="排序方式" icon={<ArrowUpDown size={14} />} value={filters.sort ?? 'created'} onChange={sort => onChange({ sort: sort as Filters['sort'] })} options={[{ value: 'created', label: '创建时间' }, { value: 'name', label: '名称排序' }, { value: 'bytes', label: '累计用量' }]} />}
-    {hasFilters && <Button variant="ghost" className="filter-reset" onClick={() => { window.clearTimeout(timerRef.current); setDraftQ(''); onChange({ q: '', status: '', region: '' }) }}><X />重置</Button>}
+    {statuses.length > 0 && <FilterSelect label="筛选状态" value={filters.status || 'all'} onChange={status => applyFilter({ status: status === 'all' ? '' : status })} options={[{ value: 'all', label: '全部状态' }, ...statuses.map(([value, label]) => ({ value, label }))]} />}
+    {regions && <RegionFilterSelect value={filters.region || 'all'} onChange={region => applyFilter({ region: region === 'all' ? '' : region })} extraOptions={Array.isArray(regions) ? regions : undefined} />}
+    {sort && <FilterSelect label="排序方式" icon={<ArrowUpDown size={14} />} value={filters.sort ?? 'created'} onChange={sort => applyFilter({ sort: sort as Filters['sort'] })} options={[{ value: 'created', label: '创建时间' }, { value: 'name', label: '名称排序' }, { value: 'bytes', label: '累计用量' }]} />}
+    {archive && <FilterSelect label="用户归档范围" value={filters.archived ?? 'false'}
+      onChange={value => applyFilter({ archived: value as Filters['archived'] })}
+      options={[{ value: 'false', label: '未归档用户' }, { value: 'true', label: '已归档用户' }, { value: 'all', label: '全部用户' }]} />}
+    {hasFilters && <Button variant="ghost" className="filter-reset" onClick={() => {
+      window.clearTimeout(timerRef.current)
+      setDraftQ('')
+      onChange({ q: '', status: '', region: '', ...(sort ? { sort: 'created' as const } : {}), ...(archive ? { archived: undefined } : {}) })
+    }}><X />重置</Button>}
   </div></div>
 }
 
@@ -189,15 +195,15 @@ export function Pagination({ data, onChange, showPageSize = false }: { data: { p
   const [jumpInput, setJumpInput] = useState('')
 
   const handleJump = () => {
-    const n = parseInt(jumpInput.trim(), 10)
-    if (Number.isFinite(n)) {
+    const n = /^\d+$/.test(jumpInput.trim()) ? Number(jumpInput) : NaN
+    if (Number.isSafeInteger(n)) {
       const target = Math.max(1, Math.min(pages, n))
       onChange({ page: target })
     }
     setJumpInput('')
   }
 
-  return <div className="pagination"><span>共 <strong>{data.total}</strong> 条记录</span><div className="pagination-actions flex-wrap">
+  return <nav aria-label="分页" className="pagination"><span>共 <strong>{data.total}</strong> 条记录</span><div className="pagination-actions flex-wrap">
     {showPageSize && (
       <div className="w-28">
         <FilterSelect
@@ -225,8 +231,8 @@ export function Pagination({ data, onChange, showPageSize = false }: { data: { p
         onBlur={handleJump}
       />
     )}
-    <Button aria-label="上一页" variant="outline" size="icon" disabled={data.page <= 1} onClick={() => onChange({ page: outOfRange ? pages : data.page - 1 })}><ChevronLeft /></Button><Button aria-label="下一页" variant="outline" size="icon" disabled={data.page >= pages} onClick={() => onChange({ page: data.page + 1 })}><ChevronRight /></Button>
-  </div></div>
+    <div className="pagination-step"><Button aria-label="上一页" variant="outline" size="icon" disabled={data.page <= 1} onClick={() => onChange({ page: outOfRange ? pages : data.page - 1 })}><ChevronLeft /></Button><Button aria-label="下一页" variant="outline" size="icon" disabled={data.page >= pages} onClick={() => onChange({ page: data.page + 1 })}><ChevronRight /></Button></div>
+  </div></nav>
 }
 
 export function BackLink({ to, label }: { to: '/nodes' | '/users' | '/operations'; label: string }) { return <Link to={to} search={{}} className="back-link"><ArrowLeft size={16} />{label}</Link> }

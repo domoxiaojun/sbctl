@@ -1,51 +1,82 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import type { Schema, Quality } from '@/api/types'
-import { DataFreshness } from './status'
 import { DataState, Pagination } from './common'
+import { DataFreshness } from './status'
 import { exactBytes, formatBytes, formatTime, totalBytes } from '@/lib/format'
-import { sortTraffic, trafficProtocolLabel, trafficTotals } from '@/lib/traffic'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { sortTraffic, trafficProtocolLabel, type TrafficFilters } from '@/lib/traffic'
 
-type Row = { id: string; name: string; description: string; port?: number; upload_bytes: string; download_bytes: string; started_at?: string; quality?: Quality }
-function TrafficRows({ rows }: { rows: Row[] }) {
- const [selectedPage, setPage] = useState(1)
- const page = Math.min(selectedPage, Math.max(1, Math.ceil(rows.length / 10)))
- const items = rows.slice((page - 1) * 10, page * 10)
- const name = (row: Row) => <strong className="break-all">{row.name}</strong>
- const bytes = (value: string) => <span title={exactBytes(value)} className="numeric">{formatBytes(value)}</span>
- return <><div className="desktop-table"><Table><TableHeader><TableRow><TableHead>统计对象</TableHead><TableHead>上传</TableHead><TableHead>下载</TableHead><TableHead>合计</TableHead><TableHead>首次纳入采集</TableHead></TableRow></TableHeader><TableBody>{items.map(row => <TableRow key={row.id}><TableCell>{name(row)}<p className="text-xs text-muted-foreground mt-1">{row.description}{row.port ? ` · :${row.port}` : ''}</p></TableCell><TableCell>{bytes(row.upload_bytes)}</TableCell><TableCell>{bytes(row.download_bytes)}</TableCell><TableCell>{bytes(totalBytes(row))}</TableCell><TableCell className="text-xs">{formatTime(row.started_at ?? row.quality?.started_at ?? null)}{row.quality && <DataFreshness quality={row.quality} compact/>}</TableCell></TableRow>)}</TableBody></Table></div>
- <div className="mobile-cards">{items.map(row => <article className="mobile-record" key={row.id}><div className="flex flex-wrap justify-between gap-2">{name(row)}<strong>{bytes(totalBytes(row))}</strong></div><p className="text-xs text-muted-foreground mt-2 break-all">{row.description}{row.port ? ` · :${row.port}` : ''}</p><div className="record-metrics"><span>上传 {bytes(row.upload_bytes)}</span><span>下载 {bytes(row.download_bytes)}</span></div>{row.quality && <DataFreshness quality={row.quality} compact/>}</article>)}</div>{rows.length > 10 && <Pagination data={{page,page_size:10,total:rows.length}} onChange={next => setPage(next.page ?? 1)} />}</>
+type Row = {
+  id: string; name: string; source: string; retired: boolean
+  node: string; nodeName: string; quality: Quality
+  upload_bytes: string; download_bytes: string; started_at: string
 }
-export function ProtocolTraffic({ nodes, period = false, sort }: { nodes: Schema['Node'][]; period?: boolean; sort?: string }) {
- const visible = nodes.filter(node => node.inbounds.length)
- if (!visible.length) return <DataState title="没有可显示的入口记录"/>
- return <div className="space-y-5">{visible.map(node => {
-  const inbounds = sortTraffic(node.inbounds, sort, row => row.tag)
-  const protocols = [...new Set(inbounds.map(i => i.protocol))]
-  return <section className="panel overflow-hidden" key={node.id}>
-   <div className="p-5 space-y-3"><div className="flex flex-wrap justify-between gap-3"><div><h2><Link to="/nodes/$nodeId" params={{nodeId:node.id}} search={{}} className="hover:text-primary">{node.name}</Link></h2><p className="text-xs text-muted-foreground mt-2">匹配 {inbounds.length} 个入口 · 客户端→节点为上传，节点→客户端为下载</p></div><DataFreshness quality={node.quality}/></div>
-    <div className="flex flex-wrap gap-2">{protocols.map(protocol => <span className="rounded-md border px-3 py-2 text-xs" key={protocol}>{trafficProtocolLabel(protocol)} <strong className="numeric ml-2">{formatBytes(totalBytes(trafficTotals(inbounds.filter(i => i.protocol === protocol))))}</strong></span>)}</div>
-   </div>
-   <TrafficRows rows={inbounds.map(row => ({...row,id:row.inbound_id || JSON.stringify([row.protocol, row.tag]),name:row.tag,description:`${trafficProtocolLabel(row.protocol)} · ${row.active ? '当前入口' : '已移除，保留历史'}`}))}/>
-   <p className="p-5 border-t text-xs text-muted-foreground">{period ? '区间' : '累计'}入口用量包含匿名、共享密码连接及运维探针。VMess 等现有入口在这里查看；与节点本地用户用量不相加。</p>
-  </section>
- })}</div>
+
+const pageSize = 10
+const missing: Record<NonNullable<TrafficFilters['scope']>, string> = {
+  inbounds: '没有可显示的入口记录',
+  outbounds: '没有可显示的出站分流记录',
+  local: '没有匹配的本地命名用户',
 }
-export function OutboundTraffic({ nodes, period = false, sort }: { nodes: Schema['Node'][]; period?: boolean; sort?: string }) {
- const visible = nodes.filter(node => node.outbounds.length)
- if (!visible.length) return <DataState title="没有可显示的出站分流记录"/>
- return <div className="space-y-5">{visible.map(node => {
-  const outbounds = sortTraffic(node.outbounds, sort, row => row.tag)
-  return <section className="panel overflow-hidden" key={node.id}>
-   <div className="p-5 space-y-3"><div className="flex flex-wrap justify-between gap-3"><div><h2><Link to="/nodes/$nodeId" params={{nodeId:node.id}} search={{}} className="hover:text-primary">{node.name}</Link></h2><p className="text-xs text-muted-foreground mt-2">匹配 {outbounds.length} 个出站标签 · 统计各路由出站（直连、WARP、链式落地等）的真实转发字节</p></div><DataFreshness quality={node.quality}/></div></div>
-   <TrafficRows rows={outbounds.map(row => ({...row,id:`${node.id}:${row.tag}`,name:row.tag,description:row.active ? '当前出站' : '已移除，保留历史'}))}/>
-   <p className="p-5 border-t text-xs text-muted-foreground">{period ? '区间' : '累计'}出站用量按 sing-box outbound 标签独立归档，便于核对直连与链式落地分流占比。</p>
-  </section>
- })}</div>
-}
-export function LocalUserTraffic({ nodes, period = false, sort }: { nodes: Schema['Node'][]; period?: boolean; sort?: string }) {
- const rows: Row[] = nodes.flatMap(node => node.local_users.map(user => ({...user,id:`${node.id}:${user.name}`,name:user.name,description:`${node.name} · ${user.active ? '当前用户' : '已移除，保留历史'}`,quality:node.quality})))
- if (!rows.length) return <DataState title="没有匹配的本地命名用户"/>
- return <section className="panel overflow-hidden"><div className="p-5"><h2>节点本地用户 · {period ? '区间用量' : '累计用量'}</h2><p className="text-sm text-muted-foreground mt-2">同一节点的相同用户名合并。匿名及共享密码连接只归属入口。</p></div><TrafficRows rows={sortTraffic(rows,sort,r=>r.name)}/></section>
+
+export function TrafficLedgerTable({ nodes, scope, sort }: {
+  nodes: Schema['Node'][]; scope: NonNullable<TrafficFilters['scope']>; sort?: TrafficFilters['sort']
+}) {
+  const [selectedPage, setPage] = useState(1)
+  const rows = sortTraffic(nodes.flatMap<Row>(node => {
+    const link = { node: node.id, nodeName: node.name, quality: node.quality }
+    if (scope === 'local') return node.local_users.map(user => ({
+      ...user, ...link, id: JSON.stringify([node.id, user.name]), source: '本地用户', retired: !user.active,
+    }))
+    if (scope === 'outbounds') return node.outbounds.map(outbound => ({
+      ...outbound, ...link, id: JSON.stringify([node.id, outbound.tag]), name: outbound.tag, source: '出站', retired: !outbound.active,
+    }))
+    return node.inbounds.map(inbound => ({
+      ...inbound, ...link, id: JSON.stringify([node.id, inbound.inbound_id || inbound.protocol, inbound.tag]), name: inbound.tag,
+      source: `${trafficProtocolLabel(inbound.protocol)}${inbound.port ? ` · :${inbound.port}` : ''}`, retired: !inbound.active,
+    }))
+  }), sort, row => row.name)
+  if (!rows.length) return <DataState title={missing[scope]} />
+  const page = Math.min(selectedPage, Math.max(1, Math.ceil(rows.length / pageSize)))
+  const items = rows.slice((page - 1) * pageSize, page * pageSize)
+  const bytes = (value: string) => <span className="numeric whitespace-nowrap" title={exactBytes(value)}>{formatBytes(value)}</span>
+  return <>
+    <div className="min-w-0 overflow-x-auto">
+      <table className="w-full text-left text-xs sm:text-sm">
+        <thead className="border-b bg-muted/60 text-muted-foreground"><tr>
+          <th className="px-3 py-2" scope="col">统计对象</th>
+          <th className="hidden px-3 py-2 sm:table-cell" scope="col">节点</th>
+          <th className="hidden px-3 py-2 lg:table-cell" scope="col">上传</th>
+          <th className="hidden px-3 py-2 lg:table-cell" scope="col">下载</th>
+          <th className="px-3 py-2" scope="col">合计</th>
+          <th className="hidden px-3 py-2 xl:table-cell" scope="col">首次纳入采集</th>
+        </tr></thead>
+        <tbody className="divide-y">{items.map(row => {
+          const nodeLink = <Link to="/nodes/$nodeId" params={{ nodeId: row.node }} search={{}} className="break-all text-primary hover:underline">{row.nodeName}</Link>
+          return <tr key={row.id} className="align-top hover:bg-muted/35">
+            <td className="min-w-0 px-3 py-2.5">
+              <strong className="break-all">{row.name}</strong>
+              <p className="mt-1 text-xs text-muted-foreground">{row.source}{row.retired ? ' · 已移除，保留历史' : ''}</p>
+              <span className="mt-1 block text-xs sm:hidden">{nodeLink}</span>
+              <details className="mt-1 xl:hidden"><summary className="min-h-8 cursor-pointer py-1 text-xs text-primary">采集记录</summary>
+                <p className="pb-1 text-xs text-muted-foreground">首次纳入采集 {formatTime(row.started_at || row.quality.started_at)}</p>
+                <DataFreshness quality={row.quality} compact />
+              </details>
+            </td>
+            <td className="hidden min-w-0 px-3 py-2.5 sm:table-cell">{nodeLink}</td>
+            <td className="hidden px-3 py-2.5 lg:table-cell">{bytes(row.upload_bytes)}</td>
+            <td className="hidden px-3 py-2.5 lg:table-cell">{bytes(row.download_bytes)}</td>
+            <td className="px-3 py-2.5">
+              <strong>{bytes(totalBytes(row))}</strong>
+              <small className="mt-1 block text-muted-foreground lg:hidden">↑ {bytes(row.upload_bytes)}<br />↓ {bytes(row.download_bytes)}</small>
+            </td>
+            <td className="hidden px-3 py-2.5 text-xs xl:table-cell">
+              {formatTime(row.started_at || row.quality.started_at)}<DataFreshness quality={row.quality} compact />
+            </td>
+          </tr>
+        })}</tbody>
+      </table>
+    </div>
+    {rows.length > pageSize && <Pagination data={{ page, page_size: pageSize, total: rows.length }} onChange={next => setPage(next.page ?? 1)} />}
+  </>
 }

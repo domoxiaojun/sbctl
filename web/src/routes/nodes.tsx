@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
-import { AlertTriangle, ArrowUpRight, Layers, LoaderCircle, Plus, RefreshCw, Server, ShieldAlert, Trash2 } from 'lucide-react'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Alert, Button as AntButton, Card, Progress, Tag } from 'antd'
+import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RefreshCw, Server, ShieldAlert, Trash2, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -14,30 +15,49 @@ import { NodeTasks } from '@/components/business/node-tasks'
 import { NodeProtocols } from '@/components/business/node-protocols'
 import { NodeConfigSections } from '@/components/business/node-config'
 import { api } from '@/api/client'
-import { BackLink, DataState, FilterBar, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
+import { DataState, FilterBar, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
+import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { accountingModeNames, formatBytes, formatRate, formatTime } from '@/lib/format'
-import type { Node } from '@/api/types'
+import { nodeListSearch } from '@/lib/node-view'
+import type { Filters, Node, Schema } from '@/api/types'
 
-const nodeLink = (n: Node) => <Link to="/nodes/$nodeId" params={{ nodeId: n.id }} search={{}} className="entity-link"><div className="entity-icon"><Server size={18} /></div><div><strong>{n.name}</strong><small>{n.id.toUpperCase()} <span>· {n.location}</span></small></div></Link>
+function NodeLink({ node, search }: { node: Node; search: Filters }) {
+  return <Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={search} className="entity-link">
+    <div className="entity-icon"><Server size={17} aria-hidden /></div>
+    <div className="min-w-0">
+      <strong className="wrap-anywhere">{node.name}</strong>
+      <small><code>{node.id}</code> <span>· {node.location}</span></small>
+    </div>
+  </Link>
+}
 
 function ProtocolSummary({ node }: { node: Node }) {
   const current = node.inbounds.filter(i => i.active)
-  return node.quality.sampled_at ? <div className="space-y-1"><div className="flex gap-1 flex-wrap">{[...new Set(current.map(i => i.protocol))].map(p => <span key={p} className="protocol-tag">{p.toUpperCase()}</span>)}</div><p className="text-xs text-muted-foreground">{current.length} 个入口 · {node.outbounds.filter(o => o.active).length} 个出站</p></div> : <span className="text-xs text-muted-foreground">等待容器快照同步</span>
+  return node.quality.sampled_at ? <div className="space-y-1">
+    <div className="flex flex-wrap gap-1">{[...new Set(current.map(i => i.protocol))].map(p => <Tag key={p} className="!m-0">{p.toUpperCase()}</Tag>)}</div>
+    <p className="text-xs text-muted-foreground">{current.length} 个入口 · {node.outbounds.filter(o => o.active).length} 个出站</p>
+  </div> : <span className="text-xs text-muted-foreground">等待容器快照同步</span>
 }
 
 function LiveRateSummary({ node }: { node: Node }) {
   if (!node.live_fresh) return <span className="text-xs text-muted-foreground">暂无实时采样</span>
   return <div className="space-y-0.5 tabular-nums text-xs">
-    <div>{node.live_rate_valid === false ? '等待下一次速率采样' : <>↓ <strong>{formatRate(node.download_bps)}</strong> · ↑ {formatRate(node.upload_bps)}</>}</div>
+    {node.live_rate_valid === false ? <div>等待下一次速率采样</div> : <div className="flex flex-wrap gap-x-2">
+      <span className="whitespace-nowrap">↓ <strong>{formatRate(node.download_bps)}</strong></span>
+      <span className="whitespace-nowrap">↑ {formatRate(node.upload_bps)}</span>
+    </div>}
     <div className="text-muted-foreground">{node.active_connections} 活跃连接</div>
   </div>
 }
 
 function NodeStatusSummary({ node }: { node: Node }) {
-  const management = node.agent_state === 'online' ? '管理通道在线' : node.agent_state === 'offline' ? '管理通道失联' : '管理通道未登记'
-  return <div className="space-y-1.5"><NodeStatusBadge node={node} /><p className="text-xs text-muted-foreground">{management}</p><DataFreshness quality={node.quality} compact /></div>
+  return <div className="space-y-1.5"><NodeStatusBadge node={node} /><p className="text-xs text-muted-foreground">{controlState(node)}</p><DataFreshness quality={node.quality} compact /></div>
+}
+
+function controlState(node: Node) {
+  return node.agent_state === 'online' ? '管理通道在线' : node.agent_state === 'offline' ? '管理通道失联' : '管理通道未登记'
 }
 
 function NodeStatusBadge({ node }: { node: Node }) {
@@ -53,16 +73,14 @@ function BillingBar({ node }: { node: Node }) {
   if (b.completeness === 'unavailable') return <div className="space-y-1"><span className="text-xs text-muted-foreground">用量未知 · 本周期暂无记录</span>{b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30 ml-1">已自动熔断</span>}</div>
   const partial = b.completeness === 'partial'
   const barWidth = Math.min(100, Math.max(0, b.used_percent))
-  const tone = b.state === 'exceeded' ? 'bg-destructive' : b.state === 'warning' ? 'bg-amber-500' : 'bg-primary'
+  const tone = b.state === 'exceeded' ? 'var(--destructive)' : b.state === 'warning' ? 'var(--warning)' : 'var(--primary)'
   const tzNote = b.cycle_timezone && b.cycle_timezone !== 'Asia/Singapore' ? ` · ${b.cycle_timezone}` : ''
-  return <div className="space-y-1.5 min-w-36">
+  return <div className="min-w-36">
     <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
       <span>{partial && '至少 '}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
       <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-amber-600 dark:text-amber-400' : ''}>{partial && '≥ '}{b.used_percent.toFixed(1)}%</strong>
     </div>
-    <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
-      <div className={`h-full rounded-full transition-all ${tone}`} style={{ width: `${barWidth}%` }} />
-    </div>
+    <Progress percent={barWidth} size={['100%', 5]} showInfo={false} strokeColor={tone} railColor="var(--muted)" aria-label="账期流量使用比例" />
     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
       <span>{partial && '记录不完整 · '}每月 {b.reset_day} 日重置 · {accountingModeNames[b.accounting_mode]}{tzNote}</span>
       {b.source === 'host_interface' && <span className="protocol-tag">网卡口径</span>}
@@ -180,45 +198,64 @@ function GroupManagerButton({ nodes }: { nodes: Node[] }) {
   </>
 }
 
-const columns: DisplayColumn<Node>[] = [
-  { id: 'select', label: '选择', render: n => <NodeSelectBox node={n} /> },
-  { id: 'name', label: '节点', render: nodeLink },
-  { id: 'status', label: '运行状态', render: n => <NodeStatusSummary node={n} /> },
-  { id: 'live', label: '实时速率', render: n => <LiveRateSummary node={n} /> },
-  { id: 'billing', label: '代理入口月用量', render: n => <BillingBar node={n} /> },
-  { id: 'protocol', label: '协议与分流', render: n => <ProtocolSummary node={n} /> },
-  { id: 'users', label: '授权用户', render: n => <span className="tabular-nums">{n.users_count} 位</span> },
-  { id: 'detail', label: '', render: n => <Link to="/nodes/$nodeId" params={{ nodeId: n.id }} search={{}} aria-label={`查看${n.name}`} className="icon-link"><ArrowUpRight size={16} /></Link> },
-]
-
 export function NodesPage() {
-  const { filters, update } = useFilters(), query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), refetchInterval: 5_000 })
-  const regionOptions = (query.data?.items ?? []).map(n => ({ value: n.region, label: n.location || n.region }))
+  const search = useSearch({ strict: false })
+  const listSearch = useMemo(() => nodeListSearch(search), [search])
+  const { filters, update } = useFilters()
+  const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), refetchInterval: 5_000 })
+  const nodes = query.data?.items ?? []
+  const regionOptions = Array.from(new Map(nodes.map(n => [n.region, { value: n.region, label: n.location || n.region }])).values())
+  const columns = useMemo<DisplayColumn<Node>[]>(() => [
+    { id: 'select', label: '选择', render: n => <NodeSelectBox node={n} /> },
+    { id: 'name', label: '节点', render: n => <NodeLink node={n} search={listSearch} /> },
+    { id: 'status', label: '运行状态', render: n => <NodeStatusSummary node={n} /> },
+    { id: 'live', label: '实时速率', render: n => <LiveRateSummary node={n} /> },
+    { id: 'billing', label: '月度配额', render: n => <BillingBar node={n} /> },
+    { id: 'protocol', label: '协议入口', render: n => <ProtocolSummary node={n} /> },
+    { id: 'users', label: '授权用户', render: n => <span className="tabular-nums">{n.users_count} 位</span> },
+  ], [listSearch])
   return <>
-    <PageHeader title="节点与协议" description="零 SSH 单容器管理：统一查看自研 sing-box 热重载配置、实时速率、月流量账单与协议入口。" action={<div className="flex flex-wrap items-center gap-2"><GroupManagerButton nodes={query.data?.items ?? []} /><Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={{}}><Plus size={16} />添加节点</Link></div>} />
+    <PageHeader title="节点与协议" description="查看各节点的控制通道、实时流量和月度配额。进入节点可管理协议配置或追踪任务。" action={<div className="flex flex-wrap items-center gap-2">
+      <GroupManagerButton nodes={nodes} />
+      <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />添加节点</Link>
+    </div>} />
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <section className="panel">
+    <section className="panel overflow-hidden" aria-label="节点目录">
       <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={true} />
-      <NodeBatch nodes={!query.data && query.error ? [] : query.data?.items ?? []} scope={JSON.stringify(filters)}>
+      <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>
         {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
-          <div className="desktop-table"><DataTable data={query.data!.items} columns={columns} rowId={n => n.id} /></div>
+          <div className="desktop-table"><DataTable data={nodes} columns={columns} rowId={n => n.id} /></div>
           <div className="mobile-cards">
-            {query.data!.items.map(n => <article className="mobile-record space-y-3" key={n.id}>
-              <div className="flex items-center gap-3"><NodeSelectBox node={n} /><div className="min-w-0 flex-1">{nodeLink(n)}</div></div>
-              <NodeStatusSummary node={n} />
-              <div className="record-metrics"><LiveRateSummary node={n} /><span>授权 <strong>{n.users_count} 位</strong></span></div>
-              <BillingBar node={n} />
-              <ProtocolSummary node={n} />
+            {nodes.map(n => <article className="mobile-record space-y-3 !p-4" key={n.id}>
+              <div className="flex items-center gap-3">
+                <NodeSelectBox node={n} /><div className="min-w-0 flex-1"><NodeLink node={n} search={listSearch} /></div>
+                <NodeStatusBadge node={n} />
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span><DataFreshness quality={n.quality} compact /></div>
+              <dl className="grid grid-cols-2 gap-3 border-t pt-3">
+                <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
+                <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>
+              </dl>
+              <div className="space-y-2">
+                <div className="text-xs text-muted-foreground">月度配额</div><BillingBar node={n} />
+                <ProtocolSummary node={n} />
+              </div>
             </article>)}
-            {!query.data!.items.length && <DataState />}
+            {!nodes.length && <DataState />}
           </div>
           <Pagination data={query.data!} onChange={update} showPageSize />
         </>}
       </NodeBatch>
     </section>
-    <p className="page-note">受管节点仅需运行单个自研 sing-box 容器，经 Tailscale 主动连接主控实现零停机热重载与实时流式上报。</p>
   </>
 }
+
+const nodeViews = [
+  { value: 'status', label: '运行状态' },
+  { value: 'config', label: '配置与协议' },
+  { value: 'tasks', label: '管理任务' },
+] as const
+type NodeView = (typeof nodeViews)[number]['value']
 
 export function NodeDetail() {
   const { nodeId = '' } = useParams({ strict: false })
@@ -226,188 +263,250 @@ export function NodeDetail() {
 }
 
 function NodeDetailContent({ nodeId }: { nodeId: string }) {
-  const client = useQueryClient()
-  const query = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
-  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), refetchInterval: 10_000 })
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [ledgerNotice, setLedgerNotice] = useState('')
-  const historyQuery = useQuery({ queryKey: ['node-billing-history', nodeId], queryFn: ({ signal }) => api.nodeBillingHistory(nodeId, 6, signal), enabled: historyOpen })
-  const replaceLedger = useMutation({
-    mutationFn: (pending: { previous_ledger_id: string; new_ledger_id: string }) =>
-      api.replaceNodeLedger(nodeId, { previous_ledger_id: pending.previous_ledger_id, ledger_id: pending.new_ledger_id }, crypto.randomUUID()),
-    onSuccess: async res => {
-      setLedgerNotice(`已完成账本换代登记（${res.previous_ledger_id} → ${res.ledger_id}），后续历史累计已恢复记录。`)
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['node', nodeId] }),
-        client.invalidateQueries({ queryKey: ['node-ledger', nodeId] }),
-        client.invalidateQueries({ queryKey: ['alerts'] }),
-        client.invalidateQueries({ queryKey: ['overview'] }),
-      ])
+  const search = useSearch({ strict: false }), navigate = useNavigate()
+  const listSearch = nodeListSearch(search)
+  const view: NodeView = search.node_view ?? 'status'
+  const select = (next: NodeView) => navigate({
+    to: '/nodes/$nodeId', params: { nodeId },
+    search: { ...listSearch, node_view: next === 'status' ? undefined : next }, resetScroll: false,
+  })
+  // Keep an open editor or an in-flight receipt observer alive across view changes.
+  // Routes to different nodes still remount this workspace, never sharing drafts.
+  const [visited, setVisited] = useState<ReadonlySet<NodeView>>(() => new Set([view]))
+  if (!visited.has(view)) setVisited(new Set([...visited, view]))
+
+  const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
+  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: 10_000 })
+  const n = nodeQuery.data
+  const back = <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>
+  if (!n) return <>{back}<DataState loading={nodeQuery.isPending} error={nodeQuery.error} retry={() => nodeQuery.refetch()} /></>
+
+  return <>
+    {back}
+    <PageHeader title={n.name} description={`${n.id} · ${n.location}`} action={<div className="flex flex-wrap items-center gap-2">
+      <NodeStatusBadge node={n} />
+      <Link to="/usage" search={{ node: nodeId, traffic_view: 'ledger' }} className="workspace-link">查看节点流量 <ArrowUpRight size={15} /></Link>
+    </div>} />
+    {nodeQuery.error && <StaleErrorBanner error={nodeQuery.error} onRetry={() => { void nodeQuery.refetch() }} />}
+    <div className="mb-4"><WorkspaceTabs label="节点工作区" options={nodeViews} value={view} onChange={select} /></div>
+    <LedgerRecovery node={n} ledger={ledgerQuery.data} readError={ledgerQuery.error} showDetails={view === 'status'} onViewStatus={() => { void select('status') }} />
+    {visited.has('status') && <div hidden={view !== 'status'}>
+      <NodeRuntime node={n} ledger={ledgerQuery.data} ledgerError={ledgerQuery.error} retryLedger={() => { void ledgerQuery.refetch() }} active={view === 'status'} onConfigure={() => { void select('config') }} />
+    </div>}
+    {visited.has('config') && <div hidden={view !== 'config'}>
+      <div className="grid min-w-0 gap-4">
+        <NodeManagementPanel nodeId={nodeId} node={n} />
+        <NodeProtocols node={n} />
+        <NodeConfigSections nodeId={nodeId} />
+      </div>
+    </div>}
+    {view === 'tasks' && <NodeTasks nodeId={nodeId} />}
+  </>
+}
+
+type LedgerStatus = Schema['NodeLedgerStatus']
+type PendingLedger = Schema['PendingLedgerReplacement']
+
+function LedgerRecovery({ node, ledger, readError, showDetails, onViewStatus }: {
+  node: Node; ledger?: LedgerStatus; readError: Error | null; showDetails: boolean; onViewStatus: () => void
+}) {
+  const client = useQueryClient(), pending = ledger?.pending_replacement
+  const [intent, setIntent] = useState<{ snapshot: PendingLedger; key: string } | null>(null)
+  const replace = useMutation({
+    mutationFn: ({ snapshot, key }: NonNullable<typeof intent>) => api.replaceNodeLedger(node.id, {
+      previous_ledger_id: snapshot.previous_ledger_id, ledger_id: snapshot.new_ledger_id,
+    }, key),
+    onSuccess: async () => {
+      setIntent(null)
+      await Promise.all([['node', node.id], ['node-ledger', node.id], ['alerts'], ['overview']].map(
+        queryKey => client.invalidateQueries({ queryKey }),
+      ))
     },
   })
-  const checkTls = useMutation({
+  const stale = !!intent && (!!readError || pending?.new_ledger_id !== intent.snapshot.new_ledger_id || pending?.previous_ledger_id !== intent.snapshot.previous_ledger_id)
+  if (!intent && !replace.data && !pending && ledger?.observation_error !== 'LEDGER_CHANGED') return null
+  return <div className="mb-4 space-y-3">
+    {(pending || ledger?.observation_error === 'LEDGER_CHANGED') && <section aria-label="账本换代待确认">
+      <Alert type="warning" showIcon icon={<AlertTriangle size={18} />} title="账本换代待确认 (LEDGER_CHANGED)" description={<div className="min-w-0 space-y-3">
+        <p>新上报的账本身份与历史记录不符。主控暂不采纳新的历史累计，避免覆盖已有用量。</p>
+        {showDetails && pending && <>
+          <dl className="grid gap-2 text-xs sm:grid-cols-3">
+            <div><dt className="text-muted-foreground">原账本 ID</dt><dd><code className="wrap-anywhere">{pending.previous_ledger_id}</code></dd></div>
+            <div><dt className="text-muted-foreground">新账本 ID</dt><dd><code className="wrap-anywhere">{pending.new_ledger_id}</code></dd></div>
+            <div><dt className="text-muted-foreground">发现时间</dt><dd>{formatTime(pending.detected_at, true)}</dd></div>
+          </dl>
+          <AntButton disabled={!!readError || replace.isPending} onClick={() => {
+            replace.reset()
+            setIntent({ snapshot: pending, key: crypto.randomUUID() })
+          }}>核对并更换账本</AntButton>
+        </>}
+        {!showDetails && <AntButton onClick={onViewStatus}>到运行状态核对</AntButton>}
+      </div>} />
+    </section>}
+    {replace.data && <Alert type="success" role="status" showIcon title="账本换代已登记" description="原账本历史保留。后续累计以新账本采样为准。" />}
+    <Dialog open={!!intent} onOpenChange={open => { if (!open && !replace.isPending) setIntent(null) }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>确认更换「{node.name}」的统计账本？</DialogTitle>
+          <DialogDescription>原账本历史保留。确认后将采用新账本续记，请先核对节点和账本 ID。</DialogDescription>
+        </DialogHeader>
+        {intent && <dl className="text-xs">
+          <KeyValue label="原账本"><code className="wrap-anywhere">{intent.snapshot.previous_ledger_id}</code></KeyValue>
+          <KeyValue label="新账本"><code className="wrap-anywhere">{intent.snapshot.new_ledger_id}</code></KeyValue>
+        </dl>}
+        {stale && <p role="alert" className="field-error">账本状态已变化或无法核对，请关闭后重查。</p>}
+        {replace.error && <p role="alert" className="field-error">{replace.error.message}</p>}
+        <DialogFooter>
+          <Button variant="outline" disabled={replace.isPending} onClick={() => setIntent(null)}>取消</Button>
+          <Button disabled={!intent || stale || replace.isPending} onClick={() => { if (intent && !stale && !replace.isPending) replace.mutate(intent) }}>
+            {replace.isPending ? '正在登记…' : '确认更换账本并续接历史'}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  </div>
+}
+
+function HealthCard({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
+  return <Card size="small" className="min-w-0">
+    <h2 className="mb-2 flex items-center gap-2 text-sm font-medium text-muted-foreground"><Icon size={16} className="shrink-0 text-primary" aria-hidden />{title}</h2>
+    {children}
+  </Card>
+}
+
+const syncStates: Record<Node['config_sync_state'], string> = {
+  synced: '已同步', pending_restart: '外部修改待热重载', pending_sync: '正在同步外部修改', unknown: '等待首次同步', conflict: '需处理',
+}
+
+function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConfigure }: {
+  node: Node; ledger?: LedgerStatus; ledgerError: Error | null; retryLedger: () => void; active: boolean; onConfigure: () => void
+}) {
+  const b = n.billing
+  return <div className="grid min-w-0 gap-4">
+    <div className="grid gap-3 sm:grid-cols-3">
+      <HealthCard title="控制通道" icon={Radio}>
+        <strong className="text-sm">{controlState(n)}</strong>
+        <p className="mt-1 text-xs text-muted-foreground">最近心跳：{n.agent_last_seen ? formatTime(n.agent_last_seen, true) : '尚无回执'}</p>
+      </HealthCard>
+      <HealthCard title="实时吞吐" icon={Activity}>
+        <LiveRateSummary node={n} />
+        <div className="mt-1"><DataFreshness quality={n.quality} compact /></div>
+      </HealthCard>
+      <HealthCard title="入口与授权" icon={Users}>
+        <p className="mb-1 text-sm tabular-nums"><strong>{n.users_count}</strong> 位授权用户</p>
+        <ProtocolSummary node={n} />
+      </HealthCard>
+    </div>
+    <div className="grid min-w-0 gap-4 min-[1180px]:grid-cols-2">
+      <section className="panel min-w-0 p-4 sm:p-5 space-y-3" aria-label="节点资料">
+        <h2>节点资料</h2>
+        <dl>
+          <KeyValue label="节点 ID"><code className="wrap-anywhere">{n.id}</code></KeyValue>
+          <KeyValue label="Tailscale 地址"><code className="wrap-anywhere">{n.management_address}</code></KeyValue>
+          <KeyValue label="公网端点"><code className="wrap-anywhere">{n.public_host || '—'}</code></KeyValue>
+          <KeyValue label="内核版本">sing-box {n.version}</KeyValue>
+          {n.agent_version && <KeyValue label="Agent 版本">{n.agent_version}</KeyValue>}
+          <KeyValue label="目标版本">revision {n.revision}</KeyValue>
+          <KeyValue label="配置同步">{syncStates[n.config_sync_state] ?? '等待首次同步'}</KeyValue>
+          {n.config_sync_error && <KeyValue label="同步错误"><code className="wrap-anywhere">{n.config_sync_error}</code></KeyValue>}
+          <KeyValue label="最近统计采样">{formatTime(n.quality.sampled_at, true) || '—'}</KeyValue>
+          {n.live_sampled_at && <KeyValue label="实时采样时间">{formatTime(n.live_sampled_at, true)}</KeyValue>}
+          {n.live_received_at && <KeyValue label="主控接收时间">{formatTime(n.live_received_at, true)}</KeyValue>}
+        </dl>
+      </section>
+      <NodeBilling node={n} active={active} onConfigure={onConfigure} />
+    </div>
+    <NodeInterfaceTraffic nodeId={n.id} cycleTimezone={b.cycle_timezone} active={active} />
+    <NodeCertificates nodeId={n.id} ledger={ledger} ledgerError={ledgerError} retryLedger={retryLedger} />
+  </div>
+}
+
+function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolean; onConfigure: () => void }) {
+  const b = node.billing
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const history = useQuery({
+    queryKey: ['node-billing-history', node.id], queryFn: ({ signal }) => api.nodeBillingHistory(node.id, 6, signal), enabled: active && historyOpen,
+  })
+  return <section className="panel min-w-0 p-4 sm:p-5 space-y-3" aria-label="节点流量账单">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2>{b.source === 'host_interface' ? '宿主机网卡月用量' : '代理入口月用量'}</h2>
+      <AntButton type="link" className="!px-0" onClick={onConfigure}>调整配额</AntButton>
+    </div>
+    {b.state === 'unconfigured' || b.quota_bytes === '0' ? (
+      <p className="text-sm text-muted-foreground">尚未设置月流量配额。可在配置页的「编辑信息」设置上限、数据源与自动熔断策略。</p>
+    ) : (
+      <div className="space-y-2">
+        <BillingBar node={node} />
+        <p className="text-xs text-muted-foreground tabular-nums">本周期：{b.cycle_from} 至 {b.cycle_to}（{b.cycle_timezone}）</p>
+        {b.completeness !== 'unavailable' && <p className="text-xs text-muted-foreground tabular-nums">
+          {b.completeness === 'partial' && '已观测 · '}{b.source === 'host_interface' ? '接收 RX' : '上传'} {formatBytes(b.upload_bytes)} / {b.source === 'host_interface' ? '发送 TX' : '下载'} {formatBytes(b.download_bytes)}
+        </p>}
+        {b.auto_drain_percent >= 50 && <p className="text-xs text-muted-foreground">自动熔断阈值 {b.auto_drain_percent}%</p>}
+      </div>
+    )}
+    <details className="border-t pt-3" open={historyOpen} onToggle={e => setHistoryOpen(e.currentTarget.open)}>
+      <summary className="cursor-pointer text-sm">查看近 6 周期历史账单</summary>
+      {historyOpen && <div className="mt-3 space-y-1.5">
+        {history.isPending || history.error ? <DataState loading={history.isPending} error={history.error} retry={() => history.refetch()} /> : history.data.cycles.map((c, i) => (
+          <div key={c.cycle_from} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-muted/50 px-2.5 py-1.5 text-xs tabular-nums">
+            <span>{c.cycle_from} 至 {c.cycle_to}{i === 0 && '（当期）'}</span>
+            <span>{c.completeness === 'unavailable' ? '用量未知' : <>{c.completeness === 'partial' && '至少 '}{formatBytes(c.used_bytes)} {c.quota_bytes !== '0' ? `/ ${formatBytes(c.quota_bytes)} (${c.used_percent.toFixed(1)}%)` : ''}</>}</span>
+          </div>
+        ))}
+      </div>}
+    </details>
+  </section>
+}
+
+type CertificateEntry = Schema['NodeTLSCheckEntry']
+const certColumns: DisplayColumn<CertificateEntry>[] = [
+  { id: 'tag', label: '入口', render: e => <code>{e.tag}</code> },
+  { id: 'protocol', label: '协议', render: e => <span className="uppercase">{e.protocol}</span> },
+  { id: 'address', label: 'SNI / 地址', render: e => <code>{e.sni || e.server}:{e.port}</code> },
+  { id: 'status', label: '状态', render: e => <StatusBadge status={e.status} /> },
+  { id: 'days', label: '剩余天数', render: e => e.days_remaining !== undefined ? `${e.days_remaining} 天` : '—' },
+  { id: 'issuer', label: '签发者 / 说明', render: e => e.error ? <span className="inline-flex items-center gap-1 text-destructive"><ShieldAlert size={13} />{e.error}</span> : <span>{e.issuer || '—'}{e.not_after && ` · 到期 ${formatTime(e.not_after, true)}`}</span> },
+]
+
+function NodeCertificates({ nodeId, ledger, ledgerError, retryLedger }: { nodeId: string; ledger?: LedgerStatus; ledgerError: Error | null; retryLedger: () => void }) {
+  const client = useQueryClient()
+  const check = useMutation({
     mutationFn: () => api.checkNodeTls(nodeId, crypto.randomUUID()),
     onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['node-ledger', nodeId] }),
-        client.invalidateQueries({ queryKey: ['alerts'] }),
-        client.invalidateQueries({ queryKey: ['overview'] }),
-      ])
+      await Promise.all([['node-ledger', nodeId], ['alerts'], ['overview']].map(queryKey => client.invalidateQueries({ queryKey })))
     },
   })
-  if (query.isPending || (!query.data && query.error)) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
-  const n = query.data!
-  const b = n.billing
-  const ledger = ledgerQuery.data
-  const pendingLedger = ledger?.pending_replacement
-  const tlsCheck = checkTls.data ?? ledger?.tls_check
-  return <>
-    <BackLink to="/nodes" label="返回节点列表" />
-    <PageHeader title={n.name} description="在此通过内嵌控制通道管理 sing-box、配置月流量账单并查看协议入口。" action={<NodeStatusBadge node={n} />} />
-    {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    {(pendingLedger || ledger?.observation_error === 'LEDGER_CHANGED') && (
-      <section className="panel p-5 sm:p-6 mb-5 border-amber-500/40 bg-amber-500/5 space-y-3" role="region" aria-label="账本换代待确认">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <AlertTriangle size={20} className="text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <h2 className="text-base font-semibold">账本换代待确认 (LEDGER_CHANGED)</h2>
-              <p className="text-sm text-muted-foreground">节点容器或统计账本已重置，新上报的统计账本身份与历史记录不一致。确认更换前暂不覆写历史累计，避免误覆盖已有用量。</p>
-            </div>
-          </div>
-          {pendingLedger && (
-            <Button disabled={replaceLedger.isPending} onClick={() => { setLedgerNotice(''); replaceLedger.mutate(pendingLedger) }}>
-              {replaceLedger.isPending && <LoaderCircle size={15} className="animate-spin" />}
-              确认更换账本并续接历史
-            </Button>
-          )}
-        </div>
-        {pendingLedger && (
-          <dl className="grid gap-2 sm:grid-cols-3 text-xs pt-1">
-            <div><dt className="text-muted-foreground">原账本 ID</dt><dd><code className="break-all">{pendingLedger.previous_ledger_id}</code></dd></div>
-            <div><dt className="text-muted-foreground">新账本 ID</dt><dd><code className="break-all">{pendingLedger.new_ledger_id}</code></dd></div>
-            <div><dt className="text-muted-foreground">发现时间</dt><dd>{formatTime(pendingLedger.detected_at, true)}</dd></div>
-          </dl>
-        )}
-        {replaceLedger.error && <p role="alert" className="field-error">{replaceLedger.error.message}</p>}
-      </section>
-    )}
-    {ledgerNotice && <div role="status" className="notice mb-5"><p>{ledgerNotice}</p></div>}
-    <div className="detail-grid mb-5">
-      <NodeManagementPanel nodeId={nodeId} node={n} />
-      <section className="panel p-5 sm:p-6 space-y-5">
+  const latest = ledger?.tls_check
+  const result = check.data && (!latest || Date.parse(check.data.checked_at) > Date.parse(latest.checked_at)) ? check.data : latest
+  return <section className="panel min-w-0 overflow-hidden" aria-label="TLS 证书到期检测">
+    <div className="p-4 sm:p-5 space-y-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2>节点资料与实时状态</h2>
-          <dl className="mt-4">
-            <KeyValue label="节点 ID"><code>{n.id}</code></KeyValue>
-            <KeyValue label="位置">{n.location}</KeyValue>
-            <KeyValue label="控制通道">{n.agent_state === 'online' ? `单容器内嵌 Agent 在线${n.agent_version ? `（${n.agent_version}）` : ''}` : n.agent_state === 'offline' ? '内嵌 Agent 离线（等待容器重连）' : '等待容器首次注册'}</KeyValue>
-            {n.agent_last_seen && <KeyValue label="最近心跳">{formatTime(n.agent_last_seen, true)}</KeyValue>}
-            <KeyValue label="统计采样"><DataFreshness quality={n.quality} /></KeyValue>
-            {n.quality.sampled_at && <KeyValue label="最近统计采样">{formatTime(n.quality.sampled_at, true)}</KeyValue>}
-            <KeyValue label="实时吞吐"><LiveRateSummary node={n} /></KeyValue>
-            <KeyValue label="Tailscale 地址"><code>{n.management_address}</code></KeyValue>
-            <KeyValue label="公网端点"><code>{n.public_host || '—'}</code></KeyValue>
-            <KeyValue label="内核版本">sing-box {n.version}</KeyValue>
-            <KeyValue label="目标版本">revision {n.revision}</KeyValue>
-            <KeyValue label="配置同步">{n.config_sync_state === 'synced' ? '已同步' : n.config_sync_state === 'pending_restart' ? '外部修改待热重载' : n.config_sync_state === 'pending_sync' ? '正在同步外部修改' : n.config_sync_state === 'unknown' ? '等待首次同步' : '需处理'}</KeyValue>
-            {n.config_sync_error && <KeyValue label="同步错误"><code>{n.config_sync_error}</code></KeyValue>}
-            {n.live_sampled_at && <KeyValue label="实时采样时间">{formatTime(n.live_sampled_at, true)}</KeyValue>}
-            {n.live_received_at && <KeyValue label="主控接收时间">{formatTime(n.live_received_at, true)}</KeyValue>}
-            <KeyValue label="授权用户">{n.users_count} 位</KeyValue>
-          </dl>
+          <div className="flex flex-wrap items-center gap-2"><h2>TLS 证书到期检测</h2>{result && <StatusBadge status={result.status} />}</div>
+          <p className="text-sm text-muted-foreground mt-1">检查启用了 TLS 的 TCP 入口。QUIC/UDP 不参与；距到期不足 14 天会触发告警。</p>
         </div>
-        <div className="border-t pt-4">
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h3 className="text-sm font-medium">{b.source === 'host_interface' ? '宿主机网卡月用量' : '代理入口月用量'}</h3>
-            <Link to="/usage" search={{ node: n.id }} className="text-xs text-primary inline-flex items-center gap-1">流量明细 <ArrowUpRight size={13} /></Link>
-          </div>
-          {b.state === 'unconfigured' || b.quota_bytes === '0' ? (
-            <p className="text-xs text-muted-foreground">尚未设置月流量配额，可在左侧点击“编辑信息”设置每月流量上限、数据源与自动熔断策略。</p>
-          ) : (
-            <div className="space-y-2">
-              <BillingBar node={n} />
-              <p className="text-xs text-muted-foreground tabular-nums">本周期：{b.cycle_from} 至 {b.cycle_to}（{b.cycle_timezone}）{b.completeness !== 'unavailable' && <> · 上传 {formatBytes(b.upload_bytes)} / 下载 {formatBytes(b.download_bytes)}</>}</p>
-              {BigInt(b.interface_used_bytes || '0') > 0n && <p className="text-xs text-muted-foreground tabular-nums">双轨比对 · 物理网卡本周期统计：{formatBytes(b.interface_used_bytes)}{b.auto_drain_percent >= 50 ? ` · 自动熔断阈值 ${b.auto_drain_percent}%` : ''}</p>}
-            </div>
-          )}
-          <details className="mt-3" open={historyOpen} onToggle={e => setHistoryOpen(e.currentTarget.open)}>
-            <summary className="cursor-pointer text-xs text-muted-foreground">查看近 6 周期历史账单</summary>
-            {historyOpen && <div className="mt-2 space-y-1.5">
-              {historyQuery.isPending || historyQuery.error ? <DataState loading={historyQuery.isPending} error={historyQuery.error} retry={() => historyQuery.refetch()} /> : historyQuery.data.cycles.map((c, idx) => (
-                <div key={idx} className="flex items-center justify-between gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-xs tabular-nums">
-                  <span>{c.cycle_from} ~ {c.cycle_to}{idx === 0 && '（当期）'}</span>
-                  <span>{formatBytes(c.used_bytes)} {c.quota_bytes !== '0' ? `/ ${formatBytes(c.quota_bytes)} (${c.used_percent.toFixed(1)}%)` : ''}</span>
-                </div>
-              ))}
-            </div>}
-          </details>
-        </div>
-      </section>
-    </div>
-    <NodeInterfaceTraffic key={`iface-${nodeId}`} nodeId={nodeId} cycleTimezone={b.cycle_timezone} />
-    <section className="panel p-5 sm:p-6 my-5 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <div className="flex items-center gap-2">
-            <h2>TLS 证书到期检测</h2>
-            {tlsCheck && <StatusBadge status={tlsCheck.status} />}
-          </div>
-          <p className="text-xs text-muted-foreground mt-1">对启用 TLS 的 TCP 入口发起标准握手与有效期核查；QUIC/UDP 入口跳过握手探测，不足 14 天或已过期自动触发告警。</p>
-        </div>
-        <Button type="button" variant="outline" disabled={checkTls.isPending} onClick={() => checkTls.mutate()}>
-          {checkTls.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <RefreshCw size={15} />}
-          立即检测证书
-        </Button>
+        <AntButton loading={check.isPending} icon={<RefreshCw size={15} />} onClick={() => check.mutate()}>立即检测证书</AntButton>
       </div>
-      {checkTls.error && <p role="alert" className="field-error">{checkTls.error.message}</p>}
-      {!tlsCheck ? (
-        <p className="text-sm text-muted-foreground">尚未执行 TLS 证书检测，点击右上角即可在线探测。</p>
-      ) : (
-        <>
-          <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
-            <span>最近检测：{formatTime(tlsCheck.checked_at, true)}</span>
-            {ledger?.current_ledger_id && <span>当前账本：<code>{ledger.current_ledger_id}</code></span>}
-          </div>
-          {tlsCheck.entries.length === 0 ? (
-            <p className="text-sm text-muted-foreground">当前节点暂无使用独立 TLS 证书的入口（例如仅使用了 Reality 或无加密协议）。</p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="py-2 pr-4 font-medium">入口</th>
-                    <th className="py-2 pr-4 font-medium">协议</th>
-                    <th className="py-2 pr-4 font-medium">SNI / 地址</th>
-                    <th className="py-2 pr-4 font-medium">状态</th>
-                    <th className="py-2 pr-4 font-medium">剩余天数</th>
-                    <th className="py-2 pr-4 font-medium">签发者 / 说明</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y">
-                  {tlsCheck.entries.map((entry, idx) => (
-                    <tr key={`${entry.tag}-${idx}`} className="text-xs">
-                      <td className="py-2.5 pr-4 font-mono">{entry.tag}</td>
-                      <td className="py-2.5 pr-4 uppercase">{entry.protocol}</td>
-                      <td className="py-2.5 pr-4 font-mono">{entry.sni || entry.server}:{entry.port}</td>
-                      <td className="py-2.5 pr-4"><StatusBadge status={entry.status} /></td>
-                      <td className="py-2.5 pr-4 tabular-nums">{entry.days_remaining !== undefined ? `${entry.days_remaining} 天` : '—'}</td>
-                      <td className="py-2.5 pr-4 text-muted-foreground">
-                        {entry.error ? <span className="inline-flex items-center gap-1"><ShieldAlert size={12} />{entry.error}</span> : (
-                          <span>{entry.issuer || '—'}{entry.not_after ? ` · 到期 ${formatTime(entry.not_after, true)}` : ''}</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </>
-      )}
-    </section>
-    <NodeProtocols key={nodeId} node={n} />
-    <NodeConfigSections key={`config-${nodeId}`} nodeId={nodeId} />
-    <NodeTasks nodeId={nodeId} />
-  </>
+      {ledgerError && (result ? <StaleErrorBanner error={ledgerError} onRetry={retryLedger} /> : <Alert type="warning" showIcon title="暂时无法读取检测记录"
+        description={ledgerError.message} action={<AntButton onClick={retryLedger}>重试</AntButton>} />)}
+      {check.error && <p role="alert" className="field-error">{check.error.message}</p>}
+      {result
+        ? <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+          <span>最近检测：{formatTime(result.checked_at, true)}</span>
+          {ledger?.current_ledger_id && <span>当前账本：<code className="wrap-anywhere">{ledger.current_ledger_id}</code></span>}
+          {!result.entries.length && <p className="basis-full">暂无需要单独检测证书的入口，例如仅启用了 Reality 的配置。</p>}
+        </div>
+        : !ledgerError && <p className="text-sm text-muted-foreground">{ledger ? '尚未执行 TLS 证书检测。' : '正在读取证书检测记录…'}</p>}
+    </div>
+    {!!result?.entries.length && <>
+      <div className="desktop-table"><DataTable data={result.entries} columns={certColumns} rowId={e => e.inbound_id || `${e.tag}:${e.port}`} /></div>
+      <div className="mobile-cards">
+        {result.entries.map(e => <article key={e.inbound_id || `${e.tag}:${e.port}`} className="mobile-record space-y-1 border-t">
+          <div className="flex items-center justify-between gap-2"><strong className="wrap-anywhere">{e.tag}</strong><StatusBadge status={e.status} /></div>
+          <p className="text-xs text-muted-foreground wrap-anywhere">{e.protocol.toUpperCase()} · {e.sni || e.server}:{e.port}</p>
+          {e.error ? <p className="text-xs text-destructive">{e.error}</p> : <p className="text-xs text-muted-foreground">{e.days_remaining !== undefined && `剩余 ${e.days_remaining} 天`}{e.not_after && ` · ${formatTime(e.not_after, true)} 到期`}{e.issuer && ` · ${e.issuer}`}</p>}
+        </article>)}
+      </div>
+    </>}
+  </section>
 }

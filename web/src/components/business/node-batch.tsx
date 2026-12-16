@@ -3,7 +3,7 @@ import { queryOptions, skipToken, useQueries, useQuery, useQueryClient } from '@
 import { Link } from '@tanstack/react-router'
 import { ListChecks, RefreshCw } from 'lucide-react'
 import { api, ApiError } from '@/api/client'
-import type { Node, Schema } from '@/api/types'
+import type { Filters, Node, Schema } from '@/api/types'
 import { nodeCheck } from '@/lib/node-check'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -42,7 +42,7 @@ export function NodeSelectBox({ node }: { node: Node }) {
   const { ids, toggle } = useContext(Selection)
   return <Checkbox aria-label={`选择 ${node.name} ${node.id}`} checked={ids.includes(node.id)} onCheckedChange={v => toggle(node.id, v === true)} />
 }
-export function NodeBatch({ nodes, scope, children }: { nodes: Node[]; scope: string; children: ReactNode }) {
+export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Node[]; scope: string; children: ReactNode; returnSearch: Filters }) {
   const client = useQueryClient(), allId = useId()
   const [selected, setSelected] = useState<string[]>([]), [listed, setListed] = useState(scope), [confirming, setConfirming] = useState(false)
   // Paging or filtering shows another list; a selection made on the previous one must neither follow nor come back.
@@ -101,7 +101,7 @@ export function NodeBatch({ nodes, scope, children }: { nodes: Node[]; scope: st
     </div>
     {run && <section aria-label="批量任务进度" className="border-b p-5">
       <div className="flex items-start justify-between gap-3"><div className="min-w-0 flex-1"><h2>{titles[run.kind]}进度</h2><p className="text-xs text-muted-foreground mt-1"><span role="status">{busy ? `正在执行，${ended}/${rows.length} 台已结束。` : `已全部结束：${completed} 台完成${attention ? `，${attention} 台需处理` : ''}${failed ? `，${failed} 台失败` : ''}。`}</span>{busy && '已保存的任务不会因离开页面而取消，可在节点详情继续查看。'}</p></div><Button variant="ghost" aria-label="清除批量任务结果" disabled={busy} onClick={() => client.setQueryData(runKey, null)}>清除结果</Button></div>
-      <ul className="mt-3 divide-y">{rows.map(r => <li key={r.id} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><Link to="/nodes/$nodeId" params={{ nodeId: r.id }} search={{}} className="min-w-0 break-all font-medium hover:text-primary sm:w-44">{r.name}</Link><span className="flex sm:w-20"><StatusBadge status={marks[r.mark]} /></span><span className={`basis-full min-w-0 break-words sm:basis-0 sm:grow ${r.tone === 'bad' ? 'text-destructive' : r.tone === 'warn' ? 'text-warning' : 'text-muted-foreground'}`}>{r.note}</span></li>)}</ul>
+      <ul className="mt-3 divide-y">{rows.map(r => <li key={r.id} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><Link to="/nodes/$nodeId" params={{ nodeId: r.id }} search={{ ...returnSearch, node_view: 'tasks' }} className="min-w-0 break-all font-medium hover:text-primary sm:w-44">{r.name}</Link><span className="flex sm:w-20"><StatusBadge status={marks[r.mark]} /></span><span className={`basis-full min-w-0 break-words sm:basis-0 sm:grow ${r.tone === 'bad' ? 'text-destructive' : r.tone === 'warn' ? 'text-warning' : 'text-muted-foreground'}`}>{r.note}</span></li>)}</ul>
     </section>}
     <Dialog open={confirming} onOpenChange={setConfirming}><DialogContent><DialogHeader><DialogTitle>批量重启 {chosen.length} 台节点？</DialogTitle><DialogDescription>将重建以下节点的受管容器并检查运行结果，每台节点上的现有连接会短暂中断。主控会分批并行执行，默认最多 3 台同时进行。现有配置、凭据和统计账本保留。</DialogDescription></DialogHeader><ul className="max-h-60 overflow-auto text-sm space-y-2">{chosen.map(n => <li key={n.id}>{n.name}<code className="block text-xs text-muted-foreground break-all">{n.id}</code></li>)}</ul><DialogFooter><Button variant="outline" onClick={() => setConfirming(false)}>取消</Button><Button disabled={blocked} onClick={() => { setConfirming(false); start('restart') }}>确认重启</Button></DialogFooter></DialogContent></Dialog>
     {children}

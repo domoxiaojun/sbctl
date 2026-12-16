@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { formatRate, formatTime } from '@/lib/format'
 import type { AnalysisSearch } from '@/lib/connection-analysis'
-import { DataState, FilterSelect } from './common'
+import { DataState, FilterSelect, StaleErrorBanner } from './common'
 const AnalysisChart = lazy(() => import('./analysis-chart'))
 const ranges = [60, 360, 1440] as const
 const localInput = (stamp: number) => new Date(stamp + 8 * 3_600_000).toISOString().slice(0, 16)
@@ -36,16 +36,51 @@ function MinuteGraph({ report }: { report: Schema['LiveMinuteReport'] }) {
 }
 
 export function TrafficMinutes({ node, search, update }: Props) {
-  const range = search.minute_range ?? 60, open = !!search.minute_range
-  const [draft, setDraft] = useState('')
+  const range = search.minute_range ?? 60
   const [openedAt] = useState(Date.now)
-  const query = useQuery({ queryKey: ['traffic-live-minutes', node, range, search.minute_to], queryFn: ({ signal }) => api.trafficMinutes({ node, minutes: range, to: search.minute_to }, signal), enabled: open, staleTime: 50_000, refetchInterval: open && !search.minute_to ? 60_000 : false })
+  const query = useQuery({
+    queryKey: ['traffic-live-minutes', node, range, search.minute_to],
+    queryFn: ({ signal }) => api.trafficMinutes({ node, minutes: range, to: search.minute_to }, signal),
+    staleTime: 50_000,
+    refetchInterval: search.minute_to ? false : 60_000,
+  })
   const now = Date.parse(query.data?.as_of ?? '') || openedAt, end = search.minute_to ? Date.parse(search.minute_to) : now
   const earliest = now - 7 * 86_400_000, span = range * 60_000
-  const apply = (e: FormEvent) => { e.preventDefault(); const stamp = Date.parse(`${draft}+08:00`); if (Number.isFinite(stamp)) update({ minute_to: new Date(stamp).toISOString() }) }
-  return <section className="panel p-4 sm:p-5 space-y-3" aria-label="分钟回看"><div className="flex flex-wrap justify-between items-center gap-2"><div><h2 className="text-sm font-semibold">分钟回看</h2><p className="text-xs text-muted-foreground">主控保存最近 7 天的速率与活跃连接采样。</p></div><Button size="sm" variant="outline" aria-expanded={open} onClick={() => update(open ? { minute_range: undefined, minute_to: undefined } : { minute_range: 60 })}>{open ? '收起回看' : '查看分钟趋势'}</Button></div>
-    {open && <><div className="flex flex-wrap items-center gap-2"><div role="group" aria-label="回看范围" className="flex gap-1">{ranges.map(r => <Button size="sm" variant={r === range ? 'secondary' : 'ghost'} aria-pressed={range === r} key={r} onClick={() => update({ minute_range: r })}>{r / 60} 小时</Button>)}</div><Button size="sm" variant="outline" disabled={end - span <= earliest} onClick={() => update({ minute_to: new Date(end - span).toISOString() })}>更早</Button><Button size="sm" variant="outline" disabled={!search.minute_to} onClick={() => update({ minute_to: end + span >= now ? undefined : new Date(end + span).toISOString() })}>更晚</Button>{search.minute_to && <Button size="sm" variant="ghost" onClick={() => update({ minute_to: undefined })}>回到最近</Button>}</div>
-    <form className="flex flex-wrap items-end gap-2" onSubmit={apply}><label className="text-xs text-muted-foreground">回看截至（UTC+8）<Input aria-label="回看截至时间" type="datetime-local" min={localInput(earliest + 60_000)} max={localInput(now)} value={draft} required onChange={e => setDraft(e.target.value)} /></label><Button size="sm" type="submit" variant="outline" disabled={!draft}>定位时间</Button></form>
-    {query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <MinuteGraph key={`${node ?? 'all'}/${range}/${search.minute_to ?? 'now'}`} report={query.data} />}</>}
+  return <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="分钟回看">
+    <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
+      <div><h2>分钟回看</h2><p className="mt-1 text-xs text-muted-foreground">速率、活跃连接与采样覆盖。未测到的时段留空。</p></div>
+      <div role="group" aria-label="回看范围" className="flex gap-1 rounded-md border p-0.5">
+        {ranges.map(r => <Button className="min-h-10" size="sm" variant={r === range ? 'secondary' : 'ghost'} aria-pressed={range === r} key={r}
+          onClick={() => update({ minute_range: r })}>{r / 60} 小时</Button>)}
+      </div>
+    </header>
+    <div className="flex flex-wrap items-end justify-between gap-2 border-b px-3 py-3 sm:px-4">
+      <div className="flex flex-wrap gap-1.5">
+        <Button className="min-h-10" size="sm" variant="outline" disabled={end - span <= earliest} onClick={() => update({ minute_to: new Date(end - span).toISOString() })}>更早</Button>
+        <Button className="min-h-10" size="sm" variant="outline" disabled={!search.minute_to} onClick={() => update({ minute_to: end + span >= now ? undefined : new Date(end + span).toISOString() })}>更晚</Button>
+        {search.minute_to && <Button className="min-h-10" size="sm" variant="ghost" onClick={() => update({ minute_to: undefined })}>回到最近</Button>}
+      </div>
+      <MinuteEndInput key={search.minute_to ?? 'current'} stamp={search.minute_to} earliest={earliest} now={now} onSelect={minute_to => update({ minute_to })} />
+    </div>
+    <div className="min-w-0 p-3 sm:p-4">{query.data ? <>
+      <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />
+      <MinuteGraph key={`${node ?? 'all'}/${range}/${search.minute_to ?? 'now'}`} report={query.data} />
+    </> : <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />}</div>
   </section>
+}
+
+function MinuteEndInput({ stamp, earliest, now, onSelect }: { stamp?: string; earliest: number; now: number; onSelect: (value: string) => void }) {
+  const [draft, setDraft] = useState(() => stamp ? localInput(Date.parse(stamp)) : '')
+  const apply = (e: FormEvent) => {
+    e.preventDefault()
+    const value = Date.parse(`${draft}+08:00`)
+    if (Number.isFinite(value) && value > earliest && value <= now) onSelect(new Date(value).toISOString())
+  }
+  return <form className="flex max-w-full flex-wrap items-end gap-2" onSubmit={apply}>
+    <label className="text-xs text-muted-foreground">回看截至（UTC+8）
+      <Input aria-label="回看截至时间" className="mt-1 min-h-10 min-w-0" type="datetime-local"
+        min={localInput(earliest + 60_000)} max={localInput(now)} value={draft} required onChange={event => setDraft(event.target.value)} />
+    </label>
+    <Button className="min-h-10" size="sm" type="submit" variant="outline" disabled={!draft}>定位时间</Button>
+  </form>
 }

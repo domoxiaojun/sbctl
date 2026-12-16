@@ -6,6 +6,7 @@ import { ApiError } from './api/client'
 import { router } from './router'
 import { ThemeProvider } from './lib/theme'
 import { TooltipProvider } from './components/ui/tooltip'
+import { ConsoleTheme } from './components/ui/console-theme'
 import './styles/globals.css'
 
 type BoundaryState = { error: Error | null }
@@ -62,7 +63,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
       <QueryClientProvider client={client}>
         <ThemeProvider>
           <TooltipProvider delay={300}>
-            <RouterProvider router={router} />
+            <ConsoleTheme><RouterProvider router={router} /></ConsoleTheme>
           </TooltipProvider>
         </ThemeProvider>
       </QueryClientProvider>

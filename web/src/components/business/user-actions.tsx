@@ -14,7 +14,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState } from './common'
-import { clearPendingRequest, submitUserRequest, usePendingRequest } from '@/lib/pending-request'
+import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 const GIB = 1073741824n
 function gibTextToBytes(raw: string): string {
@@ -73,7 +73,7 @@ export function DisableUserButton({ user }: { user: User }) {
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
   const mutation = useMutation({ mutationFn: () => submitUserRequest('disable_user', key => api.disableUser(user.id, { revision: user.revision, reason: reason.trim() }, key), user.id), onSuccess: async result => { setOpen(false); await client.invalidateQueries({ queryKey: ['users'] }); await client.invalidateQueries({ queryKey: ['user', user.id] }); await client.invalidateQueries({ queryKey: ['overview'] }); await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } }) } })
-  return <><Button variant="destructive" disabled={user.status === 'disabled'} onClick={() => { mutation.reset(); setOpen(true) }}><ShieldOff size={15} />禁用用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>禁用「{user.display_name}」？</DialogTitle><DialogDescription>将撤销其 {user.node_count} 个节点的访问权限并吊销订阅。节点会重启，现有连接将中断并重连；失联节点恢复后优先处理。{isDemo && '本次仅演示，不会连接任何服务器。'}</DialogDescription></DialogHeader><div className="field"><Label htmlFor="disable-reason">停用原因</Label><Input id="disable-reason" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || !!pending || !reason.trim()} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button variant="destructive" disabled={user.status === 'disabled'} onClick={() => { mutation.reset(); setOpen(true) }}><ShieldOff size={15} />禁用用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>禁用「{user.display_name}」？</DialogTitle><DialogDescription>将撤销其 {user.node_count} 个节点的访问权限并吊销订阅。部分节点需要重载，现有连接可能短暂中断；失联节点恢复后优先处理。{isDemo && '本次仅演示，不会连接任何服务器。'}</DialogDescription></DialogHeader><div className="field"><Label htmlFor="disable-reason">停用原因</Label><Input id="disable-reason" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || !!pending || !reason.trim()} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function EnableUserButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState('管理员重新启用')
@@ -93,18 +93,11 @@ export function EnableUserButton({ user }: { user: User }) {
       await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } })
     },
   })
-  return <><Button disabled={user.status !== 'disabled'} onClick={() => { mutation.reset(); setOpen(true) }}><ShieldCheck size={16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留用户身份和历史用量，生成新凭据与新订阅链接。不会重新授权旧凭据或恢复旧链接；失联节点上的旧凭据仍需等待撤销。启用后需要向用户交付新链接。节点会重启，现有连接将短暂中断并重连。{isDemo && '本次仅演示，不会连接任何服务器。'}</DialogDescription></DialogHeader>
+  return <><Button disabled={user.status !== 'disabled'} onClick={() => { mutation.reset(); setOpen(true) }}><ShieldCheck size={16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留用户身份和历史用量，生成新凭据与新订阅链接。不会重新授权旧凭据或恢复旧链接；失联节点上的旧凭据仍需等待撤销。启用后需要向用户交付新链接。部分节点需要重载，现有连接可能短暂中断。{isDemo && '本次仅演示，不会连接任何服务器。'}</DialogDescription></DialogHeader>
     {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权组恢复：{selectedGroups.map(group => group.name).join('、') || '无可用授权组'}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
     <div className="field"><Label htmlFor="enable-reason">启用原因</Label><Input id="enable-reason" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>
     {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
     {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}
     <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending || !!pending || !reason.trim() || !nodeCount || !!groups.error} onClick={() => mutation.mutate()}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认重新启用</Button></DialogFooter>
   </DialogContent></Dialog></>
-}
-export function PendingRequestNotice() {
-  const pending = usePendingRequest()
-  const navigate = useNavigate()
-  const lookup = useMutation({ mutationFn: () => api.findRequest(pending!.key), onSuccess: result => { clearPendingRequest(); void navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } }) } })
-  if (!pending) return null
-  return <div className="notice notice-warning mb-5"><div><strong>上次提交的结果尚未确认</strong><p>{lookup.error?.message ?? '先找回原操作，避免重复提交变更。'}</p></div><div className="flex flex-wrap gap-2"><Button variant="outline" disabled={lookup.isPending} onClick={() => lookup.mutate()}>找回操作</Button><Button type="button" variant="ghost" disabled={lookup.isPending} onClick={() => { lookup.reset(); clearPendingRequest() }}>放弃并重置</Button></div></div>
 }

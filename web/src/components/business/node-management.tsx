@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useNavigate, useParams } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, Check, ChevronRight, Copy, LoaderCircle, PauseCircle, PlayCircle, Plus, Search, Server, Sparkles, Terminal, RefreshCw, Pencil, Trash2, Users, ArrowLeftRight } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -10,11 +10,12 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { BackLink, DataState, FilterSelect, KeyValue, PageHeader } from './common'
+import { DataState, FilterSelect, KeyValue, PageHeader } from './common'
 import { StatusBadge } from './status'
 import { RestartNodeButton } from './node-tasks'
 import { copyText, formatTime } from '@/lib/format'
 import { nodeCheck } from '@/lib/node-check'
+import { nodeListSearch } from '@/lib/node-view'
 
 type Draft = Schema['NodeDraft']
 type BootstrapTLS = NonNullable<Schema['NodeEnrollInput']['anytls']>
@@ -233,6 +234,7 @@ function InstallCommand({ command }: { command: string }) {
 }
 
 function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrollResult']; onAdopt: (id: string) => void }) {
+  const search = useSearch({ strict: false })
   const id = enrolled.node_id
   const node = useQuery({ queryKey: ['node', id], queryFn: ({ signal }) => api.node(id, signal), refetchInterval: 4000 })
   const config = useQuery({ queryKey: ['node-config', id], queryFn: ({ signal }) => api.nodeConfig(id, signal), refetchInterval: q => text(asRecord(q.state.data?.binding).bootstrap_inspection_id) ? false : 4000 })
@@ -250,7 +252,7 @@ function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrol
       <KeyValue label="累计采样">{node.data?.quality.sampled_at ? formatTime(node.data.quality.sampled_at, true) : '等待有效采样'}</KeyValue>
       <KeyValue label="业务入口">{node.data?.protocols.length ? '已登记协议入口，请在节点详情核对授权状态' : '尚未绑定用户入口'}</KeyValue>
     </dl>}
-    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={{}} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button type="button" variant="outline" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
+    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={nodeListSearch(search)} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button type="button" variant="outline" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
   </section>
 }
 
@@ -262,6 +264,9 @@ export function NodeSetupPage() {
 }
 
 function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
+  const search = useSearch({ strict: false })
+  const listSearch = nodeListSearch(search)
+  const currentNodeSearch = { ...listSearch, node_view: search.node_view }
   const edit = !!initial
   const recoveryKey = `sbctl-node-management:${initial?.draft.id ?? 'new'}`
   const [rawRecovered] = useState(() => {
@@ -407,7 +412,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
 
 
   return <>
-    {initial ? <Link to="/nodes/$nodeId" params={{ nodeId: initial.draft.id }} search={{}} className="back-link"><ArrowLeft size={16} />返回节点管理</Link> : <BackLink to="/nodes" label="返回节点列表" />}
+    {initial ? <Link to="/nodes/$nodeId" params={{ nodeId: initial.draft.id }} search={currentNodeSearch} className="back-link"><ArrowLeft size={16} />返回节点管理</Link> : <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>}
     <PageHeader title={edit ? '更新节点绑定' : '添加节点'} description="无需 SSH 与宿主机 Agent 二进制，单个自研 sing-box 容器即可完成注册、热重载与实时统计。" />
 
     {!edit && <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="接入方式">
@@ -577,13 +582,15 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
           </form>}
           {inspection.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>返回修改连接</Button>}
         </div>}
-        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={{}} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>重新检查配置</Button>}</section>}
+        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={currentNodeSearch} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>重新检查配置</Button>}</section>}
       </>
     )}
   </>
 }
 
 export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string; node?: Schema['Node'] }) {
+  const search = useSearch({ strict: false })
+  const listSearch = nodeListSearch(search)
   const client = useQueryClient(), navigate = useNavigate(), config = useQuery({ queryKey: ['node-config', nodeId], queryFn: ({ signal }) => api.nodeConfig(nodeId, signal) })
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), enabled: !propNode })
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal) })
@@ -670,7 +677,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
       client.removeQueries({ queryKey: ['node', nodeId], exact: true })
       client.removeQueries({ queryKey: ['node-config', nodeId], exact: true })
       await Promise.all(['nodes', 'groups', 'operations', 'overview', 'alerts'].map(k => client.invalidateQueries({ queryKey: [k] })))
-      await navigate({ to: '/nodes', search: {} })
+      await navigate({ to: '/nodes', search: listSearch })
     },
   })
   const registerAgent = useMutation({ mutationFn: () => api.agentRegistration(nodeId, crypto.randomUUID()), onSuccess: result => setAgentRegistration(result) })
@@ -689,24 +696,15 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
   }
   const pausing = intent?.enabled
   return <section className="panel p-5 sm:p-6 space-y-5" aria-label="sing-box 管理">
-    <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h2>sing-box 管理</h2><p className="text-sm text-muted-foreground mt-2">查看节点绑定与检查回执，可编辑节点信息、配置月配额及管理节点生命周期。</p></div>
-      <div className="flex flex-wrap gap-2">
+    <header className="flex flex-wrap items-start justify-between gap-3">
+      <div><h2>sing-box 管理</h2><p className="mt-1 text-sm text-muted-foreground">维护节点绑定、月度配额和订阅路由。</p></div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="节点与订阅设置">
         <Button variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(crypto.randomUUID()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
         <Button variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />订阅路由</Button>
-        <Button variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}检查节点</Button>
-        <Button variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason('同步分组用户节点授权'); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步分组授权</Button>
-        <Button variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '正在生成…' : '重签容器注册码'}</Button>
-        <RestartNodeButton config={config.data} />
-        <Button variant="outline" disabled={busy} onClick={() => { setLifecycleReason(enabled ? '管理员暂停节点维护' : '节点恢复上线启用'); setReconcileOnEnable(true); setLifecycleKey(crypto.randomUUID()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停排空' : '恢复启用'}</Button>
-        {!enabled && <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason('下线并移除节点'); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(crypto.randomUUID()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
-        <Button onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: {} })}>更新绑定</Button>
+        <Button onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
       </div>
-    </div>
+    </header>
     {!enabled && <div className="notice notice-warning" role="status"><p>主控已暂停此节点，不再分配新授权。暂停不代表节点已排空，离线时旧凭据可能仍然有效。</p></div>}
-    {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '本次未创建授权任务，请核对分组成员和可授权入口。'}</p></div>}
-    {registerAgent.error && <p role="alert" className="field-error">{registerAgent.error.message}</p>}
-    {agentRegistration && <div className="notice space-y-2"><p>单容器注册码有效期至 {formatTime(agentRegistration.expires_at, true)}</p>{agentRegistration.install_command ? <InstallCommand command={agentRegistration.install_command} /> : <code className="block break-all text-xs">{agentRegistration.registration_code}</code>}</div>}
     <dl>
       <KeyValue label="容器名称">{text(binding.container) || '单容器（待首次绑定检查）'}</KeyValue>
       <KeyValue label="内核报告的镜像名称"><code className="break-all">{text(binding.image) || '等待确认镜像'}</code></KeyValue>
@@ -714,8 +712,30 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
       <KeyValue label="节点组">{nodeGroups.length ? nodeGroups.map(g => g.name || g.id).join('、') : (config.data.draft.group_name || config.data.draft.group_id || '—')}</KeyValue>
       <KeyValue label="最近检查">{formatTime(config.data.checked_at)}{config.data.last_check && nodeCheck(config.data.last_check).attention && <span className="ml-2 text-warning">检查需处理</span>}</KeyValue>
     </dl>
-    <JobState job={job.data} error={job.error ?? check.error} />
-    {Array.isArray(last.checks) && <details key={job.data?.state === 'completed' ? jobId : 'saved'} open={job.data?.state === 'completed' || undefined}><summary className="cursor-pointer text-sm min-h-11 flex items-center">查看检查结果（{last.checks.length} 项）</summary><div className="space-y-2"><p className="text-xs text-muted-foreground">{formatTime(text(last.checked_at))}{text(last.template_hash) && ` · 配置 ${text(last.template_hash).slice(0, 12)}`}</p>{last.checks.map((v, i) => { const c = asRecord(v); return <div key={i} className="rounded-lg bg-muted p-3 text-sm"><strong>{c.status === 'not_applicable' ? '不适用' : c.status === 'not_run' ? '未执行' : c.ok ? '通过' : '需处理'} · {text(c.name)}</strong><p className="text-muted-foreground mt-1">{text(c.message)}</p></div> })}</div></details>}
+    <section className="space-y-3 border-t pt-4" aria-labelledby="node-maintenance-actions">
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h3 id="node-maintenance-actions">检查与维护</h3>
+        <Link to="/nodes/$nodeId" params={{ nodeId }} search={{ ...listSearch, node_view: 'tasks' }} className="text-sm text-primary hover:underline">查看管理任务</Link>
+      </header>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}检查节点</Button>
+        <Button variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason('同步分组用户节点授权'); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步分组授权</Button>
+        <Button variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '正在生成…' : '重签容器注册码'}</Button>
+        <RestartNodeButton config={config.data} />
+      </div>
+      {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '本次未创建授权任务，请核对分组成员和可授权入口。'}</p></div>}
+      {registerAgent.error && <p role="alert" className="field-error">{registerAgent.error.message}</p>}
+      {agentRegistration && <div className="notice space-y-2"><p>单容器注册码有效期至 {formatTime(agentRegistration.expires_at, true)}</p>{agentRegistration.install_command ? <InstallCommand command={agentRegistration.install_command} /> : <code className="block break-all text-xs">{agentRegistration.registration_code}</code>}</div>}
+      <JobState job={job.data} error={job.error ?? check.error} />
+      {Array.isArray(last.checks) && <details key={job.data?.state === 'completed' ? jobId : 'saved'} open={job.data?.state === 'completed' || undefined}><summary className="cursor-pointer text-sm min-h-11 flex items-center">查看检查结果（{last.checks.length} 项）</summary><div className="space-y-2"><p className="text-xs text-muted-foreground">{formatTime(text(last.checked_at))}{text(last.template_hash) && ` · 配置 ${text(last.template_hash).slice(0, 12)}`}</p>{last.checks.map((v, i) => { const c = asRecord(v); return <div key={i} className="rounded-lg bg-muted p-3 text-sm"><strong>{c.status === 'not_applicable' ? '不适用' : c.status === 'not_run' ? '未执行' : c.ok ? '通过' : '需处理'} · {text(c.name)}</strong><p className="text-muted-foreground mt-1">{text(c.message)}</p></div> })}</div></details>}
+    </section>
+    <section className="space-y-3 border-t pt-4" aria-labelledby="node-lifecycle-actions">
+      <div><h3 id="node-lifecycle-actions">节点下线与恢复</h3><p className="mt-1 text-xs text-muted-foreground">这些操作会改变订阅和访问授权。</p></div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="outline" disabled={busy} onClick={() => { setLifecycleReason(enabled ? '管理员暂停节点维护' : '节点恢复上线启用'); setReconcileOnEnable(true); setLifecycleKey(crypto.randomUUID()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停排空' : '恢复启用'}</Button>
+        {!enabled && <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason('下线并移除节点'); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(crypto.randomUUID()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
+      </div>
+    </section>
     <Dialog open={intent?.kind === 'edit'} onOpenChange={v => { if (!v && !save.isPending) cancel() }}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader><DialogTitle>编辑节点信息与月度配额</DialogTitle><DialogDescription>调整节点标签、所属分组和代理入口月配额。</DialogDescription></DialogHeader>

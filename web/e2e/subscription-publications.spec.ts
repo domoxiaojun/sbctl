@@ -16,10 +16,10 @@ for (const width of [375, 1440]) test(`订阅发布明细与相邻版本 ${width
   const state = { ...data, users: [user], authorizedNodes: { [user.id]: [node.id] }, publications: { [user.id]: [first, second] }, requests: {}, signedIn: true }
   await page.addInitScript(s => sessionStorage.setItem('sbctl-f0-synthetic-state-v1', JSON.stringify(s)), state)
   if (width === 375) {
-    await page.goto(`/users/${user.id}`)
+    await page.goto(`/users/${user.id}?user_view=access`)
   } else {
     await page.goto('/users')
-    await page.getByRole('button', { name: '订阅管理', exact: true }).click()
+    await page.getByRole('link', { name: '访问与交付：' + user.display_name, exact: true }).click()
   }
   await page.getByRole('button', { name: '发布明细与版本差异' }).click()
   const list = page.getByRole('region', { name: '版本入口清单' }), diff = page.getByRole('region', { name: '版本差异' })

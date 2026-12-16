@@ -1,9 +1,13 @@
+import { Alert, Button } from 'antd'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
+import { Link, useParams, useSearch } from '@tanstack/react-router'
+import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
-import { BackLink, DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
+import type { Operation } from '@/api/types'
+import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { OperationProgress } from '@/components/business/operation-progress'
-import { operationNames } from '@/lib/format'
+import { StatusBadge } from '@/components/business/status'
+import { formatTime, operationNames } from '@/lib/format'
 
 function opPollInterval(states: (string | undefined)[]): number | false {
   if (states.some(s => s === 'queued' || s === 'running')) return 1000
@@ -11,53 +15,81 @@ function opPollInterval(states: (string | undefined)[]): number | false {
   return false
 }
 
+function operationNotice(op: Operation) {
+  if (op.state === 'failed') return { type: 'error' as const, title: '有步骤失败，请核对节点回执与订阅状态。' }
+  if (op.state === 'superseded') return { type: 'info' as const, title: '已有后续变更。此处仅保留当时的执行结果。' }
+  if (op.state !== 'partial') return null
+  if (op.targets.some(target => target.state === 'unreachable')) return {
+    type: 'warning' as const,
+    title: '部分完成：仍有节点等待恢复',
+    description: '已完成的节点不代表其他节点也已生效。连接恢复后再核对这些节点的回执。',
+  }
+  if (op.targets.length > 0 && op.targets.every(target => target.state === 'verified') && ['pending', 'revoke_pending'].includes(op.subscription_state)) return {
+    type: 'warning' as const,
+    title: '节点已验证，订阅尚未完成',
+    description: '核对下方订阅状态后再交付或确认吊销。',
+  }
+  return { type: 'warning' as const, title: '部分完成：请继续核对节点验证和订阅状态。' }
+}
+
+const statuses: [string, string][] = [['queued', '已接收'], ['running', '执行中'], ['partial', '部分完成'], ['completed', '已完成'], ['failed', '失败'], ['superseded', '已被后续变更替代']]
+
+function useOperationSearch() {
+  const { q, status, page, page_size } = useSearch({ strict: false })
+  return { q, status, page, page_size }
+}
+
 export function OperationsPage() {
   const { filters, update } = useFilters()
+  const search = useOperationSearch()
   const query = useQuery({
     queryKey: ['operations', filters],
     queryFn: ({ signal }) => api.operations(filters, signal),
     refetchInterval: q => opPollInterval(q.state.data?.items.map(op => op.state) ?? []),
   })
-  return (
-    <>
-      <PageHeader eyebrow="OPERATIONS" title="操作记录" description="追踪用户新增、禁用、重新启用和授权调整的执行与订阅结果。" />
-      {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-      <section className="panel">
-        <FilterBar placeholder="搜索操作对象…" filters={filters} onChange={update} sort={false} statuses={[['queued', '已接收'], ['running', '执行中'], ['partial', '部分完成'], ['completed', '已完成']]} />
-        {query.isPending || (!query.data && query.error) ? (
-          <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
-        ) : (
-          <>
-            {query.data!.items.map(op => <OperationProgress key={op.id} operation={op} />)}
-            {!query.data!.items.length && <DataState />}
-            <Pagination data={query.data!} onChange={update} showPageSize />
-          </>
-        )}
-      </section>
-    </>
-  )
+  return <>
+    <PageHeader title="操作记录" description="追踪用户、授权和凭证变更，区分节点验证结果与订阅交付。"
+      action={<Button aria-label="刷新操作记录" icon={<RefreshCw size={15} />} loading={query.isFetching} onClick={() => { void query.refetch() }}><span className="hide-small">刷新</span></Button>}
+    />
+    {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
+    <section className="panel" aria-label="操作记录列表">
+      <FilterBar placeholder="搜索操作对象…" filters={filters} onChange={update} sort={false} statuses={statuses} />
+      <div className="border-t">
+        {!query.data ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
+          {query.data.items.length ? query.data.items.map(op => <OperationProgress key={op.id} operation={op} search={search} />) : <DataState title="没有匹配的操作记录" />}
+          <Pagination data={query.data} onChange={update} showPageSize />
+        </>}
+      </div>
+    </section>
+  </>
 }
 
 export function OperationDetail() {
   const { operationId = '' } = useParams({ strict: false })
+  const search = useOperationSearch()
   const query = useQuery({
     queryKey: ['operation', operationId],
     queryFn: ({ signal }) => api.operation(operationId, signal),
     refetchInterval: q => opPollInterval([q.state.data?.state]),
   })
-  if (query.isPending || (!query.data && query.error)) return <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
-  const op = query.data!
-  return (
-    <>
-      <BackLink to="/operations" label="返回操作记录" />
-      <PageHeader title={`${operationNames[op.kind]} · ${op.subject}`} description="分别查看节点应用、实际验证与订阅状态。" />
+  const op = query.data
+  const notice = op ? operationNotice(op) : null
+
+  return <>
+    <Link to="/operations" search={search} className="back-link"><ArrowLeft size={16} />返回操作记录</Link>
+    {!op ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
+      <PageHeader title={`${operationNames[op.kind] ?? '操作'} · ${op.subject}`} description="核对这次变更的每个节点回执，以及当前订阅状态。" action={<StatusBadge status={op.state} />} />
       {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-      {op.state === 'partial' && <div className="notice notice-warning mb-5"><p>仍有节点待处理。失联节点恢复后优先执行，不能将部分完成视为全部生效。</p></div>}
-      <section className="panel p-6">
-        <div className="operation-id">操作编号 <code>{op.id}</code></div>
+      {notice && <Alert className="mb-4" showIcon {...notice} />}
+      <section className="panel" aria-label="执行详情">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b bg-muted/35 px-4 py-3 text-xs text-muted-foreground sm:px-5">
+          <span className="min-w-0">操作编号 <code className="break-all font-medium text-foreground">{op.id}</code></span>
+          <time dateTime={op.created_at}>{formatTime(op.created_at, true)}</time>
+        </div>
         <OperationProgress operation={op} detailed />
       </section>
-      {op.user_id && <Link className="back-link mt-6" to="/users/$userId" params={{ userId: op.user_id }} search={{}}>查看用户详情 →</Link>}
-    </>
-  )
+      {op.user_id && <Link className="back-link mt-5" to="/users/$userId" params={{ userId: op.user_id }} search={{ user_view: 'access' }}>查看用户详情 →</Link>}
+      {!op.user_id && <Link className="back-link mt-5" to="/operations" search={search}>返回列表<ArrowRight size={15} /></Link>}
+    </>}
+  </>
 }

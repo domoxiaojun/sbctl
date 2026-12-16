@@ -1,12 +1,23 @@
 import { useMemo, type ReactNode } from 'react'
-import { createColumnHelper, tableFeatures, useTable, type RowData } from '@tanstack/react-table'
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
+import { Table, type TableColumnsType } from 'antd'
 import { DataState } from './common'
-const features = tableFeatures({})
+
 export type DisplayColumn<T> = { id: string; label: string; render: (row: T) => ReactNode }
-export function DataTable<T extends RowData>({ data, columns, rowId }: { data: T[]; columns: DisplayColumn<T>[]; rowId: (row: T) => string }) {
-  const defs = useMemo(() => { const helper = createColumnHelper<typeof features, T>(); return helper.columns(columns.map(column => helper.display({ id: column.id, header: column.label, cell: info => column.render(info.row.original) }))) }, [columns])
-  const table = useTable({ features, data, columns: defs, getRowId: rowId })
+
+export function DataTable<T extends object>({ data, columns, rowId }: {
+  data: T[]
+  columns: DisplayColumn<T>[]
+  rowId: (row: T) => string
+}) {
+  const defs = useMemo<TableColumnsType<T>>(() => columns.map(column => ({
+    key: column.id,
+    title: column.label,
+    render: (_: unknown, record: T) => column.render(record),
+    width: column.id === 'select' ? 60 : column.id === 'detail' ? 48 : undefined,
+  })), [columns])
+
   if (!data.length) return <DataState />
-  return <Table><TableHeader>{table.getHeaderGroups().map(group => <TableRow key={group.id}>{group.headers.map(header => <TableHead key={header.id}><table.FlexRender header={header} /></TableHead>)}</TableRow>)}</TableHeader><TableBody>{table.getRowModel().rows.map(row => <TableRow key={row.id}>{row.getAllCells().map(cell => <TableCell key={cell.id}><table.FlexRender cell={cell} /></TableCell>)}</TableRow>)}</TableBody></Table>
+  // Paging/filtering belong to the route and server, not to a second client-side table state.
+  return <Table className="console-data-table" columns={defs} dataSource={data}
+    rowKey={rowId} pagination={false} size="middle" scroll={{ x: 'max-content' }} />
 }

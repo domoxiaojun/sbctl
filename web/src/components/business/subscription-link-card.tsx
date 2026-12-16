@@ -16,7 +16,7 @@ export function SubscriptionLinkCard({ format, url }: { format: string; url: str
   }
 
   return (
-    <article className="subscription-box mt-4 min-w-0" aria-label={`${format} 订阅`}>
+    <article className="subscription-box min-w-0" aria-label={`${format} 订阅`}>
       <h3 className="text-sm font-semibold">{format}</h3>
       <p className="mt-2 select-all break-all font-mono text-xs">{url}</p>
       <div className="mt-3 flex flex-wrap gap-2">

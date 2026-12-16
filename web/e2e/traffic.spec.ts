@@ -1,7 +1,8 @@
+import { defaultParseSearch } from '@tanstack/react-router'
 import { test, expect } from '@playwright/test'
 import { fixtures } from '../src/demo/fixtures'
 import { calendarDate } from '../src/lib/traffic'
-import { demoTraffic, demoTrafficConnections } from '../src/demo/traffic'
+import { demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from '../src/demo/traffic'
 
 for (const width of [375,1440]) test(`统计分类切换入口、出站与节点本地用户 ${width}px`, async ({page},testInfo) => {
  await page.setViewportSize({width,height:1000})
@@ -41,6 +42,11 @@ for (const width of [375,1440]) test(`统计分类切换入口、出站与节点
  expect(requests.every(u=>!u.searchParams.has('user'))).toBe(true)
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  await page.screenshot({path:testInfo.outputPath(`categories-${width}.png`),fullPage:true})
+ await page.getByRole('combobox',{name:'筛选流量节点'}).click()
+ await page.getByRole('option',{name:seed.nodes[1].name,exact:true}).click()
+ await expect(page).not.toHaveURL(/local_user=/)
+ await expect(page.getByRole('button',{name:'选择统计日期：今天'})).toBeVisible()
+ await expect(scopes.getByRole('button',{name:'节点本地用户',exact:true})).toHaveAttribute('aria-pressed','true')
 })
 
 for (const width of [375,1440]) test(`流量筛选、日期、刷新和节点跳转 ${width}px`,async({page},testInfo)=>{
@@ -53,6 +59,7 @@ for (const width of [375,1440]) test(`流量筛选、日期、刷新和节点跳
  n.local_users.push({name:'vmess-user',active:true,started_at:new Date().toISOString(),upload_bytes:'397745587',download_bytes:'1203972810'})
  await page.addInitScript(seed=>sessionStorage.setItem('sbctl-f0-synthetic-state-v1',JSON.stringify({...seed,requests:{},signedIn:true})),seed)
  await page.goto(`/nodes/${n.id}`)
+ await page.getByRole('button',{name:'配置与协议',exact:true}).click()
  await expect(page.getByRole('heading',{name:'sing-box 管理'})).toBeVisible()
  await expect(page.getByRole('region',{name:'协议入口'})).toContainText('VMESS')
  await expect(page.getByLabel('流量筛选')).toHaveCount(0)
@@ -63,6 +70,7 @@ for (const width of [375,1440]) test(`流量筛选、日期、刷新和节点跳
  await expect(page).toHaveURL(/protocol=vmess/)
  await expect(page.getByLabel('筛选结果汇总')).toContainText('1 条记录')
  await page.getByRole('textbox',{name:'搜索流量记录'}).fill('23323')
+ await expect.poll(() => defaultParseSearch(new URL(page.url()).search)).toMatchObject({ q: '23323' })
  await expect(page.getByLabel('筛选结果汇总')).toContainText('1.49 GiB')
  await page.reload()
  await expect(page.getByRole('textbox',{name:'搜索流量记录'})).toHaveValue('23323')
@@ -88,7 +96,7 @@ for (const width of [375,1440]) test(`流量筛选、日期、刷新和节点跳
  await expect(page.getByRole('button',{name:'刷新统计',exact:true})).toBeEnabled()
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)
  await page.screenshot({path:testInfo.outputPath(`traffic-${width}.png`),fullPage:true})
- await page.goto('/usage')
+ await page.goto('/usage?traffic_view=ledger')
  await page.getByRole('combobox',{name:'筛选流量节点'}).click()
  await page.getByRole('option',{name:n.name,exact:true}).click()
  await expect(page).toHaveURL(new RegExp(`node=${n.id}`))
@@ -99,6 +107,7 @@ for (const width of [375,1440]) test(`流量筛选、日期、刷新和节点跳
 })
 
 test('生产页面自动更新快照，缺少历史明细时不显示零流量', async ({ page }) => {
+ await page.clock.install()
  const node = fixtures(Date.now()).nodes[0]
  node.inbounds = [{ tag: 'vmess-live', protocol: 'vmess', port: 23323, active: true, started_at: new Date().toISOString(), upload_bytes: '1024', download_bytes: '4096' }]
  node.inbound_upload_bytes = '1024'; node.inbound_download_bytes = '4096'
@@ -113,10 +122,11 @@ test('生产页面自动更新快照，缺少历史明细时不显示零流量',
   }
   return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'test' } })
  })
- await page.goto('http://127.0.0.1:14186/usage')
+ await page.goto('http://127.0.0.1:14186/usage?traffic_view=ledger')
  await expect(page.getByLabel('筛选结果汇总')).toContainText('5.00 KiB')
  downloaded = '8192'
- await expect(page.getByLabel('筛选结果汇总')).toContainText('9.00 KiB', { timeout: 20_000 })
+ await page.clock.fastForward(10_300)
+ await expect(page.getByLabel('筛选结果汇总')).toContainText('9.00 KiB')
  await page.getByRole('button', { name: /选择统计日期/ }).click()
  await page.getByRole('button', { name: '今天', exact: true }).click()
  await expect(page).toHaveURL(new RegExp(calendarDate()))
@@ -135,7 +145,7 @@ for (const width of [375, 1440]) test(`统计日趋势与排行联动 ${width}px
  first.inbound_upload_bytes='1073741824'; first.inbound_download_bytes='2147483648'
  first.local_users=Array.from({length:12},(_,i)=>({name:`local-${i}`,active:true,started_at:first.quality.started_at!,upload_bytes:String((i+1)*1024),download_bytes:String((i+1)*4096)}))
  await page.addInitScript(seed=>sessionStorage.setItem('sbctl-f0-synthetic-state-v1',JSON.stringify({...seed,requests:{},signedIn:true})),seed)
- await page.goto('/usage')
+ await page.goto('/usage?traffic_view=ledger')
  await page.getByRole('button',{name:/选择统计日期/}).click()
  await page.getByRole('button',{name:'近 7 天',exact:true}).click()
  await expect(page.getByRole('button',{name:'选择统计日期：近 7 天'})).toBeVisible()
@@ -195,7 +205,7 @@ for (const width of [375, 1440]) test(`统计日趋势与排行联动 ${width}px
 test('按小时趋势切换、长区间回退与 CSV 导出', async ({ page }) => {
  const errors: string[] = []
  page.on('pageerror', error => errors.push(error.message))
- await page.goto('/usage')
+ await page.goto('/usage?traffic_view=ledger')
  const granularity = page.getByRole('group', { name: '趋势粒度' })
  await expect(granularity.getByRole('button', { name: '按日', exact: true })).toHaveAttribute('aria-pressed', 'true')
  await expect(page.getByRole('img', { name: /每日流量趋势/ })).toBeVisible()
@@ -234,7 +244,7 @@ test('按小时趋势切换、长区间回退与 CSV 导出', async ({ page }) =
 test('按月趋势切换并定位到当月', async ({ page }) => {
  const errors: string[] = []
  page.on('pageerror', error => errors.push(error.message))
- await page.goto('/usage')
+ await page.goto('/usage?traffic_view=ledger')
  const granularity = page.getByRole('group', { name: '趋势粒度' })
  await granularity.getByRole('button', { name: '按月', exact: true }).click()
  await expect(page).toHaveURL(/granularity=month/)
@@ -263,7 +273,7 @@ test('连接明细按节点与协议查询', async ({ page }) => {
  })
  const [connectionRequest] = await Promise.all([
   page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/traffic/connections'),
-  page.goto(`http://127.0.0.1:14186/usage?node=${node.id}&protocol=anytls`),
+  page.goto(`http://127.0.0.1:14186/usage?node=${node.id}&protocol=anytls#connection-analysis`),
  ])
  const request = new URL(connectionRequest.url())
  expect(request.searchParams.get('node')).toBe(node.id)
@@ -281,6 +291,7 @@ test('实时监控按有效节点计数，缺样与测得零流量分别显示',
   await page.route('**/api/v1/**', async route => {
     const url = new URL(route.request().url())
     if (url.pathname.endsWith('/session')) return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test' } })
+    if (url.pathname.endsWith('/nodes')) return route.fulfill({ json: { items: seed.nodes, page: 1, page_size: 50, total: seed.nodes.length } })
     if (url.pathname.endsWith('/traffic')) return route.fulfill({ json: demoTraffic(seed, url.searchParams, Date.now()) })
     if (url.pathname.endsWith('/live')) {
       const now = Date.now()
@@ -330,13 +341,21 @@ test('首次采样时总览、节点和分钟报表保留连接数，账期显�
 for (const width of [375, 1440]) test(`实时目标钻取、连接筛选和分钟回看 ${width}px`, async ({ page }) => {
   await page.setViewportSize({ width, height: 950 })
   await page.goto('/usage')
+  const views = page.getByRole('navigation', { name: '流量视图' })
   const live = page.getByRole('region', { name: '实时活跃目标排行' })
   const history = page.getByRole('region', { name: '连接明细' })
   await expect(live.getByRole('button', { name: '查看 example-1.com 的历史连接' })).toBeVisible()
+  await expect(history).toHaveCount(0)
+  await views.getByRole('button', { name: '历史连接', exact: true }).click()
+  await expect(live).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '选择统计日期：最近 24 小时' })).toBeVisible()
   await history.getByRole('button', { name: '下一页', exact: true }).click()
+  await expect(page).toHaveURL(/conn_page=2/)
+  await views.getByRole('button', { name: '实时', exact: true }).click()
   await expect(page).toHaveURL(/conn_page=2/)
   await live.getByRole('button', { name: '查看 example-1.com 的历史连接' }).click()
   await expect(history.getByRole('button', { name: '移除域名条件' })).toBeVisible()
+  await expect(views.getByRole('button', { name: '历史连接', exact: true })).toHaveAttribute('aria-current', 'page')
   await expect(page).not.toHaveURL(/conn_page=2/)
   await history.getByRole('combobox', { name: '连接筛选维度' }).click()
   await page.getByRole('option', { name: '目标端口', exact: true }).click()
@@ -354,8 +373,8 @@ for (const width of [375, 1440]) test(`实时目标钻取、连接筛选和分�
   await expect(history.getByRole('combobox', { name: '历史排行指标' })).toContainText('下载')
   await history.getByRole('button', { name: '清除连接条件' }).click()
   await expect(history.getByRole('button', { name: '移除域名条件' })).toHaveCount(0)
+  await views.getByRole('button', { name: '分钟', exact: true }).click()
   const minutes = page.getByRole('region', { name: '分钟回看' })
-  await minutes.getByRole('button', { name: '查看分钟趋势' }).click()
   await expect(minutes.getByRole('img', { name: '持久化分钟趋势' })).toBeVisible()
   await minutes.getByRole('button', { name: '6 小时', exact: true }).click()
   await minutes.getByRole('button', { name: '更早', exact: true }).click()
@@ -383,4 +402,88 @@ test('历史日期的筛选器包含旧账本协议', async ({ page }) => {
   await page.getByRole('option', { name: 'VMESS' }).click()
   await expect(page.getByRole('region', { name: '用量明细' })).toContainText('retired-historical')
   await expect(page.getByLabel('筛选结果汇总')).toContainText('100.00 MiB')
+})
+
+test('流量板块分享链接、刷新和后退保持节点、日期及账本分类', async ({ page }) => {
+  const node = fixtures(Date.now()).nodes[0], today = calendarDate(), yesterday = calendarDate(Date.now() - 86_400_000)
+  await page.goto(`/usage?node=${node.id}&scope=outbounds&from=${yesterday}&to=${today}`)
+  const views = page.getByRole('navigation', { name: '流量视图' })
+  const ledger = views.getByRole('button', { name: '用量账本', exact: true })
+  const connections = views.getByRole('button', { name: '历史连接', exact: true })
+  const minutes = views.getByRole('button', { name: '分钟', exact: true })
+  await expect(ledger).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: '出站分流', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await connections.click()
+  await expect(connections).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: `选择统计日期：${yesterday} 至 ${today}` })).toBeVisible()
+  await expect(page.getByRole('combobox', { name: '筛选流量节点' })).toContainText(node.name)
+  await expect(page.getByRole('region', { name: '用量明细' })).toHaveCount(0)
+  await minutes.click()
+  const url = new URL(page.url())
+  expect(Object.fromEntries(url.searchParams)).toMatchObject({ node: node.id, from: yesterday, to: today, scope: 'outbounds', traffic_view: 'minutes' })
+  await page.reload()
+  await expect(minutes).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('region', { name: '分钟回看' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '连接明细' })).toHaveCount(0)
+  await page.goBack()
+  await expect(connections).toHaveAttribute('aria-current', 'page')
+  await page.goBack()
+  await expect(ledger).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('button', { name: '出站分流', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByRole('button', { name: `选择统计日期：${yesterday} 至 ${today}` })).toBeVisible()
+})
+
+test('SSE 中断后恢复轮询，离开实时板块关闭连接且只请求所选报表', async ({ page }) => {
+  const now = Date.now(), seed = fixtures(now), requested: string[] = []
+  await page.clock.install()
+  await page.addInitScript(() => {
+    class StreamFixture {
+      onmessage?: (frame: { data: string }) => void
+      onerror?: () => void
+      receive = (event: Event) => {
+        const data = (event as CustomEvent<string>).detail
+        if (data) this.onmessage?.({ data })
+        else this.onerror?.()
+      }
+      constructor() {
+        window.addEventListener('traffic-test-frame', this.receive)
+        document.documentElement.dataset.streamOpen = 'yes'
+      }
+      close() {
+        window.removeEventListener('traffic-test-frame', this.receive)
+        document.documentElement.dataset.streamOpen = 'no'
+      }
+    }
+    Object.defineProperty(window, 'EventSource', { value: StreamFixture })
+  })
+  await page.route('**/api/v1/**', route => {
+    const url = new URL(route.request().url()), path = url.pathname
+    requested.push(path)
+    if (path.endsWith('/session')) return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test' } })
+    if (path.endsWith('/nodes')) return route.fulfill({ json: { items: seed.nodes, page: 1, page_size: 50, total: seed.nodes.length } })
+    if (path.endsWith('/traffic/live')) return route.fulfill({ json: demoTrafficLive(seed, url.searchParams, Date.now()) })
+    if (path.endsWith('/traffic/live/minutes')) return route.fulfill({ json: demoTrafficMinutes(seed, url.searchParams, Date.now()) })
+    if (path.endsWith('/traffic/connections')) return route.fulfill({ json: demoTrafficConnections(seed, url.searchParams, Date.now()) })
+    return route.fulfill({ json: demoTraffic(seed, url.searchParams, Date.now()) })
+  })
+  await page.goto('http://127.0.0.1:14186/usage')
+  const live = page.getByRole('region', { name: '实时速率与活跃连接' })
+  await expect(live).toContainText('轮询同步')
+  expect(requested).not.toContain('/api/v1/traffic')
+  expect(requested).not.toContain('/api/v1/traffic/live/minutes')
+  expect(requested).not.toContain('/api/v1/traffic/connections')
+  const packet = JSON.stringify(demoTrafficLive(seed, new URLSearchParams(), now))
+  await page.evaluate(data => { window.dispatchEvent(new CustomEvent('traffic-test-frame', { detail: data })) }, packet)
+  await expect(live).toContainText('实时流')
+  const before = requested.filter(path => path.endsWith('/traffic/live')).length
+  await page.evaluate(() => { window.dispatchEvent(new CustomEvent('traffic-test-frame')) })
+  await expect.poll(() => requested.filter(path => path.endsWith('/traffic/live')).length).toBeGreaterThan(before)
+  await expect(live).toContainText('轮询同步')
+  await page.clock.fastForward(4_000)
+  await expect(page.locator('html')).toHaveAttribute('data-stream-open', 'yes')
+  await page.getByRole('navigation', { name: '流量视图' }).getByRole('button', { name: '分钟', exact: true }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-stream-open', 'no')
+  await expect(page.getByRole('region', { name: '分钟回看' })).toContainText('分钟有采样')
+  expect(requested).not.toContain('/api/v1/traffic')
+  expect(requested).not.toContain('/api/v1/traffic/connections')
 })

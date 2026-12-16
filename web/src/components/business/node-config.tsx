@@ -20,14 +20,14 @@ async function runNodeJob(input: Schema['NodeJobInput'], key: string, signal?: A
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     const job = await api.nodeJob(job_id, signal)
     if (job.state === 'completed') return job
-    if (job.state === 'failed') throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败，请在下方管理任务中查看。')
+    if (job.state === 'failed') throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败，请在「管理任务」中查看。')
     await new Promise<void>((resolve, reject) => {
       const t = setTimeout(() => { signal?.removeEventListener('abort', onAbort); resolve() }, 1000)
       function onAbort() { clearTimeout(t); reject(new DOMException('Aborted', 'AbortError')) }
       signal?.addEventListener('abort', onAbort, { once: true })
     })
   }
-  throw new ApiError('TIMEOUT', '等待节点任务超时，请在下方管理任务中查看结果。')
+  throw new ApiError('TIMEOUT', '等待节点任务超时，请在「管理任务」中查看结果。')
 }
 function parseSection(text: string): { value?: Record<string, unknown>; problem?: string } {
   try {
@@ -61,7 +61,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
   const original = view ? pretty(view.sections[section]) : '', text = drafts[section] ?? original, parsed = parseSection(text)
   const changed = (id: Section) => { if (!view || drafts[id] === undefined) return false; const draft = parseSection(drafts[id]); return !draft.value || JSON.stringify(draft.value) !== JSON.stringify(view.sections[id]) }
   const dirty = changed(section), error = config.error ?? read.error ?? (open ? null : save.error)
-  return <section className="panel p-5 sm:p-6 mt-5 space-y-4" aria-labelledby="node-config-heading">
+  return <section className="panel p-5 sm:p-6 space-y-4" aria-labelledby="node-config-heading">
     <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 id="node-config-heading">配置片段</h2><p className="text-sm text-muted-foreground mt-2">修改路由、DNS、日志和 NTP。保存时先预检，再重建 sing-box 容器并用探针验证，启动或验证失败会自动恢复原配置。</p></div><Button variant="outline" disabled={!config.data || busy} onClick={() => { setSaved(''); read.mutate() }}><RefreshCw size={16} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button></div>
     {error && <p role="alert" className="field-error">{error.message}</p>}
     {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过运行检查。</p>}

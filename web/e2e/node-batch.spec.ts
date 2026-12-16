@@ -55,6 +55,7 @@ test('勾选两台节点批量检查，结果在离开页面后保留', async ({
   await expect(bar(page).getByRole('button', { name: '批量检查所选节点', exact: true })).toBeEnabled()
   await line(page, '新加坡 01').getByRole('link', { name: '新加坡 01', exact: true }).click()
   await expect(page.getByRole('heading', { name: '新加坡 01', exact: true })).toBeVisible()
+  await expect(page).toHaveURL(url => url.searchParams.get('node_view') === 'tasks' && url.searchParams.get('region') === 'sg')
   await expect(page.getByRole('region', { name: '节点管理任务' })).toContainText('检查节点')
   await page.goBack()
   await expect(line(page, '新加坡 02')).toContainText('已完成')
@@ -230,6 +231,9 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   await expect(progress(page).getByRole('status')).toHaveText('正在执行，5/6 台已结束。')
   await expect(line(page, '新加坡 01')).toContainText('执行中')
   for (const button of [check, restart, clear]) await expect(button).toBeDisabled()
+  // Begin just after a regular 5s inventory poll so it cannot race the
+  // one explicit invalidation we're about to assert when the last job settles.
+  await page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/api/v1/nodes') && res.ok(), { timeout: 8_000 })
   const before = listed
   Object.assign(jobs['njob_sg-01'], { state: 'completed', message: '操作已完成' })
   await expect(line(page, '新加坡 01')).toContainText('已完成')
