@@ -9,6 +9,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
 import { useTheme } from '@/lib/theme'
+import { clearPendingBackup } from '@/lib/backup-request'
 import { clearPendingRequest } from '@/lib/pending-request'
 import { clearAllNodeJobs } from '@/lib/node-jobs'
 import { useTimezone } from '@/lib/timezone'
@@ -18,6 +19,7 @@ const NavigationDrawer = lazy(() => import('antd/es/drawer'))
 
 function clearSessionWorkspaceState() {
   clearPendingRequest()
+  clearPendingBackup()
   clearAllNodeJobs()
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {

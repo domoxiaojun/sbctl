@@ -28,6 +28,7 @@ describe('只对当前、有确切证据的状态提示运维动作', () => {
     expect(restorePoint({ ...evidence, last_restore_backup_at: null }, stamp).state).toBe('unknown')
     expect(restorePoint({ ...evidence, restore_state: 'unverified' }, stamp).state).toBe('unverified')
     expect(restorePoint({ ...evidence, restore_state: 'unknown' }, stamp).state).toBe('unknown')
+    expect(restorePoint({ ...evidence, last_restore_verified_at: ago(-60) }, stamp).state).toBe('unknown')
     expect(restorePoint(evidence, stamp).state).toBe('old')
     expect(restorePoint({ ...evidence, last_restore_backup_at: ago(23 * 3600) }, stamp).state).toBe('verified')
     expect(restorePoint({ ...evidence, last_restore_backup_at: ago(1) }, stamp).state).toBe('unknown')

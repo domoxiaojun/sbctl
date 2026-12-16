@@ -15,7 +15,7 @@ export function restorePoint(health: OperationalHealth | undefined, asOf: number
   const verifiedAt = health?.last_restore_verified_at, backupAt = health?.last_restore_backup_at
   if (health?.restore_state !== 'verified' || !verifiedAt || !backupAt) return { state: 'unknown' }
   const verification = Date.parse(verifiedAt), backup = Date.parse(backupAt)
-  if (![asOf, verification, backup].every(Number.isFinite) || backup > verification || backup > asOf) return { state: 'unknown' }
+  if (![asOf, verification, backup].every(Number.isFinite) || backup > verification || verification > asOf) return { state: 'unknown' }
   return { state: asOf - backup > restorePointHours * 3600_000 ? 'old' : 'verified', verifiedAt, backupAt }
 }
 

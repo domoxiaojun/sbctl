@@ -6,6 +6,7 @@ export class ApiError extends Error {
 }
 export const isDemo = import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true'
 let csrfToken = ''
+let csrfOwner = ''
 let csrfRefreshPromise: Promise<Schema['Session']> | null = null
 let lastExpiredAt = 0
 
@@ -71,7 +72,12 @@ async function transport(request: Request): Promise<Response> {
   return fetch(request)
 }
 
-async function request<T>(path: string, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, retriedCsrf = false): Promise<T> {
+async function request<T>(path: string, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, retriedCsrf = false, expectedAdmin?: string): Promise<T> {
+  // A retried backup key is scoped to its original administrator. Never
+  // replay it as a new write after another tab changes the signed-in user.
+  if (expectedAdmin && expectedAdmin !== csrfOwner) {
+    throw new ApiError('SESSION_CHANGED', '管理员账号已更换，请刷新页面后核对备份。', 409)
+  }
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken
@@ -120,6 +126,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
     const recheckingSession = path === '/session' && method === 'GET' && !!sessionAtStart
     if (response.status === 401 && sessionAtStart === csrfToken && (path !== '/session' || recheckingSession)
       && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code ?? '')) {
+      csrfOwner = ''
       csrfToken = ''
       emitSessionExpired()
     }
@@ -128,12 +135,13 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
         await refreshSessionSingleFlight(signal)
       } catch (refreshError) {
         if (refreshError instanceof ApiError && refreshError.status === 401 && sessionAtStart === csrfToken) {
+          csrfOwner = ''
           csrfToken = ''
           emitSessionExpired()
         }
         throw refreshError
       }
-      return request<T>(path, method, body, key, signal, true)
+      return request<T>(path, method, body, key, signal, true, expectedAdmin)
     }
     throw new ApiError(result.code ?? 'REQUEST_FAILED', result.message ?? '请求失败，请重试。', response.status)
   }
@@ -149,15 +157,17 @@ function query(filters: Filters | Record<string, string | number | undefined> = 
 export const api = {
   session: async (signal?: AbortSignal) => {
     const session = await request<Schema['Session']>('/session', 'GET', undefined, undefined, signal)
+    csrfOwner = session.admin_id
     csrfToken = session.csrf_token
     return session
   },
   login: async (body: Schema['Login']) => {
     const session = await request<Schema['Session']>('/session', 'POST', body)
+    csrfOwner = session.admin_id
     csrfToken = session.csrf_token
     return session
   },
-  logout: async () => { await request<void>('/session', 'DELETE'); csrfToken = '' },
+  logout: async () => { await request<void>('/session', 'DELETE'); csrfOwner = ''; csrfToken = '' },
   sessionSecurity: (signal?: AbortSignal) => request<Schema['AdminSecurity']>('/session/security', 'GET', undefined, undefined, signal),
   changePassword: (body: Schema['ChangePasswordInput'], key: string) => request<Schema['ChangePasswordResult']>('/session/password', 'POST', body, key),
   revokeOtherSessions: (key: string) => request<Schema['RevokeOtherSessionsResult']>('/session/revoke-others', 'POST', undefined, key),
@@ -165,7 +175,7 @@ export const api = {
   enableTotp: (body: Schema['TOTPEnableInput'], key: string) => request<Schema['TOTPEnableResult']>('/session/totp/enable', 'POST', body, key),
   disableTotp: (body: Schema['TOTPDisableInput'], key: string) => request<Schema['TOTPDisableResult']>('/session/totp/disable', 'POST', body, key),
   systemHealth: (signal?: AbortSignal) => request<Schema['SystemHealth']>('/system/health', 'GET', undefined, undefined, signal),
-  triggerBackup: (key: string) => request<Schema['SystemBackupResult']>('/system/backup', 'POST', undefined, key),
+  triggerBackup: (key: string, adminId: string) => request<Schema['SystemBackupResult']>('/system/backup', 'POST', undefined, key, undefined, false, adminId),
   overview: (signal?: AbortSignal) => request<Schema['Overview']>('/overview', 'GET', undefined, undefined, signal),
   nodes: (f?: Filters, signal?: AbortSignal) => request<Schema['NodePage']>(`/nodes${query(f)}`, 'GET', undefined, undefined, signal),
   node: (id: string, signal?: AbortSignal) => request<Schema['Node']>(`/nodes/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),

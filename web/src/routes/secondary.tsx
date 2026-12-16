@@ -1,17 +1,18 @@
 import palette from '@/styles/palette.json'
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Alert, Button, Checkbox, Modal } from 'antd'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useIsMutating, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
 import { Activity, ArrowUpRight, Bell, Check, Copy, HardDriveDownload, Info, KeyRound, LogOut, Monitor, Moon, RefreshCw, ShieldCheck, ShieldOff, Sun } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { api, ApiError, isDemo } from '@/api/client'
+import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DataState, FilterBar, FilterSelect, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
+import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
 import { useTheme } from '@/lib/theme'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
@@ -176,19 +177,25 @@ const subscriptionStorageLabel = {
   unknown: '读取不可用',
 } satisfies Record<Schema['SystemOperationalHealth']['subscription_store']['state'], string>
 
-function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
+function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'; adminId: string }) {
   const client = useQueryClient()
-  const [backupNotice, setBackupNotice] = useState('')
   const health = useQuery({ queryKey: ['system-health'], queryFn: ({ signal }) => api.systemHealth(signal), refetchInterval: 15_000 })
+  const pending = usePendingBackup(adminId)
+  const mutationKey = ['system-backup', adminId]
   const backup = useMutation({
-    mutationFn: () => api.triggerBackup(crypto.randomUUID()),
-    onSuccess: async res => {
-      setBackupNotice(`已完成一致性备份：${res.directory}`)
-      await client.invalidateQueries({ queryKey: ['system-health'] })
-    },
+    mutationKey, retry: false, networkMode: 'always',
+    mutationFn: () => submitBackup(adminId, pending),
+    onSettled: () => client.invalidateQueries({ queryKey: ['system-health'] }),
   })
+  const busy = useIsMutating({ mutationKey }) > 0 || backup.isPending
   const h = health.data
   const operational = h?.operational
+  const available = operational?.disk_available_bytes?.backup
+  const expired = pending && !canRetryBackup(pending.startedAt, Math.max(health.dataUpdatedAt, health.errorUpdatedAt))
+  const locked = !h || !!health.error || health.isPaused || !adminId || available === 0 || !!expired
+  const receipt = backup.data
+  const listed = receipt && h?.backups.find(item => item.path === receipt.directory)
+  const checked = listed?.incomplete === false && !health.error && !health.isPaused
   const restore = restorePoint(operational, health.dataUpdatedAt)
   const restoreLabel = 'backupAt' in restore ? formatTime(restore.backupAt, true)
     : restore.state === 'unverified' ? '未记录隔离恢复验证' : '暂无可确认的隔离恢复回执'
@@ -220,7 +227,11 @@ function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
 
         </dl>
         <dl className="min-w-0 px-4 py-3 sm:px-5">
-          <KeyValue label="Agent 通道">在线 {h.agents.online} / 总 {h.agents.total}<span className="block text-xs text-muted-foreground">离线 {h.agents.offline} · 待登记 {h.agents.unregistered}</span></KeyValue>
+          <KeyValue label="Agent 通道">
+            在线 {h.agents.online} / 总 {h.agents.total}
+            <span className="block text-xs text-muted-foreground">离线 {h.agents.offline} · 待登记 {h.agents.unregistered}</span>
+            {h.agents.online < h.agents.total && <Link to="/nodes" search={{}} className="text-xs text-primary hover:underline">核对节点连接</Link>}
+          </KeyValue>
           <KeyValue label="数据规模">{h.counts.nodes} 节点 · {h.counts.users} 用户 · {h.counts.operations} 操作</KeyValue>
           <KeyValue label="待处理告警"><Link to="/alerts" search={{ status: 'open' }} className="text-primary hover:underline">{h.open_alerts} 条 · 查看告警</Link></KeyValue>
           <KeyValue label="告警 Webhook">{h.alert_webhook.configured ? `已配置 · 待发 ${h.alert_webhook.pending} / 重试 ${h.alert_webhook.retrying}` : '未配置（可在 server.toml 开启）'}</KeyValue>
@@ -228,9 +239,17 @@ function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
             <KeyValue label="生命周期任务"><QueueMetric queue={operational.lifecycle} /></KeyValue>
             <KeyValue label="授权撤销任务"><QueueMetric queue={operational.revoke} /></KeyValue>
             <KeyValue label="订阅发布任务"><QueueMetric queue={operational.publication} /></KeyValue>
+            {[operational.lifecycle, operational.revoke, operational.publication].some(q => q && q.pending > 0) &&
+              <div className="px-1 py-2 text-xs leading-5 text-muted-foreground">
+                <dt>队列按任务计数，同一操作可能包含多项。</dt>
+                <dd><Link to="/operations" search={{}} className="text-primary hover:underline">核对操作回执</Link>
+                  <span className="mx-1.5">·</span><Link to="/nodes" search={{}} className="text-primary hover:underline">前往节点列表</Link></dd>
+              </div>}
             <KeyValue label="本地订阅存储">
               {operational.subscription_store.state === 'readable' && !operational.subscription_store.sampled
                 ? '未完成文件抽样' : subscriptionStorageLabel[operational.subscription_store.state] ?? '读取不可用'}
+              {operational.subscription_store.state === 'unavailable' &&
+                <span className="block text-xs text-warning">请核对发布目录的挂载、读取权限及最近发布回执。</span>}
               <span className="block text-xs text-muted-foreground">不代表公网订阅地址可达。</span>
             </KeyValue>
           </>}
@@ -238,26 +257,50 @@ function SystemMaintenance({ view }: { view: 'health' | 'backup' }) {
         </dl>
       </div>}
     </section> : <section className="panel" aria-label="主控一致性备份">
-      <SettingsHeader title="主控一致性备份" description="在线保存双库快照与加密清单。恢复须在主控宿主机的隔离目录操作。"
-        action={<Button type="primary" icon={<HardDriveDownload size={15} />} disabled={!h || !!health.error} loading={backup.isPending} onClick={() => { setBackupNotice(''); backup.mutate() }}>立即创建备份</Button>} />
+      <SettingsHeader title="主控一致性备份" description="只创建双库快照和加密清单，不执行恢复验证。"
+        action={<Button type="primary" icon={<HardDriveDownload size={15} />} disabled={locked || busy} loading={busy}
+          onClick={() => { if (!locked && !busy) backup.mutate() }}>
+          {busy ? '正在核对备份…' : pending ? '重试原备份请求' : '立即创建备份'}
+        </Button>} />
       {startupError}
       {h && <div className="space-y-3 p-4 sm:p-5">
-        {backupNotice && <Alert type="success" role="status" className="break-all" title={backupNotice} showIcon />}
-        {backup.error && <Alert type="error" title={backup.error.message} description={backup.error instanceof ApiError && backup.error.status === 0 ? '结果尚未核实。先刷新列表查看是否已有新备份，再决定是否重试。' : undefined} showIcon />}
+        {pending && !busy ? <Alert type="warning" showIcon title="上次备份结果尚未确认" description={<div className="space-y-1.5 text-sm">
+          {backup.error && <p>{backup.error.message}</p>}
+          <p>请求时间：{formatTime(new Date(pending.startedAt).toISOString(), true)}。先刷新列表，核对目录和创建时间。</p>
+          <p>{expired ? '已超过 24 小时重试窗口或设备时间异常，请人工核对。' : '24 小时内可用原请求标识重试。若主控未记录结果，仍可能创建快照。'}</p>
+          <Button size="small" disabled={!!health.error || health.isPaused} onClick={() => { clearPendingBackup(pending); backup.reset() }}>已核对，结束追踪</Button>
+        </div>} /> : backup.error && <Alert type="error" title={backup.error.message} showIcon />}
+        {receipt && !busy && <Alert role="status" type={checked ? 'success' : 'warning'} showIcon
+          title={checked ? '已完成一致性备份' : '已收到备份回执，文件状态待核对'}
+          description={<div className="text-xs leading-5">
+            <code className="break-all">{receipt.directory}</code> · {formatTime(receipt.created_at, true)}
+            <p>{health.error ? '最新清单刷新失败，请重新读取。' : !listed ? '最近清单中未找到此目录，请核对挂载和保留策略。'
+              : listed.incomplete ? '文件不完整，无法恢复。请检查备份盘和文件。'
+                : checked ? '仅完成快照初检，隔离恢复须另行验证。' : '尚未确认初检结果，请刷新核对。'}</p>
+          </div>} />}
+        {available === 0 && <Alert type="warning" showIcon title="备份盘可用空间为 0 B" description="暂停提交备份。请检查挂载或释放空间后刷新，保留已验证的恢复点。" />}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="min-w-0">备份目录：<code className="break-all">{h.backup_dir}</code></span>
+          <span className="min-w-0">备份目录：<code className="break-all">{h.backup_dir}</code>
+            {operational && <span className="ml-2">可用空间：{knownCount(available) ? formatBytes(String(available)) : '未知'}</span>}
+          </span>
           {refreshAction}
         </div>
-        {operational && <section aria-label="隔离恢复验证" className="rounded-lg border bg-muted/20 px-3 py-2.5">
+        <section aria-label="隔离恢复验证" className="rounded-lg border bg-muted/20 px-3 py-2.5">
           <h3 className="text-sm font-semibold">隔离恢复验证</h3>
           {restore.state === 'verified' || restore.state === 'old' ? <div className="mt-1 space-y-1 text-xs">
             <p>已验证备份的数据时间：<time dateTime={restore.backupAt}>{formatTime(restore.backupAt, true)}</time></p>
             <p>校验完成时间：<time dateTime={restore.verifiedAt}>{formatTime(restore.verifiedAt, true)}</time></p>
             {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时恢复点窗口。</p>}
-          </div> : <p className="mt-1 text-xs text-warning">{restoreLabel}。</p>}
-          <p className="mt-1 text-xs text-muted-foreground">仅指在隔离目录成功还原并检查双库，不代表异地副本或线上接管已验证。</p>
-        </section>}
-        {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">当前目录尚无历史备份记录。</p> : <>
+          </div> : <p className="mt-1 text-xs text-warning">{operational ? restoreLabel : '当前主控未提供隔离恢复记录'}。</p>}
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">回执只对应当时验证的快照，不代表更新的备份、异地副本或线上接管已验证。</p>
+          <details className="mt-2 text-xs leading-5">
+            <summary className="cursor-pointer font-medium text-primary">如何验证恢复点？</summary>
+            <p className="mt-1">默认 Compose 部署：确认脚本与主控镜像配套后，在主控宿主机执行：</p>
+            <code className="my-1 block break-all rounded bg-muted px-2 py-1">sudo bash /opt/sbctl/backup-docker.sh --verify</code>
+            <p>这会另建快照并在隔离目录还原、检查双库，通过后按保留策略轮转。完成后刷新此页，核对数据时间与校验时间。</p>
+          </details>
+        </section>
+        {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">未读取到备份记录。若已有备份，请核对目录挂载、权限和主密钥。</p> : <>
           <p className="text-xs text-muted-foreground">最近 {Math.min(6, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
           <ul className="divide-y rounded-md border">
             {h.backups.slice(0, 6).map(item => <li key={item.name} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5 text-xs">
@@ -515,6 +558,7 @@ function PreferencesSettings() {
 
 export function SettingsPage() {
   const { settings_view: view = 'health' } = useSearch({ strict: false })
+  const adminId = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false }).data?.admin_id ?? ''
   // Only keep one-time recovery codes in the current settings route. They are
   // never written to storage or rendered on other settings views.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
@@ -529,6 +573,6 @@ export function SettingsPage() {
       </Link>)}
     </nav>
     {view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
-      : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance view={view} />}
+      : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}
   </>
 }
