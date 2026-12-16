@@ -1841,6 +1841,26 @@ export interface components {
             }[];
             inbound_tags: string[];
         };
+        /** @description 可选的离线 IP 归属地估计，仅用于连接明细展示。 */
+        IPGeolocation: {
+            /** @enum {string} */
+            source: "ipip" | "maxmind";
+            country_code: string;
+            country: string;
+            subdivision?: string;
+            city?: string;
+            accuracy_radius_km?: number;
+            /** Format: date */
+            database_date?: string;
+        };
+        IPGeolocationStatus: {
+            /** @enum {string} */
+            world: "ready" | "not_configured" | "unavailable" | "unsupported";
+            /** @enum {string} */
+            china_ipv4: "ready" | "not_configured" | "unavailable" | "unsupported";
+            /** @enum {string} */
+            china_ipv6: "ready" | "not_configured" | "unavailable" | "unsupported";
+        };
         TrafficConnection: {
             node_id: string;
             connection_id: string;
@@ -1860,6 +1880,8 @@ export interface components {
             /** Format: date-time */
             started_at: string;
             closed_at: string;
+            source_geo?: components["schemas"]["IPGeolocation"];
+            destination_geo?: components["schemas"]["IPGeolocation"];
             destination_ip?: string;
             destination_port?: number;
             requested_destination?: string;
@@ -1869,6 +1891,7 @@ export interface components {
             download_bps?: number;
         };
         TrafficConnectionReport: {
+            ip_geolocation?: components["schemas"]["IPGeolocationStatus"];
             items: components["schemas"]["TrafficConnection"][];
             total: number;
             page: number;

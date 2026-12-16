@@ -39,3 +39,10 @@ connection_retention_days = 90
 max_connection_rows = 500000
 # 后台自动巡检在线节点 TLS 证书到期状态（小时，0 表示关闭，1–168，默认 24 小时）。
 tls_auto_check_hours = 24
+
+# 可选。连接明细本地查询，不下载数据库或发送 IP。缺库不阻止主控服务。
+# 全球 City MMDB 必须是支持 IPv4/IPv6 的 MaxMind GeoIP2/GeoLite2 City。
+# 国内可分别指定授权 IPv4 / IPv6 IPDB；双栈合库可把两项指向同一文件。
+# ip_geo_world_mmdb = "/data/ip-geo/GeoIP2-City.mmdb"
+# ip_geo_china_ipv4_ipdb = "/data/ip-geo/city.ipv4.ipdb"
+# ip_geo_china_ipv6_ipdb = "/data/ip-geo/city.ipv6.ipdb"

@@ -35,8 +35,8 @@ func match(pattern, s string) bool {
 }
 
 type Settings struct {
-	ControlDB               string   `toml:"control_db"`
-	TrafficDB               string   `toml:"traffic_db"`
+	ControlDB                 string   `toml:"control_db"`
+	TrafficDB                 string   `toml:"traffic_db"`
 	TrafficSnapshot           string   `toml:"traffic_snapshot"`
 	PublicDir                 string   `toml:"public_dir"`
 	PublicAccessDir           string   `toml:"public_access_dir,omitempty"`
@@ -66,6 +66,9 @@ type Settings struct {
 	ConnectionRetentionDays   int      `toml:"connection_retention_days"`
 	MaxConnectionRows         int      `toml:"max_connection_rows,omitempty"`
 	TLSAutoCheckHours         int      `toml:"tls_auto_check_hours,omitempty"`
+	IPGeoWorldMMDB            string   `toml:"ip_geo_world_mmdb,omitempty"`
+	IPGeoChinaIPv4            string   `toml:"ip_geo_china_ipv4_ipdb,omitempty"`
+	IPGeoChinaIPv6            string   `toml:"ip_geo_china_ipv6_ipdb,omitempty"`
 }
 
 func DefaultSettings() Settings {
@@ -165,6 +168,11 @@ func LoadSettings() Settings {
 		prefix := strings.TrimSpace(rawPrefix)
 		if prefix == "" || strings.ContainsAny(prefix, ":@\r\n\x00") || strings.Contains(prefix, "..") || !match(`^[a-z0-9][a-z0-9._/-]{1,200}$`, prefix) {
 			fail("CONFIG_INVALID", "allowed_agent_image_prefixes 须为合法的镜像仓库前缀（不含 tag 或 digest）")
+		}
+	}
+	for _, dbPath := range []string{s.IPGeoWorldMMDB, s.IPGeoChinaIPv4, s.IPGeoChinaIPv6} {
+		if strings.ContainsAny(dbPath, "\r\n\x00") || len(dbPath) > 4096 {
+			fail("CONFIG_INVALID", "离线 IP 库路径无效")
 		}
 	}
 	if strings.ContainsAny(s.BackupDir, "\r\n\x00") {

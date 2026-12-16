@@ -33,6 +33,7 @@ type Control struct {
 	Public              PublicStore
 	Hub                 *AgentHub
 	allowPrivateTLSDial bool
+	connectionGeo       *connectionGeo
 }
 
 func NewControl(s Settings) *Control {

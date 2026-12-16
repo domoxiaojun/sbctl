@@ -28,6 +28,18 @@ function ConnectionTrend({ report, metric, interval }: { report: Schema['Traffic
   return <Suspense><AnalysisChart title="已记录连接随时间变化" points={points} first={metrics[metric]} format={n => metric === 'connections' ? String(n) : `${Number(n.toFixed(1))} ${scale.unit}`} /></Suspense>
 }
 
+const geoSourceLabel = { ipip: 'IPIP', maxmind: 'MaxMind' } as const
+const geoLoadLabel = {
+  ready: '正常', not_configured: '未配置', unavailable: '无法读取', unsupported: '版本或地址族不符',
+} as const
+function GeoHint({ label, geo }: { label: string; geo: Schema['IPGeolocation'] }) {
+  const location = [...new Set([geo.country, geo.subdivision, geo.city].filter(Boolean))].join(' · ')
+  const source = [geoSourceLabel[geo.source], geo.database_date, geo.accuracy_radius_km && `参考半径 ${geo.accuracy_radius_km} km`].filter(Boolean).join(' · ')
+  return <span className="text-xs text-muted-foreground"><span className="text-foreground">{label}归属</span> {location}
+    <span className="ml-1 inline-block text-[11px]">（{source}）</span>
+  </span>
+}
+
 function ConnectionRow({ row }: { row: Schema['TrafficConnection'] }) {
   return <tr className="border-b align-top last:border-0">
     <td className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">{formatTime(row.started_at, true)}
@@ -39,9 +51,11 @@ function ConnectionRow({ row }: { row: Schema['TrafficConnection'] }) {
     <td className="min-w-0 break-words px-2 py-2.5 sm:px-3">
       <strong>{row.domain || '域名未知'}</strong>
       <small className="block break-all text-muted-foreground">{row.domain_source && `${domainSources[row.domain_source] ?? row.domain_source} · `}目标 IP {row.destination_ip || '未知'} · 端口 {row.destination_port || '未知'}</small>
+      {row.destination_geo && <p className="text-xs"><GeoHint label="目标 IP" geo={row.destination_geo} /></p>}
       <small className="block text-muted-foreground lg:hidden">{row.node_id} · {row.inbound || '未知入站'} · {formatTime(row.started_at, true)}</small>
       <details className="mt-0.5"><summary className="min-h-8 cursor-pointer py-1.5 text-xs text-primary">连接地址</summary>
         <p className="break-all text-xs">原始请求 {row.requested_destination || '未知'}<br />路由目标 {row.destination || '未知'}<br />来源 {row.source || '未知'}</p>
+        {row.source_geo && <p className="mt-1 text-xs"><GeoHint label="来源 IP" geo={row.source_geo} /></p>}
         <p className="mt-1 break-all text-xs text-muted-foreground lg:hidden">
           {row.inbound_type || '未知协议'} · {row.network || '未知传输'}<br />
           出站 {row.outbound || '未知'} · {row.outbound_type || '未知协议'} · {row.rule || '规则未知'}<br />
@@ -98,6 +112,7 @@ export function TrafficConnections({ search, update }: Props) {
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"><div className="min-w-0"><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">热门{dimensions[dimension].label}</h3><Button size="sm" variant="ghost" disabled={!rankings?.length} onClick={() => downloadTrafficCsv(connectionRankingCsv(report, dimension, metric), `sbctl-history-rank-${dimension}-${metric}.csv`)}>导出排行前 {rankings?.length ?? 0} 项</Button></div>
             {rankings?.length ? <ol className="max-h-60 overflow-y-auto divide-y">{rankings.map(row => <li key={row.name}><button type="button" className="flex w-full min-h-10 items-center justify-between gap-3 text-left text-sm hover:text-primary focus-visible:outline-ring" onClick={() => change({ [dimensions[dimension].key]: row.name })} aria-label={`筛选${dimensions[dimension].label} ${row.name}`}><span className="truncate">{row.name}</span><span className="shrink-0 tabular-nums">{metric === 'connections' ? `${row.connections} 次` : formatBytes(String(metricValue(row, metric)))}</span></button></li>)}</ol> : <p className="text-sm text-muted-foreground">{rankings ? '此维度暂无已归属记录。' : '主控未返回此维度。'}</p>}
           </div><div className="min-w-0"><h3 className="text-sm font-medium">已记录连接趋势</h3><ConnectionTrend report={report} metric={metric} interval={interval} /><p className="text-xs text-muted-foreground">空白时段没有匹配的已同步连接。</p></div></div>
+          {report.ip_geolocation && <p className="text-xs text-muted-foreground">归属为离线库估计，不代表实际位置。全球双栈 {geoLoadLabel[report.ip_geolocation.world]} · 国内 IPv4 {geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 {geoLoadLabel[report.ip_geolocation.china_ipv6]}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><h3 className="text-sm font-medium">连接明细</h3><div className="flex flex-wrap gap-2"><FilterSelect label="连接明细排序" value={params.sort} onChange={v => change({ conn_sort: v as TrafficFilters['conn_sort'] })} options={sortOptions} /><Button size="sm" variant="outline" onClick={() => change({ conn_order: params.order === 'asc' ? 'desc' : 'asc' })}>{params.order === 'asc' ? '升序' : '降序'}</Button></div></div>
           <div className="min-w-0 overflow-x-auto"><table className="w-full text-left text-xs sm:text-sm">
             <thead className="bg-muted/60"><tr className="border-b text-muted-foreground">

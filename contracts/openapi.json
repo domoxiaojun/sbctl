@@ -7847,6 +7847,83 @@
         ],
         "additionalProperties": false
       },
+      "IPGeolocation": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "ipip",
+              "maxmind"
+            ]
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "subdivision": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "accuracy_radius_km": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "database_date": {
+            "type": "string",
+            "format": "date"
+          }
+        },
+        "required": [
+          "source",
+          "country_code",
+          "country"
+        ],
+        "description": "可选的离线 IP 归属地估计，仅用于连接明细展示。"
+      },
+      "IPGeolocationStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "world": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_configured",
+              "unavailable",
+              "unsupported"
+            ]
+          },
+          "china_ipv4": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_configured",
+              "unavailable",
+              "unsupported"
+            ]
+          },
+          "china_ipv6": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_configured",
+              "unavailable",
+              "unsupported"
+            ]
+          }
+        },
+        "required": [
+          "world",
+          "china_ipv4",
+          "china_ipv6"
+        ]
+      },
       "TrafficConnection": {
         "type": "object",
         "properties": {
@@ -7905,6 +7982,12 @@
           "closed_at": {
             "type": "string"
           },
+          "source_geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
+          },
+          "destination_geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
+          },
           "destination_ip": {
             "type": "string"
           },
@@ -7957,6 +8040,9 @@
       "TrafficConnectionReport": {
         "type": "object",
         "properties": {
+          "ip_geolocation": {
+            "$ref": "#/components/schemas/IPGeolocationStatus"
+          },
           "items": {
             "type": "array",
             "items": {

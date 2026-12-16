@@ -1,0 +1,10 @@
+# Optional, used alongside compose.yaml. Only the controller may read these files.
+services:
+  api:
+    volumes:
+      - type: bind
+        source: ${SBCTL_IP_GEO_DIR:-${SBCTL_ROOT:-/opt/sbctl}/data/ip-geo}
+        target: /data/ip-geo
+        read_only: true
+        bind:
+          create_host_path: false

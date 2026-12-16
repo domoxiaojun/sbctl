@@ -9,7 +9,7 @@
 
 | 用途 | 优先候选 | 使用前确认 |
 | --- | --- | --- |
-| 中国大陆 | [IPIP IPDB 地级市版本](https://www.ipip.net/product/ip.html) | 官方列出了 IPv4 地级市离线版；核对 IPv6 覆盖、版本频率和授权范围，不把 IPv4 数据源当作双栈。 |
+| 中国大陆 | [IPIP IPDB 地级市版本](https://www.ipip.net/product/ip.html) | IPIP 分别提供 [IPv4](https://www.ipip.net/product/ip.html) 和 [IPv6](https://www.ipip.net/product/ipv6.html) 离线地级市版；也可在购买两种授权后用合并 IPDB。实测命中率、更新频率和授权范围需单独核对。 |
 | 国际及海外出口 | [MaxMind GeoIP City](https://www.maxmind.com/en/geoip-databases) | 可在服务器读本地 MMDB，支持 IPv4/IPv6；有城市、近似坐标与精度半径。若先免费验证，可用 [GeoLite City](https://www.maxmind.com/en/geolite-free-ip-geolocation-data)，不要视为同等准确。 |
 | 国内免费试跑 | [ip2region](https://github.com/lionsoul2014/ip2region) | 有 IPv4/IPv6 xdb。项目建议高准确性、频繁更新的场景考虑商业数据；用已知地址抽样，不把“给出一个城市”等同于“命中”。 |
 
@@ -22,4 +22,19 @@
 3. 保存数据来源、版本日期和可用精度。用已确认机房/运营商城市的样本分别测 IPv4/IPv6，记录城市命中、只有省州及未知比例；不能只测地址库自己返回的城市。运营商、机房、移动网络和 VPN 分开统计。
 4. 更新流程先校验新库、抽样通过后替换；失败继续使用旧库并标记日期。城市查看和手填位置分开，缺库不影响控制器、订阅和节点通信。
 
-本轮只做地区统计和方案评估，未部署 IP 库、开账号、购买许可证或提交 IP 样本给供应商。
+## sbctl 接入与部署
+
+连接明细已支持服务器本地读取，可独立配置以下路径；不传输 IP、不中途做 DNS 查询，不参与路由、节点地区或历史计量：
+
+```toml
+ip_geo_world_mmdb = "/data/ip-geo/GeoIP2-City.mmdb"
+ip_geo_china_ipv4_ipdb = "/data/ip-geo/city.ipv4.ipdb"
+ip_geo_china_ipv6_ipdb = "/data/ip-geo/city.ipv6.ipdb"
+```
+
+- 全球使用 **MaxMind GeoIP2-City 或 GeoLite2-City 的双栈 MMDB**。国内使用 **IPIP IPDB**，可以分成 IPv4 和 IPv6 两份，也可以将两个配置指向同一份已授权的双栈 IPDB。分别列出三个加载状态；IPv4 文件挂到 IPv6 配置会被识别为不符。没有库、打不开或格式不符，不阻断连接列表。
+- 单机 Compose 将授权文件放在 `$SBCTL_ROOT/data/ip-geo`（可改用 `SBCTL_IP_GEO_DIR`），容器内配置写上述路径。追加 `-f ops/controller/compose.ip-geolocation.yaml` 到现有 `docker compose -f ops/controller/compose.yaml` 命令，并沿用现有部署参数。覆盖文件只给 API 挂载只读目录；不要把授权文件存入仓库、镜像或公开附件。先检查 `docker compose … config`，再重建 API 容器，不必重启订阅容器或节点。
+- 更新用供应商的授权渠道下载到同目录临时文件，留一份上版，校验后以原子重命名替换，不要原地覆盖运行中的 MMDB；然后重启 API，查看连接明细的加载状态。错误时回退文件再重启。订阅、流量账本、Agent 协议和备份数据不依赖这些文件；恢复后的库文件仍需单独挂载。
+- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充。不会把两份记录拼接成一处地址。MaxMind 参考半径大于 100 km 或未知时不显示城市；IPIP 给出的城市显示为估计和来源，不暗示它有 MaxMind 的半径字段。缺少城市则只显示已有上级区域。仅查已返回的连接明细页，且同页相同 IP 只查一次。
+
+本轮未部署商业库、开账号、购买许可证或提交任何 IP 样本给供应商。测试库仅用于确认解析和优先级，不是实际准确率证明。

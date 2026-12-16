@@ -323,7 +323,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		jsonResponse(w, 200, v.TrafficReport(r.URL.Query()))
 	})
 	auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.TrafficConnections(r.URL.Query()))
+		report := v.TrafficConnections(r.URL.Query())
+		c.connectionGeo.annotate(report)
+		jsonResponse(w, 200, report)
 	})
 	auth("GET /api/v1/traffic/interface", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.hostInterface(r.URL.Query(), time.Now()))
@@ -512,7 +514,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 200, c.SaveNodeRoutes(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
 	})
-	auth("GET /api/v1/nodes/{id}/ledger", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.NodeLedger(r.PathValue("id"))) })
+	auth("GET /api/v1/nodes/{id}/ledger", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.NodeLedger(r.PathValue("id")))
+	})
 	auth("POST /api/v1/nodes/{id}/ledger/replace", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input struct {
 			PreviousLedgerID string `json:"previous_ledger_id"`
