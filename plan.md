@@ -860,3 +860,10 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 - [x] ✅ 校验 tag、main、同提交运行记录和配对镜像。
 - [x] ✅ 实现隔离升级、备份恢复与回滚测试。
 - [x] ✅ 在远程隔离环境验收候选镜像和 Compose，跳过真实 VPS。（b2e763c，Compose onboarding 50248566454）
+
+## 2026-12-18 发布 v0.14.0 并更新 ovhus 主控与 yxvmhk、stonehk 节点
+
+- [x] ✅ 1. 将 main 领先 v0.13.5 的 23 个提交升级为 v0.14.0（`8cf377d`），默认节点镜像对齐 `v1.14.4-sbctl.6`（`ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508`）；本地 `make test`、`make check`（vet + race）、`pnpm test` 65 项、`pnpm typecheck`、`pnpm lint`、`pnpm build` 与 `pnpm api:check` 通过。
+- [x] ✅ 2. main 提交 `8cf377d` 的 CI（`50252475453`）与 Compose onboarding（`50252475452`）成功；推送 `v0.14.0` 标签后 Release sbctl（`50257084768`）成功，发布双架构镜像 `ghcr.io/domoxiaojun/sbctl@sha256:6374266e7cdfb735ecc3bece846741f3bf5b78791d9fbce677b00f41e6085268`，配套 `release.json` 的 agent 镜像为 `v1.14.4-sbctl.6`。
+- [x] ✅ 3. ovhus 升级前运行 `backup-docker.sh --verify`，在线备份与隔离恢复演练通过（`Restore dry-run verification succeeded`，备份 `sbctl-20261218T075949Z-2448625935`）；更新 `.env` 的 `SBCTL_IMAGE` 后重建 api 与 subscriptions，`/readyz`、`/healthz`、`sbctl doctor` 均报告 `0.14.0`，公网站点 HTTPS 200、`/s/` 404 符合预期。
+- [x] ✅ 4. 按确认更新 stonehk 的 known_hosts 主机指纹（ED25519 `SHA256:V7bO/0MH6/zEinFmZBBW4uu0opAgSHrWEBs5rUwzoS0`）并备份节点配置与状态卷，将 stonehk 从 `v1.14.4-sbctl.2` 升级到 `v1.14.4-sbctl.6`；yxvmhk、stonehk 的 Agent 均为 `online` 且版本为 `1.14.4-sbctl.6`，遥测持续刷新。

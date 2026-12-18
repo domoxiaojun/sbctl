@@ -1,0 +1,30 @@
+{
+  "id": "b23c9d2eb",
+  "name": "Watch v0.13.0 GitHub Actions",
+  "command": "rc=0\nfor id in 48710048614 48710048692 48710049469; do\n  echo \"=== watching run $id ===\"\n  if ! gh run watch \"$id\" --exit-status; then\n    rc=1\n    echo \"=== FAILED run $id ===\"\n    gh run view \"$id\" --log-failed | tail -n 120 || true\n  fi\ndone\necho \"=== FINAL SUMMARY ===\"\nfor id in 48710048614 48710048692 48710049469; do\n  gh run view \"$id\" --json databaseId,workflowName,status,conclusion,url\ndone\nexit \"$rc\"",
+  "description": "Watch GitHub Actions CI, Compose onboarding, and Release sbctl runs for v0.13.0 (fbe072f)",
+  "status": "killed",
+  "outputPath": ".pi/tasks/01a262ea-5c5a-729e-890d-27d1f2c4353d-62208/b23c9d2eb.output",
+  "cwd": "/Users/kkl/Documents/claude/sbctl",
+  "startTime": 1796961679584,
+  "endTime": 1796961861626,
+  "exitCode": null,
+  "signal": "SIGTERM",
+  "pid": 8365,
+  "bytesWritten": 34441,
+  "isAgent": false,
+  "surviveReload": false,
+  "error": "Killed during Pi session shutdown (quit)",
+  "notified": false,
+  "notifyOnCompletion": true,
+  "triggerOnCompletion": true,
+  "timeoutSeconds": 2400,
+  "shellPolicy": {
+    "policy": "inherit",
+    "executable": "/bin/zsh",
+    "argvPrefix": [
+      "-c"
+    ],
+    "dialect": "posix"
+  }
+}
