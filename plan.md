@@ -859,4 +859,4 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 - [x] ✅ 核对 Actions 正式版并锁定 SHA。
 - [x] ✅ 校验 tag、main、同提交运行记录和配对镜像。
 - [x] ✅ 实现隔离升级、备份恢复与回滚测试。
-- [ ] 在远程隔离环境验收候选镜像和 Compose，跳过真实 VPS。
+- [x] ✅ 在远程隔离环境验收候选镜像和 Compose，跳过真实 VPS。（b2e763c，Compose onboarding 50248566454）
