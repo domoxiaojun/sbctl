@@ -854,7 +854,7 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 
 - [x] ✅ 修复 ShellCheck 和 minimatch，执行安全检查、工作流检查和全套本地基线。
 - [x] ✅ 核对并验证 Go、Node LTS、pnpm。
-- [ ] 核对并验证 Go 模块、SQLite 和 GeoIP。
+- [x] ✅ 核对并验证 Go 模块、SQLite 和 GeoIP。
 - [ ] 核对并验证前端工具及 peer 约束。
 - [ ] 核对 Actions 正式版并锁定 SHA。
 - [ ] 校验 tag、main、同提交运行记录和配对镜像。
