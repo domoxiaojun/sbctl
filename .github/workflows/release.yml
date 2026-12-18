@@ -49,7 +49,7 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           make check
-          npm install --global pnpm@12.18.0
+          npm install --global pnpm@12.29.0
           pnpm --dir web install --frozen-lockfile
           pnpm --dir web api:check
           pnpm --dir web test

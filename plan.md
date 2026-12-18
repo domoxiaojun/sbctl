@@ -853,7 +853,7 @@ Go 全量测试、OpenAPI 类型一致性、前端生产构建及 4 项 375px／
 ## CI 修复、依赖升级与候选发布验收
 
 - [x] ✅ 修复 ShellCheck 和 minimatch，执行安全检查、工作流检查和全套本地基线。
-- [ ] 核对并验证 Go、Node LTS、pnpm。
+- [x] ✅ 核对并验证 Go、Node LTS、pnpm。
 - [ ] 核对并验证 Go 模块、SQLite 和 GeoIP。
 - [ ] 核对并验证前端工具及 peer 约束。
 - [ ] 核对 Actions 正式版并锁定 SHA。

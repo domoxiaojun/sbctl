@@ -8,7 +8,7 @@ v0.11.x 宿主节点架构记录（历史归档）：配置守卫不再锁定整
 
 ## 本地运行
 
-使用仓库 `.node-version` 指定的 Node.js 26.12.1 和 `web/package.json` 指定的 pnpm 12.18.0：
+使用仓库 `.node-version` 指定的 Node.js 26.15.1 和 `web/package.json` 指定的 pnpm 12.29.0：
 
 ```sh
 cd web
@@ -18,7 +18,7 @@ pnpm dev
 
 打开 `http://127.0.0.1:5186`。开发模式由 `web/.env.development` 显式启用演示数据，页面顶部持续显示演示标记；操作只改变当前标签页的模拟状态。注销后的演示登录接受任意非空内容，请勿输入真实密码。
 
-若本机 pnpm 版本不同，可使用已验证的固定版本入口，例如 `npm exec --yes --package=pnpm@12.18.0 -- pnpm dev`。不需要本机数据库或 Docker。
+若本机 pnpm 版本不同，可使用已验证的固定版本入口，例如 `npm exec --yes --package=pnpm@12.29.0 -- pnpm dev`。不需要本机数据库或 Docker。
 
 ## 小时趋势与导出
 
