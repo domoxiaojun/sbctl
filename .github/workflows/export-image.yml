@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -42,7 +42,7 @@ jobs:
           jq -n --arg image "$image" --arg tag "$target" --arg config_id "$config_id" '{image:$image,tag:$tag,config_id:$config_id,platform:"linux/amd64"}' > deployment/image.json
           docker save "$target" | gzip > "deployment/sbctl-$VERSION-image-amd64.tar.gz"
           (cd deployment && sha256sum ./*.tar.gz > SHA256SUMS)
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deployment-image
           path: deployment/
