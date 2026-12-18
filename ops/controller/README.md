@@ -13,7 +13,7 @@
 
 worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel N`（1–32）调整。同一节点的授权任务仍然逐个执行，改动节点的维护任务与该节点的授权任务互斥；worker 始终留一路给授权与撤销，节点任务最多占用 N-1 路，因此一台节点的长时间维护或失联不再拖住其它节点的撤销。sync 并行拉取、串行入库。需要恢复逐台串行时在 Compose 的 `command` 中加 `--parallel 1`。
 
-Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中的主控镜像摘要固定 `SBCTL_IMAGE`。配套 `v1.14.4-sbctl.3` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
+Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中的主控镜像摘要固定 `SBCTL_IMAGE`。配套 `v1.14.4-sbctl.6` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
 
 | 请求 | 后端地址 |
 | --- | --- |
@@ -101,7 +101,7 @@ curl -fsS http://127.0.0.1:18101/healthz
 
 每台 VPS 使用 Docker Compose 运行带内嵌 Agent 的定制 sing-box。添加节点时可选择以下流程。[Compose 模板](sing-box.compose.example.yaml)
 
-1. **准备 VPS。** 在目标 Linux VPS 安装 Docker Compose，接入 Tailscale 并确认能直连主控的 Agent 专用地址。分离监听时，在主控配置 `agent_control_url` 或在高级设置中显式填写该地址，不能使用浏览器管理页面的公网来源。主控默认使用发行版配套的 `v1.14.4-sbctl.3` 镜像摘要；后续可在 `agent_image` 指定同一 GHCR 仓库的已验证 SHA-256 摘要。新设置用于此后新登记的 VPS，已有登记重签或重放时使用登记时保存的镜像。
+1. **准备 VPS。** 在目标 Linux VPS 安装 Docker Compose，接入 Tailscale 并确认能直连主控的 Agent 专用地址。分离监听时，在主控配置 `agent_control_url` 或在高级设置中显式填写该地址，不能使用浏览器管理页面的公网来源。主控默认使用发行版配套的 `v1.14.4-sbctl.6` 镜像摘要；后续可在 `agent_image` 指定同一 GHCR 仓库的已验证 SHA-256 摘要。新设置用于此后新登记的 VPS，已有登记重签或重放时使用登记时保存的镜像。
 2. **部署新节点。** 在“添加节点 → 新 VPS 快速部署”选择主机与节点组，复制生成的命令，在目标 VPS 的 root 终端粘贴一次。安装命令核对 Tailscale 地址，使用固定的双架构镜像摘要，在空目录创建初始配置和状态卷，并将 Compose 保存到 `/opt/sbctl/node-deployment/compose.yaml`。节点注册码 15 分钟有效；超时可从节点详情重签，并在同一 VPS 执行新命令。
 3. **确认上线。** 主控分别显示 Agent 注册、自动只读检查和累计采样。如需首次部署时同时开通业务，可在「免 SSH 首启协议预设」中直接勾选 VLESS Reality、Shadowsocks 2022，或启用“部署首个 AnyTLS 入口 / 共享 TLS 证书”并填入公网域名、端口（仅使用共享 TLS 预设时 AnyTLS 端口可设 0）及证书/私钥绝对路径。推荐保持“目录挂载（`mount_dir`）”勾选以直接挂载 `/etc/letsencrypt` 或父目录，兼容 Certbot / acme.sh 自动续期。初始用户列表为空；授权或批量添加用户后即可交付订阅。仅管理模式的初始配置只包含 direct 出站。
 4. **已有部署和升级。** 新机安装命令会保护原配置、持久卷和同名容器；已有定制容器使用原 Compose 加入主控地址、节点 ID、注册码与状态卷后选择“检查与接管在线容器”。换镜像或更名由目标 VPS 的 Compose 完成，随后核对节点身份、构建标识、账本连续性和采样。

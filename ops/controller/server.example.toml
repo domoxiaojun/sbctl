@@ -5,7 +5,7 @@ allowed_origins = ["https://admin.example.invalid"]
 # 可选：为 /api/v1/agent/* 单独绑定内网监听地址（直连校验对端 CIDR，忽略 X-Forwarded-For）。
 # agent_listen = "100.64.0.1:18100"
 # 默认使用官方双架构摘要；如使用镜像加速或自建仓库，请在下方 allowed_agent_image_prefixes 放行对应前缀。
-# agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8"
+# agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508"
 # allowed_agent_image_prefixes = ["ghcr.io/domoxiaojun/sing-box", "registry.example.invalid/sbctl/sing-box"]
 control_db = "/data/control/control.db"
 traffic_db = "/data/traffic/traffic.db"

@@ -556,7 +556,7 @@ func parseConnection(v any) NodeConnection {
 		Version: strings.TrimSpace(str(m["version"])),
 	}
 	if n.Version == "" {
-		n.Version = "1.14.4-sbctl.3"
+		n.Version = "1.14.4-sbctl.6"
 	}
 	if len(n.Version) > 80 || strings.ContainsAny(n.Version, "\r\n\x00") {
 		fail("CONNECTION_INVALID", "内核版本格式无效")

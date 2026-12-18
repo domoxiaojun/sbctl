@@ -15,7 +15,7 @@ import (
 
 // This released manifest includes both supported Linux architectures.
 const defaultAgentRepo = "ghcr.io/domoxiaojun/sing-box"
-const bootstrapImage = defaultAgentRepo + "@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8"
+const bootstrapImage = defaultAgentRepo + "@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508"
 
 //go:embed bootstrap/install.sh
 var nodeInstallScript string
