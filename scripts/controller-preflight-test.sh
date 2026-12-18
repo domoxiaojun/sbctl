@@ -8,7 +8,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 export SITE="$work/site" OTHER="$work/other" CALLED="$work/exec"
 export SNAPSHOT=sbctl-20261216T020000Z-42 RECORDED="$work/recorded"
-export TEST_IMAGE="sha256:$(printf '%064d' 1)"
+TEST_IMAGE="sha256:$(printf '%064d' 1)"
+export TEST_IMAGE
 mkdir -p "$SITE/data/control" "$OTHER/data/control" "$work/bin" "$SITE/backups/$SNAPSHOT" "$SITE/config"
 printf 'fixture, never a real key\n' > "$SITE/config/master.key"
 unset SBCTL_COMPOSE_FILE SBCTL_ENV_FILE SBCTL_AGENT_LISTEN SBCTL_IMAGE SBCTL_ROOT SBCTL_TAILSCALE_IP

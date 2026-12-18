@@ -326,9 +326,8 @@ jobs:
           {
             printf '# sbctl %s\n\n' "$GITHUB_REF_NAME"
             printf 'Go 主控及 React 控制台。主控通过 Agent 通道管理单容器节点，提供实时速率流、出站流量趋势与月度流量配额。\n\n'
-            # shellcheck disable=SC2016
-            printf '镜像：`%s:%s`\n\n固定引用：`%s@%s`\n\n' "$IMAGE" "$GITHUB_REF_NAME" "$IMAGE" "$digest"
-            printf '配套节点镜像：`%s`。\n\n' "$agent_image"
+            printf '镜像：\140%s:%s\140\n\n固定引用：\140%s@%s\140\n\n' "$IMAGE" "$GITHUB_REF_NAME" "$IMAGE" "$digest"
+            printf '配套节点镜像：\140%s\140。\n\n' "$agent_image"
             printf '提供主控 Linux amd64/arm64 静态程序与 SHA-256 校验文件。本次仅发布精确版本，不提升 Latest。升级旧主控前请阅读 ops/controller/release.md。\n'
           } > release/notes.md
           gh release create "$GITHUB_REF_NAME" "${release_flags[@]}" --verify-tag --title "sbctl $GITHUB_REF_NAME" --notes-file release/notes.md release/*.tar.gz release/*.sha256 release/release.json release/manifest.json

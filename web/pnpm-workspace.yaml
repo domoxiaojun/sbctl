@@ -5,10 +5,13 @@ minimumReleaseAgeExclude:
   - lucide-react@1.73.0
   - playwright-core@1.65.1
   - playwright@1.65.1
+  - '@isaacs/nonrecursive-glob-match@1.1.8'
+  - minimatch@11.0.18
 
 overrides:
   cross-spawn@7.0.6: 7.1.1
-  minimatch@10.2.6: 11.0.10
+  minimatch@10.2.6: 11.0.18
+  minimatch@11.0.8: 11.0.18
 
 patchedDependencies:
   deepmerge@4.3.1: patches/deepmerge@4.3.1.patch

@@ -48,7 +48,7 @@ accept() {
   release_assert_promotion "${1:-$version}" "${2:-$commit}" "${3:-$candidate}" "$previous" \
     "${4:-$work/release.json}" "${5:-$work/manifest.json}" "${6:-$work/evidence.json}"
 }
-accept
+accept "$version" "$commit" "$candidate"
 reject accept v1.2.3-rc.1
 reject accept "$version" "$(printf '%040x' 999)"
 reject accept "$version" "$commit" "$another"
