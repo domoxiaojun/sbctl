@@ -25,9 +25,28 @@ jobs:
         with:
           go-version-file: go.mod
           cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
       - name: Build controller from this revision
-        run: go build -mod=readonly -trimpath -o "$RUNNER_TEMP/sbctl-compose-test" ./cmd/sbctl
+        run: |
+          npm install --global pnpm@12.29.0
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web build
+          mkdir -p dist/linux-amd64
+          CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o dist/linux-amd64/sbctl ./cmd/sbctl
+          docker build --build-arg BUILD_REVISION="$GITHUB_SHA" -f ops/controller/Dockerfile -t sbctl:candidate .
+          test "$(docker image inspect -f '{{ index .Config.Labels "org.opencontainers.image.revision" }}' sbctl:candidate)" = "$GITHUB_SHA"
       - name: Check split listeners, two simulated Agents and isolated restore
-        run: bash scripts/production-smoke.sh "$RUNNER_TEMP/sbctl-compose-test"
+        run: bash scripts/production-smoke.sh dist/linux-amd64/sbctl
+      - name: Restore v0.13.5 state into candidate and roll back separately
+        env:
+          DRILL_IMAGE: sbctl:candidate
+        run: |
+          mkdir -p "$RUNNER_TEMP/drill"
+          for role in previous candidate; do
+            install -m 755 scripts/image-drill-runner.sh "$RUNNER_TEMP/drill/$role"
+          done
+          node scripts/http-lifecycle-smoke.mjs "$RUNNER_TEMP/drill/previous" --upgrade "$RUNNER_TEMP/drill/candidate"
       - name: Exercise the generated installer with the pinned release image
-        run: bash scripts/compose-onboarding-smoke.sh "$RUNNER_TEMP/sbctl-compose-test"
+        run: bash scripts/compose-onboarding-smoke.sh dist/linux-amd64/sbctl

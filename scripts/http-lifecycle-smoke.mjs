@@ -1,4 +1,4 @@
-// Run: node scripts/http-lifecycle-smoke.mjs /path/to/sbctl [--browser]
+// Run: node scripts/http-lifecycle-smoke.mjs /path/to/sbctl [--browser | --upgrade CANDIDATE]
 // Uses real listeners, worker, SQLite and publication store. The two Agents
 // emit synthetic receipts; this does not test sing-box or proxy connections.
 import assert from 'node:assert/strict'
@@ -13,11 +13,12 @@ import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const [executable, flag, ...extras] = process.argv.slice(2)
-if (!executable || (flag && flag !== '--browser') || extras.length) {
-  throw Error('Usage: node scripts/http-lifecycle-smoke.mjs /path/to/sbctl [--browser]')
+if (!executable || (flag === '--upgrade' ? extras.length !== 1 : (flag && flag !== '--browser') || extras.length)) {
+  throw Error('Usage: node scripts/http-lifecycle-smoke.mjs /path/to/sbctl [--browser | --upgrade CANDIDATE]')
 }
 process.umask(0o077)
 const bin = path.resolve(executable)
+const candidate = flag === '--upgrade' ? path.resolve(extras[0]) : null
 const dir = await mkdtemp(path.join(tmpdir(), 'sbctl-http-lifecycle-'))
 const local = file => path.join(dir, file)
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SBCTL_')))
@@ -37,8 +38,8 @@ async function addresses() {
   }
 }
 
-function supervise(args, env) {
-  const child = spawn(bin, args, { cwd: dir, env, stdio: ['ignore', 'ignore', 'pipe'] })
+function supervise(args, env, executable = bin) {
+  const child = spawn(executable, args, { cwd: dir, env, stdio: ['ignore', 'ignore', 'pipe'] })
   const proc = { child, service: args[0], failure: null }
   // The test never prints request bodies, keys, tokens or subscription URLs.
   child.stderr.resume()
@@ -79,7 +80,7 @@ function syntheticAgent(agentBase, id, token, endpoints) {
   const observed = {
     event_seq: 1, runtime_epoch: id + '@fixture', semantic_hash: createHash('sha256').update(JSON.stringify(config)).digest('hex'),
   }
-  const agent = { id, online: true, verify: false, latest: null, failure: null }
+  const agent = { id, headers, online: true, verify: false, latest: null, failure: null }
   agent.done = (async () => {
     await readJSON(agentBase, '/agent/telemetry', headers, {
       node_id: id, config_event_seq: observed.event_seq, runtime_epoch: observed.runtime_epoch, semantic_hash: observed.semantic_hash,
@@ -103,7 +104,8 @@ function syntheticAgent(agentBase, id, token, endpoints) {
         assert.equal(req.node_id, id)
         result = configuration
       } else if (command.action === 'config_snapshot') {
-        assert.equal(req.node_id, id)
+        // v0.13.5 omitted node_id in config_snapshot requests.
+        if (!candidate || req.node_id !== undefined) assert.equal(req.node_id, id)
         result = { ...observed, node_id: id, config, template_hash: template, config_hash: template,
           applied: true, external: false, node_revision: agent.latest?.node_revision ?? 0 }
       } else if (command.action === 'submit') {
@@ -140,7 +142,7 @@ async function smoke() {
   const env = { ...cleanEnv, SBCTL_CONFIG: local('server.toml'), SBCTL_PUBLIC_DIR: local('public'), SBCTL_ACCESS_DIR: local('access') }
   const web = path.resolve(import.meta.dirname, '../web/dist')
   await writeFile(env.SBCTL_CONFIG, `public_base_url = "https://subscription.test.invalid"\nallowed_origins = [${JSON.stringify(adminBase)}]\nagent_control_url = ${JSON.stringify(agentBase)}\nsecure_cookie = false\n` +
-    Object.entries({ control_db: local('control.db'), traffic_db: local('traffic.db'), traffic_snapshot: local('traffic.json'), key_file: local('master.key'), public_dir: local('public'), public_access_dir: local('access'), inventory_file: local('inventory.json'), discovery_file: local('discovery.json'), web_dir: web })
+    Object.entries({ backup_dir: local('backups'), control_db: local('control.db'), traffic_db: local('traffic.db'), traffic_snapshot: local('traffic.json'), key_file: local('master.key'), public_dir: local('public'), public_access_dir: local('access'), inventory_file: local('inventory.json'), discovery_file: local('discovery.json'), web_dir: web })
       .map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join('\n'))
   const password = randomUUID()
   execFileSync(bin, ['initialize', '--password-stdin'], { cwd: dir, env, input: password + '\n', stdio: ['pipe', 'ignore', 'ignore'] })
@@ -324,16 +326,72 @@ async function smoke() {
   const restored = await fetchSub(current.url, 200)
   assert.ok(restored.includes('a.fixture.invalid') && !restored.includes('b.fixture.invalid'))
   console.log('PASS disable, immediate public revocation, re-enable with new credential/link for A only; old link stays revoked')
+  if (candidate) {
+    const stamp = new Date().toISOString()
+    const snapshot = {
+      schema_version: 1, node_id: a.id, ledger_id: 'drill_ledger', snapshot_seq: 1,
+      started_at: stamp, sampled_at: stamp, source_epoch: null, config_hash: null,
+      inbounds: [{ tag: 'entry', protocol: 'anytls', port: 8443, inbound_id: 'inb_a',
+        upload_bytes: '12345', download_bytes: '67890', started_at: stamp, active: true }],
+      data_quality: { integrity_state: 'ok', has_historical_gap: false, gap_count: 0 },
+    }
+    const sorted = (_, value) => value && value.constructor === Object
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value
+    // History counts deltas from a baseline, not the first cumulative sample.
+    for (const seq of [1, 2]) {
+      snapshot.snapshot_seq = seq
+      snapshot.sampled_at = new Date().toISOString()
+      snapshot.inbounds[0].upload_bytes = seq === 1 ? '0' : '12345'
+      snapshot.inbounds[0].download_bytes = seq === 1 ? '0' : '67890'
+      delete snapshot.checksum
+      snapshot.checksum = createHash('sha256').update(JSON.stringify(snapshot, sorted)).digest('hex')
+      await readJSON(agentBase, '/agent/telemetry', a.headers, { node_id: a.id, snapshot }, 200)
+      if (seq === 1) await sleep(1100)
+    }
+    async function verifyTraffic() {
+      const stats = await until('traffic export', async () => {
+        const row = (await api('/traffic?scope=inbounds&node=node_a')).nodes[0]
+        return row.inbound_upload_bytes === '12345' && row
+      })
+      assert.equal(stats.inbound_upload_bytes, '12345')
+      assert.equal(stats.inbound_download_bytes, '67890')
+    }
+    await verifyTraffic()
+    const backup = await api('/system/backup', null, 201)
+    assert.ok(!backup.incomplete && backup.directory.startsWith(local('backups/sbctl-')))
+    await stopServices()
+    for (const [phase, executable] of [['upgrade', candidate], ['rollback', bin]]) {
+      const root = local(phase)
+      const state = { ...cleanEnv, SBCTL_CONFIG: path.join(root, 'server.toml'),
+        SBCTL_PUBLIC_DIR: path.join(root, 'publication/subscriptions'), SBCTL_ACCESS_DIR: path.join(root, 'subscription-access') }
+      const run = args => execFileSync(executable, args, { cwd: dir, env: state, encoding: 'utf8' })
+      run(['restore', '--from', backup.directory, '--to', root, '--key-file', local('master.key')])
+      assert.equal(JSON.parse(run(['doctor'])).counts.nodes, 2)
+      supervise(['serve', '--listen', adminAddr, '--agent-listen', agentAddr], state, executable)
+      supervise(['subscriptions', '--listen', publicAddr], state, executable)
+      await until(phase, async () => (await Promise.all([adminBase, agentBase, publicBase].map(ready))).every(Boolean))
+      const login = await readJSON(adminBase, '/session', { Origin: adminBase, 'Content-Type': 'application/json' },
+        { login_name: 'admin', password }, 200)
+      headers.Cookie = login.res.headers.getSetCookie()[0].split(';')[0]
+      headers['X-CSRF-Token'] = login.data.csrf_token
+      for (const agent of [a, b]) {
+        await readJSON(agentBase, '/agent/telemetry', agent.headers, { node_id: agent.id }, 200)
+      }
+      await verifyTraffic()
+      await fetchSub(links.url, 404)
+      assert.equal(await fetchSub(current.url, 200), restored)
+      await stopServices()
+      console.log('PASS', phase, 'isolated restore, two Agent identities, traffic counters, revoked and valid links')
+    }
+  }
   if (page) console.log('PASS production UI signed in, created, adjusted grants, showed partial/completed receipts, disabled and re-enabled the user (no API mocks)')
 }
 
-try {
-  await smoke()
-} finally {
+async function stopServices() {
   for (const agent of agents) agent.stopped = true
   await Promise.all(agents.map(agent => agent.done))
   await browser?.close()
-  await Promise.all(children.map(async ({ child }) => {
+  await Promise.all(children.splice(0).map(async ({ child }) => {
     if (child.pid && child.exitCode === null && child.signalCode === null) {
       const closed = once(child, 'close')
       child.kill('SIGTERM')
@@ -341,5 +399,12 @@ try {
       try { await closed } finally { clearTimeout(timer) }
     }
   }))
+  agents.length = 0
+}
+
+try {
+  await smoke()
+} finally {
+  await stopServices()
   await rm(dir, { recursive: true, force: true })
 }
