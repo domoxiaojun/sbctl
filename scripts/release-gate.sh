@@ -103,3 +103,30 @@ release_assert_forward() {
   highest=$(printf '%s\n' "$current" "$candidate" | LC_ALL=C sort -V | tail -n 1)
   [[ "$highest" == "$candidate" ]] || release_die 'Latest promotion cannot move backward; use the pinned deployment rollback procedure.'
 }
+
+# Workflow endpoint is scoped by filename. Never filter by success before
+# choosing a run: a newer failure or pending rerun invalidates earlier greens.
+release_run_id() {
+  local commit=$1 workflow=$2
+  jq -er --arg sha "$commit" --arg path ".github/workflows/$workflow" '
+    select(.total_count > 0 and .total_count == (.workflow_runs | length)) |
+    .workflow_runs | select(all(.[]; .head_sha == $sha and .path == $path and .event == "push" and .head_branch == "main"
+      and .status == "completed" and .conclusion == "success" and (.id | type == "number" and . > 0 and . == floor))) |
+    max_by(.id).id
+  '
+}
+
+release_verify_candidate() {
+  local tag=$1 commit=$2 tagged comparison workflow runs id ci
+  [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ && "$commit" =~ ^[a-f0-9]{40}$ ]] || return 1
+  tagged=$(gh api "repos/$GH_REPO/commits/refs/tags/$tag" --jq .sha) || return 1
+  [[ "$tagged" == "$commit" ]] || { release_die "Tag moved or mismatched"; return 1; }
+  comparison=$(gh api "repos/$GH_REPO/compare/$commit...main" --jq .merge_base_commit.sha) || return 1
+  [[ "$comparison" == "$commit" ]] || { release_die "Candidate is outside main"; return 1; }
+  for workflow in ci.yml compose-onboarding.yml; do
+    runs=$(gh api "repos/$GH_REPO/actions/workflows/$workflow/runs?branch=main&event=push&head_sha=$commit&per_page=100") || return 1
+    id=$(release_run_id "$commit" "$workflow" <<< "$runs") || { release_die "Missing or unsuccessful $workflow for $commit"; return 1; }
+    if [[ $workflow == ci.yml ]]; then ci=$id; fi
+  done
+  jq -nc --argjson ci "$ci" --argjson compose "$id" '{ci:$ci,compose:$compose}'
+}

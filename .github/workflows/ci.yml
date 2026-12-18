@@ -30,27 +30,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - name: Verify Go
-        run: make check
-      - name: Verify HTTP lifecycle with two test Agents
-        timeout-minutes: 3
-        run: |
-          go build -o "$RUNNER_TEMP/sbctl-http-smoke" ./cmd/sbctl
-          node scripts/http-lifecycle-smoke.mjs "$RUNNER_TEMP/sbctl-http-smoke"
-      - name: Verify frontend
-        run: |
-          npm install --global pnpm@12.29.0
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web api:check
-          pnpm --dir web test
-          pnpm --dir web lint
-          pnpm --dir web build
-          node web/scripts/check-production.mjs
       - name: Shellcheck scripts
         run: |
           shellcheck -S warning ops/controller/*.sh scripts/*.sh
           bash scripts/controller-preflight-test.sh
           bash scripts/release-gate-test.sh
+      - name: Install frozen frontend dependencies
+        run: |
+          npm install --global pnpm@12.29.0
+          pnpm --dir web install --frozen-lockfile
       - name: Security audit (Go & npm)
         run: |
           GOFLAGS="" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
@@ -60,3 +48,22 @@ jobs:
         run: |
           GOFLAGS="" go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           "$(go env GOPATH)/bin/actionlint" .github/workflows/*.yml
+      - name: Verify Go
+        run: make check
+      - name: Verify HTTP lifecycle with two test Agents
+        timeout-minutes: 3
+        run: |
+          go build -o "$RUNNER_TEMP/sbctl-http-smoke" ./cmd/sbctl
+          node scripts/http-lifecycle-smoke.mjs "$RUNNER_TEMP/sbctl-http-smoke"
+      - name: Verify frontend
+        run: |
+          pnpm --dir web api:check
+          pnpm --dir web test
+          pnpm --dir web lint
+          pnpm --dir web build
+          node web/scripts/check-production.mjs
+      - name: Verify browser lifecycle
+        working-directory: web
+        run: |
+          pnpm exec playwright install --with-deps chromium
+          pnpm exec playwright test

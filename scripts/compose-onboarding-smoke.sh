@@ -17,7 +17,9 @@ container=sbctl-compose-ci
 project=/opt/sbctl/node-deployment
 config=/opt/sbctl/managed/compose-ci
 state=/var/lib/sing-box/sbctl
-expected_image='ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8'
+# shellcheck source=scripts/release-gate.sh
+source scripts/release-gate.sh
+expected_image=$(release_pair_image internal/sbctl/node_bootstrap.go)
 for path in "$project" "$state" "$config"; do
   sudo -n test ! -e "$path" || fail "Unexpected existing path: $path"
 done

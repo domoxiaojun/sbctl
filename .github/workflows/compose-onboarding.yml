@@ -2,10 +2,8 @@ name: Compose onboarding
 
 on:
   pull_request:
-    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', 'scripts/production-smoke.sh', '.github/workflows/compose-onboarding.yml']
   push:
     branches: [main]
-    paths: ['internal/sbctl/**', 'contracts/**', 'cmd/sbctl/**', 'go.mod', 'go.sum', 'scripts/compose-onboarding-smoke.sh', 'scripts/production-smoke.sh', '.github/workflows/compose-onboarding.yml']
   workflow_dispatch:
 
 permissions:

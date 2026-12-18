@@ -96,4 +96,36 @@ for fixture in unauthenticated broken garbled; do
   REGISTRY_FIXTURE=$fixture release_registry_digest "$release_image:$version" > "$work/lookup" 2>&1 || status=$?
   [[ "$status" == 1 ]]
 done
+
+# API fixtures cover tag movement, ancestry and both main push workflows.
+GH_REPO=fixture/sbctl
+gh() {
+  local workflow
+  case "$2" in
+    */commits/refs/tags/*) echo "${tagged_fixture:-$commit}" ;;
+    */compare/*) echo "${base_fixture:-$commit}" ;;
+    */actions/workflows/*)
+      workflow=${2#*/workflows/}
+      workflow=${workflow%%/*}
+      jq -nc --arg workflow "$workflow" --arg sha "$commit" --arg mode "${mode:-ok}" '
+        {id:123, head_sha:$sha, head_branch:"main", event:"push", status:"completed",
+         path:(".github/workflows/" + $workflow), conclusion:"success"} |
+        if $workflow == "ci.yml" then [if $mode == "ci-failed" then .conclusion="failure" else . end] else
+          .id=456 |
+          if $mode == "empty" then []
+          elif $mode == "stale" then [.head_sha="wrong"]
+          elif $mode == "pending" then [.status="in_progress"]
+          elif $mode == "failed" then [., (.id=457 | .conclusion="failure")]
+          elif $mode == "branch" then [.head_branch="other"]
+          else [.] end end | {total_count:length, workflow_runs:.}'
+      ;;
+    *) return 1 ;;
+  esac
+}
+[[ $(release_verify_candidate "$version" "$commit") == '{"ci":123,"compose":456}' ]]
+tagged_fixture=wrong reject release_verify_candidate "$version" "$commit"
+base_fixture=wrong reject release_verify_candidate "$version" "$commit"
+for mode in ci-failed empty stale pending failed branch; do
+  reject release_verify_candidate "$version" "$commit"
+done
 echo 'PASS release and promotion gates (offline)'
