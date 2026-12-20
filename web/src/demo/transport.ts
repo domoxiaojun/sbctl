@@ -1,7 +1,7 @@
 import type { Schema, Filters } from '../api/types'
 import { demoPublications, recordDemoPublication } from './subscription-publications'
 import { fixtures } from './fixtures'
-import { demoHostInterface, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
+import { demoHostInterface, demoManagedUserTraffic, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
 import { createNodeManagementDemo } from './node-management'
 
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
@@ -272,6 +272,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/traffic/live/minutes') { try { return json(demoTrafficMinutes(state, url.searchParams, now())) } catch { return fail('DATE_RANGE_INVALID', '分钟回看范围无效。', 422) } }
     if (p === '/traffic/live') return json(demoTrafficLive(state, url.searchParams, now()))
+    if (p === '/traffic/managed-users') { try { return json(demoManagedUserTraffic(state, url.searchParams, now())) } catch { return fail('DATE_RANGE_INVALID', '日期范围无效。', 422) } }
     if (p === '/traffic/connections') { try { return json(demoTrafficConnections(state, url.searchParams, now())) } catch { return fail('DATE_RANGE_INVALID', '日期范围无效。', 422) } }
     if (p === '/groups' && method === 'GET') return json(state.groups)
     if (p === '/groups' && method === 'POST') {

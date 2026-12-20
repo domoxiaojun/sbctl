@@ -65,6 +65,10 @@ func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) 
 	hourCutoff := at.UTC().AddDate(0, 0, -hourlyRetentionDays).Format(hourKey)
 	transaction(t.Path, true, func(d *DB) {
 		d.Exec("DELETE FROM history_hours WHERE hour<?", hourCutoff)
+		managedCutoff := at.In(trafficZone).AddDate(0, 0, -managedUsageDays+1).Format(time.DateOnly)
+		d.Exec("DELETE FROM managed_usage_days WHERE day<?", managedCutoff)
+		d.Exec("DELETE FROM managed_usage_spans WHERE day_from<?", managedCutoff)
+		d.Exec("DELETE FROM managed_usage_coverage WHERE day<?", managedCutoff)
 	})
 	if t.Export != "" {
 		historyRoot := filepath.Join(filepath.Dir(t.Export), "history")

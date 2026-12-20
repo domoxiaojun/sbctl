@@ -1149,6 +1149,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/traffic/managed-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Rank authorized-user traffic using node-wide private counters */
+        get: operations["get__traffic_managed_users"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1894,6 +1911,7 @@ export interface components {
             domain_source?: "requested" | "routed" | "metadata";
             upload_bps?: number;
             download_bps?: number;
+            source_ip?: string;
         };
         TrafficConnectionReport: {
             ip_geolocation?: components["schemas"]["IPGeolocationStatus"];
@@ -1919,6 +1937,7 @@ export interface components {
                 protocols?: components["schemas"]["TrafficConnectionSummary"][];
                 inbounds?: components["schemas"]["TrafficConnectionSummary"][];
                 networks?: components["schemas"]["TrafficConnectionSummary"][];
+                source_ips?: components["schemas"]["TrafficConnectionSummary"][];
             };
             history_gap: boolean;
             upload_bytes?: string;
@@ -1930,6 +1949,11 @@ export interface components {
                 upload_bytes: string;
                 download_bytes: string;
             }[];
+            source_ip_unattributed?: {
+                connections: number;
+                upload_bytes: string;
+                download_bytes: string;
+            };
         };
         TrafficConnectionSummary: {
             name: string;
@@ -2626,6 +2650,22 @@ export interface components {
         BatchUserMetadataResult: {
             updated: number;
             user_ids: string[];
+        };
+        ManagedUserTrafficReport: {
+            /** @enum {string} */
+            scope: "cumulative" | "period";
+            from: string;
+            to: string;
+            rows: {
+                user_id: string;
+                name: string;
+                upload_bytes: string;
+                download_bytes: string;
+            }[];
+            total_users: number;
+            sampled_nodes: number;
+            selected_nodes: number;
+            attribution_incomplete: boolean;
         };
     };
     responses: never;
@@ -5084,6 +5124,8 @@ export interface operations {
                 network?: "tcp" | "udp";
                 destination?: string;
                 source?: string;
+                /** @description Exact normalized client source IP, without its ephemeral port. */
+                source_ip?: string;
                 outbound_type?: string;
                 match?: "exact" | "contains";
                 sort?: "started_at" | "bytes" | "upload" | "download";
@@ -6952,6 +6994,51 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Error"];
                 };
+            };
+        };
+    };
+    get__traffic_managed_users: {
+        parameters: {
+            query?: {
+                node?: string;
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ManagedUserTrafficReport"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Origin or CSRF rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

@@ -1,6 +1,6 @@
 import type { Schema } from '../api/types'
 import { bucketTime, dimensions, filterDimensions, metricValue, type Dimension, type Metric } from '../lib/connection-analysis'
-import { calendarDate, dateError, hourlyAllowed, trafficTotals } from '../lib/traffic'
+import { calendarDate, dateError, hourlyAllowed, sortTraffic, trafficTotals, trafficViewDateError } from '../lib/traffic'
 
 type State = { nodes: Schema['Node'][] }
 export function demoTraffic(state: State, params: URLSearchParams, now: number): Schema['TrafficReport'] {
@@ -150,21 +150,23 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
   const end = to ? Date.parse(to + 'T00:00:00+08:00') + 86_400_000 : now
   if (!!from !== !!to || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 90 * 86_400_000) throw Error('连接明细日期无效')
   const selected = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
-  const columns = { domains: 'domain', destination_ips: 'destination_ip', destination_ports: 'destination_port', networks: 'network', protocols: 'inbound_type', inbounds: 'inbound', outbounds: 'outbound', rules: 'rule', destinations: 'destination', nodes: 'node_id', sources: 'source', outbound_types: 'outbound_type' } as const
+  const columns = { source_ips: 'source_ip', domains: 'domain', destination_ips: 'destination_ip', destination_ports: 'destination_port', networks: 'network', protocols: 'inbound_type', inbounds: 'inbound', outbounds: 'outbound', rules: 'rule', destinations: 'destination', nodes: 'node_id', sources: 'source', outbound_types: 'outbound_type' } as const
   const items: Schema['TrafficConnection'][] = []
   for (const node of selected) for (const [index, inbound] of node.inbounds.filter(i => i.active).slice(0, 4).entries()) {
     const odd = index % 2 === 1, domain = `example-${index + 1}.com`, ip = odd ? '2001:db8::2' : '192.0.2.10', port = odd ? 8443 : 443
+    const source_ip = index % 4 === 2 ? undefined : odd ? '2001:db8:1::2' : '198.51.100.10'
+    const source = !source_ip ? '' : `${odd ? '[' + source_ip + ']' : source_ip}:${50_000 + index}`
     const started = now - (index + 1) * 3_600_000 - 1000 * Number(node.id.match(/\d+$/)?.[0] ?? 0)
     const row: Schema['TrafficConnection'] = {
       node_id: node.id, connection_id: `demo-${node.id}-${index}`, inbound_id: inbound.inbound_id ?? '', inbound: inbound.tag, inbound_type: inbound.protocol, network: odd ? 'udp' : 'tcp',
-      domain, domain_source: 'requested', requested_destination: `${domain}:${port}`, destination: `${odd ? '[' + ip + ']' : ip}:${port}`, destination_ip: ip, destination_port: port, source: '198.51.100.10:50000',
+      domain, domain_source: 'requested', requested_destination: `${domain}:${port}`, destination: `${odd ? '[' + ip + ']' : ip}:${port}`, destination_ip: ip, destination_port: port, source, source_ip,
       outbound: odd ? 'direct' : 'warp-out', outbound_type: odd ? 'direct' : 'wireguard', chain: [odd ? 'direct' : 'warp-out'], rule: odd ? 'final' : 'geosite:streaming',
       upload_bytes: String((index + 1) * 2048), download_bytes: String((4 - index) * 65536), started_at: new Date(started).toISOString(), closed_at: new Date(started + 60_000).toISOString(),
     }
     const matches = started >= start && started < end && Object.entries(filterDimensions).every(([id, def]) => {
       const value = params.get(def.field); if (!value) return true
       const observed = String(row[columns[id as keyof typeof columns]] ?? '')
-      return params.get('match') === 'exact' || ['node', 'protocol', 'destination_ip', 'destination_port', 'network', 'outbound_type'].includes(def.field) ? observed === value : observed.includes(value)
+      return params.get('match') === 'exact' || ['node', 'protocol', 'source_ip', 'destination_ip', 'destination_port', 'network', 'outbound_type'].includes(def.field) ? observed === value : observed.includes(value)
     })
     if (matches) items.push(row)
   }
@@ -188,7 +190,27 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
   const sort = params.get('sort') ?? 'started_at', direction = params.get('order') === 'asc' ? 1 : -1
   items.sort((a, b) => { const diff = sort === 'started_at' ? BigInt(Date.parse(a.started_at) - Date.parse(b.started_at)) : metricValue({ ...a, connections: 1 }, sort as Metric) - metricValue({ ...b, connections: 1 }, sort as Metric); return direction * (diff === 0n ? a.connection_id.localeCompare(b.connection_id) : diff > 0n ? 1 : -1) })
   const page = Number(params.get('page') || 1), page_size = Number(params.get('page_size') || 100)
-  return { items: items.slice((page - 1) * page_size, page * page_size), ...trafficTotals(items), total: items.length, page, page_size, retention_days: 90, history_gap: false, from: new Date(start).toISOString(), to: new Date(end).toISOString(), as_of: new Date(now).toISOString(), summary, ...(interval && { trend: [...buckets.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) }) }
+  const unknownSources = items.filter(item => !item.source_ip)
+  return { source_ip_unattributed: { connections: unknownSources.length, ...trafficTotals(unknownSources) }, items: items.slice((page - 1) * page_size, page * page_size), ...trafficTotals(items), total: items.length, page, page_size, retention_days: 90, history_gap: false, from: new Date(start).toISOString(), to: new Date(end).toISOString(), as_of: new Date(now).toISOString(), summary, ...(interval && { trend: [...buckets.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) }) }
+}
+
+export function demoManagedUserTraffic(state: State & { users: Schema['User'][]; groups: Schema['Group'][] }, params: URLSearchParams, now: number): Schema['ManagedUserTrafficReport'] {
+  const from = params.get('from') || '', to = params.get('to') || ''
+  if (trafficViewDateError(from, to, 'managed-users')) throw Error('授权用户流量日期无效')
+  const scope = from ? 'period' : 'cumulative'
+  const nodes = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
+  const sampled = from && to < calendarDate(now - 7 * 86_400_000) ? [] : nodes.filter(n => n.quality.sampled_at)
+  const available = new Set(sampled.map(n => n.id))
+  const attributed = state.users.flatMap((u, index) => {
+    const covered = new Set(state.groups.filter(g => u.group_ids.includes(g.id)).flatMap(g => g.node_ids.filter(id => available.has(id))))
+    if (!covered.size) return []
+    const bytes = BigInt(covered.size * (index + 1)) * (from ? 4096n : 32768n)
+    return [{ user_id: u.id, name: u.display_name, upload_bytes: bytes.toString(), download_bytes: (bytes * 4n).toString() }]
+  })
+  return {
+    from, to, scope, rows: sortTraffic(attributed, 'bytes', row => row.name).slice(0, 50), total_users: attributed.length,
+    sampled_nodes: sampled.length, selected_nodes: nodes.length, attribution_incomplete: !!from || sampled.length < nodes.length,
+  }
 }
 
 export function demoHostInterface(node: Schema['Node'], name: string | null, now: number): Schema['HostInterfaceReport'] {

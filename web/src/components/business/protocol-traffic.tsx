@@ -4,7 +4,7 @@ import type { Schema, Quality } from '@/api/types'
 import { DataState, Pagination } from './common'
 import { DataFreshness } from './status'
 import { exactBytes, formatBytes, formatTime, totalBytes } from '@/lib/format'
-import { sortTraffic, trafficProtocolLabel, type TrafficFilters } from '@/lib/traffic'
+import { sortTraffic, sourceIpDrill, trafficProtocolLabel, type TrafficFilters } from '@/lib/traffic'
 
 type Row = {
   id: string; name: string; source: string; retired: boolean
@@ -19,8 +19,8 @@ const missing: Record<NonNullable<TrafficFilters['scope']>, string> = {
   local: '没有匹配的本地命名用户',
 }
 
-export function TrafficLedgerTable({ nodes, scope, sort }: {
-  nodes: Schema['Node'][]; scope: NonNullable<TrafficFilters['scope']>; sort?: TrafficFilters['sort']
+export function TrafficLedgerTable({ nodes, scope, sort, from, to }: {
+  nodes: Schema['Node'][]; scope: NonNullable<TrafficFilters['scope']>; sort?: TrafficFilters['sort']; from?: string; to?: string
 }) {
   const [selectedPage, setPage] = useState(1)
   const rows = sortTraffic(nodes.flatMap<Row>(node => {
@@ -57,6 +57,8 @@ export function TrafficLedgerTable({ nodes, scope, sort }: {
             <td className="min-w-0 px-3 py-2.5">
               <strong className="break-all">{row.name}</strong>
               <p className="mt-1 text-xs text-muted-foreground">{row.source}{row.retired ? ' · 已移除，保留历史' : ''}</p>
+              {scope === 'inbounds' && <Link to="/usage" search={sourceIpDrill(row.node, row.name, { from, to })}
+                className="inline-flex min-h-9 items-center text-xs font-medium text-primary hover:underline" aria-label={`查看 ${row.name} 来源 IP 排行`}>来源 IP 排行 ↗</Link>}
               <span className="mt-1 block text-xs sm:hidden">{nodeLink}</span>
               <details className="mt-1 xl:hidden"><summary className="min-h-8 cursor-pointer py-1 text-xs text-primary">采集记录</summary>
                 <p className="pb-1 text-xs text-muted-foreground">首次纳入采集 {formatTime(row.started_at || row.quality.started_at)}</p>

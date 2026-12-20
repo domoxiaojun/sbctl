@@ -509,6 +509,10 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 	if kind == "traffic" && d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='connections'") != nil && d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='destination_ip'") == nil {
 		migrateConnectionTargets(d)
 	}
+	if kind == "traffic" && d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='connections'") != nil && d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='source_ip'") == nil {
+		migrateConnectionSources(d)
+	}
+
 	d.Exec(string(schema))
 	for _, m := range schemaMigrations[kind] {
 		if d.Value("SELECT value FROM meta WHERE key=?", m.metaKey) == nil {

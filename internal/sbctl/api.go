@@ -345,6 +345,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/traffic", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.TrafficReport(r.URL.Query()))
 	})
+	auth("GET /api/v1/traffic/managed-users", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.ManagedUserTraffic(r.URL.Query()))
+	})
 	auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
 		report := v.TrafficConnections(r.URL.Query())
 		c.connectionGeo.annotate(report)

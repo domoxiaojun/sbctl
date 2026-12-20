@@ -1,6 +1,7 @@
 import type { Schema } from '@/api/types'
 
 export const dimensions = {
+  source_ips: { label: '来源 IP', field: 'source_ip', key: 'conn_source_ip' },
   domains: { label: '域名', field: 'domain', key: 'conn_domain' },
   destination_ips: { label: '目标 IP', field: 'destination_ip', key: 'conn_ip' },
   destination_ports: { label: '目标端口', field: 'destination_port', key: 'conn_port' },

@@ -216,6 +216,7 @@ export const api = {
   trafficLive: (node?: string, signal?: AbortSignal) => request<Schema['LiveTraffic']>(`/traffic/live${query({ node })}`, 'GET', undefined, undefined, signal),
   hostInterface: (node: string, iface?: string, signal?: AbortSignal) => request<Schema['HostInterfaceReport']>(`/traffic/interface${query({ node, interface: iface })}`, 'GET', undefined, undefined, signal),
   trafficMinutes: (f: { node?: string; minutes: number; to?: string }, signal?: AbortSignal) => request<Schema['LiveMinuteReport']>(`/traffic/live/minutes${query(f)}`, 'GET', undefined, undefined, signal),
+  managedUserTraffic: (f: { node?: string; from?: string; to?: string } = {}, signal?: AbortSignal) => request<Schema['ManagedUserTrafficReport']>(`/traffic/managed-users${query(f)}`, 'GET', undefined, undefined, signal),
   trafficConnections: (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal) => request<Schema['TrafficConnectionReport']>(`/traffic/connections${query(f)}`, 'GET', undefined, undefined, signal),
   operations: (f?: Filters, signal?: AbortSignal) => request<Schema['OperationPage']>(`/operations${query(f)}`, 'GET', undefined, undefined, signal),
   operation: (id: string, signal?: AbortSignal) => request<Schema['Operation']>(`/operations/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),

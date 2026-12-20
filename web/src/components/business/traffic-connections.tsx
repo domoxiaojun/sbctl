@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { formatBytes, formatTime, usageChartScale } from '@/lib/format'
+import { exactBytes, formatBytes, formatTime, totalBytes, usageChartScale } from '@/lib/format'
 import { calendarDate, connectionRankingCsv, downloadTrafficCsv, type TrafficFilters } from '@/lib/traffic'
 import { bucketTime, dimensions, filterDimensions, metrics, metricValue, type Dimension, type Metric, type FilterDimension } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
@@ -54,7 +54,7 @@ function ConnectionRow({ row }: { row: Schema['TrafficConnection'] }) {
       {row.destination_geo && <p className="text-xs"><GeoHint label="目标 IP" geo={row.destination_geo} /></p>}
       <small className="block text-muted-foreground lg:hidden">{row.node_id} · {row.inbound || '未知入站'} · {formatTime(row.started_at, true)}</small>
       <details className="mt-0.5"><summary className="min-h-8 cursor-pointer py-1.5 text-xs text-primary">连接地址</summary>
-        <p className="break-all text-xs">原始请求 {row.requested_destination || '未知'}<br />路由目标 {row.destination || '未知'}<br />来源 {row.source || '未知'}</p>
+        <p className="break-all text-xs">原始请求 {row.requested_destination || '未知'}<br />路由目标 {row.destination || '未知'}<br />来源 IP {row.source_ip || '未知'}<br />原始来源地址 {row.source || '未知'}</p>
         {row.source_geo && <p className="mt-1 text-xs"><GeoHint label="来源 IP" geo={row.source_geo} /></p>}
         <p className="mt-1 break-all text-xs text-muted-foreground lg:hidden">
           {row.inbound_type || '未知协议'} · {row.network || '未知传输'}<br />
@@ -73,7 +73,7 @@ function ConnectionRow({ row }: { row: Schema['TrafficConnection'] }) {
 }
 
 export function TrafficConnections({ search, update }: Props) {
-  const [addDimension, setAddDimension] = useState<FilterDimension>('domains')
+  const [addDimension, setAddDimension] = useState<FilterDimension>(search.conn_dimension === 'source_ips' ? 'source_ips' : 'domains')
   const [input, setInput] = useState('')
   const [inputError, setInputError] = useState('')
   const dimension = search.conn_dimension ?? 'domains', metric = search.conn_metric ?? 'bytes', page = search.conn_page ?? 1
@@ -84,6 +84,7 @@ export function TrafficConnections({ search, update }: Props) {
   const query = useQuery({ queryKey: ['traffic-connections', params], queryFn: ({ signal }) => api.trafficConnections(params, signal), enabled: days <= 90, staleTime: 25_000, refetchInterval: !search.to || search.to >= calendarDate() ? 60_000 : false })
   const report = query.data
   const rankings = report?.summary[dimension]
+  const sourceCoverage = report?.source_ip_unattributed
   const cutoff = report ? Date.parse(report.as_of) - report.retention_days * 86_400_000 : undefined
   const outsideRetention = cutoff !== undefined && search.from && Date.parse(search.from + 'T00:00:00+08:00') < cutoff
   const change = (next: TrafficFilters) => update({ conn_page: undefined, ...next })
@@ -110,7 +111,16 @@ export function TrafficConnections({ search, update }: Props) {
           </div>
           {report.history_gap && <p className="notice notice-warning">这些节点曾有连接历史缺口，排行仅覆盖已同步记录。</p>}
           <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]"><div className="min-w-0"><div className="mb-2 flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">热门{dimensions[dimension].label}</h3><Button size="sm" variant="ghost" disabled={!rankings?.length} onClick={() => downloadTrafficCsv(connectionRankingCsv(report, dimension, metric), `sbctl-history-rank-${dimension}-${metric}.csv`)}>导出排行前 {rankings?.length ?? 0} 项</Button></div>
-            {rankings?.length ? <ol className="max-h-60 overflow-y-auto divide-y">{rankings.map(row => <li key={row.name}><button type="button" className="flex w-full min-h-10 items-center justify-between gap-3 text-left text-sm hover:text-primary focus-visible:outline-ring" onClick={() => change({ [dimensions[dimension].key]: row.name })} aria-label={`筛选${dimensions[dimension].label} ${row.name}`}><span className="truncate">{row.name}</span><span className="shrink-0 tabular-nums">{metric === 'connections' ? `${row.connections} 次` : formatBytes(String(metricValue(row, metric)))}</span></button></li>)}</ol> : <p className="text-sm text-muted-foreground">{rankings ? '此维度暂无已归属记录。' : '主控未返回此维度。'}</p>}
+            {rankings?.length ? <ol className="max-h-64 overflow-y-auto divide-y">{rankings.map((row, index) => <li key={row.name}><button type="button" className="group grid w-full min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 py-2 text-left text-sm hover:text-primary focus-visible:outline-ring" onClick={() => change({ [dimensions[dimension].key]: row.name })} aria-label={`筛选${dimensions[dimension].label} ${row.name}`}>
+              <span className="tabular-nums text-xs text-muted-foreground">{String(index + 1).padStart(2, '0')}</span>
+              <span title={row.name} className={dimension === 'source_ips' ? 'min-w-0 break-all font-mono text-xs' : 'min-w-0 truncate'}>{row.name}</span>
+              <span className="text-right tabular-nums font-medium">{metric === 'connections' ? `${row.connections} 条` : formatBytes(String(metricValue(row, metric)))}</span>
+              {dimension === 'source_ips' && <span className="col-start-2 col-span-2 mt-1 flex flex-wrap items-center gap-x-3 text-[11px] text-muted-foreground tabular-nums"><span title={exactBytes(row.upload_bytes)}>↑ {formatBytes(row.upload_bytes)}</span><span title={exactBytes(row.download_bytes)}>↓ {formatBytes(row.download_bytes)}</span><span>合计 {formatBytes(totalBytes(row))}</span><span>{row.connections.toLocaleString()} 条连接</span></span>}
+            </button></li>)}</ol> : <p className="text-sm text-muted-foreground">{rankings ? '此维度暂无已归属记录。' : '主控未返回此维度。'}</p>}
+            {dimension === 'source_ips' && <div className="mt-2 space-y-1 text-xs text-muted-foreground">
+              <p>同一来源 IP 的临时端口合并；共享出口、代理和 NAT 下，IP 不代表个人。连接用量不与入口账本相加。</p>
+              {sourceCoverage && sourceCoverage.connections > 0 && <p>未记录有效来源：{sourceCoverage.connections.toLocaleString()} 条 · ↑ {formatBytes(sourceCoverage.upload_bytes)} · ↓ {formatBytes(sourceCoverage.download_bytes)}，未计入排行。</p>}
+            </div>}
           </div><div className="min-w-0"><h3 className="text-sm font-medium">已记录连接趋势</h3><ConnectionTrend report={report} metric={metric} interval={interval} /><p className="text-xs text-muted-foreground">空白时段没有匹配的已同步连接。</p></div></div>
           {report.ip_geolocation && <p className="text-xs text-muted-foreground">归属为离线库估计，不代表实际位置。全球双栈 {geoLoadLabel[report.ip_geolocation.world]} · 国内 IPv4 {geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 {geoLoadLabel[report.ip_geolocation.china_ipv6]}</p>}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3"><h3 className="text-sm font-medium">连接明细</h3><div className="flex flex-wrap gap-2"><FilterSelect label="连接明细排序" value={params.sort} onChange={v => change({ conn_sort: v as TrafficFilters['conn_sort'] })} options={sortOptions} /><Button size="sm" variant="outline" onClick={() => change({ conn_order: params.order === 'asc' ? 'desc' : 'asc' })}>{params.order === 'asc' ? '升序' : '降序'}</Button></div></div>

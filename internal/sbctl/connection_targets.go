@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/netip"
 	"strconv"
+	"strings"
 )
 
 // Only an IP literal in the observed endpoint supports IP attribution on legacy rows.
@@ -82,4 +83,40 @@ func migrateConnectionSnapshots(d *DB) {
 			}
 		}
 	}
+}
+
+// observedSourceIP accepts only a literal peer address. It never resolves DNS or
+// infers identity from a proxy header, username, or non-IP source string.
+func observedSourceIP(source string) string {
+	raw := strings.TrimSpace(source)
+	if host, port, err := net.SplitHostPort(raw); err == nil {
+		if p, e := strconv.ParseUint(port, 10, 16); e != nil || p == 0 {
+			return ""
+		}
+		raw = host
+	}
+	address, err := netip.ParseAddr(raw)
+	if err != nil || address.IsUnspecified() {
+		return ""
+	}
+	return address.WithZone("").Unmap().String()
+}
+
+func migrateConnectionSources(d *DB) {
+	d.Exec("ALTER TABLE connections ADD COLUMN source_ip TEXT NOT NULL DEFAULT ''")
+	d.Exec("DROP TRIGGER IF EXISTS connection_revision_update")
+	var last int64
+	for {
+		rows := d.Rows("SELECT rowid AS id,source FROM connections WHERE rowid>? ORDER BY rowid LIMIT 512", last)
+		if len(rows) == 0 {
+			break
+		}
+		for _, row := range rows {
+			last = integer(row["id"])
+			if ip := observedSourceIP(str(row["source"])); ip != "" {
+				d.Exec("UPDATE connections SET source_ip=? WHERE rowid=?", ip, last)
+			}
+		}
+	}
+	d.Exec("UPDATE meta SET value=lower(hex(randomblob(16))) WHERE key='connection-cache-identity'")
 }

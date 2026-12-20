@@ -7,10 +7,11 @@ import { TrafficConnections } from '@/components/business/traffic-connections'
 import { TrafficNodeSelector } from '@/components/business/traffic-context'
 import { TrafficDatePicker } from '@/components/business/traffic-date-picker'
 import { TrafficLedger } from '@/components/business/traffic-explorer'
+import { ManagedUserTraffic } from '@/components/business/traffic-managed-users'
 import { TrafficLivePanel } from '@/components/business/traffic-live'
 import { TrafficMinutes } from '@/components/business/traffic-minutes'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
-import { dateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters } from '@/lib/traffic'
+import { trafficViewDateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters } from '@/lib/traffic'
 
 async function trafficNodes(signal: AbortSignal) {
   const props = { page_size: 50, sort: 'name' } as const
@@ -64,7 +65,8 @@ export default function UsagePage() {
     enabled: view !== 'ledger',
     staleTime: 60_000,
   })
-  const error = view === 'connections' ? dateError(search.from, search.to) : ''
+  const dated = view === 'connections' || view === 'managed-users'
+  const error = dated ? trafficViewDateError(search.from, search.to, view) : ''
   return <div className="min-w-0">
     <PageHeader title="流量统计" description="查看节点实时速率、追踪连接，或按账本核对用量。" />
     <WorkspaceTabs label="流量视图" value={view} options={trafficViews} onChange={traffic_view => update({ traffic_view })} />
@@ -73,8 +75,8 @@ export default function UsagePage() {
         <TrafficNodeSelector nodes={inventory.data ?? []} node={search.node} onChange={node => {
           if (node !== search.node) update({ node, local_user: undefined })
         }} />
-        {view === 'connections'
-          ? <TrafficDatePicker mode="connections" from={search.from} to={search.to} onChange={update} />
+        {dated
+          ? <TrafficDatePicker mode={view} from={search.from} to={search.to} onChange={update} />
           : <p className="text-xs text-muted-foreground">{view === 'live' ? '最近 5 分钟 · 实时采样' : '最近 7 天 · 每分钟留存'}</p>}
         {inventory.isError && <p className="w-full text-xs text-muted-foreground">节点列表暂不可用。当前选择仍然有效。<button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void inventory.refetch() }}>重试</button></p>}
       </section>}
@@ -82,6 +84,7 @@ export default function UsagePage() {
       {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
       {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
       {view === 'connections' && !error && <TrafficConnections search={search} update={update} />}
+      {view === 'managed-users' && !error && <ManagedUserTraffic node={search.node} from={search.from} to={search.to} />}
       {view === 'ledger' && <TrafficLedger search={search} update={update} />}
     </section>
   </div>

@@ -162,7 +162,7 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
       <TrafficRankings report={report} scope={scope} onSelect={change} />
       <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="用量明细">
         <div className="border-b px-3 py-3 sm:px-4"><h2>用量明细</h2><p className="mt-1 text-xs text-muted-foreground">{scopeHints[scope]}</p></div>
-        <TrafficLedgerTable key={filterKey} nodes={nodes} scope={scope} sort={search.sort} />
+        <TrafficLedgerTable key={filterKey} nodes={nodes} scope={scope} sort={search.sort} from={dates.from} to={dates.to} />
       </section>
     </> : <DataState loading={query.isPending} error={query.error} retry={() => { void refresh() }} />)}
   </div>

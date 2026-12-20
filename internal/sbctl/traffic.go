@@ -216,6 +216,7 @@ func (t Traffic) ingestSampleTx(d *DB, node string, s Snapshot, previousLedger s
 	}
 	recordLiveMinute(d, node, sample, received)
 	recordTrafficDay(d, node, prev, s)
+	recordManagedTraffic(d, node, prev, s)
 	if len(s.Connections) > 0 {
 		storeTrafficConnections(d, node, s.Connections)
 	}
@@ -253,8 +254,8 @@ func storeTrafficConnections(d *DB, node string, connections []TrafficConnection
 		if chain == nil {
 			chain = []string{}
 		}
-		d.Exec(`INSERT INTO connections(node_id,connection_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,destination_ip=excluded.destination_ip,destination_port=excluded.destination_port,requested_destination=coalesce(nullif(excluded.requested_destination,''),connections.requested_destination),domain_source=coalesce(nullif(excluded.domain_source,''),connections.domain_source),source=excluded.source,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=max(connections.upload,excluded.upload),download=max(connections.download,excluded.download),started_at=excluded.started_at,closed_at=coalesce(nullif(excluded.closed_at,''),connections.closed_at),observed_at=excluded.observed_at`, node, c.ID, c.InboundID, c.Inbound, c.InboundType, c.Network, c.Domain, c.Destination, c.DestinationIP, c.DestinationPort, c.RequestedDestination, c.DomainSource, c.Source, c.Outbound, c.OutboundType, string(canonical(chain)), c.Rule, up, down, c.StartedAt, c.ClosedAt, now())
+		d.Exec(`INSERT INTO connections(node_id,connection_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,source_ip,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,destination_ip=excluded.destination_ip,destination_port=excluded.destination_port,requested_destination=coalesce(nullif(excluded.requested_destination,''),connections.requested_destination),domain_source=coalesce(nullif(excluded.domain_source,''),connections.domain_source),source=coalesce(nullif(excluded.source,''),connections.source),source_ip=CASE WHEN excluded.source='' THEN connections.source_ip ELSE excluded.source_ip END,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=max(connections.upload,excluded.upload),download=max(connections.download,excluded.download),started_at=excluded.started_at,closed_at=coalesce(nullif(excluded.closed_at,''),connections.closed_at),observed_at=excluded.observed_at`, node, c.ID, c.InboundID, c.Inbound, c.InboundType, c.Network, c.Domain, c.Destination, c.DestinationIP, c.DestinationPort, c.RequestedDestination, c.DomainSource, c.Source, observedSourceIP(c.Source), c.Outbound, c.OutboundType, string(canonical(chain)), c.Rule, up, down, c.StartedAt, c.ClosedAt, now())
 	}
 
 }

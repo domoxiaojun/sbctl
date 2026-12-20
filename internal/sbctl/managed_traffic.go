@@ -1,0 +1,279 @@
+package sbctl
+
+import (
+	"math/big"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+const managedUsageDays = 90
+
+// Managed counters are node-wide counters keyed by issued user identity. They
+// cannot identify an individual source IP, protocol, port or shared password.
+func isManagedUsageID(id string) bool {
+	return strings.HasPrefix(id, "usr_") && identityRE.MatchString(id)
+}
+
+func recordManagedTraffic(d *DB, node string, prev M, s Snapshot) {
+	if s.SampledAt == nil || (prev != nil && str(prev["ledger_id"]) == s.LedgerID && s.Seq <= integer(prev["seq"])) {
+		return
+	}
+	end := stamp(*s.SampledAt).In(trafficZone)
+	from := end
+	var old Snapshot
+	if prev != nil {
+		decode([]byte(str(prev["document"])), &old)
+	}
+	same := old.SampledAt != nil && old.LedgerID == s.LedgerID
+	if old.SampledAt != nil {
+		from = stamp(*old.SampledAt).In(trafficZone)
+	}
+	if end.Before(from) {
+		return
+	}
+	active := make(map[string]LedgerLocalUser, len(old.ManagedUsers))
+	for _, u := range old.ManagedUsers {
+		if isManagedUsageID(u.Name) {
+			active[u.Name] = u
+		}
+	}
+	delta := map[string][2]uint64{}
+	canCompare := same && s.Quality.Integrity == "ok" && old.Quality.Integrity == "ok" && end.After(from)
+	incomplete := !canCompare || s.Quality.Gaps > old.Quality.Gaps
+	positive := false
+	for _, u := range s.ManagedUsers {
+		if !isManagedUsageID(u.Name) || !canCompare {
+			continue
+		}
+		prior, exists := active[u.Name]
+		up, down := uint64(counter(u.Upload)), uint64(counter(u.Download))
+		if !exists || prior.StartedAt != u.StartedAt {
+			if up != 0 || down != 0 {
+				incomplete = true
+			}
+			continue // first observation never becomes historical usage
+		}
+		oldUp, oldDown := uint64(counter(prior.Upload)), uint64(counter(prior.Download))
+		if up < oldUp || down < oldDown {
+			incomplete = true
+			continue
+		}
+		if up == oldUp && down == oldDown {
+			continue
+		}
+		positive = true
+		delta[u.Name] = [2]uint64{up - oldUp, down - oldDown}
+	}
+	dayFrom := from.Format(time.DateOnly)
+	// Treat the interval as [from,to) for coverage; a sample exactly on the
+	// boundary can still attribute the entire interval to the previous day.
+	last := end
+	if end.After(from) {
+		last = end.Add(-time.Nanosecond)
+	}
+	dayTo := last.Format(time.DateOnly)
+	if dayFrom != dayTo && positive {
+		incomplete = true
+	}
+	cutoff := time.Now().In(trafficZone).AddDate(0, 0, -managedUsageDays+1).Format(time.DateOnly)
+	firstDay := max(dayFrom, cutoff)
+	for day, _ := time.ParseInLocation(time.DateOnly, firstDay, trafficZone); day.Format(time.DateOnly) <= dayTo; day = day.AddDate(0, 0, 1) {
+		left, right := from, end
+		if day.After(left) {
+			left = day
+		}
+		if next := day.AddDate(0, 0, 1); next.Before(right) {
+			right = next
+		}
+		key := day.Format(time.DateOnly)
+		d.Exec(`INSERT INTO managed_usage_coverage(day,node_id,covered_from,covered_to,incomplete) VALUES (?,?,?,?,?)
+    ON CONFLICT(day,node_id) DO UPDATE SET covered_from=min(covered_from,excluded.covered_from),covered_to=max(covered_to,excluded.covered_to),
+    incomplete=max(incomplete,excluded.incomplete,covered_to<excluded.covered_from)`, key, node, connectionTime(left), connectionTime(right), incomplete)
+	}
+	if !canCompare || dayFrom < cutoff {
+		return
+	}
+	for uid, value := range delta {
+		dayByNode := []any{dayFrom, node, uid}
+		isSpan := dayFrom != dayTo
+		if isSpan {
+			dayByNode = []any{dayFrom, dayTo, node, uid}
+		}
+		var row M
+		if isSpan {
+			row = d.One("SELECT upload,download FROM managed_usage_spans WHERE day_from=? AND day_to=? AND node_id=? AND user_id=?", dayByNode...)
+		} else {
+			row = d.One("SELECT upload,download FROM managed_usage_days WHERE day=? AND node_id=? AND user_id=?", dayByNode...)
+		}
+		up := new(big.Int).SetUint64(value[0])
+		down := new(big.Int).SetUint64(value[1])
+		if row != nil {
+			up.Add(up, bytesInt(row["upload"]))
+			down.Add(down, bytesInt(row["download"]))
+		}
+		args := append(dayByNode, up.String(), down.String())
+		if isSpan {
+			// Keep exactly known cross-boundary bytes private. A filter covering the
+			// entire interval can use them once, but no individual day may claim them.
+			d.Exec(`INSERT INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(day_from,day_to,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, args...)
+		} else {
+			d.Exec(`INSERT INTO managed_usage_days(day,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
+      ON CONFLICT(day,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, args...)
+		}
+	}
+}
+
+func (v Views) ManagedUserTraffic(q url.Values) M {
+	start, end := trafficDates(q)
+	node := strings.TrimSpace(q.Get("node"))
+	if node != "" {
+		validIdentity(node)
+	}
+	onDates := !start.IsZero()
+	if onDates && end.Sub(start) > managedUsageDays*24*time.Hour {
+		fail("DATE_RANGE_INVALID", "授权用户用量最多查询 90 天", 422)
+	}
+	reportTime := time.Now()
+	selected := map[string]bool{}
+	if exists(v.Settings.ControlDB) {
+		for _, id := range v.liveNodeIDs(node) {
+			selected[id] = true
+		}
+	}
+	if node != "" {
+		selected[node] = true
+	}
+	sampled := map[string]bool{}
+	totals := map[string]rawManagedTraffic{}
+	incomplete := false
+	result := M{"scope": "cumulative", "from": "", "to": "", "rows": []M{}, "total_users": 0, "sampled_nodes": 0, "selected_nodes": 0, "attribution_incomplete": false}
+	if onDates {
+		result["scope"] = "period"
+		result["from"] = start.Format(time.DateOnly)
+		result["to"] = end.AddDate(0, 0, -1).Format(time.DateOnly)
+	}
+	if !exists(v.Settings.TrafficDB) {
+		result["selected_nodes"] = len(selected)
+		result["attribution_incomplete"] = len(selected) > 0 || onDates
+		return result
+	}
+	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
+		if !onDates {
+			for _, row := range d.Rows("SELECT node_id,document,1 AS current FROM snapshots WHERE (?='' OR node_id=?) UNION ALL SELECT node_id,document,0 AS current FROM ledger_replacements WHERE (?='' OR node_id=?)", node, node, node, node) {
+				id := str(row["node_id"])
+				selected[id] = true
+				var s Snapshot
+				decode([]byte(str(row["document"])), &s)
+				if s.SampledAt == nil {
+					continue
+				}
+				if integer(row["current"]) == 1 {
+					sampled[id] = true
+				}
+				if s.Quality.Integrity != "ok" || s.Quality.HasGap || s.Quality.Gaps > 0 {
+					incomplete = true
+				}
+				mergeManagedUserTotals(totals, parseManagedUsersDoc(str(row["document"])))
+			}
+			return
+		}
+		f, t := start.Format(time.DateOnly), end.Format(time.DateOnly)
+		cutoff := reportTime.In(trafficZone).AddDate(0, 0, -managedUsageDays+1).Format(time.DateOnly)
+		if f < cutoff {
+			incomplete = true
+			f = cutoff
+		}
+		perNode := map[string]map[string]M{}
+		query := " FROM managed_usage_coverage WHERE day>=? AND day<? AND (?='' OR node_id=?)"
+		for _, row := range d.Rows("SELECT day,node_id,covered_from,covered_to,incomplete"+query, f, t, node, node) {
+			id := str(row["node_id"])
+			selected[id] = true
+			if perNode[id] == nil {
+				perNode[id] = map[string]M{}
+			}
+			perNode[id][str(row["day"])] = row
+			if str(row["covered_from"]) != str(row["covered_to"]) {
+				sampled[id] = true
+			}
+		}
+		if len(sampled) == 0 {
+			incomplete = true
+		}
+		for id := range selected {
+			for day := start; day.Before(end); day = day.AddDate(0, 0, 1) {
+				row := perNode[id][day.Format(time.DateOnly)]
+				right := day.AddDate(0, 0, 1)
+				if right.After(reportTime) {
+					right = reportTime.Add(-5 * time.Minute)
+					if right.Before(day) {
+						right = day
+					}
+				}
+				if row == nil || integer(row["incomplete"]) != 0 || str(row["covered_from"]) > connectionTime(day) || str(row["covered_to"]) < connectionTime(right) {
+					incomplete = true
+					break
+				}
+			}
+		}
+		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_days WHERE day>=? AND day<? AND (?='' OR node_id=?) UNION ALL SELECT user_id,upload,download FROM managed_usage_spans WHERE day_from>=? AND day_to<? AND (?='' OR node_id=?)", f, t, node, node, f, t, node, node) {
+			uid := str(row["user_id"])
+			item := totals[uid]
+			if item.Upload == nil {
+				item = rawManagedTraffic{new(big.Int), new(big.Int)}
+			}
+			item.Upload.Add(item.Upload, bytesInt(row["upload"]))
+			item.Download.Add(item.Download, bytesInt(row["download"]))
+			totals[uid] = item
+		}
+	})
+	type rank struct {
+		id      string
+		amounts rawManagedTraffic
+		total   *big.Int
+	}
+	ranked := make([]rank, 0, len(totals))
+	for id, amounts := range totals {
+		if isManagedUsageID(id) {
+			n := new(big.Int).Add(amounts.Upload, amounts.Download)
+			if n.Sign() > 0 {
+				ranked = append(ranked, rank{id, amounts, n})
+			}
+		}
+	}
+	slices.SortFunc(ranked, func(a, b rank) int {
+		if c := b.total.Cmp(a.total); c != 0 {
+			return c
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	result["total_users"] = len(ranked)
+	if len(ranked) > 50 {
+		ranked = ranked[:50]
+	}
+	names := map[string]string{}
+	if len(ranked) > 0 && exists(v.Settings.ControlDB) {
+		ids := make([]any, 0, len(ranked))
+		qMarks := make([]string, 0, len(ranked))
+		for _, item := range ranked {
+			ids = append(ids, item.id)
+			qMarks = append(qMarks, "?")
+		}
+		transaction(v.Settings.ControlDB, false, func(d *DB) {
+			for _, row := range d.Rows("SELECT id,display_name FROM users WHERE id IN ("+strings.Join(qMarks, ",")+")", ids...) {
+				names[str(row["id"])] = str(row["display_name"])
+			}
+		})
+	}
+	rows := make([]M, 0, len(ranked))
+	for _, x := range ranked {
+		rows = append(rows, M{"user_id": x.id, "name": names[x.id], "upload_bytes": x.amounts.Upload.String(), "download_bytes": x.amounts.Download.String()})
+	}
+	result["rows"] = rows
+	result["sampled_nodes"] = len(sampled)
+	result["selected_nodes"] = len(selected)
+	result["attribution_incomplete"] = incomplete || len(sampled) < len(selected)
+	return result
+}

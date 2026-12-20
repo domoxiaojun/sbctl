@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var connectionDimensions = map[string]string{"domains": "domain", "destinations": "destination", "outbounds": "outbound", "rules": "rule", "inbounds": "inbound_tag", "protocols": "inbound_type", "networks": "network", "nodes": "node_id", "destination_ips": "destination_ip", "destination_ports": "destination_port"}
+var connectionDimensions = map[string]string{"domains": "domain", "destinations": "destination", "outbounds": "outbound", "rules": "rule", "inbounds": "inbound_tag", "protocols": "inbound_type", "networks": "network", "nodes": "node_id", "destination_ips": "destination_ip", "source_ips": "source_ip", "destination_ports": "destination_port"}
 var defaultConnectionDimensions = []string{"domains", "destinations", "outbounds", "rules"}
 
 type connectionQuery struct {
@@ -129,6 +129,15 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 		f.conditions += " AND destination_ip<>'' AND destination_ip=?"
 		f.args = append(f.args, ip.Unmap().String())
 	}
+	if val := q.Get("source_ip"); val != "" {
+		ip, err := netip.ParseAddr(val)
+		if err != nil || ip.IsUnspecified() {
+			fail("INVALID_REQUEST", "来源 IP 无效", 422)
+		}
+		f.conditions += " AND source_ip<>'' AND source_ip=?"
+		f.args = append(f.args, ip.WithZone("").Unmap().String())
+	}
+
 	return f
 }
 
@@ -199,6 +208,10 @@ func (f connectionQuery) groups(d *DB, dim string, start, end time.Time) iter.Se
 				pattern = "%Y-%m-%dT%H:00:00+08:00"
 			}
 			expr = "strftime('" + pattern + "',substr(started_at,1,19),'+8 hours')"
+		case "source_ips_unattributed":
+			expr = "''"
+			groupBy = ""
+			extra = " AND source_ip=''"
 		case "destination_ports":
 			extra = " AND destination_port>0"
 			expr = "CAST(destination_port AS TEXT)"
@@ -398,6 +411,9 @@ func (v Views) TrafficConnections(q url.Values) M {
 	if f.trend != "" {
 		result["trend"] = []M{}
 	}
+	if slices.Contains(f.dimensions, "source_ips") {
+		result["source_ip_unattributed"] = M{"connections": int64(0), "upload_bytes": "0", "download_bytes": "0"}
+	}
 	if !exists(v.Settings.TrafficDB) {
 		return result
 	}
@@ -452,6 +468,13 @@ func (v Views) TrafficConnections(q url.Values) M {
 			}
 			summary[dim] = items
 		}
+		if slices.Contains(f.dimensions, "source_ips") {
+			for g := range f.reportGroups(d, "source_ips_unattributed", cut, baseKey) {
+				item := g.item()
+				delete(item, "name")
+				result["source_ip_unattributed"] = item
+			}
+		}
 		gapSQL := "SELECT coalesce(max(history_gap),0) FROM connection_cursors"
 		gapArgs := []any{}
 		if node := q.Get("node"); node != "" {
@@ -478,7 +501,7 @@ func (v Views) TrafficConnections(q url.Values) M {
 			item["chain"] = chain
 			item["upload_bytes"] = fmt.Sprint(r["upload"])
 			item["download_bytes"] = fmt.Sprint(r["download"])
-			for _, k := range []string{"destination_ip", "requested_destination", "domain_source"} {
+			for _, k := range []string{"destination_ip", "source_ip", "requested_destination", "domain_source"} {
 				if str(r[k]) != "" {
 					item[k] = r[k]
 				}

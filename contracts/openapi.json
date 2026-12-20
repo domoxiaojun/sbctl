@@ -3112,6 +3112,14 @@
             }
           },
           {
+            "name": "source_ip",
+            "in": "query",
+            "description": "Exact normalized client source IP, without its ephemeral port.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "outbound_type",
             "in": "query",
             "schema": {
@@ -4567,7 +4575,7 @@
               }
             }
           },
-              "404": {
+          "404": {
             "description": "Not Found",
             "content": {
               "application/json": {
@@ -5346,6 +5354,58 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/api/v1/traffic/managed-users": {
+      "get": {
+        "operationId": "get__traffic_managed_users",
+        "summary": "Rank authorized-user traffic using node-wide private counters",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManagedUserTrafficReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Origin or CSRF rejected"
+          },
+          "422": {
+            "description": "Invalid request"
           }
         }
       }
@@ -8024,6 +8084,9 @@
           "download_bps": {
             "type": "integer",
             "minimum": 0
+          },
+          "source_ip": {
+            "type": "string"
           }
         },
         "required": [
@@ -8145,6 +8208,12 @@
                 "items": {
                   "$ref": "#/components/schemas/TrafficConnectionSummary"
                 }
+              },
+              "source_ips": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
               }
             },
             "required": [
@@ -8196,6 +8265,29 @@
               ],
               "additionalProperties": false
             }
+          },
+          "source_ip_unattributed": {
+            "type": "object",
+            "properties": {
+              "connections": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "upload_bytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              "download_bytes": {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              }
+            },
+            "required": [
+              "connections",
+              "upload_bytes",
+              "download_bytes"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -11447,6 +11539,79 @@
         "required": [
           "updated",
           "user_ids"
+        ],
+        "additionalProperties": false
+      },
+      "ManagedUserTrafficReport": {
+        "type": "object",
+        "properties": {
+          "scope": {
+            "type": "string",
+            "enum": [
+              "cumulative",
+              "period"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "rows": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "user_id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "upload_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "download_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              },
+              "required": [
+                "user_id",
+                "name",
+                "upload_bytes",
+                "download_bytes"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "total_users": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sampled_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "selected_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "attribution_incomplete": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "scope",
+          "from",
+          "to",
+          "rows",
+          "total_users",
+          "sampled_nodes",
+          "selected_nodes",
+          "attribution_incomplete"
         ],
         "additionalProperties": false
       }

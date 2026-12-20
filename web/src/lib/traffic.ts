@@ -11,6 +11,7 @@ export const trafficViews = [
  { value: 'live', label: '实时' },
  { value: 'minutes', label: '分钟' },
  { value: 'connections', label: '历史连接' },
+ { value: 'managed-users', label: '授权用户' },
  { value: 'ledger', label: '用量账本' },
 ] as const
 export type TrafficView = (typeof trafficViews)[number]['value']
@@ -56,6 +57,12 @@ export function updateTrafficSearch(previous: TrafficFilters, next: TrafficFilte
   ...next,
  }
 }
+// Start a fresh attribution drill-down: only the ledger row and its date
+// scope should constrain the result, not any earlier connection filters.
+export function sourceIpDrill(node: string, inbound: string, dates: Pick<TrafficFilters, 'from' | 'to'>): TrafficFilters {
+ return { traffic_view: 'connections', node, conn_inbound: inbound, from: dates.from, to: dates.to, conn_dimension: 'source_ips', conn_metric: 'bytes', conn_sort: 'bytes' }
+}
+
 export function calendarDate(value = Date.now()) { return new Date(value + 8 * 3600_000).toISOString().slice(0, 10) }
 export function presetDates(preset: string, now = Date.now()) {
  const today = calendarDate(now)
@@ -73,6 +80,12 @@ export function dateError(from?: string, to?: string) {
  if (to > calendarDate()) return '结束日期不能晚于今天。'
  if (Date.parse(to) - Date.parse(from) > 365 * 86400_000) return '一次最多查询 366 天。'
  return ''
+}
+export function trafficViewDateError(from?: string, to?: string, mode: 'ledger' | 'connections' | 'managed-users' = 'ledger') {
+ const invalid = dateError(from, to)
+ if (invalid || !from || !to || mode === 'ledger') return invalid
+ if (Date.parse(to) - Date.parse(from) < 90 * 86_400_000) return ''
+ return mode === 'connections' ? '连接明细最多查询 90 天。' : '授权用户用量最多查询 90 天。'
 }
 // 按小时趋势一次最多 7 天；未选日期时服务端返回最近两天。
 export function hourlyAllowed(from?: string, to?: string) {

@@ -114,7 +114,7 @@ GitHub 的 [Compose 接入验收](../../.github/workflows/compose-onboarding.yml
 
 ### 流量统计范围
 
-“流量统计”默认显示协议入口，可切换到“节点本地用户”与“出站”。自 v0.10.6 起统计明细、连接排行榜与历史文件仅归属协议入口、出站与本地命名用户；而在配额统计层面，主控仍独立汇总 `managed_users` 与重置基线以支持用户配额告警、超额自动禁用与订阅 `Subscription-Userinfo`。yxvmhk 等受管节点的所有入站（如 AnyTLS、TUIC、VMess、VLESS、Hysteria2、Trojan、Shadowsocks 及 direct 转发）均纳入统计；direct 表示本机转发入口，不推断远端个人身份，可选网卡采样另见上文。
+“流量统计”默认显示协议入口，可切换到“节点本地用户”与“出站”。历史连接可按来源 IP 查看观测到的对端，但不会将 IP 关联到授权用户。授权用户用量在单独的管理员视图按节点和日期显示，新日期明细不进入既有导出；在配额统计层面，主控仍独立汇总 `managed_users` 与重置基线以支持用户配额告警、超额自动禁用与订阅 `Subscription-Userinfo`。yxvmhk 等受管节点的所有入站（如 AnyTLS、TUIC、VMess、VLESS、Hysteria2、Trojan、Shadowsocks 及 direct 转发）均纳入统计；direct 表示本机转发入口，不推断远端个人身份，可选网卡采样另见上文。
 
 受控接管和后续授权发布会保留所有已有凭据、监听与路由，为无标签入口补充稳定 tag，为支持独立显示名的无名用户补充 name，并通过 sbctl 原生 Unix socket 读取全入口、节点本地命名用户和连接生命周期计数。系统探针不计入本地用户用量，但会计入入口总量。共享密码或无独立身份的连接只归属入口；节点本地用户不会因此获得 sbctl 管理授权。
 
