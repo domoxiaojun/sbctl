@@ -19,7 +19,7 @@ go run ./cmd/sbctl help   # 主控子命令
 go run ./cmd/sbctl export-openapi /tmp/openapi.json
 ```
 
-前端（`web/`，Node 26.12.1 见 `.node-version`，pnpm 12.18.0 见 `packageManager`）。PATH 上没有 pnpm 或版本不符时，用 `npm exec --yes --package=pnpm@12.18.0 -- pnpm <命令>`：
+前端（`web/`，Node 26.15.1 见 `.node-version`，pnpm 12.29.0 见 `packageManager`）。PATH 上没有 pnpm 或版本不符时，用 `npm exec --yes --package=pnpm@12.29.0 -- pnpm <命令>`：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -44,7 +44,7 @@ e2e 自行启动 `15186`（开发版）和 `14186`（生产预览，读 `web/dis
 
 `cmd/sbctl` 是主控唯一二进制入口（原宿主机 `cmd/sbctl-node`、SSH 固定命令、双 Linux 账号与 `guard.sh` 已彻底移除）。受管 VPS 只需运行单个自研 `sing-box` 容器（`ghcr.io/domoxiaojun/sing-box:latest`，或由 `allowed_agent_image_prefixes` 许可的私有仓库摘要镜像，设置 `SBCTL_CONTROL_URL` 与 `SBCTL_NODE_ID`，首次用一次性 `SBCTL_REGISTRATION_CODE` 自动换取持久化 Token）。
 
-主控默认以两个最小隔离 Compose 服务运行（`ops/controller/compose.yaml`，附全套生产模板 `bootstrap-controller.sh`、`backup-docker.sh`、`nginx-site.example.conf`、`Caddyfile.example`）：
+主控默认以两个最小隔离 Compose 服务运行（`ops/controller/compose.yaml`，附 `bootstrap-controller.sh`、`backup-docker.sh`，不内置 Nginx/Caddy，直接对接外部 1Panel 等 HTTPS 反代）：
 
 | 服务 | 子命令 | 读写与健康探针 |
 | --- | --- | --- |
@@ -53,7 +53,7 @@ e2e 自行启动 `15186`（开发版）和 `14186`（生产预览，读 `web/dis
 
 ### 主控到节点：零轮询 AgentHub 长连接信道
 
-受管 `sing-box` 容器内的 `common/sbctlagent.Supervisor` 经 Tailscale 主动连接 `/api/v1/agent/{register,poll,receipt,telemetry}`。`control_agent.go` 的 `AgentHub` 使用 Go 内存 channel 在命令入队和回执到达时瞬时唤醒（零 SQLite 轮询空转），不再存在 SSH 回退通道。
+受管 `sing-box` 容器内的 `common/sbctlagent.Supervisor` 经公网 HTTPS（按 `agent_allowed_cidrs` 白名单与节点登记 IP 校验，亦兼容可选私网隧道）主动连接 `/api/v1/agent/{register,poll,receipt,telemetry}`。`control_agent.go` 的 `AgentHub` 使用 Go 内存 channel 在命令入队和回执到达时瞬时唤醒（零 SQLite 轮询空转），不再存在 SSH 回退通道。
 - **零停机与热重载**：仅变更用户凭据时优先经 `UpdateSBCTLUsers` 在内存中无中断增量同步（AnyTLS、TUIC 等）；修改端口、路由、DNS 或受管协议 Matrix（已扩展支持 AnyTLS、TUIC、VLESS、VMess、Shadowsocks、Hysteria2、Trojan 等核心协议）时，先持久化当前周期流量与连接增量再在进程内预检并热替换 `Box` 实例，失败自动回滚。
 - **实时速率与多维统计**：`common/sbctlstats` 在内存中维护滑动窗口上下行速率（`upload_bps`/`download_bps`）与活跃连接快照；无管理员在线查看时每 5 秒上报，有 SSE 订阅者（`GET /api/v1/traffic/live/stream`）时自动切换至 1.5 秒高频推送。支持协议入口（`inbounds`）、出站分流（`outbounds`）与节点本地命名用户（`local`）三维度累计与小时/日/月趋势，连接明细 Top 排行榜默认按总字节排序（`rank_by=bytes`），并支持节点月流量账单配额（`node_billing`）、用户月度/总配额与阈值告警（Webhook 支持 `user-quota` 类别）。
 

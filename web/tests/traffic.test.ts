@@ -238,3 +238,17 @@ it('授权用户演示的节点、截止日期和空档独立，历史空档不�
  const old = demoManagedUserTraffic(seed, new URLSearchParams({ node:'sg-01', from:'2026-11-01', to:'2026-11-05' }), now)
  expect(old).toMatchObject({ scope:'period', selected_nodes:1, sampled_nodes:0, attribution_incomplete:true, rows:[] })
 })
+
+it('连接分析辅助计算安全处理 BigInt、零分母和持续时长', async () => {
+ const { averageBytes, formatDuration, sharePercent } = await import('../src/lib/connection-analysis')
+ expect(sharePercent(0n, 0n)).toBe(0)
+ expect(sharePercent(100n, 400n)).toBe(25)
+ expect(sharePercent(9007199254740993n, 9007199254740993n)).toBe(100)
+ expect(averageBytes(0n, 0)).toBe('0')
+ expect(averageBytes(10240n, 4)).toBe('2560')
+ expect(formatDuration('2026-12-23T10:00:00Z', '2026-12-23T10:00:00Z')).toBe('<1s')
+ expect(formatDuration('2026-12-23T10:00:00Z', '2026-12-23T10:00:20Z')).toBe('20s')
+ expect(formatDuration('2026-12-23T10:00:00Z', '2026-12-23T10:01:28Z')).toBe('1m 28s')
+ expect(formatDuration('2026-12-23T10:00:00Z', '2026-12-23T12:15:00Z')).toBe('2h 15m')
+ expect(formatDuration('2026-12-23T10:00:00Z', '')).toBe('')
+})

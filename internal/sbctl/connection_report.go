@@ -407,7 +407,7 @@ func (v Views) TrafficConnections(q url.Values) M {
 	for _, key := range f.dimensions {
 		summary[key] = []M{}
 	}
-	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now()}
+	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now()}
 	if f.trend != "" {
 		result["trend"] = []M{}
 	}
@@ -475,13 +475,21 @@ func (v Views) TrafficConnections(q url.Values) M {
 				result["source_ip_unattributed"] = item
 			}
 		}
-		gapSQL := "SELECT coalesce(max(history_gap),0) FROM connection_cursors"
+		gapSQL := "SELECT node_id FROM connection_cursors WHERE history_gap<>0"
 		gapArgs := []any{}
 		if node := q.Get("node"); node != "" {
-			gapSQL += " WHERE node_id=?"
+			gapSQL += " AND node_id=?"
 			gapArgs = append(gapArgs, node)
 		}
-		result["history_gap"] = integer(d.Value(gapSQL, gapArgs...)) != 0
+		gapSQL += " ORDER BY node_id"
+		gapNodes := []string{}
+		for _, r := range d.Rows(gapSQL, gapArgs...) {
+			if id := str(r["node_id"]); id != "" {
+				gapNodes = append(gapNodes, id)
+			}
+		}
+		result["history_gap"] = len(gapNodes) > 0
+		result["history_gap_nodes"] = gapNodes
 		args := append(f.bounds(f.start, f.end), f.size, (f.page-1)*f.size)
 		pageRange := connectionRange
 		if f.sortMetric != "started_at" && f.conditions == "" && f.end.Sub(f.start) >= 30*24*time.Hour && (f.page-1)*f.size < 4096 {

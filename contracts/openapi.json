@@ -8227,6 +8227,12 @@
           "history_gap": {
             "type": "boolean"
           },
+          "history_gap_nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "upload_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
@@ -8318,6 +8324,9 @@
           },
           "download_bytes": {
             "type": "string"
+          },
+          "geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
           }
         },
         "required": [

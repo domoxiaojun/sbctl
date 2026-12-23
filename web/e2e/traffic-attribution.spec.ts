@@ -34,3 +34,49 @@ for (const width of [375, 1440]) test(`入口直达来源 IP，授权账号按�
   await expect(managed.getByText(/用户记录不完整/)).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })
+
+for (const width of [375, 1440]) test(`单域名集中提示、精确缺口节点与多维下钻联动 ${width}px`, async ({ page }) => {
+  await page.setViewportSize({ width, height: 980 })
+  const started = '2026-12-23T02:47:31Z', closed = '2026-12-23T02:48:59Z'
+  await page.route('**/api/v1/**', route => {
+    const url = new URL(route.request().url())
+    if (url.pathname.endsWith('/session')) return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test' } })
+    if (url.pathname.endsWith('/nodes')) return route.fulfill({ json: { items: [{ id: 'stonehk', name: '香港中转' }], total: 1, page: 1, page_size: 50 } })
+    if (url.pathname.endsWith('/traffic/connections')) {
+      const dim = url.searchParams.get('summary_by') || 'source_ips'
+      return route.fulfill({ json: {
+        items: [{
+          node_id: 'stonehk', connection_id: 'c1', inbound_id: 'inb_1', inbound: 'anytls-sg', inbound_type: 'direct',
+          network: 'tcp', domain: 'sgv4.domob.org', domain_source: 'requested', destination: 'sgv4.domob.org:5443',
+          destination_port: 5443, source: '198.51.100.10:51234', source_ip: '198.51.100.10',
+          outbound: 'hkt', outbound_type: 'shadowsocks', chain: ['hkt'], rule: '',
+          upload_bytes: '1048576', download_bytes: '9437184', started_at: started, closed_at: closed,
+        }],
+        total: 2, page: 1, page_size: 20, retention_days: 90,
+        from: '2026-12-22T03:00:00Z', to: '2026-12-23T03:00:00Z', as_of: '2026-12-23T03:00:00Z',
+        upload_bytes: '1048576', download_bytes: '9437184',
+        history_gap: true, history_gap_nodes: ['stonehk'],
+        trend: [{ timestamp: '2026-12-23T10:00:00+08:00', connections: 2, upload_bytes: '1048576', download_bytes: '9437184' }],
+        summary: {
+          domains: [{ name: 'sgv4.domob.org', connections: 2, upload_bytes: '1048576', download_bytes: '9437184' }],
+          destinations: [], outbounds: [], rules: [],
+          ...(dim === 'source_ips' ? { source_ips: [{ name: '198.51.100.10', connections: 2, upload_bytes: '1048576', download_bytes: '9437184', geo: { source: 'ipip', country: '中国', country_code: 'CN', subdivision: '广东省', city: '深圳市' } }] } : {}),
+        },
+      } })
+    }
+    return route.fulfill({ status: 404, json: { code: 'NOT_FOUND', message: 'test' } })
+  })
+  await page.goto('http://127.0.0.1:14186/usage?traffic_view=connections&conn_dimension=domains')
+  const details = page.getByRole('region', { name: '连接明细', exact: true })
+  await expect(details).toContainText('节点 香港中转 曾出现连接采集缺口')
+  await expect(details).toContainText('当前仅归属到 1 个域名')
+  await expect(details).toContainText('100%')
+  await expect(details).not.toContainText('目标 IP 未知')
+  await expect(details).not.toContainText('规则未知')
+  await details.getByRole('button', { name: '按来源 IP', exact: true }).click()
+  await expect(details.getByRole('heading', { name: '热门来源 IP' })).toBeVisible()
+  await expect(details.getByRole('button', { name: '筛选来源 IP 198.51.100.10' })).toContainText('中国 · 广东省 · 深圳市')
+  await details.getByRole('button', { name: '筛选来源 IP 198.51.100.10' }).click()
+  await expect(details.getByRole('button', { name: '移除来源 IP条件' })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})

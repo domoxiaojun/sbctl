@@ -397,6 +397,7 @@ func TestProductionBatchCreateUsersAndPublish(t *testing.T) {
 
 func TestProductionLedgerReplacementAndTLSCheck(t *testing.T) {
 	c := testControl(t)
+	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	CreateAdmin(c.Settings, "admin", "管理员", "only-a-test-password")
 	reg := c.CreateAgentRegistration("admin", "e2e-ledger-agent-reg1", "node_hk")
@@ -573,6 +574,7 @@ func TestProductionLedgerReplacementAndTLSCheck(t *testing.T) {
 
 func TestProductionReadinessHealthBackupAndOpenAPIContracts(t *testing.T) {
 	c := testControl(t)
+	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	c.Settings.BackupDir = filepath.Join(t.TempDir(), "backups")
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	CreateAdmin(c.Settings, "admin", "管理员", "only-a-test-password")

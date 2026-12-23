@@ -52,7 +52,11 @@ func TestOfflineConnectionGeoUsesActualDualStackReaders(t *testing.T) {
 		{"destination": "not-looked-up.test:443"},
 		{"destination": "[::ffff:11.0.0.3]:443"}, // legacy literal and mapped IPv4
 	}
-	report := M{"items": items, "total": 5, "upload_bytes": "12"}
+	summary := M{
+		"source_ips":      []M{{"name": "2600:1234::3"}, {"name": "100.64.1.2"}},
+		"destination_ips": []M{{"name": "81.2.69.142"}, {"name": "2001:218::1"}},
+	}
+	report := M{"items": items, "summary": summary, "total": 5, "upload_bytes": "12"}
 	g.annotate(report)
 	status := mapping(report["ip_geolocation"])
 	if status["world"] != "ready" || status["china_ipv4"] != "ready" || status["china_ipv6"] != "ready" {
@@ -76,6 +80,12 @@ func TestOfflineConnectionGeoUsesActualDualStackReaders(t *testing.T) {
 	if items[1]["source_geo"] != nil || items[2]["source_geo"] != nil || items[3]["destination_geo"] != nil ||
 		report["total"] != 5 || report["upload_bytes"] != "12" || items[0]["destination"] != "must-not-be-resolved.test:443" {
 		t.Fatalf("geo enriched a non-public address or altered the report: %v", report)
+	}
+	srcRanks := summary["source_ips"].([]M)
+	dstRanks := summary["destination_ips"].([]M)
+	if mapping(srcRanks[0]["geo"])["city"] != "深圳" || srcRanks[1]["geo"] != nil ||
+		mapping(dstRanks[0]["geo"])["country_code"] != "GB" || mapping(dstRanks[1]["geo"])["country_code"] != "JP" {
+		t.Fatalf("unexpected ranking geo enrichment: src=%v dst=%v", srcRanks, dstRanks)
 	}
 }
 

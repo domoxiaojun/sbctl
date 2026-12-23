@@ -416,7 +416,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
         <h2>节点资料</h2>
         <dl>
           <KeyValue label="节点 ID"><code className="wrap-anywhere">{n.id}</code></KeyValue>
-          <KeyValue label="Tailscale 地址"><code className="wrap-anywhere">{n.management_address}</code></KeyValue>
+          <KeyValue label="管理 IP"><code className="wrap-anywhere">{n.management_address}</code></KeyValue>
           <KeyValue label="公网端点"><code className="wrap-anywhere">{n.public_host || '—'}</code></KeyValue>
           <KeyValue label="内核版本">sing-box {n.version}</KeyValue>
           {n.agent_version && <KeyValue label="Agent 版本">{n.agent_version}</KeyValue>}

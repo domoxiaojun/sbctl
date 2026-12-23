@@ -76,13 +76,17 @@ run_bootstrap() {
     [ "$(id -u)" = 0 ] || fail_install '请在目标 VPS 的 root 终端执行此命令。'
     command -v flock >/dev/null || fail_install '缺少 flock，请安装 VPS 发行版提供的 util-linux。'
     vps_docker compose version >/dev/null || fail_install '请先在 VPS 安装并启用 Docker Compose。'
-    # Check the selected management address on the host before creating state.
-    addresses=$(ip -o addr show dev tailscale0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}') || addresses=""
-    if [ -z "$addresses" ] && command -v tailscale >/dev/null 2>&1; then
-        addresses=$(tailscale ip 2>/dev/null) || addresses=""
+    # If the node uses a local overlay interface such as tailscale0 and the
+    # management address is bound to it, verify the host matches; public/EIP-NAT
+    # VPS hosts do not require Tailscale or a local interface match.
+    if ip link show dev tailscale0 >/dev/null 2>&1; then
+        ts_addresses=$(ip -o addr show dev tailscale0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}') || ts_addresses=""
+        case "$management_address" in
+            100.6[4-9].*|100.[7-9][0-9].*|100.1[0-1][0-9].*|100.12[0-7].*|fd7a:115c:a1e0:*)
+                printf '%s\n' "$ts_addresses" | grep -Fxq -- "$management_address" || fail_install '本机 Tailscale 地址与所选 VPS 不符。'
+                ;;
+        esac
     fi
-    [ -n "$addresses" ] || fail_install '未找到 tailscale0 或 Tailscale 地址，请先将此 VPS 接入 Tailscale。'
-    printf '%s\n' "$addresses" | grep -Fxq -- "$management_address" || fail_install '本机 Tailscale 地址与所选 VPS 不符。'
     for dir in "$project_dir" "$config_dir" "$state_dir"; do
         [ "$(realpath -m -- "$dir")" = "$dir" ] || fail_install "目录包含符号链接：$dir"
     done

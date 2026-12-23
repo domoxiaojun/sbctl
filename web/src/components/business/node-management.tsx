@@ -371,14 +371,14 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const handleEnroll = (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    if (!draft.connection.address.trim()) { setError('请输入节点 Tailscale 管理地址'); return }
+    if (!draft.connection.address.trim()) { setError('请输入节点管理 IP 地址'); return }
     if (trafficInterface && (!/^[A-Za-z0-9_.-]{1,15}$/.test(trafficInterface) || ['.', '..'].includes(trafficInterface))) { setError('请填写单个 Linux 网卡名（最多 15 个字符）。'); return }
     enrollMutation.mutate()
   }
   const review = (e: FormEvent) => {
     e.preventDefault()
     setError('')
-    if (!draft.connection.address.trim()) { setError('请输入 Tailscale 管理地址'); return }
+    if (!draft.connection.address.trim()) { setError('请输入节点管理 IP 地址'); return }
     submit.mutate('inspect')
   }
   const configure = (e: FormEvent) => {
@@ -409,7 +409,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
 
     {step === 1 && (mode !== 'enroll' || !enrolled) && <section className="panel p-6 mb-5">
       <div className="flex items-center justify-between gap-3 mb-4">
-        <div><h2>从 Tailscale 发现</h2><p className="text-sm text-muted-foreground mt-1">选择主机，或在下方手动填写 Tailscale 管理地址。</p></div>
+        <div><h2>已发现主机（可选）</h2><p className="text-sm text-muted-foreground mt-1">选择已发现主机，或在下方直接手动填写节点公网或内网管理 IP。</p></div>
         <Button variant="outline" aria-label="刷新发现主机" disabled={discovery.isFetching} onClick={() => discovery.refetch()}><RefreshCw className={discovery.isFetching ? 'animate-spin' : ''} /></Button>
       </div>
       {discovery.isPending ? <p role="status" className="text-sm text-muted-foreground">正在读取主机…</p> : discovery.error ? <p role="alert" className="field-error">{discovery.error.message}，仍可手动添加。</p> : <>
@@ -424,7 +424,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
         {!enrolled && <form className="panel p-6 space-y-5" onSubmit={handleEnroll}>
           <h2>部署到 VPS</h2>
           <div className="grid gap-5 sm:grid-cols-2">
-            <Field name="enroll-address" label="Tailscale 管理地址" value={draft.connection.address} onChange={connection} required placeholder="100.70.0.10" />
+            <Field name="enroll-address" label="节点管理 IP" value={draft.connection.address} onChange={connection} required placeholder="198.51.100.10" hint="填写节点出口公网 IP（或私网 IP），并确保已加入主控 agent_allowed_cidrs 白名单。" />
             <Field name="enroll-name" label="节点名称" value={draft.name} onChange={v => update('name', v)} required placeholder="香港 01" />
             <div className="field"><Label htmlFor="enroll-group-choice">节点组</Label><select id="enroll-group-choice" className="h-10 rounded-md border bg-background px-3 text-sm" value={draft.group_id} onChange={e => {
               const id = e.target.value
@@ -504,7 +504,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
             {!firstTLS && !presets.some(p => p.protocol === 'vless_reality' || p.protocol === 'shadowsocks_2022') && <Field name="enroll-public-host" label="公网地址或域名（可选）" value={draft.public_host} onChange={v => update('public_host', v)} />}
             <Field name="enroll-interface" label="VPS 公网网卡（可选）" value={trafficInterface} onChange={v => { setTrafficInterface(v); setSubmitKey(crypto.randomUUID()) }} placeholder="例如 ens3" hint="填写这台 VPS 的实际接口名。留空关闭网卡计量，使用前需选用支持网卡上报的节点镜像。" />
             <Field name="enroll-config-dir" label="配置目录" value={draft.config_dir} onChange={v => update('config_dir', v)} required />
-            <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrlTouched(true); setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} required hint="VPS 需要能经 Tailscale 访问此地址。" />
+            <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrlTouched(true); setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} required hint="公网地址必须使用 HTTPS（由 1Panel 等外部反代提供 TLS）。" />
           </div><div className="mt-4"><BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(crypto.randomUUID()) }} /></div></details>
           {(error || enrollMutation.error) && <p role="alert" className="field-error">{error || enrollMutation.error?.message}</p>}
           <div className="flex justify-end"><Button type="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>
@@ -524,7 +524,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
           <form className="panel p-6 space-y-5" onSubmit={review}>
             <h2>控制通道与容器</h2>
             <div className="grid gap-5 sm:grid-cols-2">
-              <Field name="node-address" label="Tailscale 管理地址" value={draft.connection.address} onChange={connection} required placeholder="100.70.0.10" />
+              <Field name="node-address" label="节点管理 IP" value={draft.connection.address} onChange={connection} required placeholder="198.51.100.10" />
               <Field name="node-container" label="容器名称" value={draft.container} onChange={v => update('container', v)} placeholder="sing-box" hint="单容器默认名称为 sing-box。" />
               <Field name="node-config-dir" label="配置目录" value={draft.config_dir} onChange={v => update('config_dir', v)} required hint="支持 /etc/sing-box、/opt/sing-box、/opt/sbctl/managed 下的目录。" />
               <Field name="node-public-host" label="公网地址或域名（可选）" value={draft.public_host} onChange={v => update('public_host', v)} placeholder="hk.example.com" />
@@ -732,6 +732,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
               const readOnly = multiGroup && (key === 'group_id' || key === 'group_name')
               return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个分组，请在节点列表页「分组编排」中调整组成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(crypto.randomUUID()) }} required />
             })}
+            <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="VPS 更换出口公网 IP 时可在此同步更新，并记得在主控 agent_allowed_cidrs 中放行新 IP。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(crypto.randomUUID()) }} required />
           </div>
           <BillingEditor key={nodeId + String(intent?.version)} billing={billing} onChange={b => { setBilling(b); setMetadataKey(crypto.randomUUID()) }} />
           {staleNotice}

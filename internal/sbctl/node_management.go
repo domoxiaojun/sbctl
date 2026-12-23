@@ -3,7 +3,6 @@ package sbctl
 import (
 	"fmt"
 	"net/netip"
-	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -339,10 +338,7 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 	if baseURL == "" && len(c.Settings.AllowedOrigins) > 0 {
 		baseURL = strings.TrimRight(c.Settings.AllowedOrigins[0], "/")
 	}
-	u, err := url.Parse(baseURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || !match(`^[A-Za-z0-9.:-]+$`, u.Hostname()) || u.Path != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
-		fail("INVALID_REQUEST", "请填写节点可访问的 HTTP 或 HTTPS 主控地址", 422)
-	}
+	validateAgentControlURL(baseURL)
 	reqBody := M{"draft": draft, "billing": billing, "control_url": baseURL}
 	if options.TrafficInterface != "" {
 		reqBody["traffic_interface"] = options.TrafficInterface
@@ -362,7 +358,7 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			return
 		}
 		if other := d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", draft.Connection.Address, draft.ID); other != nil {
-			fail("NODE_EXISTS", "该 Tailscale 地址已绑定其他节点", 409)
+			fail("NODE_EXISTS", "该管理地址已绑定其他节点", 409)
 		}
 		existing := d.One("SELECT id FROM nodes WHERE id=?", draft.ID)
 		if existing != nil {
@@ -400,6 +396,12 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft NodeDraft, billing ...*NodeBilling) M {
 	draft.ID = id
 	validateNodeLabels(draft)
+	var updatedConn *NodeConnection
+	if strings.TrimSpace(draft.Connection.Address) != "" {
+		parsed := parseConnection(draft.Connection)
+		updatedConn = &parsed
+		draft.Connection = parsed
+	}
 	var bill *NodeBilling
 	if len(billing) > 0 && billing[0] != nil {
 		bCopy := *billing[0]
@@ -412,11 +414,12 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		body["billing"] = bill
 	}
 	var out M
+	addressChanged := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if out = c.replay(d, actor, key, path, body); out != nil {
 			return
 		}
-		n := d.One("SELECT n.id,COALESCE(m.version,0) AS version FROM nodes n LEFT JOIN node_management m ON n.id=m.node_id WHERE n.id=?", id)
+		n := d.One("SELECT n.id,n.management_address,n.connection_json,COALESCE(m.version,0) AS version FROM nodes n LEFT JOIN node_management m ON n.id=m.node_id WHERE n.id=?", id)
 		if n == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
@@ -427,7 +430,20 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 			fail("NODE_BUSY", "节点接管任务进行中，请稍后编辑", 409)
 		}
 		preserveGroups := checkGroupChange(d, id, draft.GroupID)
-		d.Exec("UPDATE nodes SET name=?,region=?,location=? WHERE id=?", draft.Name, draft.Region, draft.Location, id)
+		if updatedConn != nil && updatedConn.Address != str(n["management_address"]) {
+			if other := d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", updatedConn.Address, id); other != nil {
+				fail("NODE_EXISTS", "该管理地址已绑定其他节点", 409)
+			}
+			var existingConn NodeConnection
+			_ = Attempt(func() { decode([]byte(str(n["connection_json"])), &existingConn) })
+			if existingConn.Version != "" && updatedConn.Version == "1.14.4-sbctl.6" {
+				updatedConn.Version = existingConn.Version
+			}
+			d.Exec("UPDATE nodes SET name=?,region=?,location=?,management_address=?,connection_json=? WHERE id=?", draft.Name, draft.Region, draft.Location, updatedConn.Address, string(canonical(updatedConn)), id)
+			addressChanged = true
+		} else {
+			d.Exec("UPDATE nodes SET name=?,region=?,location=? WHERE id=?", draft.Name, draft.Region, draft.Location, id)
+		}
 		if !preserveGroups {
 			d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
 			d.Exec("DELETE FROM group_nodes WHERE node_id=?", id)
@@ -439,9 +455,16 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,?, '{}') ON CONFLICT(node_id) DO UPDATE SET version=excluded.version", id, version+1)
 		out = M{"saved": true, "version": version + 1}
 		c.remember(d, actor, key, path, body, out, 200, false)
-		audit(d, actor, "edit_node", id, "修改节点资料与计费规则")
+		summary := "修改节点资料与计费规则"
+		if addressChanged {
+			summary = "修改节点资料、管理 IP 与计费规则"
+		}
+		audit(d, actor, "edit_node", id, summary)
 	})
 	c.hub().invalidateAgentAuth(id)
+	if addressChanged {
+		NewWorker(c, nil).ExportInventory()
+	}
 	return out
 }
 func (w *Worker) ClaimNodeJob() M {
@@ -692,7 +715,7 @@ func (c *Control) Discovery() M {
 	var snapshot M
 	err := Attempt(func() { snapshot = object(read(c.Settings.DiscoveryFile)) })
 	if err != nil {
-		return M{"available": false, "sampled_at": nil, "hosts": []M{}, "message": "发现服务尚未配置，可手动输入 Tailscale 地址"}
+		return M{"available": false, "sampled_at": nil, "hosts": []M{}, "message": "发现服务尚未配置，可直接手动输入节点公网或内网管理 IP"}
 	}
 	sample := str(snapshot["sampled_at"])
 	fresh := false
@@ -709,7 +732,7 @@ func (c *Control) Discovery() M {
 		h["node_id"] = known[str(h["address"])]
 		hosts = append(hosts, h)
 	}
-	message := "已读取 Tailscale 主机"
+	message := "已读取发现主机"
 	if !fresh {
 		message = "发现快照已过期，请检查主控发现服务"
 	}
@@ -721,7 +744,7 @@ func (c *Control) Onboarding() M {
 		"instructions": []string{
 			"在控制台填写节点信息并生成一次性注册码与单容器 compose.yaml 配置",
 			"在受管 VPS 准备 /etc/sing-box/config.json，设置 SING_BOX_IMAGE 为带内嵌 sbctl Agent 的镜像后启动单容器（无需安装 sbctl-node 二进制、SSH 账号或启动守卫）",
-			"容器启动后自动经 Tailscale 向主控完成 Token 注册、进程内热重载接管与实时流量上报",
+			"将节点出口 IP 加入主控 agent_allowed_cidrs 白名单，容器启动后经 HTTPS 向主控完成 Token 注册、进程内热重载接管与实时流量上报",
 		},
 		"release":     Version,
 		"control_url": c.Settings.AgentControlURL,

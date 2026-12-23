@@ -17,8 +17,7 @@ Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中�
 
 | 请求 | 后端地址 |
 | --- | --- |
-| 页面及 `/api/v1` | `http://127.0.0.1:18100` |
-| Agent 直连（Tailscale） | `http://100.64.0.9:18100`，仅 `/api/v1/agent/*` 与 `/healthz`，不是管理页面 |
+| 页面、`/api/v1` 及 `/api/v1/agent/*` | `http://127.0.0.1:18100`（由外部 1Panel/OpenResty 提供 HTTPS 反代；`/api/v1/agent/*` 按 `agent_allowed_cidrs` 公网 IP 白名单与节点登记 IP 双重校验） |
 | `/s/` 订阅路径 | `http://127.0.0.1:18101`，保留完整路径 |
 | 就绪与健康 | `GET /readyz`（检查双库、Worker 活性）、`GET /api/v1/system/health` |
 | Prometheus 指标 | `GET /metrics`（仅允许本机直连回环或已登录管理员会话访问，勿通过公网反代暴露） |
@@ -32,22 +31,26 @@ Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中�
 
 ## 从零冷启动主控
 
-仓库提供了全自动化一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)，以及生产反代配置模板（[nginx-site.example.conf](nginx-site.example.conf) / [Caddyfile.example](Caddyfile.example)）（早期宿主初始化脚本 `prepare_control.sh` 等已归档至 [../legacy/](../legacy/)）：
+主控不内置 Nginx/Caddy，仅运行 `api` 与 `subscriptions` 两个轻量容器，反向代理与 HTTPS 证书由外部 1Panel（OpenResty）统一管理。仓库提供一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)（早期宿主初始化脚本归档至 [../legacy/](../legacy/)）：
 
-1. 核对所选版本的 GitHub Release、提交号与 `release.json` 后，在装有本地 Docker（`/var/run/docker.sock`）、Compose v2、`jq`、`flock` 和 Tailscale 的 Linux 主机执行（替换域名及 Tailscale 地址）：
+1. 核对所选版本的 GitHub Release、提交号与 `release.json` 后，在装有本地 Docker（`/var/run/docker.sock`）、Compose v2、`jq`、`flock` 的 Linux 主机执行（无需 Tailscale；可先通过 `SBCTL_AGENT_ALLOWED_CIDRS` 传入首个节点公网 IP/32，留空则默认拒绝所有公网 Agent）：
 
    ```sh
    image=$(jq -er '.image | select(test("^ghcr[.]io/domoxiaojun/sbctl@sha256:[0-9a-f]{64}$"))' release.json) &&
-     sudo SBCTL_IMAGE="$image" SBCTL_DOMAIN=panel.example.com SBCTL_TAILSCALE_IP=100.64.0.9 bash ops/controller/bootstrap-controller.sh
+     sudo SBCTL_IMAGE="$image" SBCTL_DOMAIN=panel.example.com SBCTL_AGENT_ALLOWED_CIDRS="198.51.100.10/32" bash ops/controller/bootstrap-controller.sh
    ```
 
-   **未发布的候选代码不能用上述正式版镜像代替。** 如已在独立测试主控上构建本地候选镜像，运行脚本时显式传入 `SBCTL_IMAGE=sbctl:canary-<提交短号>` 和 `SBCTL_LOCAL_ONLY=1`。此时脚本要求镜像在本机存在且不是 `latest`，初始化与启动均使用 `--pull never`。这个开关只管本次主控引导，不替代系统构建依赖或节点镜像准备。之后手动重建测试容器也要使用 `docker compose up -d --pull never`。
+   **未发布的候选代码不能用上述正式版镜像代替。** 如已在独立测试主控上构建本地候选镜像，运行脚本时显式传入 `SBCTL_IMAGE=sbctl:canary-<提交短号>` 和 `SBCTL_LOCAL_ONLY=1`。此时脚本要求镜像在本机存在且不是 `latest`，初始化与启动均使用 `--pull never`。
 
-   首装前脚本会核对本机 Tailscale IPv4、实际 Compose 监听、镜像、配置与双库挂载，以及同名项目（包括已停容器）的所属目录。首装可通过 `SBCTL_AGENT_LISTEN=<本机 Tailscale IPv4>:<端口>` 指定其他 Agent 端口，写入 `.env`、`agent_control_url` 和启动探针。已有 `.env` 的镜像、项目名或监听与环境覆盖不一致时，先核对并修改持久配置；已有 `server.toml` 不自动改写，变更地址时同时核对 `agent_control_url` 与现有节点。不要用同机换目录的方式并行部署另一套主控。
+   首装前脚本会核对实际 Compose 监听（默认 `127.0.0.1:18100`）、镜像、配置与双库挂载，以及同名项目（包括已停容器）的所属目录。已有 `.env` 的镜像、项目名或监听与环境覆盖不一致时，先核对并修改持久配置；已有 `server.toml` 不自动改写。不要用同机换目录的方式并行部署另一套主控。
 
-   脚本自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码，规避只读空文件挂载问题后拉起 `api` 与 `subscriptions` 两个容器，最后联合检查 `127.0.0.1:18100/readyz`、`127.0.0.1:18101/healthz` 与 Tailscale Agent 端口就绪。
-2. 如需自定义主控参数，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，可配置 `max_connection_rows`、`tls_auto_check_hours`、`alert_webhook_secret` 等）后重启主控服务。
-3. 参考 [nginx-site.example.conf](nginx-site.example.conf) 或 [Caddyfile.example](Caddyfile.example) 配置公网 HTTPS 反向代理（显式对 `/api/v1/agent` 及 `/api/v1/agent/*`、`/metrics` 返回 `403`，开启 TLS 1.2/1.3 与 HSTS，为 `/api/v1/traffic/live/stream` 关闭 `gzip` 与缓冲并延长 `proxy_read_timeout`，将 `/s/` 转发到 `18101` 并配置限流与关闭访问日志）。
+   脚本自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码后拉起 `api` 与 `subscriptions`，最后联合检查 `readyz` 与 `healthz` 就绪。
+2. 如需增删节点公网白名单或自定义参数，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，配置 `agent_allowed_cidrs`、`trusted_proxies`、`max_connection_rows`、`tls_auto_check_hours` 等）后执行 `docker compose up -d` / `restart api` 生效。
+3. 在 **1Panel 网站 → 反向代理** 中配置该 HTTPS 站点（4 条要点）：
+   - **根路径 `/`**（含 `/api/v1/agent/*`）：转发至 `http://127.0.0.1:18100`，并显式设置 `proxy_set_header X-Forwarded-For $remote_addr;`（覆盖而非追加客户端自带的 `X-Forwarded-For`，防止伪造来源 IP）。若 1Panel OpenResty 运行在 Docker bridge 网络而非 host 网络，需将 `.env` 中 `SBCTL_LISTEN` 绑到宿主机网桥 IP（如 `172.18.0.1:18100`），并在 `server.toml` 的 `trusted_proxies` 填写对应反代来源 IP。
+   - **订阅路径 `/s/`**：转发至 `http://127.0.0.1:18101`（`proxy_pass` 末尾不加 `/` 以保留完整路径），并关闭 `access_log off;` 防止订阅 Token 落盘日志。
+   - **实时流量 SSE `/api/v1/traffic/live/stream`**：关闭缓冲与压缩（`proxy_buffering off; gzip off; proxy_read_timeout 3600s;`）。
+   - **指标路径 `/metrics`**：在 1Panel 中直接 `return 403;` 禁止公网访问。
 
 若初始化中断，先保留 `data/control/.init.*`、双库及对应 WAL、配置和密钥，不要删除暂存目录强制重试。脚本会在暂存目录未处理或现有部署缺文件时停止；先在隔离目录核对主密钥和数据库，必要时按[恢复指南](backup.md)恢复一整套。已有 `.env` 不会由脚本改写，升级需核对文件中的固定摘要及 shell 覆盖值。
 
@@ -64,11 +67,11 @@ Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中�
 - **零 SSH 多协议首启与 TLS 自动续期目录挂载**：新增节点“新 VPS 快速部署”支持开箱即用选择免证书协议（**VLESS + Reality** 自动生成 X25519 密钥对与 ShortID、**Shadowsocks 2022** 自动生成 PSK）及共享 TLS 协议（**TUIC v5**、**Hysteria2**、**Trojan**、**VMess**），还支持通过 `server.toml` 的 `allowed_agent_image_prefixes` 开放私有镜像仓库前缀；TLS 挂载新增**目录挂载（`mount_dir: true`）**以直接兼容 `/etc/letsencrypt/` 符号链接与 `acme.sh` 原子覆盖续期。
 - **Web 确认账本换代、TLS 证书到期检测与批量建用户**：发生 `LEDGER_CHANGED` 断档时（例如节点重装/换卷）在节点详情展示「账本换代待确认」卡片，管理员点击即可确认并延续历史用量（不再强制登录宿主操作）；节点详情提供**「TLS 证书到期检测」**（<14 天预警、过期触发高危告警、QUIC/UDP 自动跳过）与用户页**「批量添加」**（单次 1–50 位用户聚合下发，仅触发一次容器配置变更）。
 
-HTTPS 站点由用户部署。应用仍允许配置来源如 `https://sbctl.example.com`，会话 Cookie 带 Secure 属性，浏览器登录必须通过该 HTTPS 来源。主控本机可通过 HTTP 回环地址查看页面和健康状态，但不支持登录。**安全提醒**：公网反代仅应暴露管理界面与 `/s/` 订阅路径，务必屏蔽或拒绝转发 `/api/v1/agent` 及 `/metrics`——新版 Compose 采用 `network_mode: host` 并通过 `--agent-listen "${SBCTL_TAILSCALE_IP:?}:18100"` 将 Agent 控制通道独立绑定至 Tailscale 网卡，管理端口（`127.0.0.1:18100`）不再挂载 `/api/v1/agent/*`，同时 `AgentAPI` 强制直连源 IP 校验并拒绝任何 `X-Forwarded-For` / `X-Real-IP` / `Forwarded` 代理转发头。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_TAILSCALE_IP`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
+HTTPS 站点由用户通过外部 1Panel（OpenResty）自行管理。会话 Cookie 带 Secure 属性，浏览器登录与公网节点 Agent 均须经 HTTPS 访问。`/api/v1/agent/*` 通过 `trusted_proxies` 解析真实出口 IP，并执行两层强校验：（1）来源 IP 必须命中 `agent_allowed_cidrs` 白名单（默认空数组拒绝全部非回环来源）；（2）来源 IP 必须精确匹配该节点在 `nodes.management_address` 中登记的管理 IP。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_LISTEN`、`SBCTL_SUBSCRIPTIONS_LISTEN`、`SBCTL_AGENT_ALLOWED_CIDRS`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载、白名单与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
 
 登录限流在 15 分钟窗口内按三层计数：同一来源对同一账号 10 次、同一来源 30 次、同一账号全部来源合计 100 次。单个来源耗尽的只是自己的额度，不会把管理员从其它地址锁在外面。API 默认以 TCP 对端作为来源；经反代访问时所有人都表现为反代地址，需要在 `server.toml` 设置 `trusted_proxies`，填写反代到达 API 时的地址或网段，并确认站点的根反代带有 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。当前 Compose 使用宿主机网络，本机反代经 `127.0.0.1:18100` 访问时，API 看到的对端是回环地址，不要额外信任整个 Docker 网段。只有对端属于该列表时才读取转发头，并且只采用反代追加的部分。该配置项随本次修复加入；回退到 0.10.4 及更早的程序前须先删除，否则旧程序会拒绝未知配置项。未配置时仍按对端地址计数。
 
-2026-11-16 真实验收发现，现有站点仅将根路径转发到 18100，导致 `/s/` 返回“页面不存在”；内部订阅服务 18101 正常。用户明确选择继续自行管理站点。本仓库提供 [OpenResty 订阅反代配置](sbctl-subscriptions.nginx.conf)，可在受控站点目录中校验并热加载 OpenResty。`proxy_pass` 地址末尾不加 `/`，以保留完整的 `/s/令牌/文件名` 路径；页面与管理 API 仍使用已有根反代。公网订阅可读性待用户配置后验证。
+2026-11-16 验收提示：在 1Panel/OpenResty 中配置 `/s/` 订阅反代时，`proxy_pass http://127.0.0.1:18101` 末尾不加 `/` 以保留完整的 `/s/令牌/文件名` 路径，并加 `access_log off;`；页面、管理 API 与 `/api/v1/agent/*` 统一走根反代至 `18100`。
 
 ## 文件与身份
 

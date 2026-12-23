@@ -711,7 +711,7 @@ func (c *Control) Register(v M) {
 			fail("NODE_EXISTS", "节点已登记，拒绝覆盖")
 		}
 		if d.One("SELECT 1 FROM nodes WHERE management_address=?", link.Address) != nil {
-			fail("NODE_EXISTS", "该 Tailscale 地址已绑定其他节点", 409)
+			fail("NODE_EXISTS", "该管理地址已绑定其他节点", 409)
 		}
 		publicHost := str(v["public_host"])
 		if publicHost == "" && len(eps) > 0 {

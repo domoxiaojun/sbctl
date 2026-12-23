@@ -343,7 +343,11 @@ func (g *connectionGeo) annotate(report M) {
 		return loc.response()
 	}
 	for _, row := range rows {
-		if loc := find(str(row["source"])); loc != nil {
+		src := str(row["source_ip"])
+		if src == "" {
+			src = str(row["source"])
+		}
+		if loc := find(src); loc != nil {
 			row["source_geo"] = loc
 		}
 		target := str(row["destination_ip"])
@@ -352,6 +356,17 @@ func (g *connectionGeo) annotate(report M) {
 		}
 		if loc := find(target); loc != nil {
 			row["destination_geo"] = loc
+		}
+	}
+	if summary, ok := report["summary"].(M); ok {
+		for _, dim := range []string{"source_ips", "destination_ips"} {
+			if entries, ok := summary[dim].([]M); ok {
+				for _, entry := range entries {
+					if loc := find(str(entry["name"])); loc != nil {
+						entry["geo"] = loc
+					}
+				}
+			}
 		}
 	}
 }

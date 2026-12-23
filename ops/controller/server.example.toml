@@ -1,9 +1,7 @@
 public_base_url = "https://subscription.example.invalid"
 allowed_origins = ["https://admin.example.invalid"]
-# 填写节点经 Tailscale 可到达的主控地址，添加 VPS 时将自动使用。
-# agent_control_url = "http://100.64.0.1:18100"
-# 可选：为 /api/v1/agent/* 单独绑定内网监听地址（直连校验对端 CIDR，忽略 X-Forwarded-For）。
-# agent_listen = "100.64.0.1:18100"
+# 填写节点经公网 HTTPS 可到达的主控地址（由外部 1Panel/OpenResty 反向代理提供 TLS），添加 VPS 时将自动使用。
+agent_control_url = "https://admin.example.invalid"
 # 默认使用官方双架构摘要；如使用镜像加速或自建仓库，请在下方 allowed_agent_image_prefixes 放行对应前缀。
 # agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508"
 # allowed_agent_image_prefixes = ["ghcr.io/domoxiaojun/sing-box", "registry.example.invalid/sbctl/sing-box"]
@@ -22,12 +20,15 @@ session_seconds = 28800
 max_users = 100
 stale_seconds = 180
 sync_seconds = 15
-# Agent 控制接口仅允许来自以下受控网段（默认 Tailscale IPv4/IPv6 + 回环）
-# agent_allowed_cidrs = ["100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"]
-# 主控位于反代之后时，填写反代到达 API 的来源地址或网段（使用 host 网络模式时仅为本机回环，勿放行整段 Docker 网桥）。
-# 仅在反代会追加 X-Forwarded-For 时启用，例如 nginx：
-#   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-# trusted_proxies = ["127.0.0.1", "::1"]
+# Agent 公网白名单（默认空数组，拒绝一切非回环来源；按节点固定出口公网 IP/32 显式放行，切勿填写 0.0.0.0/0）。
+# 例如：agent_allowed_cidrs = ["198.51.100.10/32", "203.0.113.20/32"]
+agent_allowed_cidrs = []
+# 主控位于外部反代（如 1Panel OpenResty）之后时，填写反代到达 API 的来源地址或网段：
+# - 1Panel OpenResty 使用 host 网络时填 ["127.0.0.1", "::1"]
+# - 1Panel OpenResty 使用 Docker bridge 网络时，将 SBCTL_LISTEN 绑到网桥网关 IP 并在下方填写对应反代容器/网桥 IP
+# 反代配置中应覆盖 X-Forwarded-For 为 $remote_addr，避免客户端伪造来源 IP：
+#   proxy_set_header X-Forwarded-For $remote_addr;
+trusted_proxies = ["127.0.0.1", "::1"]
 # 可选。由主控 worker 向此 HTTPS 接收端发送精简的告警和恢复事件（支持 json / slack / telegram / bark）。
 # alert_webhook_url = "https://notify.example.invalid/sbctl"
 # alert_webhook_format = "json"

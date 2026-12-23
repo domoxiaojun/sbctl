@@ -1940,6 +1940,7 @@ export interface components {
                 source_ips?: components["schemas"]["TrafficConnectionSummary"][];
             };
             history_gap: boolean;
+            history_gap_nodes?: string[];
             upload_bytes?: string;
             download_bytes?: string;
             trend?: {
@@ -1960,6 +1961,7 @@ export interface components {
             connections: number;
             upload_bytes: string;
             download_bytes: string;
+            geo?: components["schemas"]["IPGeolocation"];
         };
         AgentRegistration: {
             node_id: string;

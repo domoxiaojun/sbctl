@@ -15,6 +15,7 @@ import (
 func TestAgentAPIDirectPeerOnlyRejectsProxyHeaders(t *testing.T) {
 	c := testControl(t)
 	c.Settings.TrustedProxies = []string{"127.0.0.1", "::1"}
+	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	reg := c.CreateAgentRegistration("admin", "agent-direct-reg-0001", "node_hk")
 	agentHandler := AgentAPI(c)
 
@@ -405,4 +406,142 @@ func TestWorkerReconcileSkipsUnchangedAndPrunesExpiredControlRows(t *testing.T) 
 			t.Fatal("expected old completed agent_commands pruned")
 		}
 	})
+}
+
+func TestPublicAllowlistProxyAndHTTPSControlURL(t *testing.T) {
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
+
+	// Default settings must deny non-loopback peers (including CGNAT/Tailscale and public IPs).
+	if c.Settings.allowsAgentPeer("100.70.0.10") || c.Settings.allowsAgentPeer("198.51.100.10") {
+		t.Fatal("expected default AgentAllowedCIDRs to deny non-loopback peers")
+	}
+
+	// Public control URL must use HTTPS; private/loopback HTTP remains allowed.
+	pubDraft := NodeDraft{
+		ID:         "node_pub",
+		Name:       "公网节点",
+		Region:     "sg",
+		Location:   "新加坡",
+		GroupID:    "grp_sg",
+		GroupName:  "新加坡",
+		Connection: NodeConnection{Address: "198.51.100.10"},
+		Container:  "sing-box",
+		ConfigDir:  "/etc/sing-box",
+		PublicHost: "sg.example.test",
+	}
+	expectFault(t, "INVALID_REQUEST", func() {
+		c.EnrollNode("admin", "pub-enroll-http-deny", pubDraft, nil, "http://panel.example.com", NodeBootstrapOptions{})
+	})
+	enrolled := c.EnrollNode("admin", "pub-enroll-https-ok", pubDraft, nil, "https://panel.example.com", NodeBootstrapOptions{})
+	code := str(enrolled["registration_code"])
+	if !strings.Contains(str(enrolled["compose_yaml"]), `SBCTL_CONTROL_URL: "https://panel.example.com"`) {
+		t.Fatalf("expected https control url in compose_yaml, got %s", enrolled["compose_yaml"])
+	}
+	if strings.Contains(str(enrolled["install_command"]), "未找到 tailscale0") {
+		t.Fatalf("install_command must not hard-require tailscale0")
+	}
+
+	// Proxied behind 1Panel/OpenResty on loopback with explicit public IP allowlist.
+	c.Settings.TrustedProxies = []string{"127.0.0.1", "::1"}
+	c.Settings.AgentAllowedCIDRs = []string{"198.51.100.10/32", "198.51.100.11/32"}
+	handler := API(c)
+
+	send := func(remoteAddr, xff, tok string, body any) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("POST", "/api/v1/agent/register", bytes.NewReader(canonical(body)))
+		req.RemoteAddr = remoteAddr
+		req.Header.Set("Content-Type", "application/json")
+		if xff != "" {
+			req.Header.Set("X-Forwarded-For", xff)
+		}
+		if tok != "" {
+			req.Header.Set("Authorization", "Bearer "+tok)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	payload := M{"node_id": "node_pub", "registration_code": code, "public_key": strings.Repeat("p", 40), "version": Version}
+
+	// Missing XFF from trusted proxy must be rejected (cannot fall back to 127.0.0.1).
+	if rec := send("127.0.0.1:40000", "", "", payload); rec.Code != 403 {
+		t.Fatalf("expected 403 for missing XFF via trusted proxy, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Non-allowlisted public IP rejected.
+	if rec := send("127.0.0.1:40000", "203.0.113.55", "", payload); rec.Code != 403 {
+		t.Fatalf("expected 403 for non-allowlisted public IP, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Spoofed left-hand XFF rejected because clientAddress walks right-to-left.
+	if rec := send("127.0.0.1:40000", "198.51.100.10, 203.0.113.55", "", payload); rec.Code != 403 {
+		t.Fatalf("expected 403 for spoofed left-hand XFF, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Another allowlisted public IP that does not match node_pub's management_address is rejected.
+	if rec := send("127.0.0.1:40000", "198.51.100.11", "", payload); rec.Code != 403 {
+		t.Fatalf("expected 403 for allowlisted but wrong node IP, got %d %s", rec.Code, rec.Body.String())
+	}
+	// Exact allowlisted public IP matching management_address succeeds.
+	okRec := send("127.0.0.1:40000", "198.51.100.10", "", payload)
+	if okRec.Code != 201 || str(object(okRec.Body.Bytes())["agent_token"]) == "" {
+		t.Fatalf("expected 201 for allowlisted public IP via trusted proxy, got %d %s", okRec.Code, okRec.Body.String())
+	}
+	tok := str(object(okRec.Body.Bytes())["agent_token"])
+
+	// Subsequent telemetry with valid token from another allowlisted IP is still rejected.
+	telReq := httptest.NewRequest("POST", "/api/v1/agent/telemetry", bytes.NewReader(canonical(M{"live": M{"upload_bps": 1, "download_bps": 2, "active_connections": 0, "sampled_at": now()}})))
+	telReq.RemoteAddr = "127.0.0.1:40001"
+	telReq.Header.Set("Content-Type", "application/json")
+	telReq.Header.Set("X-Forwarded-For", "198.51.100.11")
+	telReq.Header.Set("Authorization", "Bearer "+tok)
+	telRec := httptest.NewRecorder()
+	handler.ServeHTTP(telRec, telReq)
+	if telRec.Code != 403 {
+		t.Fatalf("expected 403 for telemetry from wrong allowlisted IP, got %d %s", telRec.Code, telRec.Body.String())
+	}
+
+	// Updating node's public management_address via UpdateNodeLabels invalidates cached peer IP immediately.
+	pubDraft.Connection.Address = "198.51.100.11"
+	c.UpdateNodeLabels("admin", "pub-update-ip-0001", "node_pub", 0, pubDraft)
+	telOld := httptest.NewRequest("POST", "/api/v1/agent/telemetry", bytes.NewReader(canonical(M{"live": M{"upload_bps": 1, "download_bps": 2, "active_connections": 0, "sampled_at": now()}})))
+	telOld.RemoteAddr = "127.0.0.1:40002"
+	telOld.Header.Set("Content-Type", "application/json")
+	telOld.Header.Set("X-Forwarded-For", "198.51.100.10")
+	telOld.Header.Set("Authorization", "Bearer "+tok)
+	telOldRec := httptest.NewRecorder()
+	handler.ServeHTTP(telOldRec, telOld)
+	if telOldRec.Code != 403 {
+		t.Fatalf("expected 403 for old IP after management_address update, got %d %s", telOldRec.Code, telOldRec.Body.String())
+	}
+	telNew := httptest.NewRequest("POST", "/api/v1/agent/telemetry", bytes.NewReader(canonical(M{"live": M{"upload_bps": 1, "download_bps": 2, "active_connections": 0, "sampled_at": now()}})))
+	telNew.RemoteAddr = "127.0.0.1:40003"
+	telNew.Header.Set("Content-Type", "application/json")
+	telNew.Header.Set("X-Forwarded-For", "198.51.100.11")
+	telNew.Header.Set("Authorization", "Bearer "+tok)
+	telNewRec := httptest.NewRecorder()
+	handler.ServeHTTP(telNewRec, telNew)
+	if telNewRec.Code != 200 {
+		t.Fatalf("expected 200 for new IP after management_address update, got %d %s", telNewRec.Code, telNewRec.Body.String())
+	}
+
+	// LoadSettings rejects wildcard /0 CIDRs and honors explicit empty allowlist [].
+	writeTOML := func(extra string) string {
+		p := filepath.Join(t.TempDir(), "server.toml")
+		content := "public_base_url = \"https://sub.example.com\"\nallowed_origins = [\"https://panel.example.com\"]\n" + extra
+		check(os.WriteFile(p, []byte(content), 0600))
+		return p
+	}
+	for _, bad := range []string{
+		"agent_allowed_cidrs = [\"0.0.0.0/0\"]\n",
+		"agent_allowed_cidrs = [\"::/0\"]\n",
+		"trusted_proxies = [\"0.0.0.0/0\"]\n",
+		"trusted_proxies = [\"::/0\"]\n",
+	} {
+		t.Setenv("SBCTL_CONFIG", writeTOML(bad))
+		expectFault(t, "CONFIG_INVALID", func() { LoadSettings() })
+	}
+	t.Setenv("SBCTL_CONFIG", writeTOML("agent_allowed_cidrs = []\n"))
+	loaded := LoadSettings()
+	if loaded.allowsAgentPeer("127.0.0.1") || loaded.allowsAgentPeer("100.70.0.10") || loaded.allowsAgentPeer("198.51.100.10") {
+		t.Fatalf("expected explicit empty agent_allowed_cidrs=[] to deny all peers, got %v", loaded.AgentAllowedCIDRs)
+	}
 }

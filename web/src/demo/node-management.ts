@@ -79,7 +79,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
   return async (req: Request, path: string): Promise<Response | null> => {
     if (!(path.startsWith('/node-') || path === '/nodes/enroll' || /^\/nodes\/[^/]+\/(config|metadata|jobs|agent-registration|disable|enable|delete|reconcile)$/.test(path))) return null
     if (path === '/node-discovery') return json({ available: true, sampled_at: new Date().toISOString(), message: '演示主机发现', hosts: [{ name: '香港新节点', address: '100.70.0.99', online: true, os: 'linux', node_id: '' }, { name: '暂离线主机', address: '100.70.0.98', online: false, os: 'linux', node_id: '' }] } satisfies Schema['NodeDiscovery'])
-    if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['选择 Tailscale VPS 和节点组后生成部署命令。', '在目标 Linux VPS 执行一次命令，随后查看注册、检查与采样。'], release: '1.14.4-sbctl.3' } satisfies Schema['NodeOnboarding'])
+    if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['填写节点出口公网 IP 与节点组，并将该 IP 加入主控 agent_allowed_cidrs 白名单后生成部署命令。', '在目标 Linux VPS 执行一次命令，随后查看注册、检查与采样。'], release: '1.14.4-sbctl.6' } satisfies Schema['NodeOnboarding'])
     const body = req.method === 'GET' ? null : await req.json().catch(() => null)
     const key = req.headers.get('Idempotency-Key'), input = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({path,body}))))).map(v => v.toString(16).padStart(2, '0')).join('')
     if (key && requests.has(key)) { const old = requests.get(key)!; return old.input === input ? json(old.result, (path === '/node-jobs' || /^\/node-jobs\/[^/]+\/retry$/.test(path)) ? 202 : (path.endsWith('/agent-registration') || path === '/nodes/enroll') ? 201 : 200) : failure('请求标识内容不一致') }
@@ -96,7 +96,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
             : `      - ${enroll.anytls.certificate_path.replace(/\/[^/]+$/, '')}:/run/sbctl-tls:ro\n`)
           : `      - ${enroll.anytls.certificate_path}:/run/sbctl-tls/cert.pem:ro\n      - ${enroll.anytls.key_path}:/run/sbctl-tls/key.pem:ro\n`)
         : ''
-      const compose_yaml = `services:\n  sing-box:\n    image: ${demoImage}\n    container_name: ${d.container || 'sing-box'}\n    network_mode: host\n    restart: unless-stopped\n    environment:\n      SBCTL_CONTROL_URL: ${enroll.control_url || 'http://100.64.0.1:8080'}\n      SBCTL_NODE_ID: ${d.id}\n      SBCTL_REGISTRATION_CODE: ${regCode}\n${enroll.traffic_interface ? `      SBCTL_TRAFFIC_INTERFACE: ${JSON.stringify(enroll.traffic_interface)}\n` : ''}    volumes:\n      - ${d.config_dir || '/etc/sing-box'}:/etc/sing-box\n      - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl\n${anytlsTlsMounts}    command: ["-c", "/etc/sing-box/config.json", "run"]\n`
+      const compose_yaml = `services:\n  sing-box:\n    image: ${demoImage}\n    container_name: ${d.container || 'sing-box'}\n    network_mode: host\n    restart: unless-stopped\n    environment:\n      SBCTL_CONTROL_URL: ${enroll.control_url || 'https://panel.example.invalid'}\n      SBCTL_NODE_ID: ${d.id}\n      SBCTL_REGISTRATION_CODE: ${regCode}\n${enroll.traffic_interface ? `      SBCTL_TRAFFIC_INTERFACE: ${JSON.stringify(enroll.traffic_interface)}\n` : ''}    volumes:\n      - ${d.config_dir || '/etc/sing-box'}:/etc/sing-box\n      - /var/lib/sing-box/sbctl:/var/lib/sing-box/sbctl\n${anytlsTlsMounts}    command: ["-c", "/etc/sing-box/config.json", "run"]\n`
       const stamp = new Date().toISOString()
       const created: Schema['Node'] = {
         ...state().nodes[0], id: d.id, name: d.name, region: d.region, location: d.location,
@@ -207,7 +207,10 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
         if (g) g.node_ids.push(id)
         else state().groups.push({ id: draft.group_id, name: draft.group_name, node_ids: [id] })
       }
-      Object.assign(n, { name: draft.name, region: draft.region, location: draft.location });saved.draft = draft;saved.version++
+      if (draft.connection?.address && state().nodes.some(other => other.id !== id && other.management_address === draft.connection.address)) {
+        return json({ code: 'NODE_EXISTS', message: '该管理地址已绑定其他节点' }, 409)
+      }
+      Object.assign(n, { name: draft.name, region: draft.region, location: draft.location, ...(draft.connection?.address ? { management_address: draft.connection.address } : {}) });saved.draft = draft;saved.version++
       if (body.billing) { saved.billing = body.billing as Schema['NodeBilling']; applyBillingView(n, saved.billing) }
       configurations.set(id,saved)
       const result = { saved: true, version: saved.version };if (key) requests.set(key,{input,result});return json(result)

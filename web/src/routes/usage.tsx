@@ -83,7 +83,7 @@ export default function UsagePage() {
       {error && <p className="notice notice-warning" role="alert">{error}</p>}
       {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
       {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
-      {view === 'connections' && !error && <TrafficConnections search={search} update={update} />}
+      {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} />}
       {view === 'managed-users' && !error && <ManagedUserTraffic node={search.node} from={search.from} to={search.to} />}
       {view === 'ledger' && <TrafficLedger search={search} update={update} />}
     </section>

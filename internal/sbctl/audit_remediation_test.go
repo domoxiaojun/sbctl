@@ -227,6 +227,7 @@ func TestAgentPeerRejectsProxiedAndSpoofedLoopbackRequests(t *testing.T) {
 	}
 
 	cNoProxy := testControl(t)
+	cNoProxy.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	hNoProxy := API(cNoProxy)
 
 	for _, tc := range []struct {
@@ -250,6 +251,7 @@ func TestAgentPeerRejectsProxiedAndSpoofedLoopbackRequests(t *testing.T) {
 
 	cProxy := testControl(t)
 	cProxy.Settings.TrustedProxies = []string{"172.18.0.1"}
+	cProxy.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	hProxy := API(cProxy)
 
 	for _, tc := range []struct {

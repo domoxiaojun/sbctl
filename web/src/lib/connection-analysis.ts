@@ -18,6 +18,7 @@ export const filterDimensions = {
   sources: { label: '来源地址', field: 'source', key: 'conn_source' },
   outbound_types: { label: '出站协议', field: 'outbound_type', key: 'conn_outbound_type' },
 } as const
+export const quickDimensions = ['source_ips', 'domains', 'inbounds', 'outbounds'] as const
 export const metrics = { bytes: '总流量', connections: '连接数', upload: '上传', download: '下载' } as const
 export type Dimension = keyof typeof dimensions
 export type Metric = keyof typeof metrics
@@ -71,4 +72,28 @@ export function metricValue(row: Pick<Schema['TrafficConnectionSummary'], 'conne
 export function bucketTime(stamp: number, interval: 'hour' | 'day') {
   const duration = interval === 'hour' ? 3_600_000 : 86_400_000, offset = 8 * 3_600_000
   return Math.floor((stamp + offset) / duration) * duration - offset
+}
+
+export function sharePercent(part: bigint, whole: bigint): number {
+  if (whole <= 0n || part <= 0n) return 0
+  const scaled = Number((part * 1000n) / whole) / 10
+  return Math.min(100, Math.max(0, scaled))
+}
+
+export function averageBytes(total: bigint, count: number): string {
+  if (count <= 0 || total <= 0n) return '0'
+  return (total / BigInt(count)).toString()
+}
+
+export function formatDuration(startedAt: string, closedAt?: string): string {
+  if (!closedAt) return ''
+  const start = Date.parse(startedAt), end = Date.parse(closedAt)
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return ''
+  const sec = Math.floor((end - start) / 1000)
+  if (sec < 1) return '<1s'
+  if (sec < 60) return `${sec}s`
+  const min = Math.floor(sec / 60), remSec = sec % 60
+  if (min < 60) return remSec ? `${min}m ${remSec}s` : `${min}m`
+  const hr = Math.floor(min / 60), remMin = min % 60
+  return remMin ? `${hr}h ${remMin}m` : `${hr}h`
 }

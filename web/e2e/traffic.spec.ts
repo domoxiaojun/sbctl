@@ -281,7 +281,7 @@ test('连接明细按节点与协议查询', async ({ page }) => {
  const details = page.getByRole('region', { name: '连接明细' })
  await expect(details.getByRole('row').filter({ hasText: 'anytls-in' })).toBeVisible()
  await expect(details.getByRole('row').filter({ hasText: 'tuic-in' })).toHaveCount(0)
- await expect(details.getByText('热门域名')).toBeVisible()
+ await expect(details.getByRole('heading', { name: '热门来源 IP' })).toBeVisible()
 })
 
 test('实时监控按有效节点计数，缺样与测得零流量分别显示', async ({ page }) => {

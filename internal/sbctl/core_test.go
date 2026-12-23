@@ -216,8 +216,14 @@ func TestJSONAndWireValidation(t *testing.T) {
 	expectFault(t, "HASH_MISMATCH", r.Verify)
 	r.Revoked = []string{r.Users[0].Fingerprint()}
 	expectFault(t, "REQUEST_INVALID", r.Seal)
-	for _, addr := range []string{"127.0.0.1", "8.8.8.8", "-oProxyCommand=x"} {
+	for _, addr := range []string{"127.0.0.1", "0.0.0.0", "224.0.0.1", "169.254.1.1", "-oProxyCommand=x"} {
 		expectFault(t, "CONNECTION_INVALID", func() { parseConnection(M{"address": addr}) })
+	}
+	if got := parseConnection(M{"address": "203.0.113.10"}); got.Address != "203.0.113.10" {
+		t.Fatalf("expected public IPv4 accepted, got %+v", got)
+	}
+	if got := parseConnection(M{"address": "2001:db8::10"}); got.Address != "2001:db8::10" {
+		t.Fatalf("expected public IPv6 accepted, got %+v", got)
 	}
 }
 func testRuntime() Runtime {

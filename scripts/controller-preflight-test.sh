@@ -12,29 +12,25 @@ TEST_IMAGE="sha256:$(printf '%064d' 1)"
 export TEST_IMAGE
 mkdir -p "$SITE/data/control" "$OTHER/data/control" "$work/bin" "$SITE/backups/$SNAPSHOT" "$SITE/config"
 printf 'fixture, never a real key\n' > "$SITE/config/master.key"
-unset SBCTL_COMPOSE_FILE SBCTL_ENV_FILE SBCTL_AGENT_LISTEN SBCTL_IMAGE SBCTL_ROOT SBCTL_TAILSCALE_IP
+unset SBCTL_COMPOSE_FILE SBCTL_ENV_FILE SBCTL_LISTEN SBCTL_SUBSCRIPTIONS_LISTEN SBCTL_IMAGE SBCTL_ROOT SBCTL_AGENT_ALLOWED_CIDRS
 # If the Compose plugin is installed, also validate the real template model.
 # "config" only resolves the YAML and variables, without creating any services.
 if command -v docker >/dev/null && docker compose version >/dev/null 2>&1; then
-  printf 'SBCTL_ROOT=%s\nSBCTL_TAILSCALE_IP=100.64.12.3\nSBCTL_IMAGE=sbctl:canary-test\n' "$SITE" > "$SITE/.env"
+  printf 'SBCTL_ROOT=%s\nSBCTL_IMAGE=sbctl:canary-test\n' "$SITE" > "$SITE/.env"
   actual=$(unset COMPOSE_PROJECT_NAME; controller_target "$SITE" "$SITE/.env" ops/controller/compose.yaml)
-  [[ "$actual" == $'sbctl-control\tsbctl:canary-test\t100.64.12.3:18100' ]]
+  [[ "$actual" == $'sbctl-control\tsbctl:canary-test\t127.0.0.1:18100' ]]
   echo 'PASS resolved ops/controller/compose.yaml'
 fi
 export PATH="$work/bin:$PATH"
-cat > "$work/bin/ip" <<'SH'
-#!/bin/sh
-echo '3: tailscale0 inet 100.64.12.3/32 scope global tailscale0'
-SH
 cat > "$work/bin/docker" <<'SH'
 #!/usr/bin/env bash
 set -eu
 case "$*" in
   'compose '*' config --format json')
-    jq -n --arg root "${MODEL_ROOT:-$SITE}" --arg ip "${SBCTL_AGENT_LISTEN:-${SAVED_LISTEN:-100.64.12.3:19800}}" \
+    jq -n --arg root "${MODEL_ROOT:-$SITE}" --arg listen "${SBCTL_LISTEN:-${SAVED_LISTEN:-127.0.0.1:18100}}" \
       --arg image "${SBCTL_IMAGE:-test:pinned}" '
       {name:"sbctl-control", services:{
-        api:{image:$image, command:["serve","--agent-listen",$ip], volumes:[
+        api:{image:$image, command:["serve","--listen",$listen], volumes:[
           {target:"/data/control",source:($root+"/data/control")},
           {target:"/data/traffic",source:($root+"/data/traffic")},
           {target:"/run/secrets/master.key",source:($root+"/config/master.key")},
@@ -68,7 +64,7 @@ case "$*" in
   *) echo 'Unexpected Docker command' >&2; exit 1 ;;
 esac
 SH
-chmod 0700 "$work/bin/ip" "$work/bin/docker"
+chmod 0700 "$work/bin/docker"
 
 reject() {
   local message=$1 result
@@ -76,7 +72,7 @@ reject() {
   if result=$("$@" 2>&1); then echo "Unexpected success: $*" >&2; exit 1; fi
   [[ "$result" == *"$message"* ]] || { echo "Wrong error: $result" >&2; exit 1; }
 }
-preflight() { check_controller_target "$SITE" "$SITE/.env" "$SITE/compose.yaml" 100.64.12.3; }
+preflight() { check_controller_target "$SITE" "$SITE/.env" "$SITE/compose.yaml"; }
 backup() { SBCTL_ROOT=$SITE bash ops/controller/backup-docker.sh "$@"; }
 
 SBCTL_IMAGE=test:pinned check_local_image test:pinned
@@ -84,15 +80,19 @@ reject 'explicit SBCTL_IMAGE' check_local_image test:pinned
 SBCTL_IMAGE=test:latest reject 'explicit SBCTL_IMAGE' check_local_image test:latest
 SBCTL_IMAGE=localhost:5000/sbctl reject 'explicit SBCTL_IMAGE' check_local_image localhost:5000/sbctl
 SBCTL_IMAGE=test:missing reject 'not found locally' check_local_image test:missing
-[[ $(controller_ip '') == 100.64.12.3 ]]
-reject 'local Tailscale' controller_ip 100.64.12.4
-[[ $(MEMBERS='' preflight) == $'test:pinned\t100.64.12.3:19800' ]]
-[[ $(SBCTL_IMAGE=test:pinned preflight) == $'test:pinned\t100.64.12.3:19800' ]]
+[[ $(format_toml_string_array '') == '[]' ]]
+[[ $(format_toml_string_array '198.51.100.10/32, 203.0.113.20/32') == '["198.51.100.10/32", "203.0.113.20/32"]' ]]
+reject 'Invalid IP/CIDR entry' format_toml_string_array '198.51.100.10",evil'
+reject 'Refusing wildcard CIDR entry' format_toml_string_array '0.0.0.0/0'
+reject 'Refusing wildcard CIDR entry' format_toml_string_array '::/0'
+[[ $(MEMBERS='' preflight) == $'test:pinned\t127.0.0.1:18100' ]]
+[[ $(SBCTL_IMAGE=test:pinned preflight) == $'test:pinned\t127.0.0.1:18100' ]]
 SBCTL_IMAGE=test:transient reject 'differs from .env' preflight
-SBCTL_AGENT_LISTEN=100.64.12.3:18100 reject 'differs from .env' preflight
+SBCTL_LISTEN=127.0.0.1:18999 reject 'differs from .env' preflight
 MODEL_ROOT=$OTHER reject 'controller mounts' preflight
-SAVED_LISTEN=100.64.12.4:18100 reject 'Agent listener must match' preflight
-SAVED_LISTEN=100.64.12.3:65536 reject 'Agent listener must match' preflight
+SAVED_LISTEN=127.0.0.1:65536 reject 'explicit non-wildcard host:port' preflight
+SAVED_LISTEN=0.0.0.0:18100 reject 'explicit non-wildcard host:port' preflight
+SAVED_LISTEN=:18100 reject 'explicit non-wildcard host:port' preflight
 OWNER=$OTHER reject 'another directory' preflight
 OWNER=$OTHER reject 'different Compose project' backup
 CONTROL_DIR=$OTHER/data/control reject 'different Compose project' backup --verify

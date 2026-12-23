@@ -24,12 +24,13 @@ services:
     network_mode: host
     mem_limit: 1g
     stop_grace_period: 30s
-    command: [serve, --listen, "127.0.0.1:18100", --agent-listen, "${SBCTL_AGENT_LISTEN:-${SBCTL_TAILSCALE_IP:?set SBCTL_TAILSCALE_IP in .env}:18100}"]
+    command: [serve, --listen, "${SBCTL_LISTEN:-127.0.0.1:18100}"]
     environment:
       SBCTL_CONFIG: /opt/sbctl/config/server.toml
       SBCTL_ACCESS_DIR: /data/subscription-access
+      SBCTL_AGENT_ALLOWED_CIDRS: ${SBCTL_AGENT_ALLOWED_CIDRS:-}
     healthcheck:
-      test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://127.0.0.1:18100/readyz"]
+      test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://${SBCTL_LISTEN:-127.0.0.1:18100}/readyz"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -50,9 +51,9 @@ services:
     network_mode: host
     user: 10003:10003
     mem_limit: 256m
-    command: [subscriptions, --listen, "127.0.0.1:18101"]
+    command: [subscriptions, --listen, "${SBCTL_SUBSCRIPTIONS_LISTEN:-127.0.0.1:18101}"]
     healthcheck:
-      test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://127.0.0.1:18101/healthz"]
+      test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://${SBCTL_SUBSCRIPTIONS_LISTEN:-127.0.0.1:18101}/healthz"]
       interval: 30s
       timeout: 5s
       retries: 3

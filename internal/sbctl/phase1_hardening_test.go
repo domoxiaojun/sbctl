@@ -220,6 +220,7 @@ func TestOrphanedQueuedAgentCommandsExpireAcrossRestart(t *testing.T) {
 
 func TestAgentPeerAddressBindingRejectsLateralSpoofing(t *testing.T) {
 	c := testControl(t)
+	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	handler := API(c)
 

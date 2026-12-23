@@ -184,3 +184,28 @@ func TestConnectionProjectionKeepsReplayDigestWithoutArchivedDetail(t *testing.T
 	s.Seal()
 	expectFault(t, "SNAPSHOT_CONFLICT", func() { tr.Ingest(s.NodeID, s) })
 }
+
+func TestConnectionReportHistoryGapNodes(t *testing.T) {
+	c := testControl(t)
+	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	tr.Initialize()
+	transaction(tr.Path, true, func(d *DB) {
+		d.Exec("INSERT INTO connection_cursors(node_id,ledger_id,seq,history_gap) VALUES ('node_b','led_b',10,1),('node_a','led_a',20,0),('node_c','led_c',30,1)")
+	})
+	all := Views{c.Settings}.TrafficConnections(url.Values{})
+	if !boolean(all["history_gap"]) {
+		t.Fatal("expected history_gap=true")
+	}
+	got := stringsOf(all["history_gap_nodes"])
+	if len(got) != 2 || got[0] != "node_b" || got[1] != "node_c" {
+		t.Fatalf("expected [node_b node_c], got %v", got)
+	}
+	clean := Views{c.Settings}.TrafficConnections(url.Values{"node": {"node_a"}})
+	if boolean(clean["history_gap"]) || len(stringsOf(clean["history_gap_nodes"])) != 0 {
+		t.Fatalf("expected clean node_a without gap, got %v %v", clean["history_gap"], clean["history_gap_nodes"])
+	}
+	single := Views{c.Settings}.TrafficConnections(url.Values{"node": {"node_b"}})
+	if !boolean(single["history_gap"]) || len(stringsOf(single["history_gap_nodes"])) != 1 || stringsOf(single["history_gap_nodes"])[0] != "node_b" {
+		t.Fatalf("expected [node_b], got %v", single["history_gap_nodes"])
+	}
+}

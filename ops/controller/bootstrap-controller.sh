@@ -3,13 +3,13 @@
 set -euo pipefail
 
 # Inspect the same Compose model that will run. Never source an operator's .env
-# as shell code. Only return the project, image and private listener.
+# as shell code. Only return the project, image and API listen address.
 controller_target() {
   local root=$1 env_file=$2 compose_file=$3
   docker compose --project-directory "$root" --env-file "$env_file" -f "$compose_file" config --format json |
     jq -er --arg root "$root" '
       .services.api as $api |
-      ($api.command | index("--agent-listen")) as $idx |
+      ($api.command | index("--listen")) as $idx |
       ($api.volumes | map({key: .target, value: .source}) | from_entries) as $mounts |
       select($idx != null and ($api.image | length) > 0 and
         $api.image == .services.subscriptions.image and
@@ -21,20 +21,21 @@ controller_target() {
 }
 
 check_controller_target() {
-  local root=$1 env_file=$2 compose_file=$3 ip=$4 target persisted project image listen members id owner
+  local root=$1 env_file=$2 compose_file=$3 target persisted project image listen members id owner
   target=$(controller_target "$root" "$env_file" "$compose_file") || {
-    echo 'Check Compose controller mounts, image and Agent listener against SBCTL_ROOT.' >&2; return 1;
+    echo 'Check Compose controller mounts, image and API listener against SBCTL_ROOT.' >&2; return 1;
   }
-  persisted=$(unset SBCTL_IMAGE SBCTL_AGENT_LISTEN SBCTL_TAILSCALE_IP SBCTL_ROOT COMPOSE_PROJECT_NAME
+  persisted=$(unset SBCTL_IMAGE SBCTL_LISTEN SBCTL_SUBSCRIPTIONS_LISTEN SBCTL_ROOT COMPOSE_PROJECT_NAME
     controller_target "$root" "$env_file" "$compose_file") || {
     echo 'The saved .env must work without shell overrides.' >&2; return 1;
   }
   [[ "$target" == "$persisted" ]] || {
-    echo 'Compose project, image or Agent listener differs from .env; update .env or unset the override before retrying.' >&2; return 1;
+    echo 'Compose project, image or API listener differs from .env; update .env or unset the override before retrying.' >&2; return 1;
   }
   read -r project image listen <<< "$target"
-  [[ -n "$project" && -n "$image" && "${listen%:*}" == "$ip" && "${listen##*:}" =~ ^[1-9][0-9]{0,4}$ && "${listen##*:}" -le 65535 ]] || {
-    echo 'The Compose Agent listener must match the controller Tailscale address and a valid port.' >&2; return 1;
+  local host="${listen%:*}" port="${listen##*:}"
+  [[ -n "$project" && -n "$image" && -n "$host" && "$host" != "0.0.0.0" && "$host" != "[::]" && "$host" != "::" && "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || {
+    echo 'The Compose API listener must bind an explicit non-wildcard host:port (e.g. 127.0.0.1:18100).' >&2; return 1;
   }
   # Host networking and a fixed project name mean a different root does not
   # isolate a second deployment. Check stopped containers as well.
@@ -49,19 +50,23 @@ check_controller_target() {
   printf '%s\t%s\n' "$image" "$listen"
 }
 
-controller_ip() {
-  local requested=$1 addresses=''
-  if command -v ip >/dev/null 2>&1; then
-    addresses=$(ip -o -4 addr show dev tailscale0 2>/dev/null | awk '{split($4,a,"/"); print a[1]}') || addresses=''
-  fi
-  if [[ -z "$addresses" ]] && command -v tailscale >/dev/null 2>&1; then
-    addresses=$(tailscale ip -4 2>/dev/null) || addresses=''
-  fi
-  [[ -n "$requested" ]] || requested=${addresses%%$'\n'*}
-  [[ "$requested" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] && grep -Fxq -- "$requested" <<< "$addresses" || {
-    echo 'SBCTL_TAILSCALE_IP must be a local Tailscale IPv4 address. Check tailscale0 or tailscale ip -4.' >&2; return 1;
-  }
-  printf '%s\n' "$requested"
+format_toml_string_array() {
+  local raw=$1 item out=''
+  IFS=',' read -r -a items <<< "$raw"
+  for item in "${items[@]}"; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    [[ -n "$item" ]] || continue
+    [[ "$item" =~ ^[0-9a-fA-F.:/]+$ ]] || {
+      echo "Invalid IP/CIDR entry: $item" >&2; return 1;
+    }
+    [[ "$item" != "0.0.0.0/0" && "$item" != "::/0" ]] || {
+      echo "Refusing wildcard CIDR entry: $item" >&2; return 1;
+    }
+    [[ -z "$out" ]] || out+=', '
+    out+="\"$item\""
+  done
+  printf '[%s]\n' "$out"
 }
 
 check_local_image() {
@@ -91,7 +96,11 @@ ROOT=$(realpath -m -- "${SBCTL_ROOT:-/opt/sbctl}")
 IMAGE=${SBCTL_IMAGE:-ghcr.io/domoxiaojun/sbctl:latest}
 DOMAIN=${SBCTL_DOMAIN:-}
 PUBLIC_BASE_URL=${SBCTL_PUBLIC_BASE_URL:-${DOMAIN:+https://$DOMAIN}}
-TAILSCALE_IP=$(controller_ip "${SBCTL_TAILSCALE_IP:-}")
+AGENT_CONTROL_URL=${SBCTL_AGENT_CONTROL_URL:-${DOMAIN:+https://$DOMAIN}}
+API_LISTEN=${SBCTL_LISTEN:-127.0.0.1:18100}
+SUB_LISTEN=${SBCTL_SUBSCRIPTIONS_LISTEN:-127.0.0.1:18101}
+AGENT_ALLOWED_CIDRS_TOML=$(format_toml_string_array "${SBCTL_AGENT_ALLOWED_CIDRS:-}")
+TRUSTED_PROXIES_TOML=$(format_toml_string_array "${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}")
 
 [[ -n "$DOMAIN" ]] || { echo "Set SBCTL_DOMAIN (e.g. panel.example.com) before running." >&2; exit 1; }
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid SBCTL_DOMAIN format: $DOMAIN" >&2; exit 1; }
@@ -126,14 +135,14 @@ if [[ ! -f "$env_file" ]]; then
   cat > "$env_file" <<EOF
 SBCTL_ROOT=$ROOT
 SBCTL_IMAGE=$IMAGE
-SBCTL_TAILSCALE_IP=$TAILSCALE_IP
-SBCTL_AGENT_LISTEN=${SBCTL_AGENT_LISTEN:-$TAILSCALE_IP:18100}
+SBCTL_LISTEN=$API_LISTEN
+SBCTL_SUBSCRIPTIONS_LISTEN=$SUB_LISTEN
 SBCTL_TRUSTED_PROXIES=${SBCTL_TRUSTED_PROXIES:-127.0.0.1,::1}
 SBCTL_BACKUP_DIR=$ROOT/backups/controller
 EOF
 fi
-target=$(check_controller_target "$ROOT" "$env_file" "$COMPOSE_SRC" "$TAILSCALE_IP")
-read -r init_image agent_listen <<< "$target"
+target=$(check_controller_target "$ROOT" "$env_file" "$COMPOSE_SRC")
+read -r init_image api_listen <<< "$target"
 pull_args=()
 case "${SBCTL_LOCAL_ONLY:-0}" in
   0) ;;
@@ -165,7 +174,7 @@ if [[ ! -f "$ROOT/config/server.toml" ]]; then
   cat > "$ROOT/config/server.toml" <<EOF
 public_base_url = "$PUBLIC_BASE_URL"
 allowed_origins = ["https://$DOMAIN"]
-agent_control_url = "http://$agent_listen"
+agent_control_url = "$AGENT_CONTROL_URL"
 control_db = "/data/control/control.db"
 traffic_db = "/data/traffic/traffic.db"
 traffic_snapshot = "/data/telemetry/traffic.json"
@@ -181,7 +190,8 @@ session_seconds = 28800
 max_users = 100
 stale_seconds = 180
 sync_seconds = 15
-trusted_proxies = ["127.0.0.1", "::1"]
+agent_allowed_cidrs = $AGENT_ALLOWED_CIDRS_TOML
+trusted_proxies = $TRUSTED_PROXIES_TOML
 connection_retention_days = 90
 max_connection_rows = 500000
 tls_auto_check_hours = 24
@@ -226,9 +236,8 @@ docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d "${pull_arg
 
 probe_ready=false
 for _ in $(seq 1 30); do
-  if docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:18100/readyz >/dev/null 2>&1 \
-    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T subscriptions /opt/sbctl/bin/sbctl healthcheck http://127.0.0.1:18101/healthz >/dev/null 2>&1 \
-    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck "http://${agent_listen}/healthz" >/dev/null 2>&1; then
+  if docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck "http://${api_listen}/readyz" >/dev/null 2>&1 \
+    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T subscriptions /opt/sbctl/bin/sbctl healthcheck "http://${SUB_LISTEN}/healthz" >/dev/null 2>&1; then
     probe_ready=true
     break
   fi
@@ -236,7 +245,7 @@ for _ in $(seq 1 30); do
 done
 
 if [[ "$probe_ready" == "true" ]]; then
-  printf 'sbctl controller is ready at http://127.0.0.1:18100 (subscriptions: 127.0.0.1:18101, agent: %s)\n' "$agent_listen"
+  printf 'sbctl controller is ready at http://%s (subscriptions: %s)\n' "$api_listen" "$SUB_LISTEN"
   if [[ -f "$ROOT/config/admin.initial" ]]; then
     printf 'Initial admin password file: %s/config/admin.initial (change after first login and delete the file)\n' "$ROOT"
   fi

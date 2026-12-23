@@ -12,7 +12,7 @@ fail() {
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == Linux && ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || fail 'Requires a disposable GitHub-hosted Linux runner.'
 controller=${1:?controller binary required}
 base=http://127.0.0.1:18891
-agent_base=http://100.64.35.1:18891
+agent_base=http://10.200.35.1:18891
 container=sbctl-compose-ci
 project=/opt/sbctl/node-deployment
 config=/opt/sbctl/managed/compose-ci
@@ -23,7 +23,7 @@ expected_image=$(release_pair_image internal/sbctl/node_bootstrap.go)
 for path in "$project" "$state" "$config"; do
   sudo -n test ! -e "$path" || fail "Unexpected existing path: $path"
 done
-if ip link show dev tailscale0 >/dev/null 2>&1; then fail 'The runner already has a tailscale0 interface.'; fi
+if ip link show dev sbctl0 >/dev/null 2>&1; then fail 'The runner already has a sbctl0 interface.'; fi
 work=$(mktemp -d)
 server_pid=''
 interface_created=false
@@ -33,19 +33,20 @@ cleanup() {
     sudo -n docker compose --env-file "$project/.env" -p sbctl-node -f "$project/compose.yaml" down >/dev/null 2>&1 || true
   fi
   if [[ -n $server_pid ]]; then kill "$server_pid" 2>/dev/null || true; wait "$server_pid" 2>/dev/null || true; fi
-  if [[ $interface_created == true ]]; then sudo -n ip link del tailscale0; fi
+  if [[ $interface_created == true ]]; then sudo -n ip link del sbctl0; fi
   rm -rf -- "$work"
 }
 trap cleanup EXIT
-sudo -n ip link add tailscale0 type dummy
+sudo -n ip link add sbctl0 type dummy
 interface_created=true
-sudo -n ip addr add 100.64.35.1/32 dev tailscale0
-sudo -n ip link set tailscale0 up
+sudo -n ip addr add 10.200.35.1/32 dev sbctl0
+sudo -n ip link set sbctl0 up
 export SBCTL_CONFIG="$work/server.toml"
 cat > "$SBCTL_CONFIG" <<TOML
 public_base_url = "https://subscriptions.test.invalid"
 allowed_origins = ["$base"]
 agent_control_url = "$agent_base"
+agent_allowed_cidrs = ["10.200.35.1/32"]
 secure_cookie = false
 control_db = "$work/control.db"
 traffic_db = "$work/traffic.db"
@@ -56,7 +57,7 @@ inventory_file = "$work/inventory.json"
 discovery_file = "$work/discovery.json"
 TOML
 "$controller" initialize --password-file "$work/password" >/dev/null
-"$controller" serve --listen 127.0.0.1:18891 --agent-listen 100.64.35.1:18891 >"$work/controller.log" 2>&1 &
+"$controller" serve --listen 127.0.0.1:18891 --agent-listen 10.200.35.1:18891 >"$work/controller.log" 2>&1 &
 server_pid=$!
 http=(curl --noproxy '*' -fsS --max-time 8)
 "${http[@]}" --retry 15 --retry-connrefused --retry-delay 1 "$base/readyz" >/dev/null
@@ -71,7 +72,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -su
 sudo -n chgrp 0 "$work/cert.pem" "$work/key.pem"
 chmod 0640 "$work/cert.pem" "$work/key.pem"
 jq -n --arg container "$container" --arg cfg "$config" --arg cert "$work/cert.pem" --arg key "$work/key.pem" \
-  '{draft:{id:"node_compose",name:"Compose",region:"test",location:"test",group_id:"grp_test",group_name:"CI",connection:{address:"100.64.35.1"},config_dir:$cfg,container:$container,public_host:"compose.test.invalid"},anytls:{port:24403,certificate_path:$cert,key_path:$key}}' > "$work/request.json"
+  '{draft:{id:"node_compose",name:"Compose",region:"test",location:"test",group_id:"grp_test",group_name:"CI",connection:{address:"10.200.35.1"},config_dir:$cfg,container:$container,public_host:"compose.test.invalid"},anytls:{port:24403,certificate_path:$cert,key_path:$key}}' > "$work/request.json"
 "${http[@]}" -H "Idempotency-Key: $(cat /proc/sys/kernel/random/uuid)" --json @"$work/request.json" "$base/api/v1/nodes/enroll" | jq -er '.install_command' > "$work/install.sh"
 sudo -n sh "$work/install.sh"
 container_id=$(docker container inspect --format '{{.Id}}' "$container")

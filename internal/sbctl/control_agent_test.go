@@ -132,6 +132,7 @@ func TestAgentTransportZeroPollingWakeupAndOfflineReject(t *testing.T) {
 
 func TestAgentHTTPBoundariesEnrollTelemetryAndLiveSSE(t *testing.T) {
 	c := testControl(t)
+	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	CreateAdmin(c.Settings, "admin", "管理员", "only-a-test-password")
 	handler := API(c)

@@ -91,7 +91,7 @@ func DefaultSettings() Settings {
 		InventoryFile:           "/data/inventory/nodes.json",
 		DiscoveryFile:           "/data/discovery/tailscale.json",
 		AgentImage:              bootstrapImage,
-		AgentAllowedCIDRs:       []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"},
+		AgentAllowedCIDRs:       []string{"127.0.0.0/8", "::1/128"},
 	}
 }
 func env(name, fallback string) string {
@@ -185,13 +185,27 @@ func LoadSettings() Settings {
 	}
 	s.AgentImage = pinnedNodeImageWithPrefixes(s.AgentImage, s.AllowedAgentImagePrefixes)
 	for _, proxy := range s.TrustedProxies {
-		if _, ok := proxyPrefix(proxy); !ok {
+		p, ok := proxyPrefix(proxy)
+		if !ok {
 			fail("CONFIG_INVALID", "受信任反代必须是 IP 地址或 CIDR 网段")
 		}
+		if p.Bits() == 0 {
+			fail("CONFIG_INVALID", "受信任反代不允许配置 0.0.0.0/0 或 ::/0 全网放行")
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("SBCTL_AGENT_ALLOWED_CIDRS")); raw != "" {
+		s.AgentAllowedCIDRs = parseCommaList(raw)
+	}
+	if s.AgentControlURL = strings.TrimRight(strings.TrimSpace(s.AgentControlURL), "/"); s.AgentControlURL != "" {
+		validateAgentControlURL(s.AgentControlURL)
 	}
 	for _, cidr := range s.AgentAllowedCIDRs {
-		if _, ok := proxyPrefix(cidr); !ok {
+		p, ok := proxyPrefix(cidr)
+		if !ok {
 			fail("CONFIG_INVALID", "Agent 来源网段必须是 IP 地址或 CIDR 网段")
+		}
+		if p.Bits() == 0 {
+			fail("CONFIG_INVALID", "Agent 来源白名单不允许配置 0.0.0.0/0 或 ::/0 全网放行")
 		}
 	}
 	return s
@@ -228,7 +242,7 @@ func (s Settings) allowsAgentPeer(rawAddr string) bool {
 	a = a.Unmap()
 	cidrs := s.AgentAllowedCIDRs
 	if cidrs == nil {
-		cidrs = []string{"100.64.0.0/10", "fd7a:115c:a1e0::/48", "127.0.0.0/8", "::1/128"}
+		cidrs = []string{"127.0.0.0/8", "::1/128"}
 	}
 	for _, cidr := range cidrs {
 		if p, ok := proxyPrefix(cidr); ok && p.Contains(a) {
@@ -236,6 +250,45 @@ func (s Settings) allowsAgentPeer(rawAddr string) bool {
 		}
 	}
 	return false
+}
+
+var privateControlPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("fc00::/7"),
+}
+
+func isPrivateOrLoopbackHost(host string) bool {
+	h := strings.TrimSpace(strings.ToLower(host))
+	if h == "localhost" {
+		return true
+	}
+	a, err := netip.ParseAddr(h)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	if a.IsLoopback() {
+		return true
+	}
+	for _, p := range privateControlPrefixes {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+func validateAgentControlURL(raw string) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.User != nil || !match(`^[A-Za-z0-9.:-]+$`, u.Hostname()) || u.Path != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" {
+		fail("INVALID_REQUEST", "请填写节点可访问的 HTTP 或 HTTPS 主控地址", 422)
+	}
+	if u.Scheme == "http" && !isPrivateOrLoopbackHost(u.Hostname()) {
+		fail("INVALID_REQUEST", "公网主控访问地址必须使用 HTTPS", 422)
+	}
 }
 
 var managedProtocols = []string{"anytls", "tuic", "vless", "vmess", "trojan", "hysteria2", "shadowsocks"}
@@ -542,7 +595,7 @@ func endpointMaps(value any) []M {
 	return out
 }
 
-// NodeConnection identifies a node's management peer on the Tailscale tailnet.
+// NodeConnection identifies a node's management IP address (public IP or private overlay IP).
 // All SSH fields have been removed in favor of the embedded sing-box Agent channel.
 type NodeConnection struct {
 	Address string `json:"address"`
@@ -562,8 +615,13 @@ func parseConnection(v any) NodeConnection {
 		fail("CONNECTION_INVALID", "内核版本格式无效")
 	}
 	a, e := netip.ParseAddr(n.Address)
-	if e != nil || !(netip.MustParsePrefix("100.64.0.0/10").Contains(a) || netip.MustParsePrefix("fd7a:115c:a1e0::/48").Contains(a)) {
-		fail("CONNECTION_INVALID", "管理地址必须为 Tailscale 地址")
+	if e != nil {
+		fail("CONNECTION_INVALID", "管理地址必须为有效的 IPv4 或 IPv6 地址")
 	}
+	a = a.Unmap()
+	if !a.IsValid() || a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() {
+		fail("CONNECTION_INVALID", "管理地址必须为有效的单播 IPv4 或 IPv6 地址")
+	}
+	n.Address = a.String()
 	return n
 }
