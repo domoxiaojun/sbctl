@@ -112,7 +112,7 @@ pnpm e2e
 - [开发方案审查记录](docs/development-plan-review.md)
 - [执行计划](plan.md)
 
-主控正式版 **v0.14.0** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.6` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508`）。可通过 [bootstrap-controller.sh](ops/controller/bootstrap-controller.sh)、[backup-docker.sh](ops/controller/backup-docker.sh) 与本地离线闭环冒烟脚本 [production-smoke.sh](scripts/production-smoke.sh) 完成零踩坑初始化与上线验证；主控不内置 Nginx/Caddy，直接对接 1Panel 等外部 HTTPS 反代。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
+主控正式版 **v0.15.0** 提供 Linux amd64／arm64 程序包与同名 GHCR 镜像，配套 `v1.14.4-sbctl.6` 内嵌 sbctl Agent 的 sing-box 双架构镜像（`ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508`）。可通过 [bootstrap-controller.sh](ops/controller/bootstrap-controller.sh)、[backup-docker.sh](ops/controller/backup-docker.sh) 与本地离线闭环冒烟脚本 [production-smoke.sh](scripts/production-smoke.sh) 完成零踩坑初始化与上线验证；主控不内置 Nginx/Caddy，直接对接 1Panel 等外部 HTTPS 反代。旧版 `v1.14.4-sbctl.1` 仅含旧统计接口，现有节点在完成配套迁移前继续使用稳定主控 v0.11.1。[发布及升级流程](ops/controller/release.md)
 
 节点可通过一次性注册码启用主动 Agent。Agent 经公网 HTTPS（按 `agent_allowed_cidrs` 白名单与节点登记 IP 双重校验，也兼容私网/WireGuard/Tailscale）长轮询接收固定操作并回传结果。管理通道失联时，节点任务等待 Agent 重连。配置接管、统计采集和代理拨测分别记录，接管或生成订阅不会自动创建系统拨测账号。
 
