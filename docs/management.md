@@ -2,7 +2,7 @@
 
 > 日常操作见本页；客户端支持矩阵、部署与放量门槛见[运维速查](operator-quick-reference.md)。本地回执与订阅格式检查不等于实际客户端已通过。
 
-当前（v0.15.2）主控与配套节点（`v1.14.4-sbctl.6`）完整支持七协议核心矩阵（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2、Shadowsocks）、纯节点列表五合一订阅与授权用户配额闭环。
+当前（v0.15.3）主控与配套节点（`v1.14.4-sbctl.6`）完整支持七协议核心矩阵（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2、Shadowsocks）、纯节点列表五合一订阅与授权用户配额闭环。
 
 ## 用户与授权
 
