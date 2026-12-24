@@ -1489,6 +1489,14 @@ func (t AgentTransport) Call(link NodeConnection, body M, stats bool) M {
 			}
 			fail(code, msg, 409)
 		}
+		if str(row["response_ciphertext"]) != "" {
+			// Release large encrypted payloads once the synchronous caller has consumed them.
+			_ = Attempt(func() {
+				transaction(t.Control.Settings.ControlDB, true, func(d *DB) {
+					d.Exec("UPDATE agent_commands SET response_ciphertext=NULL WHERE id=? AND state='done'", commandID)
+				})
+			})
+		}
 		return res, true
 	}
 

@@ -148,7 +148,7 @@ func ControllerMain(args []string) int {
 			emit(M{"version": Version, "go": runtime.Version()})
 			return
 		case "help", "--help", "-h":
-			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | healthcheck URL | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | rotate-key (--new-key PATH | --generate | --recover) | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | healthcheck URL | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | rotate-key (--new-key PATH | --generate | --recover) | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | compact [--db all|control|traffic] | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
 			return
 		case "healthcheck":
 			parsed(argsFor(cmd, rest), rest, 1)
@@ -214,6 +214,22 @@ func ControllerMain(args []string) int {
 				fail("CLI_USAGE", "需要 --directory 备份目录")
 			}
 			emit(M{"directory": controllerBackup(s, *parent, *keep)})
+		case "compact":
+			f := argsFor(cmd, rest)
+			target := f.String("db", "all", "")
+			parsed(f, rest, 0)
+			var results []M
+			switch *target {
+			case "all":
+				results = append(results, compactDB(s.ControlDB, "control"), compactDB(s.TrafficDB, "traffic"))
+			case "control":
+				results = append(results, compactDB(s.ControlDB, "control"))
+			case "traffic":
+				results = append(results, compactDB(s.TrafficDB, "traffic"))
+			default:
+				fail("CLI_USAGE", "--db 必须为 all、control 或 traffic")
+			}
+			emit(M{"compacted": results})
 		case "record-backup-verification":
 			f := argsFor(cmd, rest)
 			parent := f.String("directory", "", "")

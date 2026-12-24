@@ -81,9 +81,8 @@ func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) 
 			}
 		}
 	}
-	if totalDeleted > 0 {
-		incrementalVacuum(t.Path, 256)
-	}
+	_ = totalDeleted
+	incrementalVacuum(t.Path, 2048)
 }
 func (t Traffic) setConnectionRetention(days int) {
 	transaction(t.Path, true, func(d *DB) { putMeta(d, "connection-retention-days", strconv.Itoa(days)) })

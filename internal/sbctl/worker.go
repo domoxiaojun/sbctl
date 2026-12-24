@@ -866,7 +866,8 @@ func (w *Worker) pruneControlHistoryWithLimits(maxRevocations, maxNodeJobs, maxN
 			d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
 			d.Exec("DELETE FROM idempotency WHERE created_at<?", nowMinus(7*86400))
 			d.Exec("DELETE FROM agent_registrations WHERE expires_at<? OR (used_at IS NOT NULL AND used_at<?)", ts, nowMinus(86400))
-			d.Exec("DELETE FROM agent_commands WHERE state IN ('done','completed','failed','expired') AND updated_at<?", nowMinus(86400))
+			d.Exec("DELETE FROM agent_commands WHERE state IN ('done','completed','failed','expired') AND (updated_at<? OR (action='config_snapshot' AND updated_at<?))", nowMinus(86400), nowMinus(3600))
+			d.Exec(`DELETE FROM subscription_publications WHERE revision < COALESCE((SELECT publish_revision FROM subscriptions s WHERE s.user_id=subscription_publications.user_id), 0) AND revision NOT IN (SELECT sp2.revision FROM subscription_publications sp2 WHERE sp2.user_id=subscription_publications.user_id ORDER BY sp2.revision DESC LIMIT 20)`)
 			historyCutoff := nowMinus(90 * 86400)
 			d.Exec("DELETE FROM meta WHERE key LIKE 'operation-revision:%' AND substr(key,20) IN (SELECT id FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements))", historyCutoff)
 			d.Exec("DELETE FROM meta WHERE key LIKE 'batch-users:%' AND substr(key,13) IN (SELECT id FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements))", historyCutoff)
@@ -874,6 +875,7 @@ func (w *Worker) pruneControlHistoryWithLimits(maxRevocations, maxNodeJobs, maxN
 			d.Exec("DELETE FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements) AND id NOT IN (SELECT operation_id FROM operation_targets)", historyCutoff)
 			d.Exec("DELETE FROM alerts WHERE state='resolved' AND created_at<? AND id NOT IN (SELECT alert_id FROM alert_webhook_events)", historyCutoff)
 		})
+		incrementalVacuum(w.Control.Settings.ControlDB, 2048)
 	}); err != nil {
 		logInternalError("prune_control_history", err)
 	}

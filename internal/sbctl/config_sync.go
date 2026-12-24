@@ -136,7 +136,14 @@ func (w *Worker) SyncConfigSnapshots() {
 		if epoch == "" {
 			sameRuntime = str(n["checked_at"]) >= legacyCutoff
 		}
-		if sameRuntime && obsSeq > 0 && !obsExt && str(n["state"]) == "synced" && str(n["error_code"]) == "" && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash {
+		state := str(n["state"])
+		sameObserved := sameRuntime && obsSeq > 0 && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash
+		if sameObserved && !obsExt && state == "synced" && str(n["error_code"]) == "" {
+			continue
+		}
+		// Nodes waiting for a restart or conflict resolution do not need a full
+		// config_snapshot every 5s while runtime_epoch and event digest stay unchanged.
+		if sameObserved && (state == "pending_restart" || state == "conflict") && str(n["checked_at"]) >= legacyCutoff {
 			continue
 		}
 		sem <- struct{}{}
