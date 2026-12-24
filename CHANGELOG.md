@@ -6,6 +6,17 @@
 
 ## [Unreleased]
 
+## [0.15.2] - 2026-12-24
+
+### Added
+- 新增 `sbctl compact [--db all|control|traffic]` 维护命令，用于离线/维护窗口将存量数据库切换为 `PRAGMA auto_vacuum=INCREMENTAL` 并执行 `VACUUM` + `wal_checkpoint(TRUNCATE)` 一次性回收历史空闲页。
+
+### Fixed
+- 修复 `SyncConfigSnapshots` 对处于 `pending_restart` / `conflict` 且 `runtime_epoch` 与配置摘要未变化节点每 5 秒重复拉取 `config_snapshot` 的问题，改为 5 分钟兜底核对（节点重启或配置变更时仍立即同步）。
+- 优化 `AgentTransport.Call`：同步调用消费完 `done` 响应后立即清空 `agent_commands.response_ciphertext`，并将 `config_snapshot` 终态保留期缩短至 1 小时，防止大密文堆积撑爆 `control.db`。
+- 修复增量空间回收机制：`incrementalVacuum` 在 `freelist_count > 0` 时持续按每轮 2048 页回收（不再要求本轮刚删除数据），覆盖 `control.db` 与 `traffic.db`，并在 `-wal` 达到 16 MiB 时触发 `wal_checkpoint(TRUNCATE)`。
+- 移除 `traffic.db` 的 `connections` 表上 3 个纯冗余二级索引（`traffic_connections_{domain,outbound,rule}`）并增加存量库自动清理迁移，同时为 `subscription_publications` 增加每用户最近 20 版保留上限。
+
 ## [0.15.1] - 2026-12-24
 
 ### Changed
