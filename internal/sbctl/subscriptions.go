@@ -421,26 +421,6 @@ func (p PublicStore) Publish(key string, rev int64, files map[string]string, met
 	p.writeIndex(idx)
 	p.CleanupOldRevisions(key, rev)
 }
-func (p PublicStore) UpdateUserinfo(key, userinfo string) {
-	if !hashRE.MatchString(key) {
-		return
-	}
-	idx := p.Current()
-	entry := mapping(idx[key])
-	if len(entry) == 0 {
-		return
-	}
-	if str(entry["userinfo"]) == userinfo {
-		return
-	}
-	if userinfo == "" {
-		delete(entry, "userinfo")
-	} else {
-		entry["userinfo"] = userinfo
-	}
-	idx[key] = entry
-	p.writeIndex(idx)
-}
 
 type PublicIndexBatch struct {
 	store   PublicStore

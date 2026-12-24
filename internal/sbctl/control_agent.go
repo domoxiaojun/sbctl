@@ -996,11 +996,6 @@ func (c *Control) AgentRegister(input M, source string) M {
 	return M{"node_id": req.NodeID, "agent_token": agentToken, "control_path": "/api/v1/agent/poll"}
 }
 
-func (c *Control) authenticateAgent(tok string) (string, string) {
-	auth := c.authenticateAgentPeer(tok, "")
-	return auth.nodeID, auth.lastSeen
-}
-
 func (c *Control) authenticateAgentPeer(tok, peer string) cachedAgentAuth {
 	if tok == "" || len(tok) > 256 {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据缺失", 401)

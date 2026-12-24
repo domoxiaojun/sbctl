@@ -1,0 +1,27 @@
+name: 功能需求 / 迭代提案
+description: 提出新功能、协议扩展、统计维度或运维增强需求
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 背景与痛点
+      description: 要解决什么问题？当前流程或功能有哪些不足？
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 期望方案与验收标准
+      description: 预期行为、交互或 CLI/API 形式，以及怎么算完成。
+    validations:
+      required: true
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: 预计影响范围
+      options:
+        - label: 主控 Go 后端 / SQLite schema
+        - label: OpenAPI 契约与 React 控制台
+        - label: 配套 sing-box Agent 镜像（domoxiaojun/sing-box）
+        - label: 部署模板 / CI / 运维脚本

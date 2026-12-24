@@ -41,13 +41,13 @@ for (const width of [375, 1440]) test(`单域名集中提示、精确缺口节�
   await page.route('**/api/v1/**', route => {
     const url = new URL(route.request().url())
     if (url.pathname.endsWith('/session')) return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: 'test' } })
-    if (url.pathname.endsWith('/nodes')) return route.fulfill({ json: { items: [{ id: 'stonehk', name: '香港中转' }], total: 1, page: 1, page_size: 50 } })
+    if (url.pathname.endsWith('/nodes')) return route.fulfill({ json: { items: [{ id: 'node-hk-01', name: '香港中转' }], total: 1, page: 1, page_size: 50 } })
     if (url.pathname.endsWith('/traffic/connections')) {
       const dim = url.searchParams.get('summary_by') || 'source_ips'
       return route.fulfill({ json: {
         items: [{
-          node_id: 'stonehk', connection_id: 'c1', inbound_id: 'inb_1', inbound: 'anytls-sg', inbound_type: 'direct',
-          network: 'tcp', domain: 'sgv4.domob.org', domain_source: 'requested', destination: 'sgv4.domob.org:5443',
+          node_id: 'node-hk-01', connection_id: 'c1', inbound_id: 'inb_1', inbound: 'anytls-sg', inbound_type: 'direct',
+          network: 'tcp', domain: 'edge.example.invalid', domain_source: 'requested', destination: 'edge.example.invalid:5443',
           destination_port: 5443, source: '198.51.100.10:51234', source_ip: '198.51.100.10',
           outbound: 'hkt', outbound_type: 'shadowsocks', chain: ['hkt'], rule: '',
           upload_bytes: '1048576', download_bytes: '9437184', started_at: started, closed_at: closed,
@@ -55,10 +55,10 @@ for (const width of [375, 1440]) test(`单域名集中提示、精确缺口节�
         total: 2, page: 1, page_size: 20, retention_days: 90,
         from: '2026-12-22T03:00:00Z', to: '2026-12-23T03:00:00Z', as_of: '2026-12-23T03:00:00Z',
         upload_bytes: '1048576', download_bytes: '9437184',
-        history_gap: true, history_gap_nodes: ['stonehk'],
+        history_gap: true, history_gap_nodes: ['node-hk-01'],
         trend: [{ timestamp: '2026-12-23T10:00:00+08:00', connections: 2, upload_bytes: '1048576', download_bytes: '9437184' }],
         summary: {
-          domains: [{ name: 'sgv4.domob.org', connections: 2, upload_bytes: '1048576', download_bytes: '9437184' }],
+          domains: [{ name: 'edge.example.invalid', connections: 2, upload_bytes: '1048576', download_bytes: '9437184' }],
           destinations: [], outbounds: [], rules: [],
           ...(dim === 'source_ips' ? { source_ips: [{ name: '198.51.100.10', connections: 2, upload_bytes: '1048576', download_bytes: '9437184', geo: { source: 'ipip', country: '中国', country_code: 'CN', subdivision: '广东省', city: '深圳市' } }] } : {}),
         },

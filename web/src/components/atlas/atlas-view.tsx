@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { ArrowRight, ChevronLeft, ChevronRight, Crosshair, Globe2, MapPin, Radar } from 'lucide-react'
-import { defaultView, Globe, regionView, type Region } from './globe'
+import { Globe } from './globe'
+import { defaultView, regionView, type Region } from './regions'
 
 export function AtlasView({ regions }: { regions: Region[] }) {
   const defaultId = useMemo(() => regions.find(r => r.id === 'sg')?.id ?? regions.find(r => regionView(r.id))?.id ?? regions[0]?.id ?? '', [regions])

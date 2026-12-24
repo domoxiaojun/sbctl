@@ -1,205 +1,113 @@
-# ovhus Go 主控
+# 主控部署与运维指南
 
-2026-11-15 按用户要求，主控 API、CLI、worker、同步进程、订阅读取、节点发布及采集统一使用 Go，已在 ovhus 与 yxvmhk 部署并通过真实新增、禁用和订阅验收。旧 sbctl 数据不迁移；Go 数据库使用 schema v2，拒绝打开旧 schema v1。完整结果见 [迁移验证报告](../../docs/qa/go-migration-20261115/report.md)。
+主控以单二进制 `cmd/sbctl` 封装管理 API、前端控制台与只读订阅服务，采用纯 Go SQLite（WAL 模式，无外部数据库依赖）。生产环境推荐通过 Docker Compose 运行，不内置 Nginx/Caddy，直接对接外部 1Panel（OpenResty）等 HTTPS 反向代理。
 
 ## 服务结构
 
-主控部署（示例内网 `100.64.0.9`），由 `/opt/sbctl/compose.yaml` 管理两个隔离服务：
+主控由 `/opt/sbctl/compose.yaml`（模板见 [compose.yaml](compose.yaml)）管理两个最小隔离容器：
 
-| 服务 | 命令 | 职责 |
+| 服务 | 命令 | 职责与健康探针 |
 | --- | --- | --- |
-| api | sbctl serve | 前端静态文件、登录、管理 API、内嵌异步 Worker、AgentHub 零轮询唤醒与实时遥测接收 |
-| subscriptions | sbctl subscriptions | 只读订阅文件，不持有控制库和主密钥 |
+| `api` | `sbctl serve` | 前端静态资源、管理 API、内嵌异步 Worker、AgentHub 零轮询唤醒与 SSE 实时遥测；内建 `/readyz` 健康探针 |
+| `subscriptions` | `sbctl subscriptions` | 只读公开订阅分发（UID `10003`），不接触控制库和主密钥；内建 `/healthz` 健康探针 |
 
-worker 与 sync 默认各以 4 路并行处理不同节点，可用 `--parallel N`（1–32）调整。同一节点的授权任务仍然逐个执行，改动节点的维护任务与该节点的授权任务互斥；worker 始终留一路给授权与撤销，节点任务最多占用 N-1 路，因此一台节点的长时间维护或失联不再拖住其它节点的撤销。sync 并行拉取、串行入库。需要恢复逐台串行时在 Compose 的 `command` 中加 `--parallel 1`。
+Worker 与配置同步默认以 4 路并行处理不同节点（`--parallel N`，范围 1–32）。同一节点的授权与维护任务互斥，且 Worker 始终保留 1 路专供授权与撤销，避免单台节点失联拖慢其他节点的撤销。
 
-Compose 默认使用 `latest`；生产环境请用[发行回执](release.md)中的主控镜像摘要固定 `SBCTL_IMAGE`。配套 `v1.14.4-sbctl.6` 内嵌 Agent 节点镜像（`ghcr.io/domoxiaojun/sing-box@sha256:447a2cd35383a146e827c9351e7ced06ec60679cca030e5d609c7966da0a9508`）。原有 v0.11.x 节点升级前，请核对配套镜像、数据目录所有权和账本换代步骤。[发布及升级流程](release.md)
+| 路径 | 后端监听（默认） | 外部反代要求 |
+| --- | --- | --- |
+| `/`、`/api/v1/*`、`/api/v1/agent/*` | `http://127.0.0.1:18100` | 外部提供 HTTPS；覆盖 `X-Forwarded-For` 为 `$remote_addr` |
+| `/api/v1/traffic/live/stream` | `http://127.0.0.1:18100` | 关闭反代缓冲与压缩（`proxy_buffering off; gzip off; proxy_read_timeout 3600s;`） |
+| `/s/*` | `http://127.0.0.1:18101` | `proxy_pass` 末尾**不加 `/`** 以保留完整路径；关闭访问日志（`access_log off;`）防止 Token 落盘 |
+| `/readyz`、`/healthz` | 对应本地端口 | 仅本机/内网健康检查使用 |
+| `/metrics` | `http://127.0.0.1:18100` | 仅允许本机回环或已登录管理员会话访问，**在外部反代中直接 `return 403;`** |
 
-| 请求 | 后端地址 |
-| --- | --- |
-| 页面、`/api/v1` 及 `/api/v1/agent/*` | `http://127.0.0.1:18100`（由外部 1Panel/OpenResty 提供 HTTPS 反代；`/api/v1/agent/*` 按 `agent_allowed_cidrs` 公网 IP 白名单与节点登记 IP 双重校验） |
-| `/s/` 订阅路径 | `http://127.0.0.1:18101`，保留完整路径 |
-| 就绪与健康 | `GET /readyz`（检查双库、Worker 活性）、`GET /api/v1/system/health` |
-| Prometheus 指标 | `GET /metrics`（仅允许本机直连回环或已登录管理员会话访问，勿通过公网反代暴露） |
-
-## 单主控、多节点上线验收
-
-- **部署边界**：一套 [Compose](compose.yaml) 运行一个写入 SQLite 的主控和一个只读订阅服务，不启动多份主控共享数据卷。每台 VPS 使用独立节点 ID、Tailscale 地址、一次性注册码和持久状态卷。不要复制另一台的 Agent 身份或账本。
-- **本地预检**：在仓库根目录执行 `go test -race ./internal/sbctl -run 'Test(AgentFleetConfigAndReconnect|AgentTelemetryThrottlesUnchangedVersions|BackupListingAndRetentionRejectIncompleteSnapshots)$' -count=1`，再执行 `go build -o ./sbctl ./cmd/sbctl && bash scripts/production-smoke.sh ./sbctl`。前者模拟两个 Agent 与真实主控队列交互，后者需要 `curl` 和 `jq`，在独立的本机管理、Agent 和订阅端口实跑主控，模拟两个节点注册、A→B→A 轮询，再检查缺件告警、隔离恢复与节点数量。两者都不替代真实节点验收。
-- **放量前**：固定主控和节点镜像摘要，先在测试环境接入 A、B，确认两者独立上线、采样、配置同步。只在测试环境停止 A，等主控明确显示 A 离线后，让 B 完成一次新的只读检查并确认采样时间前进。保留原卷重启 A，核对两台身份和各自的 `ledger_id` 不变、`snapshot_seq` 继续增长，A 的 `source_epoch` 更新，B 不受影响。支持 `runtime_epoch` 的 Agent 更换运行实例后触发快照复核；仅上报配置序号与哈希的旧版最多复用 5 分钟，再按同步周期复核。
-- **回退**：升级前按[隔离恢复指南](backup.md)执行 `backup-docker.sh --verify`，另存密钥、配置、节点卷和旧镜像摘要。若任一节点串号、账本异常或恢复演练失败，停止放量。回退时先停相关写入，恢复配套版本与状态；核对备份点之后的授权和撤销记录再开放流量。
+Compose 默认引用 `ghcr.io/domoxiaojun/sbctl:latest`；**生产环境必须在 `.env` 中通过 `SBCTL_IMAGE` 固定 `release.json` 中的精确 `sha256` 摘要**。发行、升级与回退详见 [发布、升级与回退](release.md)。
 
 ## 从零冷启动主控
 
-主控不内置 Nginx/Caddy，仅运行 `api` 与 `subscriptions` 两个轻量容器，反向代理与 HTTPS 证书由外部 1Panel（OpenResty）统一管理。仓库提供一键初始化脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线备份脚本 [backup-docker.sh](backup-docker.sh)（早期宿主初始化脚本归档至 [../legacy/](../legacy/)）：
+仓库提供一键冷启动脚本 [bootstrap-controller.sh](bootstrap-controller.sh) 与在线一致性备份脚本 [backup-docker.sh](backup-docker.sh)：
 
-1. 核对所选版本的 GitHub Release、提交号与 `release.json` 后，在装有本地 Docker（`/var/run/docker.sock`）、Compose v2、`jq`、`flock` 的 Linux 主机执行（无需 Tailscale；可先通过 `SBCTL_AGENT_ALLOWED_CIDRS` 传入首个节点公网 IP/32，留空则默认拒绝所有公网 Agent）：
+1. 核对所选版本的 GitHub Release、源码提交与 `release.json` 后，在装有 Docker、Compose v2、`jq`、`flock` 的 Linux 主机执行（无需 Tailscale；可通过 `SBCTL_AGENT_ALLOWED_CIDRS` 传入首个节点公网 IP/32，留空则默认拒绝全部非回环 Agent 来源）：
 
    ```sh
    image=$(jq -er '.image | select(test("^ghcr[.]io/domoxiaojun/sbctl@sha256:[0-9a-f]{64}$"))' release.json) &&
-     sudo SBCTL_IMAGE="$image" SBCTL_DOMAIN=panel.example.com SBCTL_AGENT_ALLOWED_CIDRS="198.51.100.10/32" bash ops/controller/bootstrap-controller.sh
+     sudo SBCTL_IMAGE="$image" \
+       SBCTL_DOMAIN=panel.example.com \
+       SBCTL_AGENT_ALLOWED_CIDRS="198.51.100.10/32" \
+       bash ops/controller/bootstrap-controller.sh
    ```
 
-   **未发布的候选代码不能用上述正式版镜像代替。** 如已在独立测试主控上构建本地候选镜像，运行脚本时显式传入 `SBCTL_IMAGE=sbctl:canary-<提交短号>` 和 `SBCTL_LOCAL_ONLY=1`。此时脚本要求镜像在本机存在且不是 `latest`，初始化与启动均使用 `--pull never`。
+   > 若在独立测试环境使用本机构建的候选镜像，显式传入 `SBCTL_IMAGE=sbctl:canary-<短SHA>` 与 `SBCTL_LOCAL_ONLY=1`（强制 `--pull never` 且拒绝 `latest`）。
 
-   首装前脚本会核对实际 Compose 监听（默认 `127.0.0.1:18100`）、镜像、配置与双库挂载，以及同名项目（包括已停容器）的所属目录。已有 `.env` 的镜像、项目名或监听与环境覆盖不一致时，先核对并修改持久配置；已有 `server.toml` 不自动改写。不要用同机换目录的方式并行部署另一套主控。
+   脚本会自动完成 `flock` 互斥防重、目录权限收紧（`.env` 与 `server.toml` 设为 `0640` `0:10001`，`admin.initial` 设为 `0600` `0:0`）、复制 `backup-docker.sh` 至 `/opt/sbctl/`、初始化 `master.key` / 双 SQLite 库 / 初始管理员密码，并拉起双容器校验 `/readyz` 与 `/healthz`。
 
-   脚本自动完成 `flock` 互斥防重、目录及权限收紧（`.env` 与 `server.toml` 设 `0640` 属主 `0:10001`、`admin.initial` 设 `0600` 属主 `0:0`）、自动复制 `backup-docker.sh` 至 `/opt/sbctl/`，并通过临时初始化容器生成主密钥、SQLite 表与随机初始管理员密码后拉起 `api` 与 `subscriptions`，最后联合检查 `readyz` 与 `healthz` 就绪。
-2. 如需增删节点公网白名单或自定义参数，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，配置 `agent_allowed_cidrs`、`trusted_proxies`、`max_connection_rows`、`tls_auto_check_hours` 等）后执行 `docker compose up -d` / `restart api` 生效。
-3. 在 **1Panel 网站 → 反向代理** 中配置该 HTTPS 站点（4 条要点）：
-   - **根路径 `/`**（含 `/api/v1/agent/*`）：转发至 `http://127.0.0.1:18100`，并显式设置 `proxy_set_header X-Forwarded-For $remote_addr;`（覆盖而非追加客户端自带的 `X-Forwarded-For`，防止伪造来源 IP）。若 1Panel OpenResty 运行在 Docker bridge 网络而非 host 网络，需将 `.env` 中 `SBCTL_LISTEN` 绑到宿主机网桥 IP（如 `172.18.0.1:18100`），并在 `server.toml` 的 `trusted_proxies` 填写对应反代来源 IP。
-   - **订阅路径 `/s/`**：转发至 `http://127.0.0.1:18101`（`proxy_pass` 末尾不加 `/` 以保留完整路径），并关闭 `access_log off;` 防止订阅 Token 落盘日志。
-   - **实时流量 SSE `/api/v1/traffic/live/stream`**：关闭缓冲与压缩（`proxy_buffering off; gzip off; proxy_read_timeout 3600s;`）。
-   - **指标路径 `/metrics`**：在 1Panel 中直接 `return 403;` 禁止公网访问。
+2. 后续需增删节点公网 IP 白名单或调整运行参数时，编辑 `/opt/sbctl/config/server.toml`（参考 [server.example.toml](server.example.toml)，可配置 `agent_allowed_cidrs`、`trusted_proxies`、`max_connection_rows`、`connection_retention_days`、`tls_auto_check_hours`、`alert_webhook_url` 等），再执行 `docker compose up -d` 或 `docker compose restart api` 生效。
 
-若初始化中断，先保留 `data/control/.init.*`、双库及对应 WAL、配置和密钥，不要删除暂存目录强制重试。脚本会在暂存目录未处理或现有部署缺文件时停止；先在隔离目录核对主密钥和数据库，必要时按[恢复指南](backup.md)恢复一整套。已有 `.env` 不会由脚本改写，升级需核对文件中的固定摘要及 shell 覆盖值。
+3. 在外部 1Panel（OpenResty）HTTPS 站点中按上表配置反代规则：
+   - 若反代容器运行在 Docker bridge 网络而非 host 网络，将 `.env` 中 `SBCTL_LISTEN` 绑定到宿主机网桥 IP（如 `172.18.0.1:18100`），并在 `server.toml` 的 `trusted_proxies` 中填写对应反代来源 IP。
+   - **安全要点**：根反代必须使用 `proxy_set_header X-Forwarded-For $remote_addr;` 覆盖客户端自带头，防止伪造来源 IP。
 
-订阅服务每 5 秒将请求数和审计队列丢弃数原子写入共享访问目录的 `.metrics.json`。主控只读采集，快照缺失、异常或超过 20 秒时，`sbctl_subscription_metrics_up` 为 0，省略对应计数。独立部署时两个进程应配置同一访问目录，订阅进程可写，主控只读。重启订阅服务会重置计数。
+4. 若初始化中途中断，请保留 `data/control/.init.*` 与现有数据目录，先在隔离目录核对主密钥和数据库，不要直接删除暂存目录强制重跑。
 
-如需定期或应急离线轮换 `master.key`，可执行 `sbctl rotate-key --generate`（详见 [backup.md](backup.md)）。
+5. 首次登录后立即在控制台修改初始管理员密码并删除宿主机 `/opt/sbctl/config/admin.initial`：
 
-## 安全与运维增强（v0.13.0 生产级加固）
+   ```sh
+   cd /opt/sbctl
+   docker compose ps
+   docker compose exec -T api /opt/sbctl/bin/sbctl doctor
+   curl -fsS http://127.0.0.1:18100/readyz
+   curl -fsS http://127.0.0.1:18101/healthz
+   ```
 
-- **控制台「系统与安全」中心**（`/settings`）：集中展示主控版本/运行时间、SQLite WAL 状态、Worker 心跳、Agent 在线统计、未处理告警与 Webhook 状态；支持**一键在线创建一致性备份**（`POST /api/v1/system/backup`，落盘至 `backup_dir`，默认 `/data/backups`），支持控制台**修改管理员密码**（自动注销其余会话）、**注销其他活动会话**，以及**标准 RFC 6238 TOTP 两步验证**（含 8 个一次性备用恢复码）。若 TOTP 验证器与恢复码全部遗失，可在宿主机/容器执行紧急维护命令清除：
-  ```sh
-  docker compose exec api /opt/sbctl/bin/sbctl reset-totp --login-name admin
-  ```
-- **零 SSH 多协议首启与 TLS 自动续期目录挂载**：新增节点“新 VPS 快速部署”支持开箱即用选择免证书协议（**VLESS + Reality** 自动生成 X25519 密钥对与 ShortID、**Shadowsocks 2022** 自动生成 PSK）及共享 TLS 协议（**TUIC v5**、**Hysteria2**、**Trojan**、**VMess**），还支持通过 `server.toml` 的 `allowed_agent_image_prefixes` 开放私有镜像仓库前缀；TLS 挂载新增**目录挂载（`mount_dir: true`）**以直接兼容 `/etc/letsencrypt/` 符号链接与 `acme.sh` 原子覆盖续期。
-- **Web 确认账本换代、TLS 证书到期检测与批量建用户**：发生 `LEDGER_CHANGED` 断档时（例如节点重装/换卷）在节点详情展示「账本换代待确认」卡片，管理员点击即可确认并延续历史用量（不再强制登录宿主操作）；节点详情提供**「TLS 证书到期检测」**（<14 天预警、过期触发高危告警、QUIC/UDP 自动跳过）与用户页**「批量添加」**（单次 1–50 位用户聚合下发，仅触发一次容器配置变更）。
+本地可运行 `bash scripts/controller-preflight-test.sh` 离线验证引导与备份脚本守卫（不启动 Docker）。
 
-HTTPS 站点由用户通过外部 1Panel（OpenResty）自行管理。会话 Cookie 带 Secure 属性，浏览器登录与公网节点 Agent 均须经 HTTPS 访问。`/api/v1/agent/*` 通过 `trusted_proxies` 解析真实出口 IP，并执行两层强校验：（1）来源 IP 必须命中 `agent_allowed_cidrs` 白名单（默认空数组拒绝全部非回环来源）；（2）来源 IP 必须精确匹配该节点在 `nodes.management_address` 中登记的管理 IP。Compose 模板通过 `SBCTL_ROOT`、`SBCTL_LISTEN`、`SBCTL_SUBSCRIPTIONS_LISTEN`、`SBCTL_AGENT_ALLOWED_CIDRS`、`SBCTL_BACKUP_DIR`、`SBCTL_TRUSTED_PROXIES` 配置挂载、白名单与监听地址，内置原生 `sbctl healthcheck` 探针与 `stop_grace_period: 30s` 优雅关闭实时 SSE 流。
+## 目录布局与紧急维护
 
-登录限流在 15 分钟窗口内按三层计数：同一来源对同一账号 10 次、同一来源 30 次、同一账号全部来源合计 100 次。单个来源耗尽的只是自己的额度，不会把管理员从其它地址锁在外面。API 默认以 TCP 对端作为来源；经反代访问时所有人都表现为反代地址，需要在 `server.toml` 设置 `trusted_proxies`，填写反代到达 API 时的地址或网段，并确认站点的根反代带有 `proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;`。当前 Compose 使用宿主机网络，本机反代经 `127.0.0.1:18100` 访问时，API 看到的对端是回环地址，不要额外信任整个 Docker 网段。只有对端属于该列表时才读取转发头，并且只采用反代追加的部分。该配置项随本次修复加入；回退到 0.10.4 及更早的程序前须先删除，否则旧程序会拒绝未知配置项。未配置时仍按对端地址计数。
+主控部署目录默认为 `/opt/sbctl`：
 
-2026-11-16 验收提示：在 1Panel/OpenResty 中配置 `/s/` 订阅反代时，`proxy_pass http://127.0.0.1:18101` 末尾不加 `/` 以保留完整的 `/s/令牌/文件名` 路径，并加 `access_log off;`；页面、管理 API 与 `/api/v1/agent/*` 统一走根反代至 `18100`。
+- `/opt/sbctl/compose.yaml`、`/opt/sbctl/.env`：容器编排与镜像摘要
+- `/opt/sbctl/config/server.toml`：容器内主控配置
+- `/opt/sbctl/config/master.key`：32 字节 Base64url 主密钥（AES-GCM 加密凭据，需独立异地保管）
+- `/opt/sbctl/data/{control,traffic,telemetry,inventory,publication,subscription-access,discovery}`：持久化数据目录
+- `/opt/sbctl/backups/controller`：一致性恢复点目录（定时任务模板见 [sbctl-backup.service](sbctl-backup.service) 与 [sbctl-backup.timer](sbctl-backup.timer)）
 
-## 文件与身份
-
-主控与节点的宿主部署统一放在 `/opt/sbctl`：`bin/` 是程序与固定 helper，`config/` 是配置和密钥，`data/` 是持久数据，`backups/` 是隔离备份，`releases/` 保存发布材料。主控 Compose 位于根目录的 `compose.yaml`。systemd 与 sudoers 留在系统标准目录；`/usr/local/bin` 和 `/usr/local/sbin` 中的 sbctl 入口仅为指向 `bin/` 的软链接。
-
-2026-11-15 目录迁移已完成，密码、主密钥、数据库和节点账本均核对一致。随后通过网页节点管理流程重新检查并接管 yxvmhk；用户修改的容器名 `sing-box`、镜像 `ghcr.io/domoxiaojun/sing-box:v1.12.9-v2ray-api-2` 和其它代理入口均保留，仅把启动守卫挂载从旧路径对齐到 `/opt/sbctl/data/safety`。
-
-- 容器配置：`/opt/sbctl/config/server.toml`。
-- 宿主维护配置：`/opt/sbctl/config/server.host.toml`，使用宿主数据路径。
-- 数据：`/opt/sbctl/data/control`、`traffic`、`telemetry`、`inventory`、`publication`。
-- 主密钥：`/opt/sbctl/config/master.key`，32 字节随机密钥的 Base64url 编码，凭据使用 AES-GCM。
-- 管理员：`admin`，密码使用 Argon2id 保存。新随机初始密码只写入 root 可读的 `/opt/sbctl/config/admin.initial`。
-- Go 程序：`/opt/sbctl/bin/sbctl`。`sbctl version` 显示应用和 Go 版本，`sbctl doctor` 显示实际 SQLite 版本和数据计数。
-
-需要更换管理员密码时，在 ovhus 执行 `SBCTL_CONFIG=/opt/sbctl/config/server.host.toml sbctl reset-password --password-file /opt/sbctl/config/admin.reset`（生成新的随机密码并写入该文件，文件须不存在），或用 `--password-stdin` 从标准输入提供至少 12 个字符的密码。重置会结束该账号的全部会话并清空登录限流计数。
-
-使用容器冷启动时不要求宿主机已安装 sbctl 或生成 `server.host.toml`。在主控宿主机的受控 root 终端读取 `config/admin.initial`，首次登录后改密并移除初始密码文件，勿写入操作日志。默认路径下检查：
+常用紧急维护命令（均在主控宿主机 `/opt/sbctl` 下执行）：
 
 ```sh
-cd /opt/sbctl
-docker compose ps
-docker compose exec -T api /opt/sbctl/bin/sbctl doctor
-curl -fsS http://127.0.0.1:18100/readyz
-curl -fsS http://127.0.0.1:18101/healthz
+# 离线一致性备份 + 只读隔离恢复演练（详见 backup.md）
+sudo bash /opt/sbctl/backup-docker.sh --verify
+
+# 忘记密码时重置管理员密码（自动结束全部活动会话并清空限流）
+docker compose exec -i api /opt/sbctl/bin/sbctl reset-password --password-stdin
+
+# TOTP 验证器与恢复码全部遗失时应急重置
+docker compose exec api /opt/sbctl/bin/sbctl reset-totp --login-name admin
+
+# 离线轮换主密钥（详见 backup.md）
+sbctl rotate-key --generate
 ```
 
-另从每台测试节点检查 `http://<主控 Tailscale IPv4>:<Agent 端口>/healthz`。只在主控本机检查不代表节点能直连。运行 `bash scripts/controller-preflight-test.sh` 可离线验证引导守卫；它不用真实 Docker 启动容器，不能替代首次实机冷启动和隔离恢复。
+## 安全与访问边界
 
-## 单容器节点（零 SSH）
+- **公网 HTTPS 与 Agent 校验**：浏览器管理会话 Cookie 强制 `Secure`。`/api/v1/agent/*` 经 `trusted_proxies` 还原真实对端 IP 后执行双重强校验：（1）来源 IP 命中 `agent_allowed_cidrs` 白名单（默认空数组拒绝全部非回环来源，禁止 `/0` 通配）；（2）来源 IP 精确匹配节点在 `nodes.management_address` 登记的管理 IP。如需物理隔离管理端口与 Agent 端口，可通过 `--agent-listen` 启用独立监听。
+- **登录限流**：15 分钟窗口内按三层计数（同来源同账号 10 次、同来源 30 次、同账号全局 100 次），单来源耗尽不影响管理员从其他可信地址登录。
+- **控制台安全中心（`/settings`）**：集中展示运行健康、SQLite WAL、Worker 心跳与 Agent 在线状态，提供一键在线备份、改密、撤销其他会话及 RFC 6238 TOTP 两步验证。
+- **离线 IP 地理库（可选）**：参考 [compose.ip-geolocation.yaml](compose.ip-geolocation.yaml) 与 [IP 定位评估](../../docs/ip-geolocation-evaluation.md) 只读挂载自有授权数据库，查询不外传连接 IP。
 
-每台 VPS 使用 Docker Compose 运行带内嵌 Agent 的定制 sing-box。添加节点时可选择以下流程。[Compose 模板](sing-box.compose.example.yaml)
+## 单容器节点接入（零 SSH）
 
-1. **准备 VPS。** 在目标 Linux VPS 安装 Docker Compose，接入 Tailscale 并确认能直连主控的 Agent 专用地址。分离监听时，在主控配置 `agent_control_url` 或在高级设置中显式填写该地址，不能使用浏览器管理页面的公网来源。主控默认使用发行版配套的 `v1.14.4-sbctl.6` 镜像摘要；后续可在 `agent_image` 指定同一 GHCR 仓库的已验证 SHA-256 摘要。新设置用于此后新登记的 VPS，已有登记重签或重放时使用登记时保存的镜像。
-2. **部署新节点。** 在“添加节点 → 新 VPS 快速部署”选择主机与节点组，复制生成的命令，在目标 VPS 的 root 终端粘贴一次。安装命令核对 Tailscale 地址，使用固定的双架构镜像摘要，在空目录创建初始配置和状态卷，并将 Compose 保存到 `/opt/sbctl/node-deployment/compose.yaml`。节点注册码 15 分钟有效；超时可从节点详情重签，并在同一 VPS 执行新命令。
-3. **确认上线。** 主控分别显示 Agent 注册、自动只读检查和累计采样。如需首次部署时同时开通业务，可在「免 SSH 首启协议预设」中直接勾选 VLESS Reality、Shadowsocks 2022，或启用“部署首个 AnyTLS 入口 / 共享 TLS 证书”并填入公网域名、端口（仅使用共享 TLS 预设时 AnyTLS 端口可设 0）及证书/私钥绝对路径。推荐保持“目录挂载（`mount_dir`）”勾选以直接挂载 `/etc/letsencrypt` 或父目录，兼容 Certbot / acme.sh 自动续期。初始用户列表为空；授权或批量添加用户后即可交付订阅。仅管理模式的初始配置只包含 direct 出站。
-4. **已有部署和升级。** 新机安装命令会保护原配置、持久卷和同名容器；已有定制容器使用原 Compose 加入主控地址、节点 ID、注册码与状态卷后选择“检查与接管在线容器”。换镜像或更名由目标 VPS 的 Compose 完成，随后核对节点身份、构建标识、账本连续性和采样。
+受管 VPS 只需运行带内嵌 Agent 的自研 `sing-box` 容器（模板见 [sing-box.compose.example.yaml](sing-box.compose.example.yaml)），无需宿主机 `sbctl-node`、SSH 密钥或双系统账号：
 
-GitHub 的 [Compose 接入验收](../../.github/workflows/compose-onboarding.yml) 先验证双模拟 Agent 和隔离恢复，再用当前主控源码分开监听管理与 Agent 地址，生成安装命令并启动一个固定的已发布节点镜像，验证 TLS、注册、自动检查、重复安装与容器重建后的身份及账本。runner 通过临时网卡模拟 Tailscale 私有地址；真实 tailnet 的节点连通性由部署环境验收。
+1. **放行节点 IP**：在主控 `/opt/sbctl/config/server.toml` 的 `agent_allowed_cidrs` 中添加该 VPS 的出口 IP（如 `198.51.100.10/32`）并重启 `api`。
+2. **登记与部署新节点**：在控制台进入「节点与协议 → 添加节点 → 新 VPS 快速部署」，填写节点信息与管理地址（支持公网 IPv4/IPv6 或可选私网地址），按需勾选首启协议预设（VLESS Reality、Shadowsocks 2022、AnyTLS、TUIC v5、Hysteria2、Trojan、VMess；使用已有证书时建议勾选 `mount_dir` 目录挂载以兼容 Certbot / `acme.sh` 自动续期），复制生成的一次性安装命令在目标 VPS root 终端执行。注册码 15 分钟有效，超时可在节点详情重签。
+3. **已有容器接管**：保留原 Compose、配置与状态卷，加入 `SBCTL_CONTROL_URL`、`SBCTL_NODE_ID`、`SBCTL_REGISTRATION_CODE` 与状态卷挂载后，在控制台选择「检查与接管在线容器」。
+4. **节点维护与换账本**：在节点详情可触发只读检查、TLS 证书到期检测（<14 天预警、过期告警）、受控重启，或在重装/换卷触发 `LEDGER_CHANGED` 时于 Web 端直接确认账本换代以延续历史统计。
 
-### VPS 网卡计量
+## 统计、告警与上线前验收
 
-新机登记的高级设置可指定一个实际 Linux 公网接口名，例如 `ens3`。已有 VPS 由管理员在原 Compose 的节点环境变量中设置 `SBCTL_TRAFFIC_INTERFACE=ens3`，用原状态卷重建容器。留空关闭采集。此功能需要支持网卡采样的配套节点镜像；旧版 `v1.14.4-sbctl.2` 不上报该字段。节点详情按网卡显示 RX/TX、连续采样差分速率、重置日和当期覆盖，节点重启、接口更换或断档会留下缺口。代理入口配额仍独立统计；网卡读数包含该接口上其他服务的流量。
-
-### 流量统计范围
-
-“流量统计”默认显示协议入口，可切换到“节点本地用户”与“出站”。历史连接可按来源 IP 查看观测到的对端，但不会将 IP 关联到授权用户。授权用户用量在单独的管理员视图按节点和日期显示，新日期明细不进入既有导出；在配额统计层面，主控仍独立汇总 `managed_users` 与重置基线以支持用户配额告警、超额自动禁用与订阅 `Subscription-Userinfo`。yxvmhk 等受管节点的所有入站（如 AnyTLS、TUIC、VMess、VLESS、Hysteria2、Trojan、Shadowsocks 及 direct 转发）均纳入统计；direct 表示本机转发入口，不推断远端个人身份，可选网卡采样另见上文。
-
-受控接管和后续授权发布会保留所有已有凭据、监听与路由，为无标签入口补充稳定 tag，为支持独立显示名的无名用户补充 name，并通过 sbctl 原生 Unix socket 读取全入口、节点本地命名用户和连接生命周期计数。系统探针不计入本地用户用量，但会计入入口总量。共享密码或无独立身份的连接只归属入口；节点本地用户不会因此获得 sbctl 管理授权。
-
-入口与用户是两个统计角度，不能相加。新增统计项从首次采样建立基线，历史未采集流量不回填。已记录累计在重启、禁用和移除后保留；采样缺口继续显示，不能把它当成零流量。新字段通过原节点账本的增量表保存，升级不清空已有用户历史。
-
-`GET /api/v1/traffic` 使用管理员会话，返回入口/本地用户累计、起点、新鲜度与质量。`GET /api/v1/traffic/connections` 返回最近 90 天的连接、域名、目标、规则、出站和字节明细，并提供聚合摘要。采集器经固定 root helper 获取不含凭据的统计清单，统计账号无须读取 sing-box 配置。连接增量按原生 socket 的生命周期序号读取，避免短连接只存在于一次采样之间时丢失。
-
-0.7.0 增加节点、协议、关键词和记录状态筛选，以及 UTC+8 日期区间查询。主控在流量库内保存日期增量，并导出到 `/opt/sbctl/data/telemetry/history/` 供 API 只读查询；首次基线为 2026-11-16 13:55:46（UTC+8）。旧累计继续保留，升级前日期无明细，不能反推或按零判断。网页每 15 秒读取最新统计，也支持手动刷新。0.8.0 基于相同日期账本提供日趋势及分类排行、点击筛选，保留原日期基线。0.9.1 将这些统计统一集中在流量统计页；总览显示运行摘要，节点页集中 sing-box 管理、配置检查和当前协议清单。节点详情可以定位进入对应流量查询，0.10.4 移除原用户详情的统计跳转。
-
-小时粒度：主控在流量库新增 `history_hours` 表，并在 `/opt/sbctl/data/telemetry/history/<节点>/<日期>.hours.json` 导出当天各小时的增量，供 `GET /api/v1/traffic?granularity=hour` 只读查询。小时明细从升级后的首次同步开始，保留约 62 天，过期的表记录和导出文件随新数据写入自动清理；日期明细不受影响、长期保留。新表由程序启动时自动创建，回退到旧程序时会被忽略。
-
-## v0.11.x 节点运维记录（历史归档）
-
-> 注：以下为 v0.11.x 宿主 helper、SSH 和启动守卫架构的历史运维记录，仅作历史排障对照。当前 v0.12.x 单容器 Agent 节点的部署与运维请以上文「单容器节点（零 SSH）」为准；对应历史宿主模拟代码已在仓内隔离至 `internal/sbctl/sim_*_test.go`。
-
-```sh
-# 以下在 yxvmhk 执行
-systemctl status sbctl-node sbctl-collector
-printf '{"action":"status"}' | /usr/local/sbin/sbctl-node-rpc
-/usr/local/sbin/sbctl-runtime
-# 维护排除错误后重试最新请求
-sbctl-node retry
-```
-
-撤销预检失败沿用用户选择：保留旧服务，标记 `revoke_blocked` 并告警；启动清单保持阻塞。旧请求不能替代已接收的新版本，重启中断恢复会先核实运行周期，避免重复重启。
-
-### 旧版构建、安装与验证
-
-在开发机运行 `make check`、`make build-linux`；前端按 web/package.json 构建。将 Linux 程序、`web/dist` 和部署文件传到服务器，在服务器构建 Dockerfile。Compose 的现有宿主绑定和站点由部署者确认，不在本机运行 Docker。
-
-Go 维护入口包括 `sbctl initialize --password-file PATH`、`register`、`import-user`、`create-user`、`disable-user`；节点准备使用 `sbctl-node prepare`，由标准输入接收明确节点设置。程序拒绝覆盖已有配置或账本；全新初始化由维护流程显式处理旧状态。
-
-节点管理页面支持从主控的只读 Tailscale 快照选择候选主机，也支持手动填写 Tailscale 地址。发现在线只代表主机可见，不代表已经接管。首次接入按页面指引安装固定 helper、配置 `sbctl-publish`/`sbctl-stats` 的受限 SSH 公钥，并核对 SSH 主机公钥；主控不会通过 API 执行任意 root SSH 或 Docker 命令。
-
-点击检查后，worker 只读取 Compose、运行容器、配置摘要、AnyTLS/TUIC 入口、镜像能力、统计工具和现有用户数量；检查结果 15 分钟内有效。确认步骤可保留当前容器名和镜像引用，或指定新的合法名称/镜像；新镜像必须先被拉取、按摘要固定，并通过 `sbctl 原生统计 socket` 与配置预检。接管会备份文件、保留非受管入口和固定用户、写入启动守卫，必要时短暂重建当前容器，并用真实协议探针与独立采集通道验证。节点重启后会通过固定 `config_snapshot` 动作记录配置事件序号；主控发现手工修改时加密保存原始快照，并按节点锁吸收入口、凭据和订阅变化。未知用户身份保留快照且不部分更新；受管入口缺失、重复或无法唯一匹配则撤销该节点授权并暂停新增分配。
-
-节点详情可以编辑名称、地区和分组，或重新打开更新绑定；版本号和并发任务保护避免覆盖其他管理员的修改。任务 ID 会保存在当前浏览器会话中，刷新页面后仍可查看排队、运行或失败结果；私钥和密码不会写入浏览器存储。主控只自动发现 Tailscale 主机，不自动接管其它节点。
-
-该历史升级说明（原针对 v0.11.x 配置同步增量）记录了旧宿主部署步骤：先备份，再安装新 guard，再启用新节点 worker；不要让旧 guard 读取新的格式 2 清单。节点 worker 启动时迁移旧三行清单并将 safety 目录设为 root:容器 GID 0750、文件 0640；业务容器仍以只读目录挂载。启动标记继续记录已加载文件摘要，但不拿它否决启动。主控仅增加配置快照表，不重建现有数据库；节点的接管日志与观察序号需随 node 状态一起备份。
-
-### 新节点准备
-
-支持 Linux、systemd、Docker Compose 的 `sing-box` 服务，使用 host 网络、明确的非 root 数字 UID:GID；配置目录只读挂载为 `/etc/sing-box`，数据目录可写挂载为 `/var/lib/sing-box`。客户端入口可以为零个、一个或多个。用户授权目前只支持通过当前探针验证的 AnyTLS/TUIC 入口，没有客户端入口的节点仍可纳管、检查、同步和统计，但不能作为用户授权目标。公网地址是客户端连接地址；证书域名不同则在页面填写 TLS 证书域名。
-
-将对应架构的 `dist/linux-<架构>/sbctl-node` 安装到 `/opt/sbctl/bin/sbctl-node`，把 `ops/controller/node` 完整目录传至节点 `/opt/sbctl/install/node`。代理容器必须使用包含 sbctl 原生统计 socket 的 sing-box 1.14.x 镜像，然后以 root 执行：
-
-```sh
-bash /opt/sbctl/install/node/bootstrap.sh
-```
-
-脚本安装账号、固定 helper、systemd 服务与 guard，不启动或修改代理。两账号 home 可通过 `getent passwd sbctl-publish sbctl-stats` 查询。在各自 `.ssh/authorized_keys` 添加页面给出的对应公钥，使用下面的限制前缀；替换 `<公钥>`，不可写入私钥：
-
-```sh
-from="100.64.0.9",restrict,command="/usr/local/bin/sbctl-publish" <发布公钥>
-from="100.64.0.9",restrict,command="/usr/local/bin/sbctl-stats" <统计公钥>
-```
-
-每行放入对应账号文件，确保 home/`.ssh`/`authorized_keys` 属于该账号，`.ssh` 为 0700，`authorized_keys` 为 0600。通过可信维护连接读取 `/etc/ssh/ssh_host_ed25519_key.pub`，填入网页高级设置。主控 worker 的统计密钥副本为 `worker_stats_ed25519`（10001:10001，0600），同步进程使用 `stats_ed25519`（10002:10002，0600）；轮换统计密钥时同时更新两份。
-
-Tailscale 发现由宿主的 `sbctl-discovery.timer` 每 30 秒写入 `/opt/sbctl/data/discovery/tailscale.json`，API 只读该快照。手动填写地址不依赖发现服务。
-
-实时验收命令在 ovhus 执行，会新增专用测试身份并在结束时禁用，验证登录、新增发布、采集同步、订阅下载、禁用与订阅失效；添加 `--lifecycle` 时继续验证重新启用、新旧链接、原请求恢复及再次禁用：
-
-```sh
-sbctl acceptance --base-url http://127.0.0.1:18100 \
-  --public-url http://127.0.0.1:18101 --origin https://sbctl.example.com \
-  --password-file /opt/sbctl/config/admin.initial --group grp_hk \
-  --report /opt/sbctl/data/go-acceptance.json
-```
-
-真实代理认证和撤销探测由节点执行器执行；API 的 completed 需要匹配当前版本的 verified 回执。测试通过不代表用户端 Surge/Mihomo 已人工导入，也不替代多节点故障矩阵。
-
-本次切换后受管业务用户为 0，验收身份已禁用；旧用户和历史流量未迁移。旧程序及状态隔离存档于 `/opt/sbctl/backups/go-transition-20261115`，不参与运行。旧初始密码已失效，读取新生成的密码文件。
-
-## 告警和恢复通知
-
-在运行 worker 的主控配置中设置 `alert_webhook_url` 并重启该服务，即可向自己的 HTTPS 接收端发送 JSON POST。默认关闭。启用时会先通知当前仍在持续的告警，此后首次发生、严重程度变化及恢复各投递一次。确认告警只改变面板状态。对启用前已发生的告警，持续时间从启用通知时开始计算。
-
-接收端按 `Idempotency-Key` 或正文 `event_id` 去重，并在保存后返回 HTTP 2xx。正文含 `type`、`severity`、`state`（`open` 或 `resolved`）、`occurred_at`、`duration_seconds` 和适用的 `node_id`。请求超时为 5 秒，失败从 5 秒退避到最多 15 分钟，重启后接续，同一告警的恢复排在故障事件之后。`sbctl doctor` 的 `alert_webhook` 显示积压、重试及最早待发事件时间。停用或更换接收地址会清除旧地址的待发通知；新接收端从当时的活动告警开始。
-
-主控的 `connection_retention_days` 可配置为 1 至 90，默认 90。连接列表、目的地排行和连接趋势遵循同一保留范围，按建立时间滚动计算。配置生效后，API 将结果限制在保留期内；主控在启动和之后每分钟分批清理到期连接，节点静默时也会执行，离线上报的过期明细会跳过。代理累计账本、按日用量和实时分钟曲线有独立的保留策略。已清理的连接行无法通过调长保留期恢复，应按自己的隐私需求另行管理旧备份。
-
-### VPS 网卡观测
-
-节点可用 `SBCTL_TRAFFIC_INTERFACE` 选取其主机网络命名空间的一张 Linux 网卡。主控按节点及接口名保存接收字节 RX、发送字节 TX 和日汇总；API 为 `GET /api/v1/traffic/interface?node=节点ID`，可用 `interface` 切换已观察过的网卡，并用成对的 `from`、`to` 查看日期明细。方向以网卡为准，账期沿用该节点的 UTC+8 重置日。单点只能建立基线；后续同一设备计数连续时才产生速率和用量。接口切换、系统重启、计数回退、接口索引更换或采样中断超过 180 秒会重新建立基线，累计字段仅代表已经观察到的字节。跨午夜的连续差值独立记录；当两侧同属当前账期时计入周期合计，跨账期则保留在累计里。网卡缺样和存储异常独立于代理遥测及订阅状态，服务商套餐结算应以供应商账单对照。
+- **流量统计口径**：协议入口、出站、节点本地命名用户与授权用户四维度独立计量（互不相加）；连接明细默认保留 90 天（`connection_retention_days` 可配 1–90 天），小时明细保留约 62 天，日报长期保留。
+- **可选 VPS 网卡观测**：在节点环境变量设置 `SBCTL_TRAFFIC_INTERFACE=<网卡名>`（如 `ens3`）可额外采集宿主机网卡 RX/TX，按节点账期重置日展示，与代理入口配额相互独立。
+- **告警 Webhook**：在 `server.toml` 配置 `alert_webhook_url`（可选签名密钥）即可推送故障与恢复事件，支持 HMAC-SHA256 签名、`Idempotency-Key` 去重与指数退避重试，状态可在 `sbctl doctor` 查看。
+- **单主控多节点上线验收**：
+  - 本地预检：`go test -race ./internal/sbctl -run 'Test(AgentFleetConfigAndReconnect|AgentTelemetryThrottlesUnchangedVersions|BackupListingAndRetentionRejectIncompleteSnapshots)$' -count=1` 与 `go build -o ./sbctl ./cmd/sbctl && bash scripts/production-smoke.sh ./sbctl`。
+  - 实机放量：详见 [运维速查](../../docs/operator-quick-reference.md) 的「先两台，再四台、十台」放量门槛与回退红线。

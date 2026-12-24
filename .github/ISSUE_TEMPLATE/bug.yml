@@ -1,0 +1,29 @@
+name: 缺陷报告
+description: 反馈可复现的功能异常、同步/统计偏差或界面问题
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: 主控与节点版本
+      placeholder: "例如：sbctl v0.15.0 / sing-box v1.14.4-sbctl.6"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现步骤
+      description: 请脱敏真实域名、IP、Token 与凭据。
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期行为与实际行为
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 日志或诊断输出（可选，注意脱敏）
+      render: shell

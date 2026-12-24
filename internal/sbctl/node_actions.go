@@ -7,7 +7,7 @@ import "strings"
 func callNewerAction(t Transport, link NodeConnection, body M) (result M) {
 	if err := Attempt(func() { result = t.Call(link, body, false) }); err != nil {
 		if PublicFault(err).Code == "ACTION_REJECTED" {
-			fail("NODE_UPGRADE_REQUIRED", "节点工具版本不支持此操作，请先升级该节点的 sbctl-node 再重试", 409)
+			fail("NODE_UPGRADE_REQUIRED", "节点 Agent 版本不支持此操作，请先升级该节点的配套 sing-box 镜像再重试", 409)
 		}
 		panic(err)
 	}

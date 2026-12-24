@@ -33,6 +33,7 @@ jobs:
       - name: Shellcheck scripts
         run: |
           shellcheck -S warning ops/controller/*.sh scripts/*.sh
+          bash scripts/bump-version.sh --check
           bash scripts/controller-preflight-test.sh
           bash scripts/release-gate-test.sh
       - name: Install frozen frontend dependencies

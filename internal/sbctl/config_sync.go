@@ -5,8 +5,9 @@ import (
 	"sync"
 )
 
-// This document travels only over the publish SSH connection. Only the safe
-// synchronization status is exposed through HTTP; the full document is encrypted.
+// This document travels only over the authenticated Agent control channel.
+// Only the safe synchronization status is exposed through HTTP; the full
+// document is encrypted at rest.
 type NodeConfigSnapshot struct {
 	NodeID       string `json:"node_id"`
 	EventSeq     int64  `json:"event_seq"`

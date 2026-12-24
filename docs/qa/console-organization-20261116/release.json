@@ -1,9 +1,0 @@
-{
-  "version": "v0.9.1",
-  "commit": "2515565021e62c8aa09f42ca835bf2a3eb78fa17",
-  "image": "ghcr.io/domoxiaojun/sbctl@sha256:3412c4f9455b00d405a978f867f54ae6ab8776e326968609754ff80388fb849c",
-  "platforms": [
-    "linux/amd64",
-    "linux/arm64"
-  ]
-}

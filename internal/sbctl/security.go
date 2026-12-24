@@ -73,14 +73,36 @@ func (v *Vault) CSRF(t string) string {
 	_, _ = h.Write([]byte("csrf:" + t))
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
-func passwordHash(password string) string {
-	salt := random(16)
-	key := argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
-	return "$argon2id$v=19$m=65536,t=3,p=4$" + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
+const (
+	productionArgon2Time    uint32 = 3
+	productionArgon2Memory  uint32 = 64 * 1024
+	productionArgon2Threads uint8  = 4
+)
+
+type argon2Params struct {
+	time    uint32
+	memory  uint32
+	threads uint8
 }
-func passwordValid(encoded, password string) bool {
+
+func (p argon2Params) format() string {
+	return fmt.Sprintf("m=%d,t=%d,p=%d", p.memory, p.time, p.threads)
+}
+
+var activeArgon2Params = argon2Params{
+	time:    productionArgon2Time,
+	memory:  productionArgon2Memory,
+	threads: productionArgon2Threads,
+}
+
+func passwordHashWithParams(password string, params argon2Params) string {
+	salt := random(16)
+	key := argon2.IDKey([]byte(password), salt, params.time, params.memory, params.threads, 32)
+	return "$argon2id$v=19$" + params.format() + "$" + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
+}
+func passwordValidWithParams(encoded, password string, params argon2Params) bool {
 	p := strings.Split(encoded, "$")
-	if len(p) != 6 || p[1] != "argon2id" || p[2] != "v=19" || p[3] != "m=65536,t=3,p=4" {
+	if len(p) != 6 || p[1] != "argon2id" || p[2] != "v=19" || p[3] != params.format() {
 		return false
 	}
 	s, e := base64.RawStdEncoding.DecodeString(p[4])
@@ -91,8 +113,14 @@ func passwordValid(encoded, password string) bool {
 	if e != nil || len(k) != 32 {
 		return false
 	}
-	actual := argon2.IDKey([]byte(password), s, 3, 64*1024, 4, 32)
+	actual := argon2.IDKey([]byte(password), s, params.time, params.memory, params.threads, 32)
 	return subtle.ConstantTimeCompare(k, actual) == 1
+}
+func passwordHash(password string) string {
+	return passwordHashWithParams(password, activeArgon2Params)
+}
+func passwordValid(encoded, password string) bool {
+	return passwordValidWithParams(encoded, password, activeArgon2Params)
 }
 
 // Argon2id uses substantial memory. Limit concurrent hashes independently of

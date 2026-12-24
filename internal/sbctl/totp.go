@@ -67,11 +67,6 @@ func matchTOTPCode(secret, code string, at time.Time) (int64, bool) {
 	return 0, false
 }
 
-func verifyTOTPCode(secret, code string, at time.Time) bool {
-	_, ok := matchTOTPCode(secret, code, at)
-	return ok
-}
-
 func totpLastStepKey(adminID string) string { return "totp-last-step:" + adminID }
 
 func consumeTOTPStep(d *DB, adminID string, step int64, status int) {
