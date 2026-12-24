@@ -7679,6 +7679,35 @@
           },
           "target_port": {
             "type": "integer"
+          },
+          "local_users": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "managed_users": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "display_name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "display_name",
+                "status"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [

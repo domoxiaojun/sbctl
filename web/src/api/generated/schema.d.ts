@@ -1801,6 +1801,12 @@ export interface components {
             method: string;
             target_host: string;
             target_port: number;
+            local_users?: string[];
+            managed_users?: {
+                id: string;
+                display_name: string;
+                status: string;
+            }[];
         };
         ProtocolCatalog: {
             node_id: string;

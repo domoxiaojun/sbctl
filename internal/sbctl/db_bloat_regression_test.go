@@ -227,3 +227,51 @@ func TestDatabaseCompactIncrementalVacuumAndPruneLimits(t *testing.T) {
 		}
 	})
 }
+
+func TestNodeConfigProtocolCatalogIncludesLocalAndManagedUsers(t *testing.T) {
+	c := testControl(t)
+	var inboundID string
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		eps := decodeEndpoints(d.Value("SELECT endpoints_json FROM nodes WHERE id='node_hk'"))
+		inboundID = eps[0].InboundID
+		cat := ProtocolCatalog{
+			NodeID:    "node_hk",
+			Hash:      strings.Repeat("a", 64),
+			CheckedAt: now(),
+			Items: []ProtocolItem{
+				{InboundID: inboundID, Tag: eps[0].Tag, Protocol: eps[0].Protocol, Listen: "::", Port: eps[0].Port, Enabled: true, Managed: true, UserCount: 3, TLS: true},
+			},
+		}
+		d.Exec("INSERT INTO node_catalog(node_id,catalog_json,checked_at) VALUES ('node_hk',?,?) ON CONFLICT(node_id) DO UPDATE SET catalog_json=excluded.catalog_json,checked_at=excluded.checked_at", string(canonical(cat)), now())
+		cfg := M{"inbounds": []any{
+			M{"tag": eps[0].Tag, "type": eps[0].Protocol, "users": []any{
+				M{"name": "alice_local", "password": "secret-do-not-expose"},
+				M{"name": "usr_managed1", "password": "secret-managed"},
+				M{"name": "sys_probe", "password": "secret-probe"},
+				M{"password": "unnamed-secret"},
+			}},
+		}}
+		d.Exec("INSERT INTO node_config_snapshots(node_id,event_seq,semantic_hash,runtime_epoch,config_ciphertext,projection_ciphertext,state,error_code,checked_at,updated_at) VALUES ('node_hk',1,?,?,?,?, 'synced','',?,?)",
+			digest(cfg), "epoch1", c.Vault.Encrypt(cfg), c.Vault.Encrypt(M{}), now(), now())
+		d.Exec("INSERT INTO users(id,display_name,note,status,revision,created_at) VALUES ('usr_m1','受管小明','','active',1,?)", now())
+		d.Exec("INSERT INTO credentials(id,user_id,node_id,inbound_id,protocol,generation,secret_ciphertext,fingerprint,revoked) VALUES ('cred_m1','usr_m1','node_hk',?,?,1,'cipher','fp_m1',0)", inboundID, eps[0].Protocol)
+	})
+
+	cfg := c.NodeConfig("node_hk")
+	items := array(mapping(cfg["protocol_catalog"])["items"])
+	if len(items) != 1 {
+		t.Fatalf("expected 1 catalog item, got %d", len(items))
+	}
+	item := mapping(items[0])
+	locals := array(item["local_users"])
+	if len(locals) != 2 || str(locals[0]) != "alice_local" || str(locals[1]) != "未命名 #1" {
+		t.Fatalf("unexpected local_users: %#v", locals)
+	}
+	managed := array(item["managed_users"])
+	if len(managed) != 1 || str(mapping(managed[0])["id"]) != "usr_m1" || str(mapping(managed[0])["display_name"]) != "受管小明" {
+		t.Fatalf("unexpected managed_users: %#v", managed)
+	}
+	if strings.Contains(string(canonical(cfg)), "secret-do-not-expose") {
+		t.Fatal("protocol catalog leaked credential secret")
+	}
+}

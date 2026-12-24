@@ -256,9 +256,60 @@ func (c *Control) NodeConfig(id string) M {
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		raw := d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id)
 		if raw != nil {
+			localUsersByTag := map[string][]string{}
+			if snapRaw := d.Value("SELECT config_ciphertext FROM node_config_snapshots WHERE node_id=?", id); snapRaw != nil {
+				_ = Attempt(func() {
+					cfg := mapping(c.Vault.Decrypt(str(snapRaw)))
+					for _, rawIn := range array(cfg["inbounds"]) {
+						in := mapping(rawIn)
+						tag := str(in["tag"])
+						if tag == "" {
+							continue
+						}
+						var locals []string
+						unnamed := 0
+						for _, rawUser := range array(in["users"]) {
+							u := mapping(rawUser)
+							name := strings.TrimSpace(str(u["name"]))
+							if strings.HasPrefix(name, "usr_") || name == "sys_probe" {
+								continue
+							}
+							if name == "" {
+								unnamed++
+								name = fmt.Sprintf("未命名 #%d", unnamed)
+							}
+							locals = append(locals, name)
+						}
+						if len(locals) > 0 {
+							localUsersByTag[tag] = locals
+						}
+					}
+				})
+			}
+			managedByInbound := map[string][]M{}
+			for _, u := range d.Rows("SELECT DISTINCT c.inbound_id,u.id,u.display_name,u.status FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.node_id=? AND c.revoked=0 ORDER BY u.display_name,u.id", id) {
+				inbID := str(u["inbound_id"])
+				managedByInbound[inbID] = append(managedByInbound[inbID], M{
+					"id":           str(u["id"]),
+					"display_name": str(u["display_name"]),
+					"status":       str(u["status"]),
+				})
+			}
 			view := object([]byte(str(raw)))
 			for _, value := range array(view["items"]) {
 				item := mapping(value)
+				tag := str(item["tag"])
+				inbID := str(item["inbound_id"])
+				locals := localUsersByTag[tag]
+				if locals == nil {
+					locals = []string{}
+				}
+				item["local_users"] = locals
+				managed := managedByInbound[inbID]
+				if managed == nil {
+					managed = []M{}
+				}
+				item["managed_users"] = managed
 				if boolean(item["managed"]) {
 					item["probe_state"] = "not_run"
 					if probeVerified(d, row) {
