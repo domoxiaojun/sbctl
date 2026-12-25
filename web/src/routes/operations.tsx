@@ -1,5 +1,5 @@
 import { Alert, Button } from 'antd'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, ArrowRight, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
@@ -32,7 +32,7 @@ function operationNotice(op: Operation) {
   return { type: 'warning' as const, title: '部分完成：请继续核对节点验证和订阅状态。' }
 }
 
-const statuses: [string, string][] = [['queued', '已接收'], ['running', '执行中'], ['partial', '部分完成'], ['completed', '已完成'], ['failed', '失败'], ['superseded', '已被后续变更替代']]
+const statuses: [string, string][] = [['queued', '排队中'], ['running', '执行中'], ['partial', '部分完成'], ['completed', '已完成'], ['failed', '失败'], ['superseded', '已被新操作替代']]
 
 function useOperationSearch() {
   const { q, status, page, page_size } = useSearch({ strict: false })
@@ -45,10 +45,11 @@ export function OperationsPage() {
   const query = useQuery({
     queryKey: ['operations', filters],
     queryFn: ({ signal }) => api.operations(filters, signal),
+    placeholderData: keepPreviousData,
     refetchInterval: q => opPollInterval(q.state.data?.items.map(op => op.state) ?? []),
   })
   return <>
-    <PageHeader title="操作记录" description="追踪用户、授权和凭证变更，区分节点验证结果与订阅交付。"
+    <PageHeader title="操作记录" description="追踪用户授权、密码轮换与订阅发布的执行状态。"
       action={<Button aria-label="刷新操作记录" icon={<RefreshCw size={15} />} loading={query.isFetching} onClick={() => { void query.refetch() }}><span className="hide-small">刷新</span></Button>}
     />
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}

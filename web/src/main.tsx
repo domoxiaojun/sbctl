@@ -48,6 +48,7 @@ const client = new QueryClient({
   defaultOptions: {
     queries: {
       staleTime: 15_000,
+      refetchOnWindowFocus: false,
       retry: (failureCount, error) =>
         failureCount < 1 &&
         error instanceof ApiError &&

@@ -32,7 +32,7 @@ for (const width of [375, 1440]) test(`总览区分实际待处理告警和不�
   await expect(page.getByRole('alert')).toContainText('仍有节点等待恢复')
   const detail = page.getByRole('region', { name: '执行详情' })
   await expect(detail.getByRole('region', { name: '节点验证' })).toContainText('4/5 个节点已验证')
-  await expect(detail.getByRole('region', { name: '订阅状态' })).toContainText('已吊销')
+  await expect(detail.getByRole('region', { name: '订阅状态' })).toContainText('已失效')
   await expect(page.getByRole('link', { name: '查看用户详情 →' })).toHaveAttribute('href', '/users/usr-12?user_view=access')
   await page.getByRole('link', { name: '返回操作记录' }).click()
   await expect(page).toHaveURL(/\/operations\?status=partial$/)

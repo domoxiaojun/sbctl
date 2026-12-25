@@ -39,7 +39,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
     const n = state().nodes.find(n => n.id === id); if (!n) return null
     const group = state().groups.find(g => g.node_ids.includes(id)) ?? state().groups[0]
     const billing: Schema['NodeBilling'] = { quota_bytes: n.billing.quota_bytes, reset_day: n.billing.reset_day, accounting_mode: n.billing.accounting_mode, warn_percent: n.billing.warn_percent, source: n.billing.source, cycle_timezone: n.billing.cycle_timezone, auto_drain_percent: n.billing.auto_drain_percent }
-    return { protocol_catalog: null, version: 0, billing, draft: { id, name: n.name, region: n.region, location: n.location, public_host: n.public_host, config_dir: '/etc/sing-box', container: 'sing-box', group_id: group.id, group_name: group.name, connection: { address: n.management_address, version: n.version } }, binding: { container: 'sing-box', image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64) }, checked_at: null, last_check: null }
+    return { protocol_catalog: null, version: 0, billing, draft: { id, name: n.name, region: n.region, location: n.location, public_host: n.public_host, public_ipv4: n.public_ipv4 ?? '', public_ipv6: n.public_ipv6 ?? '', subscription_address_mode: n.subscription_address_mode ?? 'dual_stack', config_dir: '/etc/sing-box', container: 'sing-box', group_id: group.id, group_name: group.name, connection: { address: n.management_address, version: n.version } }, binding: { container: 'sing-box', image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64) }, checked_at: null, last_check: null }
   }
   const editable = (id: string) => {
     if (!sections.has(id)) sections.set(id, { hash: 'c'.repeat(64), sections: { log: { level: 'info', timestamp: true }, dns: { servers: [{ type: 'local', tag: 'local' }] }, ntp: {}, route: { rules: [{ inbound: ['anytls-in', 'tuic-in'], action: 'sniff' }], final: 'direct' } } })
@@ -100,7 +100,10 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       const stamp = new Date().toISOString()
       const created: Schema['Node'] = {
         ...state().nodes[0], id: d.id, name: d.name, region: d.region, location: d.location,
-        management_address: d.connection.address, public_host: d.public_host, enabled: true, users_count: 0, revision: 0,
+        management_address: d.connection.address, public_host: d.public_host,
+        public_ipv4: d.public_ipv4 ?? '', public_ipv6: d.public_ipv6 ?? '',
+        subscription_address_mode: d.subscription_address_mode ?? 'dual_stack',
+        enabled: true, users_count: 0, revision: 0,
         status: 'offline', agent_state: 'unregistered', agent_version: '', agent_last_seen: null,
         config_event_seq: 0, config_semantic_hash: '', config_sync_state: 'unknown', config_sync_at: null, config_sync_error: null, config_external_drift: false,
         quality: { freshness: 'unknown', integrity_state: 'ok', has_historical_gap: false, gap_count: 0, started_at: stamp, sampled_at: null, synced_at: null },
@@ -210,7 +213,11 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       if (draft.connection?.address && state().nodes.some(other => other.id !== id && other.management_address === draft.connection.address)) {
         return json({ code: 'NODE_EXISTS', message: '该管理地址已绑定其他节点' }, 409)
       }
-      Object.assign(n, { name: draft.name, region: draft.region, location: draft.location, ...(draft.connection?.address ? { management_address: draft.connection.address } : {}) });saved.draft = draft;saved.version++
+      const mode = draft.subscription_address_mode ?? 'dual_stack'
+      if (mode === 'ipv4_only' && !draft.public_ipv4?.trim()) return json({ code: 'INVALID_REQUEST', message: '仅 IPv4 订阅模式需要填写节点 IPv4 地址或 v4 域名' }, 422)
+      if (mode === 'ipv6_only' && !draft.public_ipv6?.trim()) return json({ code: 'INVALID_REQUEST', message: '仅 IPv6 订阅模式需要填写节点 IPv6 地址或 v6 域名' }, 422)
+      if (mode === 'split_v4_v6' && !draft.public_ipv4?.trim() && !draft.public_ipv6?.trim()) return json({ code: 'INVALID_REQUEST', message: '双栈拆分模式至少需要填写 IPv4 或 IPv6 地址之一' }, 422)
+      Object.assign(n, { name: draft.name, region: draft.region, location: draft.location, public_host: draft.public_host, public_ipv4: draft.public_ipv4 ?? '', public_ipv6: draft.public_ipv6 ?? '', subscription_address_mode: mode, ...(draft.connection?.address ? { management_address: draft.connection.address } : {}) });saved.draft = { ...draft, subscription_address_mode: mode };saved.version++
       if (body.billing) { saved.billing = body.billing as Schema['NodeBilling']; applyBillingView(n, saved.billing) }
       configurations.set(id,saved)
       const result = { saved: true, version: saved.version };if (key) requests.set(key,{input,result});return json(result)
@@ -268,8 +275,8 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
         const bill = submission.billing ?? config(d.id)?.billing ?? defaultBilling()
         configurations.set(d.id,{protocol_catalog:null,version:submission.expected_version+1,billing:bill,draft:d,binding:result,checked_at:stamp,last_check:result})
         const existing = state().nodes.find(n => n.id === d.id)
-        if (existing) { Object.assign(existing,{enabled:true,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host}); applyBillingView(existing, bill) }
-        else { const created = {...state().nodes[0],enabled:true,id:d.id,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host,users_count:0,status:'online' as const}; applyBillingView(created, bill); state().nodes.unshift(created) }
+        if (existing) { Object.assign(existing,{enabled:true,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host,public_ipv4:d.public_ipv4??'',public_ipv6:d.public_ipv6??'',subscription_address_mode:d.subscription_address_mode??'dual_stack'}); applyBillingView(existing, bill) }
+        else { const created = {...state().nodes[0],enabled:true,id:d.id,name:d.name,region:d.region,location:d.location,management_address:d.connection.address,public_host:d.public_host,public_ipv4:d.public_ipv4??'',public_ipv6:d.public_ipv6??'',subscription_address_mode:d.subscription_address_mode??'dual_stack',users_count:0,status:'online' as const}; applyBillingView(created, bill); state().nodes.unshift(created) }
       }
       if (submission.kind === 'check') { const saved = config(d.id);if (saved) configurations.set(d.id,{...saved,checked_at:stamp,last_check:result}) }
       if (submission.kind === 'configure') d.container = String(result.container)

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -28,12 +29,13 @@ type ephemeralIdempEntry struct {
 }
 
 type Control struct {
-	Settings            Settings
-	Vault               *Vault
-	Public              PublicStore
-	Hub                 *AgentHub
-	allowPrivateTLSDial bool
-	connectionGeo       *connectionGeo
+	Settings              Settings
+	Vault                 *Vault
+	Public                PublicStore
+	Hub                   *AgentHub
+	allowPrivateTLSDial   bool
+	alertWebhookTransport http.RoundTripper
+	connectionGeo         *connectionGeo
 }
 
 func NewControl(s Settings) *Control {
@@ -309,12 +311,13 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		}
 		uid := identifier("usr")
 		d.Exec("INSERT INTO users VALUES (?,?,?,?,?,?)", uid, req.DisplayName, req.Note, "provisioning", 1, now())
-		if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") {
+		if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") || req.QuotaResetDay > 0 {
 			var expVal any
 			if req.ExpiresAt != nil {
 				expVal = *req.ExpiresAt
 			}
-			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,0,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes", uid, expVal, req.QuotaLimitBytes)
+			cycle := userQuotaCycleKey(time.Now(), req.QuotaResetDay)
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,0,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", uid, expVal, req.QuotaLimitBytes, req.QuotaResetDay, cycle)
 		}
 		for _, g := range unique(req.GroupIDs) {
 			d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)
@@ -596,6 +599,14 @@ func (c *Control) SubscriptionLink(actor, key, user string) M {
 			"singbox_url":  base + "sing-box.json",
 			"v2ray_url":    base + "v2ray.txt",
 		}
+		var nodes []M
+		_ = Attempt(func() {
+			rawV2ray := c.Public.Read(t, "v2ray.txt")
+			nodes = extractSubscriptionNodeURIs(rawV2ray)
+		})
+		if len(nodes) > 0 {
+			result["nodes"] = nodes
+		}
 		c.remember(d, actor, key, path, M{}, result, 200, true)
 		audit(d, actor, "subscription_link", user, "管理员显式获取订阅链接")
 	})
@@ -826,7 +837,14 @@ func (c *Control) SystemHealth() M {
 		openAlerts = integer(d.Value("SELECT count(*) FROM alerts WHERE state='open'"))
 	})
 	wh := mapping(doc["alert_webhook"])
-	wh["configured"] = strings.TrimSpace(c.Settings.AlertWebhookURL) != ""
+	configured := strings.TrimSpace(c.Settings.AlertWebhookURL) != ""
+	_ = Attempt(func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			cfg, _ := c.effectiveAlertWebhookConfig(d)
+			configured = cfg.Enabled && strings.TrimSpace(cfg.URL) != ""
+		})
+	})
+	wh["configured"] = configured
 	backups := listControllerBackups(c.Settings.backupDir(), c.Vault)
 	out := M{
 		"version":        Version,

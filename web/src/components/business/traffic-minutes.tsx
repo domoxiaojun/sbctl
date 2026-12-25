@@ -1,9 +1,10 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Button as AntButton, Collapse } from 'antd'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import { DateTimeField } from '@/components/business/user-quota-controls'
 import { formatRate, formatTime } from '@/lib/format'
 import { minuteNavigation } from '@/lib/traffic'
 import type { AnalysisSearch } from '@/lib/connection-analysis'
@@ -32,7 +33,22 @@ function MinuteGraph({ report }: { report: Schema['LiveMinuteReport'] }) {
   })
   return <div className="space-y-3"><div className="flex flex-wrap items-center justify-between gap-2"><p className="text-xs text-muted-foreground">{formatTime(report.from, true)} 至 {formatTime(report.to, true)} · {report.points.filter(p => coverage(p).samples > 0).length}/{report.points.length} 分钟有采样</p><FilterSelect label="分钟趋势指标" value={view} onChange={setView} options={[{ value: 'avg', label: '各节点平均速率之和' }, { value: 'peak', label: '单节点采样峰值' }, { value: 'connections', label: '平均活跃连接数' }]} /></div>
     <Suspense><AnalysisChart title="持久化分钟趋势" points={points} first={view === 'connections' ? '活跃连接' : '上传'} second={view === 'connections' ? undefined : '下载'} format={format} /></Suspense>
-    <details onToggle={e => setShowTable(e.currentTarget.open)}><summary className="cursor-pointer py-1 text-sm">查看每分钟采样覆盖</summary>{showTable && <div className="max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead><tr><th>分钟（UTC+8）</th><th>连接采样节点</th><th>有效速率节点</th><th>速率 / 全部样本</th><th>平均上传 / 下载</th></tr></thead><tbody>{tableRows.map(p => <tr className="border-t" key={p.timestamp}><td className="py-2">{formatTime(p.timestamp, true)}</td><td>{p.sampled_nodes}/{report.expected_node_count}</td><td>{p.rate_nodes ?? p.sampled_nodes}/{report.expected_node_count}</td><td>{p.rate_sample_count ?? p.sample_count} / {p.sample_count}</td><td>{p.avg_upload_bps == null ? '未知' : formatRate(p.avg_upload_bps)} / {p.avg_download_bps == null ? '未知' : formatRate(p.avg_download_bps)}</td></tr>)}</tbody></table>{report.points.length > 60 && <div className="flex flex-wrap items-center gap-2 py-2"><Button type="button" size="sm" variant="outline" disabled={!tablePage} onClick={() => setTablePage(tablePage - 1)}>较新 60 分钟</Button><Button type="button" size="sm" variant="outline" disabled={pageEnd <= 60} onClick={() => setTablePage(tablePage + 1)}>较早 60 分钟</Button></div>}</div>}</details>
+    <Collapse
+      size="small"
+      activeKey={showTable ? ['coverage'] : []}
+      onChange={keys => setShowTable(Array.isArray(keys) ? keys.includes('coverage') : keys === 'coverage')}
+      items={[{
+        key: 'coverage',
+        label: '查看每分钟采样覆盖',
+        children: <div className="max-h-64 overflow-auto">
+          <table className="w-full text-left text-xs">
+            <thead><tr><th>分钟（UTC+8）</th><th>连接采样节点</th><th>有效速率节点</th><th>速率 / 全部样本</th><th>平均上传 / 下载</th></tr></thead>
+            <tbody>{tableRows.map(p => <tr className="border-t" key={p.timestamp}><td className="py-2">{formatTime(p.timestamp, true)}</td><td>{p.sampled_nodes}/{report.expected_node_count}</td><td>{p.rate_nodes ?? p.sampled_nodes}/{report.expected_node_count}</td><td>{p.rate_sample_count ?? p.sample_count} / {p.sample_count}</td><td>{p.avg_upload_bps == null ? '未知' : formatRate(p.avg_upload_bps)} / {p.avg_download_bps == null ? '未知' : formatRate(p.avg_download_bps)}</td></tr>)}</tbody>
+          </table>
+          {report.points.length > 60 && <div className="flex flex-wrap items-center gap-2 py-2"><AntButton size="small" disabled={!tablePage} onClick={() => setTablePage(tablePage - 1)}>较新 60 分钟</AntButton><AntButton size="small" disabled={pageEnd <= 60} onClick={() => setTablePage(tablePage + 1)}>较早 60 分钟</AntButton></div>}
+        </div>,
+      }]}
+    />
   </div>
 }
 
@@ -79,10 +95,10 @@ function MinuteEndInput({ stamp, earliest, now, onSelect }: { stamp?: string; ea
     if (Number.isFinite(value) && value > earliest && value <= now) onSelect(new Date(value).toISOString())
   }
   return <form className="flex max-w-full flex-wrap items-end gap-2" onSubmit={apply}>
-    <label className="text-xs text-muted-foreground">回看截至（UTC+8）
-      <Input aria-label="回看截至时间" className="mt-1 min-h-10 min-w-0" type="datetime-local"
-        min={localInput(earliest + 60_000)} max={localInput(now)} value={draft} required onChange={event => setDraft(event.target.value)} />
-    </label>
-    <Button className="min-h-10" size="sm" type="submit" variant="outline" disabled={!draft}>定位时间</Button>
+    <div className="min-w-48 text-xs text-muted-foreground">
+      <div className="mb-1">回看截至（UTC+8）</div>
+      <DateTimeField ariaLabel="回看截至时间" value={draft} minMs={earliest + 60_000} maxMs={now} placeholder="选择回看截至时间" onChange={setDraft} />
+    </div>
+    <AntButton htmlType="submit" disabled={!draft}>定位时间</AntButton>
   </form>
 }

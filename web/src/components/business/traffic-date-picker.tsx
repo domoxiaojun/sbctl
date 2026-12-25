@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Popover } from '@base-ui/react/popover'
+import { Alert, Button as AntButton, Popover, Space } from 'antd'
 import { CalendarDays, ChevronDown } from 'lucide-react'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { calendarDate, trafficViewDateError, presetDates } from '@/lib/traffic'
 
@@ -16,18 +15,42 @@ export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChang
   const label = selected ? presetLabel(selected[0], selected[1]) : from && to ? `${from} 至 ${to}` : '选择日期'
   const error = trafficViewDateError(draft.from, draft.to, mode)
   const apply = (dates: { from: string; to: string }) => { onChange(dates); setOpen(false) }
-  return <Popover.Root open={open} onOpenChange={next => { if (next) setDraft({ from, to }); setOpen(next) }}>
-    <Popover.Trigger render={<Button variant="outline" className="min-h-11 max-w-full justify-between" aria-label={`选择统计日期：${label}`} />}><CalendarDays size={16} /><span className="truncate">{label}</span><ChevronDown size={14} /></Popover.Trigger>
-    <Popover.Portal><Popover.Positioner sideOffset={8} align="end" className="z-50"><Popover.Popup className="w-[min(24rem,calc(100vw-2rem))] max-h-[80dvh] overflow-y-auto rounded-xl border bg-popover p-5 text-popover-foreground shadow-xl outline-none">
-      <Popover.Title className="font-semibold">选择统计日期</Popover.Title>
-      <Popover.Description className="mt-1 text-xs text-muted-foreground">UTC+8 · 包含结束日期全天{mode !== 'ledger' && ' · 最多 90 天'}</Popover.Description>
-      <div className="my-4 flex flex-wrap gap-2" role="group" aria-label="日期快捷选择">{presets.map(([key, text]) => <Button key={key} variant={selected?.[0] === key ? 'secondary' : 'ghost'} className="min-h-11" aria-pressed={selected?.[0] === key} onClick={() => apply(presetDates(key))}>{presetLabel(key, text)}</Button>)}</div>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm space-y-1.5">开始日期<Input type="date" aria-label="开始日期" className="min-h-11 min-w-0" value={draft.from} max={draft.to || calendarDate()} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
-        <label className="text-sm space-y-1.5">结束日期<Input type="date" aria-label="结束日期" className="min-h-11 min-w-0" value={draft.to} min={draft.from} max={calendarDate()} onChange={e => setDraft({ ...draft, to: e.target.value })} /></label>
-      </div>
-      {error && <p role="alert" className="mt-3 text-sm text-destructive">{error}</p>}
-      <div className="mt-4 flex justify-end gap-2"><Popover.Close render={<Button variant="ghost" className="min-h-11" />}>取消</Popover.Close><Button className="min-h-11" disabled={!!error || !draft.from || !draft.to} onClick={() => apply(draft)}>应用日期</Button></div>
-    </Popover.Popup></Popover.Positioner></Popover.Portal>
-  </Popover.Root>
+
+  const content = <div className="w-[min(23rem,calc(100vw-3rem))] space-y-3">
+    <div>
+      <div className="text-sm font-semibold">选择统计日期</div>
+      <div className="mt-0.5 text-xs text-muted-foreground">UTC+8 · 包含结束日期全天{mode !== 'ledger' && ' · 最多 90 天'}</div>
+    </div>
+    <Space size={[6, 6]} wrap role="group" aria-label="日期快捷选择">
+      {presets.map(([key, text]) => {
+        const active = selected?.[0] === key
+        return <AntButton key={key} size="small" type={active ? 'primary' : 'default'} ghost={active} aria-pressed={active} onClick={() => apply(presetDates(key))}>
+          {presetLabel(key, text)}
+        </AntButton>
+      })}
+    </Space>
+    <div className="grid gap-3 sm:grid-cols-2">
+      <label className="space-y-1.5 text-sm">开始日期<Input type="date" aria-label="开始日期" className="min-h-10 min-w-0" value={draft.from} max={draft.to || calendarDate()} onChange={e => setDraft({ ...draft, from: e.target.value })} /></label>
+      <label className="space-y-1.5 text-sm">结束日期<Input type="date" aria-label="结束日期" className="min-h-10 min-w-0" value={draft.to} min={draft.from} max={calendarDate()} onChange={e => setDraft({ ...draft, to: e.target.value })} /></label>
+    </div>
+    {error && <Alert type="error" role="alert" showIcon title={error} />}
+    <div className="flex justify-end gap-2 pt-1">
+      <AntButton onClick={() => setOpen(false)}>取消</AntButton>
+      <AntButton type="primary" disabled={!!error || !draft.from || !draft.to} onClick={() => apply(draft)}>应用日期</AntButton>
+    </div>
+  </div>
+
+  return <Popover
+    trigger="click"
+    placement="bottomRight"
+    open={open}
+    destroyOnHidden
+    onOpenChange={next => { if (next) setDraft({ from, to }); setOpen(next) }}
+    content={content}
+  >
+    <AntButton className="max-w-full" aria-label={`选择统计日期：${label}`} icon={<CalendarDays size={15} />}>
+      <span className="truncate">{label}</span>
+      <ChevronDown size={14} />
+    </AntButton>
+  </Popover>
 }

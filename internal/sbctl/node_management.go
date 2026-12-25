@@ -11,17 +11,20 @@ import (
 )
 
 type NodeDraft struct {
-	ID         string         `json:"id"`
-	Name       string         `json:"name"`
-	Region     string         `json:"region"`
-	Location   string         `json:"location"`
-	GroupID    string         `json:"group_id"`
-	GroupName  string         `json:"group_name"`
-	Connection NodeConnection `json:"connection"`
-	Container  string         `json:"container"`
-	ConfigDir  string         `json:"config_dir"`
-	PublicHost string         `json:"public_host"`
-	ServerName string         `json:"server_name,omitempty"`
+	ID                      string         `json:"id"`
+	Name                    string         `json:"name"`
+	Region                  string         `json:"region"`
+	Location                string         `json:"location"`
+	GroupID                 string         `json:"group_id"`
+	GroupName               string         `json:"group_name"`
+	Connection              NodeConnection `json:"connection"`
+	Container               string         `json:"container"`
+	ConfigDir               string         `json:"config_dir"`
+	PublicHost              string         `json:"public_host"`
+	PublicIPv4              string         `json:"public_ipv4,omitempty"`
+	PublicIPv6              string         `json:"public_ipv6,omitempty"`
+	SubscriptionAddressMode string         `json:"subscription_address_mode,omitempty"`
+	ServerName              string         `json:"server_name,omitempty"`
 }
 type NodeJobInput struct {
 	Kind             string          `json:"kind"`
@@ -37,6 +40,74 @@ type NodeJobInput struct {
 
 func containerName(s string) bool { return match(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`, s) }
 
+func normalizeSubscriptionAddressMode(mode string) string {
+	m := strings.TrimSpace(mode)
+	if m == "" {
+		return "dual_stack"
+	}
+	if !contains([]string{"dual_stack", "split_v4_v6", "ipv4_only", "ipv6_only"}, m) {
+		fail("INVALID_REQUEST", "订阅地址模式无效，支持 dual_stack、split_v4_v6、ipv4_only 或 ipv6_only", 422)
+	}
+	return m
+}
+
+func stripIPv6Brackets(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, "[") && strings.HasSuffix(s, "]") {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
+}
+
+func normalizeAndValidateNodeAddresses(d *NodeDraft) {
+	d.PublicHost = stripIPv6Brackets(d.PublicHost)
+	if d.PublicHost != "" {
+		if a, err := netip.ParseAddr(d.PublicHost); err == nil {
+			d.PublicHost = a.Unmap().String()
+		} else if !match(`^[a-zA-Z0-9.:-]{1,253}$`, d.PublicHost) {
+			fail("INVALID_REQUEST", "公网主域名或地址格式无效", 422)
+		}
+	}
+	d.PublicIPv4 = strings.TrimSpace(d.PublicIPv4)
+	if d.PublicIPv4 != "" {
+		if a, err := netip.ParseAddr(d.PublicIPv4); err == nil {
+			a = a.Unmap()
+			if !a.Is4() {
+				fail("INVALID_REQUEST", "节点 IPv4 地址栏不能填写 IPv6 地址", 422)
+			}
+			d.PublicIPv4 = a.String()
+		} else if strings.Contains(d.PublicIPv4, ":") || !match(`^[a-zA-Z0-9.-]{1,253}$`, d.PublicIPv4) {
+			fail("INVALID_REQUEST", "节点 IPv4 地址或 v4 域名格式无效", 422)
+		}
+	}
+	d.PublicIPv6 = stripIPv6Brackets(d.PublicIPv6)
+	if d.PublicIPv6 != "" {
+		if a, err := netip.ParseAddr(d.PublicIPv6); err == nil {
+			if a.Is4() || a.Is4In6() {
+				fail("INVALID_REQUEST", "节点 IPv6 地址栏不能填写 IPv4 地址", 422)
+			}
+			d.PublicIPv6 = a.String()
+		} else if strings.Contains(d.PublicIPv6, ":") || !match(`^[a-zA-Z0-9.-]{1,253}$`, d.PublicIPv6) {
+			fail("INVALID_REQUEST", "节点 IPv6 地址或 v6 域名格式无效", 422)
+		}
+	}
+	d.SubscriptionAddressMode = normalizeSubscriptionAddressMode(d.SubscriptionAddressMode)
+	switch d.SubscriptionAddressMode {
+	case "ipv4_only":
+		if d.PublicIPv4 == "" {
+			fail("INVALID_REQUEST", "仅 IPv4 订阅模式需要填写节点 IPv4 地址或 v4 域名", 422)
+		}
+	case "ipv6_only":
+		if d.PublicIPv6 == "" {
+			fail("INVALID_REQUEST", "仅 IPv6 订阅模式需要填写节点 IPv6 地址或 v6 域名", 422)
+		}
+	case "split_v4_v6":
+		if d.PublicIPv4 == "" && d.PublicIPv6 == "" {
+			fail("INVALID_REQUEST", "双栈拆分模式至少需要填写 IPv4 或 IPv6 地址之一", 422)
+		}
+	}
+}
+
 func (d *NodeDraft) Validate() {
 	d.Connection = parseConnection(d.Connection)
 	if d.ConfigDir == "" {
@@ -46,9 +117,7 @@ func (d *NodeDraft) Validate() {
 	if d.Container != "" && !containerName(d.Container) {
 		fail("INVALID_REQUEST", "容器名格式无效", 422)
 	}
-	if d.PublicHost != "" && !match(`^[a-zA-Z0-9.:-]{1,253}$`, d.PublicHost) {
-		fail("INVALID_REQUEST", "公网地址格式无效", 422)
-	}
+	normalizeAndValidateNodeAddresses(d)
 	if d.ServerName != "" && !match(`^[a-zA-Z0-9.-]{1,253}$`, d.ServerName) {
 		fail("INVALID_REQUEST", "TLS 证书域名格式无效", 422)
 	}
@@ -244,7 +313,11 @@ func (c *Control) NodeConfig(id string) M {
 		}
 	}
 	connection := parseConnection(object([]byte(str(row["connection_json"]))))
-	draft := NodeDraft{ID: str(row["id"]), Name: str(row["name"]), Region: str(row["region"]), Location: str(row["location"]), GroupID: str(row["group_id"]), GroupName: str(row["group_name"]), Connection: connection, Container: str(binding["container"]), ConfigDir: str(binding["config_dir"]), PublicHost: str(row["public_host"])}
+	subMode := str(row["subscription_address_mode"])
+	if subMode == "" {
+		subMode = "dual_stack"
+	}
+	draft := NodeDraft{ID: str(row["id"]), Name: str(row["name"]), Region: str(row["region"]), Location: str(row["location"]), GroupID: str(row["group_id"]), GroupName: str(row["group_name"]), Connection: connection, Container: str(binding["container"]), ConfigDir: str(binding["config_dir"]), PublicHost: str(row["public_host"]), PublicIPv4: str(row["public_ipv4"]), PublicIPv6: str(row["public_ipv6"]), SubscriptionAddressMode: subMode}
 	if draft.ConfigDir == "" {
 		draft.ConfigDir = "/etc/sing-box"
 	}
@@ -416,8 +489,8 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			fail("NODE_EXISTS", "该节点 ID 已登记，请在节点详情生成新注册码", 409)
 		}
 		zeros := strings.Repeat("0", 64)
-		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-			draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, draft.PublicHost, string(canonical(draft.Connection)), "[]", zeros, "sha256:"+zeros, now())
+		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,public_ipv4,public_ipv6,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+			draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, draft.PublicHost, draft.PublicIPv4, draft.PublicIPv6, draft.SubscriptionAddressMode, string(canonical(draft.Connection)), "[]", zeros, "sha256:"+zeros, now())
 		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", draft.GroupID, draft.ID)
 		image := pinnedNodeImageWithPrefixes(c.Settings.AgentImage, c.Settings.AllowedAgentImagePrefixes)
@@ -447,6 +520,7 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft NodeDraft, billing ...*NodeBilling) M {
 	draft.ID = id
 	validateNodeLabels(draft)
+	normalizeAndValidateNodeAddresses(&draft)
 	var updatedConn *NodeConnection
 	if strings.TrimSpace(draft.Connection.Address) != "" {
 		parsed := parseConnection(draft.Connection)
@@ -466,11 +540,13 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 	}
 	var out M
 	addressChanged := false
+	subAddressChanged := false
+	var affected []string
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if out = c.replay(d, actor, key, path, body); out != nil {
 			return
 		}
-		n := d.One("SELECT n.id,n.management_address,n.connection_json,COALESCE(m.version,0) AS version FROM nodes n LEFT JOIN node_management m ON n.id=m.node_id WHERE n.id=?", id)
+		n := d.One("SELECT n.id,n.management_address,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json,n.connection_json,COALESCE(m.version,0) AS version FROM nodes n LEFT JOIN node_management m ON n.id=m.node_id WHERE n.id=?", id)
 		if n == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
@@ -481,6 +557,35 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 			fail("NODE_BUSY", "节点接管任务进行中，请稍后编辑", 409)
 		}
 		preserveGroups := checkGroupChange(d, id, draft.GroupID)
+		oldPublicHost := str(n["public_host"])
+		oldIPv4 := str(n["public_ipv4"])
+		oldIPv6 := str(n["public_ipv6"])
+		oldMode := str(n["subscription_address_mode"])
+		if oldMode == "" {
+			oldMode = "dual_stack"
+		}
+		endpointsJSON := str(n["endpoints_json"])
+		if draft.PublicHost != oldPublicHost && draft.PublicHost != "" {
+			eps := decodeEndpoints(endpointsJSON)
+			epChanged := false
+			for i := range eps {
+				if eps[i].Server == "" || eps[i].Server == oldPublicHost {
+					if eps[i].SNI == "" && oldPublicHost != "" {
+						if _, err := netip.ParseAddr(oldPublicHost); err != nil {
+							eps[i].SNI = oldPublicHost
+						}
+					}
+					eps[i].Server = draft.PublicHost
+					epChanged = true
+				}
+			}
+			if epChanged {
+				endpointsJSON = string(canonical(eps))
+			}
+		}
+		if draft.PublicHost != oldPublicHost || draft.PublicIPv4 != oldIPv4 || draft.PublicIPv6 != oldIPv6 || draft.SubscriptionAddressMode != oldMode {
+			subAddressChanged = true
+		}
 		if updatedConn != nil && updatedConn.Address != str(n["management_address"]) {
 			if other := d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", updatedConn.Address, id); other != nil {
 				fail("NODE_EXISTS", "该管理地址已绑定其他节点", 409)
@@ -490,10 +595,17 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 			if existingConn.Version != "" && updatedConn.Version == "1.14.4-sbctl.6" {
 				updatedConn.Version = existingConn.Version
 			}
-			d.Exec("UPDATE nodes SET name=?,region=?,location=?,management_address=?,connection_json=? WHERE id=?", draft.Name, draft.Region, draft.Location, updatedConn.Address, string(canonical(updatedConn)), id)
+			d.Exec("UPDATE nodes SET name=?,region=?,location=?,management_address=?,public_host=?,public_ipv4=?,public_ipv6=?,subscription_address_mode=?,endpoints_json=?,connection_json=? WHERE id=?",
+				draft.Name, draft.Region, draft.Location, updatedConn.Address, draft.PublicHost, draft.PublicIPv4, draft.PublicIPv6, draft.SubscriptionAddressMode, endpointsJSON, string(canonical(updatedConn)), id)
 			addressChanged = true
 		} else {
-			d.Exec("UPDATE nodes SET name=?,region=?,location=? WHERE id=?", draft.Name, draft.Region, draft.Location, id)
+			d.Exec("UPDATE nodes SET name=?,region=?,location=?,public_host=?,public_ipv4=?,public_ipv6=?,subscription_address_mode=?,endpoints_json=? WHERE id=?",
+				draft.Name, draft.Region, draft.Location, draft.PublicHost, draft.PublicIPv4, draft.PublicIPv6, draft.SubscriptionAddressMode, endpointsJSON, id)
+		}
+		if subAddressChanged {
+			for _, row := range d.Rows("SELECT DISTINCT c.user_id FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.node_id=? AND c.revoked=0 AND u.status<>'disabled' ORDER BY c.user_id", id) {
+				affected = append(affected, str(row["user_id"]))
+			}
 		}
 		if !preserveGroups {
 			d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
@@ -509,12 +621,17 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		summary := "修改节点资料与计费规则"
 		if addressChanged {
 			summary = "修改节点资料、管理 IP 与计费规则"
+		} else if subAddressChanged {
+			summary = "修改节点资料、连接地址与订阅模式"
 		}
 		audit(d, actor, "edit_node", id, summary)
 	})
 	c.hub().invalidateAgentAuth(id)
 	if addressChanged {
 		NewWorker(c, nil).ExportInventory()
+	}
+	if subAddressChanged {
+		c.refreshAffectedUsers(affected)
 	}
 	return out
 }
@@ -670,6 +787,7 @@ func (w *Worker) RunNodeJob(job M) {
 					fail("LEASE_LOST", "节点任务由另一个执行器恢复", 409)
 				}
 				n := d.One("SELECT id FROM nodes WHERE id=?", draft.ID)
+				normalizeAndValidateNodeAddresses(&draft)
 				publicHost := str(draft.PublicHost)
 				if publicHost == "" && len(eps) > 0 {
 					publicHost = eps[0].Server
@@ -679,9 +797,9 @@ func (w *Worker) RunNodeJob(job M) {
 					preserveGroups = checkGroupChange(d, draft.ID, draft.GroupID)
 				}
 				if n == nil {
-					d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)", draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, publicHost, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), now())
+					d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,public_ipv4,public_ipv6,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)", draft.ID, draft.Name, draft.Region, draft.Location, draft.Connection.Address, publicHost, draft.PublicIPv4, draft.PublicIPv6, draft.SubscriptionAddressMode, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), now())
 				} else {
-					d.Exec("UPDATE nodes SET name=?,region=?,location=?,management_address=?,public_host=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?", draft.Name, draft.Region, draft.Location, draft.Connection.Address, publicHost, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
+					d.Exec("UPDATE nodes SET name=?,region=?,location=?,management_address=?,public_host=?,public_ipv4=?,public_ipv6=?,subscription_address_mode=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?", draft.Name, draft.Region, draft.Location, draft.Connection.Address, publicHost, draft.PublicIPv4, draft.PublicIPv6, draft.SubscriptionAddressMode, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
 				}
 				if !preserveGroups {
 					d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", draft.GroupID, draft.GroupName)
@@ -697,6 +815,7 @@ func (w *Worker) RunNodeJob(job M) {
 			})
 			c.hub().invalidateAgentAuth(draft.ID)
 			w.ExportInventory()
+			w.refreshNodeCatalog(draft.ID, draft.Connection)
 		}
 		if result["error"] != nil {
 			e := mapping(result["error"])

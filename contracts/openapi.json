@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.15.3",
+    "version": "0.16.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -4964,6 +4964,162 @@
         }
       }
     },
+    "/api/v1/settings/notifications": {
+      "get": {
+        "summary": "Get Notification And Subscription Settings",
+        "operationId": "get__settings__notifications",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Update Notification And Subscription Settings",
+        "operationId": "post__settings__notifications",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/notifications/test": {
+      "post": {
+        "summary": "Send Test Notification",
+        "operationId": "post__settings__notifications__test",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTestResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/backup": {
       "post": {
         "summary": "Trigger Controller Backup",
@@ -5573,6 +5729,12 @@
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$",
             "title": "Quota Limit Bytes"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31,
+            "title": "Quota Reset Day"
           }
         },
         "additionalProperties": false,
@@ -5889,6 +6051,27 @@
           "live_rate_valid": {
             "type": "boolean",
             "description": "当前节点拥有新鲜且有效的吞吐速率窗口。"
+          },
+          "public_ipv4": {
+            "type": "string",
+            "title": "Public IPv4",
+            "description": "节点可选 IPv4 地址或纯 A 记录域名。"
+          },
+          "public_ipv6": {
+            "type": "string",
+            "title": "Public IPv6",
+            "description": "节点可选 IPv6 地址或纯 AAAA 记录域名。"
+          },
+          "subscription_address_mode": {
+            "type": "string",
+            "enum": [
+              "dual_stack",
+              "split_v4_v6",
+              "ipv4_only",
+              "ipv6_only"
+            ],
+            "title": "Subscription Address Mode",
+            "description": "节点订阅连接地址模式：dual_stack 使用主域名双栈，split_v4_v6 拆分为 IPv4/IPv6 两条订阅，ipv4_only/ipv6_only 仅使用单栈地址。"
           }
         },
         "additionalProperties": false,
@@ -6508,6 +6691,13 @@
               }
             ],
             "title": "V2ray Url"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SubscriptionNodeURI"
+            },
+            "title": "Nodes"
           }
         },
         "additionalProperties": false,
@@ -6604,6 +6794,11 @@
           "quota_limit_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
           },
           "quota_upload_bytes": {
             "type": "string",
@@ -6749,6 +6944,24 @@
           },
           "server_name": {
             "type": "string"
+          },
+          "public_ipv4": {
+            "type": "string",
+            "description": "节点可选 IPv4 地址或纯 A 记录域名。"
+          },
+          "public_ipv6": {
+            "type": "string",
+            "description": "节点可选 IPv6 地址或纯 AAAA 记录域名。"
+          },
+          "subscription_address_mode": {
+            "type": "string",
+            "enum": [
+              "dual_stack",
+              "split_v4_v6",
+              "ipv4_only",
+              "ipv6_only"
+            ],
+            "description": "节点订阅连接地址模式：dual_stack 使用主域名双栈，split_v4_v6 拆分为 IPv4/IPv6 两条订阅，ipv4_only/ipv6_only 仅使用单栈地址。"
           }
         },
         "required": [
@@ -7484,6 +7697,11 @@
           "quota_limit_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
           }
         },
         "required": [
@@ -9803,6 +10021,14 @@
           },
           "alpn": {
             "type": "string"
+          },
+          "address_family": {
+            "type": "string",
+            "enum": [
+              "ipv4",
+              "ipv6"
+            ],
+            "description": "双栈拆分模式下的地址族标识。"
           }
         }
       },
@@ -9998,6 +10224,14 @@
                     "awaiting_publication",
                     "awaiting_removal"
                   ]
+                },
+                "address_family": {
+                  "type": "string",
+                  "enum": [
+                    "ipv4",
+                    "ipv6"
+                  ],
+                  "description": "双栈拆分模式下的地址族标识。"
                 }
               }
             }
@@ -11451,6 +11685,11 @@
           "quota_limit_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
           }
         },
         "required": [
@@ -11549,6 +11788,14 @@
           "quota_limit_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "set_quota_reset_day": {
+            "type": "boolean"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
           },
           "reason": {
             "type": "string",
@@ -11650,6 +11897,162 @@
           "sampled_nodes",
           "selected_nodes",
           "attribution_incomplete"
+        ],
+        "additionalProperties": false
+      },
+      "SubscriptionNodeURI": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "uri": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "protocol",
+          "uri"
+        ],
+        "additionalProperties": false
+      },
+      "NotificationSettings": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "none",
+              "config",
+              "panel"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "telegram",
+              "slack",
+              "bark"
+            ]
+          },
+          "url_masked": {
+            "type": "string"
+          },
+          "has_url": {
+            "type": "boolean"
+          },
+          "chat_id": {
+            "type": "string"
+          },
+          "has_secret": {
+            "type": "boolean"
+          },
+          "subscription_naming": {
+            "type": "string",
+            "enum": [
+              "node_id",
+              "node_name"
+            ]
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "source",
+          "format",
+          "url_masked",
+          "has_url",
+          "chat_id",
+          "has_secret",
+          "subscription_naming",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "NotificationSettingsInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "json",
+              "telegram",
+              "slack",
+              "bark"
+            ]
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "clear_url": {
+            "type": "boolean"
+          },
+          "chat_id": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "secret": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "clear_secret": {
+            "type": "boolean"
+          },
+          "subscription_naming": {
+            "type": "string",
+            "enum": [
+              "node_id",
+              "node_name"
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "NotificationTestResult": {
+        "type": "object",
+        "properties": {
+          "delivered": {
+            "type": "boolean"
+          },
+          "status_code": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          },
+          "tested_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "delivered",
+          "status_code",
+          "message",
+          "tested_at"
         ],
         "additionalProperties": false
       }

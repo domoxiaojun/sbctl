@@ -1,3 +1,4 @@
+import { Collapse } from 'antd'
 import { Bar, BarChart, CartesianGrid, XAxis, YAxis } from 'recharts'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -27,6 +28,16 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
    </BarChart></ChartContainer>
   </div>}
   <div className="px-5 pb-4 text-xs text-muted-foreground">{partial > 0 && `${partial} ${unit}记录不完整。`}{missing > 0 && `${missing} ${unit}无明细，图表留空。`}点击柱形或下方{hourly ? '时间' : monthly ? '月份' : '日期'}可查看{target}用量。</div>
-  <details className="border-t"><summary className="min-h-11 cursor-pointer px-5 py-3 text-sm">{hourly ? '查看每小时数据' : monthly ? '查看每月数据' : '查看每日数据'}</summary><div className="overflow-auto max-h-72 px-5 pb-4"><table className="w-full text-left text-sm"><thead><tr><th className="py-2">{hourly ? '时间' : monthly ? '月份' : '日期'}</th><th>上传</th><th>下载</th><th>记录</th></tr></thead><tbody>{points.map(p => <tr className="border-t" key={p.date}><td><button className="min-h-11 text-primary hover:underline" onClick={() => select(p.date)} aria-label={`查看 ${shown(p.date)} 流量`}>{shown(p.date)}</button></td><td title={p.upload_bytes === null ? undefined : exactBytes(p.upload_bytes)}>{p.upload_bytes === null ? '—' : formatBytes(p.upload_bytes)}</td><td title={p.download_bytes === null ? undefined : exactBytes(p.download_bytes)}>{p.download_bytes === null ? '—' : formatBytes(p.download_bytes)}</td><td className="text-xs text-muted-foreground">{status(p)}</td></tr>)}</tbody></table></div></details>
+  <div className="border-t">
+   <Collapse
+    ghost
+    size="small"
+    items={[{
+     key: 'trend-table',
+     label: hourly ? '查看每小时数据' : monthly ? '查看每月数据' : '查看每日数据',
+     children: <div className="max-h-72 overflow-auto px-1 pb-2"><table className="w-full text-left text-sm"><thead><tr><th className="py-2">{hourly ? '时间' : monthly ? '月份' : '日期'}</th><th>上传</th><th>下载</th><th>记录</th></tr></thead><tbody>{points.map(p => <tr className="border-t" key={p.date}><td><button className="min-h-11 text-primary hover:underline" onClick={() => select(p.date)} aria-label={`查看 ${shown(p.date)} 流量`}>{shown(p.date)}</button></td><td title={p.upload_bytes === null ? undefined : exactBytes(p.upload_bytes)}>{p.upload_bytes === null ? '—' : formatBytes(p.upload_bytes)}</td><td title={p.download_bytes === null ? undefined : exactBytes(p.download_bytes)}>{p.download_bytes === null ? '—' : formatBytes(p.download_bytes)}</td><td className="text-xs text-muted-foreground">{status(p)}</td></tr>)}</tbody></table></div>,
+    }]}
+   />
+  </div>
  </section>
 }

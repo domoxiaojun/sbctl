@@ -3,14 +3,17 @@ import { Link } from '@tanstack/react-router'
 import type { Schema, Quality } from '@/api/types'
 import { DataState, Pagination } from './common'
 import { DataFreshness } from './status'
+import { SortableTh } from './sortable-header'
+import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 import { exactBytes, formatBytes, formatTime, totalBytes } from '@/lib/format'
-import { sortTraffic, sourceIpDrill, trafficProtocolLabel, type TrafficFilters } from '@/lib/traffic'
+import { sourceIpDrill, trafficProtocolLabel, type TrafficFilters } from '@/lib/traffic'
 
 type Row = {
   id: string; name: string; source: string; retired: boolean
   node: string; nodeName: string; quality: Quality
   upload_bytes: string; download_bytes: string; started_at: string
 }
+type LedgerSortKey = 'name' | 'node' | 'upload' | 'download' | 'total' | 'started_at'
 
 const pageSize = 10
 const missing: Record<NonNullable<TrafficFilters['scope']>, string> = {
@@ -23,7 +26,14 @@ export function TrafficLedgerTable({ nodes, scope, sort, from, to }: {
   nodes: Schema['Node'][]; scope: NonNullable<TrafficFilters['scope']>; sort?: TrafficFilters['sort']; from?: string; to?: string
 }) {
   const [selectedPage, setPage] = useState(1)
-  const rows = sortTraffic(nodes.flatMap<Row>(node => {
+  const [colSort, setColSort] = useState<SortState<LedgerSortKey>>(() =>
+    sort === 'name' ? { key: 'name', dir: 'asc' } : { key: 'total', dir: 'desc' },
+  )
+  const handleSort = (column: LedgerSortKey, defaultDir: SortDir) => {
+    setColSort(prev => toggleSort(prev, column, defaultDir))
+    setPage(1)
+  }
+  const rawRows = nodes.flatMap<Row>(node => {
     const link = { node: node.id, nodeName: node.name, quality: node.quality }
     if (scope === 'local') return node.local_users.map(user => ({
       ...user, ...link, id: JSON.stringify([node.id, user.name]), source: '本地用户', retired: !user.active,
@@ -35,7 +45,15 @@ export function TrafficLedgerTable({ nodes, scope, sort, from, to }: {
       ...inbound, ...link, id: JSON.stringify([node.id, inbound.inbound_id || inbound.protocol, inbound.tag]), name: inbound.tag,
       source: `${trafficProtocolLabel(inbound.protocol)}${inbound.port ? ` · :${inbound.port}` : ''}`, retired: !inbound.active,
     }))
-  }), sort, row => row.name)
+  })
+  const rows = sortRows(rawRows, colSort, {
+    name: row => row.name,
+    node: row => row.nodeName,
+    upload: row => BigInt(row.upload_bytes),
+    download: row => BigInt(row.download_bytes),
+    total: row => BigInt(totalBytes(row)),
+    started_at: row => Date.parse(row.started_at || row.quality.started_at || '') || 0,
+  }, row => row.name)
   if (!rows.length) return <DataState title={missing[scope]} />
   const page = Math.min(selectedPage, Math.max(1, Math.ceil(rows.length / pageSize)))
   const items = rows.slice((page - 1) * pageSize, page * pageSize)
@@ -44,12 +62,12 @@ export function TrafficLedgerTable({ nodes, scope, sort, from, to }: {
     <div className="min-w-0 overflow-x-auto">
       <table className="w-full text-left text-xs sm:text-sm">
         <thead className="border-b bg-muted/60 text-muted-foreground"><tr>
-          <th className="px-3 py-2" scope="col">统计对象</th>
-          <th className="hidden px-3 py-2 sm:table-cell" scope="col">节点</th>
-          <th className="hidden px-3 py-2 lg:table-cell" scope="col">上传</th>
-          <th className="hidden px-3 py-2 lg:table-cell" scope="col">下载</th>
-          <th className="px-3 py-2" scope="col">合计</th>
-          <th className="hidden px-3 py-2 xl:table-cell" scope="col">首次纳入采集</th>
+          <SortableTh column="name" label="统计对象" sort={colSort} onSort={handleSort} defaultDir="asc" className="px-3 py-2" />
+          <SortableTh column="node" label="节点" sort={colSort} onSort={handleSort} defaultDir="asc" className="hidden px-3 py-2 sm:table-cell" />
+          <SortableTh column="upload" label="上传" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 lg:table-cell" />
+          <SortableTh column="download" label="下载" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 lg:table-cell" />
+          <SortableTh column="total" label="合计" sort={colSort} onSort={handleSort} className="px-3 py-2" />
+          <SortableTh column="started_at" label="首次纳入采集" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 xl:table-cell" />
         </tr></thead>
         <tbody className="divide-y">{items.map(row => {
           const nodeLink = <Link to="/nodes/$nodeId" params={{ nodeId: row.node }} search={{}} className="break-all text-primary hover:underline">{row.nodeName}</Link>

@@ -1047,6 +1047,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Notification And Subscription Settings */
+        get: operations["get__settings__notifications"];
+        put?: never;
+        /** Update Notification And Subscription Settings */
+        post: operations["post__settings__notifications"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/notifications/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Test Notification */
+        post: operations["post__settings__notifications__test"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/system/backup": {
         parameters: {
             query?: never;
@@ -1229,6 +1264,8 @@ export interface components {
             expires_at?: string | null;
             /** Quota Limit Bytes */
             quota_limit_bytes?: string;
+            /** Quota Reset Day */
+            quota_reset_day?: number;
         };
         /** DisableUser */
         DisableUser: {
@@ -1325,6 +1362,22 @@ export interface components {
             live_received_at: string | null;
             /** @description 当前节点拥有新鲜且有效的吞吐速率窗口。 */
             live_rate_valid?: boolean;
+            /**
+             * Public IPv4
+             * @description 节点可选 IPv4 地址或纯 A 记录域名。
+             */
+            public_ipv4?: string;
+            /**
+             * Public IPv6
+             * @description 节点可选 IPv6 地址或纯 AAAA 记录域名。
+             */
+            public_ipv6?: string;
+            /**
+             * Subscription Address Mode
+             * @description 节点订阅连接地址模式：dual_stack 使用主域名双栈，split_v4_v6 拆分为 IPv4/IPv6 两条订阅，ipv4_only/ipv6_only 仅使用单栈地址。
+             * @enum {string}
+             */
+            subscription_address_mode?: "dual_stack" | "split_v4_v6" | "ipv4_only" | "ipv6_only";
         };
         /** NodePage */
         NodePage: {
@@ -1521,6 +1574,8 @@ export interface components {
             singbox_url?: string | null;
             /** V2ray Url */
             v2ray_url?: string | null;
+            /** Nodes */
+            nodes?: components["schemas"]["SubscriptionNodeURI"][];
         };
         /** User */
         User: {
@@ -1557,6 +1612,7 @@ export interface components {
             archived_at: string | null;
             expires_at: string | null;
             quota_limit_bytes: string;
+            quota_reset_day?: number;
             quota_upload_bytes: string;
             quota_download_bytes: string;
             quota_used_bytes: string;
@@ -1595,6 +1651,15 @@ export interface components {
             config_dir: string;
             public_host: string;
             server_name?: string;
+            /** @description 节点可选 IPv4 地址或纯 A 记录域名。 */
+            public_ipv4?: string;
+            /** @description 节点可选 IPv6 地址或纯 AAAA 记录域名。 */
+            public_ipv6?: string;
+            /**
+             * @description 节点订阅连接地址模式：dual_stack 使用主域名双栈，split_v4_v6 拆分为 IPv4/IPv6 两条订阅，ipv4_only/ipv6_only 仅使用单栈地址。
+             * @enum {string}
+             */
+            subscription_address_mode?: "dual_stack" | "split_v4_v6" | "ipv4_only" | "ipv6_only";
         };
         NodeJobInput: {
             /** @enum {string} */
@@ -1752,6 +1817,7 @@ export interface components {
             note: string;
             expires_at?: string | null;
             quota_limit_bytes?: string;
+            quota_reset_day?: number;
         };
         UserVersion: {
             id: string;
@@ -2289,6 +2355,11 @@ export interface components {
             credential_generation: number;
             client_name: string;
             alpn: string;
+            /**
+             * @description 双栈拆分模式下的地址族标识。
+             * @enum {string}
+             */
+            address_family?: "ipv4" | "ipv6";
         };
         PublicationVersion: {
             revision: number;
@@ -2322,6 +2393,11 @@ export interface components {
                 protocol: string;
                 /** @enum {string} */
                 reason: "missing_binding" | "awaiting_verification" | "awaiting_publication" | "awaiting_removal";
+                /**
+                 * @description 双栈拆分模式下的地址族标识。
+                 * @enum {string}
+                 */
+                address_family?: "ipv4" | "ipv6";
             }[];
             index_known: boolean;
         };
@@ -2633,6 +2709,7 @@ export interface components {
             group_ids: string[];
             expires_at?: string | null;
             quota_limit_bytes?: string;
+            quota_reset_day?: number;
         };
         BatchCreateUsersResult: {
             operation_id: string;
@@ -2653,6 +2730,8 @@ export interface components {
             expires_at?: string | null;
             set_quota_limit?: boolean;
             quota_limit_bytes?: string;
+            set_quota_reset_day?: boolean;
+            quota_reset_day?: number;
             reason?: string;
         };
         BatchUserMetadataResult: {
@@ -2674,6 +2753,44 @@ export interface components {
             sampled_nodes: number;
             selected_nodes: number;
             attribution_incomplete: boolean;
+        };
+        SubscriptionNodeURI: {
+            name: string;
+            protocol: string;
+            uri: string;
+        };
+        NotificationSettings: {
+            enabled: boolean;
+            /** @enum {string} */
+            source: "none" | "config" | "panel";
+            /** @enum {string} */
+            format: "json" | "telegram" | "slack" | "bark";
+            url_masked: string;
+            has_url: boolean;
+            chat_id: string;
+            has_secret: boolean;
+            /** @enum {string} */
+            subscription_naming: "node_id" | "node_name";
+            updated_at: string | null;
+        };
+        NotificationSettingsInput: {
+            enabled?: boolean;
+            /** @enum {string} */
+            format?: "json" | "telegram" | "slack" | "bark";
+            url?: string;
+            clear_url?: boolean;
+            chat_id?: string;
+            secret?: string;
+            clear_secret?: boolean;
+            /** @enum {string} */
+            subscription_naming?: "node_id" | "node_name";
+        };
+        NotificationTestResult: {
+            delivered: boolean;
+            status_code: number;
+            message: string;
+            /** Format: date-time */
+            tested_at: string;
         };
     };
     responses: never;
@@ -6695,6 +6812,137 @@ export interface operations {
             };
             /** @description Unauthorized */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__settings__notifications: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings__notifications: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSettings"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings__notifications__test: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationTestResult"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

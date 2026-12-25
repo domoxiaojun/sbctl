@@ -29,9 +29,11 @@ for (const width of [375, 1440]) test(`新增表单、持久操作恢复、订�
   await page.getByLabel('显示名称', { exact: true }).fill('浏览器验收用户')
   await page.getByRole('checkbox', { name: '新加坡 6 个节点', exact: true }).check()
   await page.getByRole('button', { name: '提交配置', exact: true }).click()
+  const createdDialog = page.getByRole('dialog')
+  await expect(createdDialog).toContainText('订阅链接已就绪', { timeout: 10_000 })
+  await expect(createdDialog.getByText(/https:\/\/subscription.example.invalid.*surge.conf/)).toBeVisible()
+  await createdDialog.getByRole('link', { name: '查看操作详情' }).click()
   await expect(page).toHaveURL(/operations\/op-/)
-  // On CI the task may already be running when navigation finishes; verify
-  // its durable identity instead of requiring a transient queued badge.
   await expect(page.getByRole('heading', { name: '添加用户 · 浏览器验收用户' })).toBeVisible()
   await page.reload()
   await expect(page.getByText('已完成', { exact: true })).toBeVisible({ timeout: 10_000 })
@@ -45,7 +47,6 @@ for (const width of [375, 1440]) test(`新增表单、持久操作恢复、订�
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain('DEMO-NOT-A-SECRET')
   await page.getByRole('button', { name: '隐藏订阅链接', exact: true }).click()
   await expect(page.getByRole('link', { name: '导入 Surge' })).toHaveCount(0)
-  await page.getByText('凭证与停用', { exact: true }).click()
   await page.getByRole('button', { name: '禁用用户', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('现有连接可能短暂中断')
   await page.getByRole('button', { name: '确认禁用', exact: true }).click()
@@ -58,7 +59,7 @@ for (const width of [375, 1440]) test(`新增表单、持久操作恢复、订�
   await page.getByRole('button', { name: '重新启用', exact: true }).click()
   await expect(page.getByRole('dialog')).toContainText('失联节点上的旧凭据仍需等待撤销')
   await expect(page.getByRole('dialog')).toContainText('共 6 个节点')
-  await page.getByLabel('启用原因', { exact: true }).fill('恢复使用')
+  await page.getByLabel(/^启用原因/).fill('恢复使用')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath('enable-dialog.png'), fullPage: true })
   await page.getByRole('button', { name: '确认重新启用', exact: true }).click()
@@ -68,7 +69,6 @@ for (const width of [375, 1440]) test(`新增表单、持久操作恢复、订�
   await page.getByRole('link', { name: '查看用户详情 →' }).click()
   await page.getByRole('navigation', { name: '用户详情导航' }).getByRole('button', { name: '访问与交付', exact: true }).click()
   await expect(page).toHaveURL(userURL)
-  await page.getByText('凭证与停用', { exact: true }).click()
   await expect(page.getByRole('button', { name: '禁用用户', exact: true })).toBeEnabled()
   await page.getByRole('button', { name: '获取订阅链接' }).click()
   await expect(page.getByText(/https:\/\/subscription.example.invalid.*surge.conf/)).toBeVisible()
@@ -230,7 +230,6 @@ for (const kind of ['create_user', 'disable_user', 'enable_user', 'update_grants
       await page.getByRole('button', { name: '重新启用', exact: true }).click()
       await page.getByRole('button', { name: '确认重新启用', exact: true }).click()
     } else {
-      await page.getByText('凭证与停用', { exact: true }).click()
       await page.getByRole('button', { name: '禁用用户', exact: true }).click()
       await page.getByRole('button', { name: '确认禁用', exact: true }).click()
     }

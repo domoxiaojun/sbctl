@@ -40,7 +40,16 @@ describe('F0 演示交互契约（不代表后端验收）', () => {
     now += 5000
     const user = await (await service(request('/users/usr-1'))).json()
     expect(user).toMatchObject({ id: old.id, group_ids: ['sg'], node_count: 6, created_at: old.created_at })
-    expect(await (await service(request('/users/usr-1/subscription-link', 'POST', undefined, 'after-link'))).json()).toEqual(link)
+    const afterLink = await (await service(request('/users/usr-1/subscription-link', 'POST', undefined, 'after-link'))).json()
+    expect(afterLink).toMatchObject({
+      url: link.url,
+      adaptive_url: link.adaptive_url,
+      mihomo_url: link.mihomo_url,
+      proxies_url: link.proxies_url,
+      singbox_url: link.singbox_url,
+      v2ray_url: link.v2ray_url,
+    })
+    expect(afterLink.nodes).toHaveLength(12)
     const operation = await (await service(request(`/operations/${accepted.operation_id}`))).json()
     expect(operation.kind).toBe('update_grants')
     expect(operation.state).toBe('partial')
@@ -213,7 +222,7 @@ describe('F0 演示交互契约（不代表后端验收）', () => {
     const service = createDemoService(undefined, () => now)
 
     const health = await (await service(request('/system/health'))).json()
-    expect(health.version).toBe('0.15.3')
+    expect(health.version).toBe('0.16.0')
     expect(health.journal).toBe('wal')
     expect(health.agents.total).toBeGreaterThan(0)
 
@@ -315,5 +324,105 @@ describe('F0 演示交互契约（不代表后端验收）', () => {
     expect(createdNode.total_inbounds).toBe(0)
     const createdConfig = await (await service(request('/nodes/node_multi_demo/config'))).json()
     expect(createdConfig.binding.bootstrap_presets).toHaveLength(3)
+
+    // 节点主域名 + IPv4/IPv6 地址与订阅双栈/拆条/单栈模式校验
+    const badMode = await service(request('/nodes/node_multi_demo/metadata', 'POST', {
+      draft: { ...createdConfig.draft, subscription_address_mode: 'ipv6_only', public_ipv6: '' },
+      version: createdConfig.version,
+    }, 'demo-addr-mode-bad-01'))
+    expect(badMode.status).toBe(422)
+
+    const savedSplit = await service(request('/nodes/node_multi_demo/metadata', 'POST', {
+      draft: {
+        ...createdConfig.draft,
+        public_host: 'hk-multi.example.invalid',
+        public_ipv4: '203.0.113.20',
+        public_ipv6: '2001:db8::20',
+        subscription_address_mode: 'split_v4_v6',
+      },
+      version: createdConfig.version,
+    }, 'demo-addr-mode-ok-001'))
+    expect(savedSplit.status).toBe(200)
+    const updatedNode = await (await service(request('/nodes/node_multi_demo'))).json()
+    expect(updatedNode.public_ipv4).toBe('203.0.113.20')
+    expect(updatedNode.public_ipv6).toBe('2001:db8::20')
+    expect(updatedNode.subscription_address_mode).toBe('split_v4_v6')
+  })
+
+  it('通知配置、测试发送、订阅友好命名、单节点 URI 与月度配额自动重置契约', async () => {
+    const now = Date.now()
+    const service = createDemoService(undefined, () => now)
+
+    const initial = await (await service(request('/settings/notifications'))).json()
+    expect(initial).toMatchObject({ enabled: false, source: 'none', subscription_naming: 'node_id' })
+
+    // 未启用时拒绝测试发送
+    expect((await service(request('/settings/notifications/test', 'POST', undefined, 'notif-test-unconfigured'))).status).toBe(400)
+
+    // Telegram 缺少 Chat ID 拒绝
+    const badTg = await service(request('/settings/notifications', 'POST', {
+      enabled: true,
+      format: 'telegram',
+      url: 'https://api.telegram.org/bot123456:DEMO_TOKEN/sendMessage',
+      chat_id: '',
+    }, 'notif-bad-tg-0001'))
+    expect(badTg.status).toBe(400)
+
+    // 保存 Telegram 通知 + 切换友好命名
+    const saved = await (await service(request('/settings/notifications', 'POST', {
+      enabled: true,
+      format: 'telegram',
+      url: 'https://api.telegram.org/bot123456:DEMO_TOKEN/sendMessage',
+      chat_id: '-1001234567',
+      secret: 'demo-hmac-secret',
+      subscription_naming: 'node_name',
+    }, 'notif-save-ok-0001'))).json()
+    expect(saved).toMatchObject({
+      enabled: true,
+      source: 'panel',
+      format: 'telegram',
+      has_url: true,
+      chat_id: '-1001234567',
+      has_secret: true,
+      subscription_naming: 'node_name',
+    })
+    expect(saved.url_masked).toContain('bot••••••/sendMessage')
+    expect(saved.url_masked).not.toContain('DEMO_TOKEN')
+
+    // 测试通知发送成功
+    const testRes = await (await service(request('/settings/notifications/test', 'POST', undefined, 'notif-test-ok-0001'))).json()
+    expect(testRes.delivered).toBe(true)
+    expect(testRes.status_code).toBe(200)
+
+    // 订阅链接包含单节点 URI 且应用友好节点名
+    const subLink = await (await service(request('/users/usr-1/subscription-link', 'POST', undefined, 'notif-sub-nodes-01'))).json()
+    expect(Array.isArray(subLink.nodes)).toBe(true)
+    expect(subLink.nodes.length).toBeGreaterThan(0)
+    expect(subLink.nodes[0].name).toContain(' · ')
+    expect(subLink.nodes[0].uri).toContain('://')
+
+    // 用户编辑与批量编辑支持 quota_reset_day
+    const u1 = await (await service(request('/users/usr-1'))).json()
+    const editRes = await service(request('/users/usr-1/metadata', 'POST', {
+      version: u1.metadata_version,
+      display_name: u1.display_name,
+      note: u1.note,
+      expires_at: u1.expires_at,
+      quota_limit_bytes: '107374182400',
+      quota_reset_day: 15,
+    }, 'edit-reset-day-001'))
+    expect(editRes.status).toBe(200)
+    const u1After = await (await service(request('/users/usr-1'))).json()
+    expect(u1After.quota_reset_day).toBe(15)
+
+    const batchRes = await service(request('/users/batch-metadata', 'POST', {
+      user_ids: ['usr-1', 'usr-2'],
+      set_quota_reset_day: true,
+      quota_reset_day: 1,
+      reason: '统一每月 1 日重置',
+    }, 'batch-reset-day-01'))
+    expect(batchRes.status).toBe(200)
+    expect((await (await service(request('/users/usr-1'))).json()).quota_reset_day).toBe(1)
+    expect((await (await service(request('/users/usr-2'))).json()).quota_reset_day).toBe(1)
   })
 })

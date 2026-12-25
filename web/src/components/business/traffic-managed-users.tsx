@@ -1,16 +1,22 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import { exactBytes, formatBytes, totalBytes } from '@/lib/format'
 import { sharePercent } from '@/lib/connection-analysis'
 import { DataState, StaleErrorBanner } from './common'
+import { SortableTh } from './sortable-header'
+import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 
 type Props = { node?: string; from?: string; to?: string }
+type UserSortKey = 'name' | 'upload' | 'download' | 'total'
 
 function Bytes({ value }: { value: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={exactBytes(value)}>{formatBytes(value)}</span>
 }
 
 export function ManagedUserTraffic({ node, from, to }: Props) {
+  const [sort, setSort] = useState<SortState<UserSortKey>>({ key: 'total', dir: 'desc' })
+  const handleSort = (column: UserSortKey, defaultDir: SortDir) => setSort(prev => toggleSort(prev, column, defaultDir))
   const params = { node, from, to }
   const query = useQuery({
     queryKey: ['traffic-managed-users', params],
@@ -22,14 +28,23 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
   const sumUpload = (report?.rows ?? []).reduce((acc, r) => acc + BigInt(r.upload_bytes), 0n)
   const sumDownload = (report?.rows ?? []).reduce((acc, r) => acc + BigInt(r.download_bytes), 0n)
   const sumTotal = sumUpload + sumDownload
-  const maxRow = report?.rows.length ? BigInt(totalBytes(report.rows[0])) : 0n
+  const maxRow = report?.rows.length ? report.rows.reduce((max, r) => {
+    const val = BigInt(totalBytes(r))
+    return val > max ? val : max
+  }, 0n) : 0n
+  const sortedRows = report ? sortRows(report.rows, sort, {
+    name: row => row.name || row.user_id,
+    upload: row => BigInt(row.upload_bytes),
+    download: row => BigInt(row.download_bytes),
+    total: row => BigInt(totalBytes(row)),
+  }, row => row.name || row.user_id) : []
   const truncated = !!report && report.total_users > report.rows.length
 
   return <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="授权用户流量排行">
     <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
       <div>
         <h2>授权用户流量排行</h2>
-        <p className="mt-1 text-xs text-muted-foreground">按授权账号归集节点计数。只应用上方日期与节点筛选，不能细分到端口或来源 IP。</p>
+        <p className="mt-1 text-xs text-muted-foreground">按授权账号归集节点计数。点击列头可切换排序。</p>
       </div>
       {report && <span className="rounded-full border bg-muted/45 px-2.5 py-1 text-xs text-muted-foreground">
         {report.scope === 'period' ? `${report.from} 至 ${report.to} · UTC+8` : '全部累计'}
@@ -55,16 +70,16 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
       {report.attribution_incomplete && <p className="notice notice-warning text-sm">
         所选范围内的用户记录不完整。仅显示可归属的流量；日期账本启用前的流量无法按日期补算。
       </p>}
-      {report.rows.length ? <div className="min-w-0 overflow-x-auto">
+      {sortedRows.length ? <div className="min-w-0 overflow-x-auto">
         <table className="w-full text-left text-xs sm:text-sm">
           <thead className="border-b bg-muted/60 text-muted-foreground"><tr>
             <th scope="col" className="w-10 px-2 py-2 text-right sm:px-3">#</th>
-            <th scope="col" className="px-2 py-2 sm:px-3">授权账号</th>
-            <th scope="col" className="hidden px-3 py-2 text-right md:table-cell">上传</th>
-            <th scope="col" className="hidden px-3 py-2 text-right md:table-cell">下载</th>
-            <th scope="col" className="px-2 py-2 text-right sm:px-3">合计</th>
+            <SortableTh column="name" label="授权账号" sort={sort} onSort={handleSort} defaultDir="asc" className="px-2 py-2 sm:px-3" />
+            <SortableTh column="upload" label="上传" sort={sort} onSort={handleSort} align="right" className="hidden px-3 py-2 text-right md:table-cell" />
+            <SortableTh column="download" label="下载" sort={sort} onSort={handleSort} align="right" className="hidden px-3 py-2 text-right md:table-cell" />
+            <SortableTh column="total" label="合计" sort={sort} onSort={handleSort} align="right" className="px-2 py-2 text-right sm:px-3" />
           </tr></thead>
-          <tbody className="divide-y">{report.rows.map((row, index) => {
+          <tbody className="divide-y">{sortedRows.map((row, index) => {
             const rowTotal = BigInt(totalBytes(row))
             const barWidth = sharePercent(rowTotal, maxRow)
             return <tr key={row.user_id} className="align-top hover:bg-muted/30">

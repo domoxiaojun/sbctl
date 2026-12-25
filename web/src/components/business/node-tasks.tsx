@@ -52,7 +52,7 @@ export function RestartNodeButton({ config }: { config: Schema['NodeConfiguratio
 type Job = Schema['NodeJob']
 const jobNames: Record<string, string> = {
   inspect: '检查连接与容器', configure: '更新节点绑定', check: '检查节点',
-  verify_inbounds: '节点侧拨测', protocols: '读取协议配置', protocol_change: '变更协议配置',
+  verify_inbounds: '连通性检测', protocols: '读取协议配置', protocol_change: '变更协议配置',
   config: '读取配置片段', config_change: '变更配置片段', restart: '重启 sing-box',
 }
 // The list omits result_json. A diagnostic finishing does not mean it passed.

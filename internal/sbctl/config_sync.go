@@ -115,6 +115,70 @@ func agentOnline(state, lastSeen string) bool {
 	return state == "online" && lastSeen != "" && lastSeen >= nowMinus(agentHeartbeatTimeoutSecs)
 }
 
+func (w *Worker) refreshNodeCatalog(id string, link NodeConnection) {
+	_ = Attempt(func() {
+		raw := w.Transport.Call(link, M{"action": "protocols"}, false)
+		if str(raw["node_id"]) != id {
+			return
+		}
+		var typed ProtocolCatalog
+		decode(canonical(raw), &typed)
+		if typed.NodeID != id || !hashRE.MatchString(typed.Hash) {
+			return
+		}
+		transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+			if d.One("SELECT 1 FROM nodes WHERE id=?", id) == nil {
+				return
+			}
+			d.Exec("INSERT INTO node_catalog(node_id,catalog_json,checked_at) VALUES (?,?,?) ON CONFLICT(node_id) DO UPDATE SET catalog_json=excluded.catalog_json,checked_at=excluded.checked_at", id, string(canonical(typed)), now())
+		})
+	})
+}
+
+func (w *Worker) SyncProtocolCatalogs() {
+	var nodes []M
+	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+		nodes = d.Rows(`SELECT n.id,n.connection_json,cs.updated_at AS snapshot_updated_at,cs.state AS sync_state,nc.checked_at AS catalog_checked_at,a.state AS agent_state,a.last_seen AS agent_last_seen
+FROM nodes n
+LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id
+LEFT JOIN node_catalog nc ON nc.node_id=n.id
+LEFT JOIN agents a ON a.node_id=n.id
+ORDER BY n.id`)
+	})
+	_, isAgent := w.Transport.(AgentTransport)
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for _, n := range nodes {
+		id := str(n["id"])
+		if isAgent && !agentOnline(str(n["agent_state"]), str(n["agent_last_seen"])) {
+			continue
+		}
+		syncState := str(n["sync_state"])
+		if syncState == "conflict" || syncState == "pending_restart" || syncState == "pending_sync" {
+			continue
+		}
+		catalogChecked := str(n["catalog_checked_at"])
+		snapshotUpdated := str(n["snapshot_updated_at"])
+		if catalogChecked != "" && (snapshotUpdated == "" || catalogChecked >= snapshotUpdated) {
+			continue
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(nodeID, rawConnection string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer recoverRuntimePanic("protocol_catalog_sync_node")
+			_ = Attempt(func() {
+				link := parseConnection(object([]byte(rawConnection)))
+				unlock := w.nodeLock(nodeID)
+				defer unlock()
+				w.refreshNodeCatalog(nodeID, link)
+			})
+		}(id, str(n["connection_json"]))
+	}
+	wg.Wait()
+}
+
 func (w *Worker) SyncConfigSnapshots() {
 	var nodes []M
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {

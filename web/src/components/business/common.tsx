@@ -1,4 +1,5 @@
-import { AlertCircle, ArrowLeft, ArrowUpDown, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
+import { Alert, Button as AntButton } from 'antd'
+import { ArrowLeft, ArrowUpDown, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -71,13 +72,14 @@ export function PageHeader({ title, description, action }: { title: string; desc
 export function StaleErrorBanner({ error, onRetry }: { error?: Error | null; onRetry?: () => void }) {
   if (!error) return null
   return (
-    <div className="notice notice-warning mb-4 flex flex-wrap items-center justify-between gap-2" role="alert">
-      <div className="flex items-center gap-2 text-sm">
-        <AlertCircle size={16} className="shrink-0" />
-        <span>后台刷新失败（当前展示最近一次成功快照）：{error.message}</span>
-      </div>
-      {onRetry && <Button type="button" size="sm" variant="outline" onClick={onRetry}><RefreshCw size={14} />立即重试</Button>}
-    </div>
+    <Alert
+      type="warning"
+      role="alert"
+      showIcon
+      className="!mb-4"
+      title={`后台刷新失败（当前展示最近一次成功快照）：${error.message}`}
+      action={onRetry ? <AntButton size="small" icon={<RefreshCw size={13} />} onClick={onRetry}>立即重试</AntButton> : undefined}
+    />
   )
 }
 

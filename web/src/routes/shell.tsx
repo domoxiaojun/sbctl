@@ -2,10 +2,11 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input } from 'antd'
-import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Server, Settings2, Sun, Users } from 'lucide-react'
+import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Server, Settings2, Sun, Users } from 'lucide-react'
 import { api, ApiError, isDemo } from '@/api/client'
 import type { Node, Operation, User } from '@/api/types'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { CommandPalette } from '@/components/business/command-palette'
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
 import { useTheme } from '@/lib/theme'
@@ -160,6 +161,7 @@ function ConsoleLayout(account: AccountProps) {
   const pathname = useRouterState({ select: state => state.location.pathname })
   const isMobile = useIsMobile()
   const [menuOpen, setMenuOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [compact, setCompact] = useState(() => {
     try { return localStorage.getItem('sbctl-nav-compact') === '1' } catch { return false }
   })
@@ -217,12 +219,24 @@ function ConsoleLayout(account: AccountProps) {
           <Breadcrumb pathname={pathname} />
         </div>
         <div className="topbar-actions">
+          <Button
+            size="small"
+            aria-label="快捷搜索命令面板"
+            title="快捷搜索 (⌘K / Ctrl+K)"
+            icon={<Search size={14} />}
+            onClick={() => setPaletteOpen(true)}
+            className="text-muted-foreground"
+          >
+            <span className="hide-small">快捷搜索</span>
+            <kbd className="hide-small ml-1 rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
+          </Button>
           {isDemo && <span className="console-preview-badge" title="数据与操作仅供演示，不连接服务器"><FlaskConical size={13} />演示环境<span className="sr-only">，数据与操作仅供演示，不连接服务器</span></span>}
           <Button type="text" aria-label={themeLabel} title={themeLabel}
             onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
             icon={resolvedTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />} />
         </div>
       </header>
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
       {offline && <Alert type="warning" title="浏览器已离线。恢复联网后将自动同步。" showIcon className="mx-5 mt-4" />}
 
       <main id="main-content" tabIndex={-1} className="main-content"><PendingRequestNotice /><Outlet /></main>

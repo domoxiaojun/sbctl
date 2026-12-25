@@ -112,7 +112,9 @@
   [data-compact=true] .console-sidebar .console-account-monogram { display: none; }
   [data-compact=true] .console-sidebar .console-nav-link,
   [data-compact=true] .console-sidebar .profile { justify-content: center; }
-  .console-drawer .ant-drawer-content { background: var(--sidebar); }
+  .console-drawer .ant-drawer-content, .console-drawer .ant-drawer-header { background: var(--sidebar); color: var(--sidebar-title); border-color: var(--sidebar-line); }
+  .console-drawer .ant-drawer-close { color: var(--sidebar-muted); }
+  .console-drawer .ant-drawer-close:hover { color: var(--sidebar-title); }
   .console-sidebar .brand strong, .console-drawer .brand strong { color: var(--sidebar-title); }
   .console-sidebar .brand small, .console-drawer .brand small { color: var(--sidebar-muted); }
   .console-drawer .ant-drawer-body { padding: 0; }
@@ -314,7 +316,7 @@
     .app-footer { padding: 17px 20px max(17px,env(safe-area-inset-bottom)); font-size: 12px; }.as-of { gap: 6px; font-size: 12px; }.as-of > span:not(.online-dot) { margin-left: 0; }.as-of > svg { display: none; }.back-link { min-height: 44px; }.hide-small { display: none; }.login-panel { padding: 30px 24px; }.theme-options { gap: 7px; }
   }
 }
-@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
+@media (prefers-reduced-motion:reduce) { *,*::before,*::after { animation-duration: 0s !important; transition-duration: 0s !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; } }
 /* Dense workspaces share the same panels and heading scale. */
 @layer components {
   .workspace-identity { padding: clamp(15px,2cqi,23px); background: var(--card); border: 1px solid var(--border); border-radius: var(--console-panel-radius); margin-bottom: 12px; }

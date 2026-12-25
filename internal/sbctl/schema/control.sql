@@ -16,6 +16,8 @@ CREATE INDEX IF NOT EXISTS login_failure_time ON login_failures(subject,attempte
 CREATE TABLE IF NOT EXISTS nodes (
  id TEXT PRIMARY KEY, name TEXT NOT NULL, region TEXT NOT NULL, location TEXT NOT NULL,
  management_address TEXT NOT NULL, public_host TEXT NOT NULL,
+ public_ipv4 TEXT NOT NULL DEFAULT '', public_ipv6 TEXT NOT NULL DEFAULT '',
+ subscription_address_mode TEXT NOT NULL DEFAULT 'dual_stack',
  connection_json TEXT NOT NULL, endpoints_json TEXT NOT NULL,
  template_hash TEXT NOT NULL, image_digest TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
  applied_revision INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1
@@ -99,7 +101,8 @@ CREATE TABLE IF NOT EXISTS node_jobs (
 );
 CREATE TABLE IF NOT EXISTS user_management (
  user_id TEXT PRIMARY KEY REFERENCES users(id), version INTEGER NOT NULL DEFAULT 0, archived_at TEXT,
- expires_at TEXT, quota_limit_bytes TEXT NOT NULL DEFAULT '0'
+ expires_at TEXT, quota_limit_bytes TEXT NOT NULL DEFAULT '0',
+ quota_reset_day INTEGER NOT NULL DEFAULT 0, quota_reset_cycle TEXT NOT NULL DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS user_quota_baselines (
  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

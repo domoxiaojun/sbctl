@@ -52,7 +52,13 @@ func (c *Control) withdrawPublication(d *DB, user string, sub M, live M) {
 	c.withdrawPublicationWithBatch(d, user, sub, live, nil)
 }
 
-func publicationKey(entry M) string { return str(entry["node_id"]) + "/" + str(entry["inbound_id"]) }
+func publicationKey(entry M) string {
+	base := str(entry["node_id"]) + "/" + str(entry["inbound_id"])
+	if family := str(entry["address_family"]); family != "" {
+		return base + "/" + family
+	}
+	return base
+}
 
 func publicationIndex(entries []M) map[string]M {
 	index := make(map[string]M, len(entries))
@@ -97,43 +103,69 @@ func pendingPublicationEntries(d *DB, user string, live M, unknown bool) []M {
 	if live != nil {
 		active = publicationIndex(live["entries"].([]M))
 	}
+	routes := map[string]M{}
+	for _, rt := range d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override FROM node_subscription_routes") {
+		routes[str(rt["node_id"])+"\x00"+str(rt["inbound_id"])] = rt
+	}
+	namingMode := subscriptionNamingMode(d)
 	pending := []M{}
 	intended := map[string]bool{}
-	for _, row := range d.Rows(`SELECT c.node_id,n.name AS node_name,c.inbound_id,c.protocol,c.generation,c.verified_revision,n.endpoints_json
+	for _, row := range d.Rows(`SELECT c.node_id,n.name AS node_name,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,c.inbound_id,c.protocol,c.generation,c.verified_revision,n.endpoints_json
 		FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 ORDER BY c.node_id,c.inbound_id`, user) {
-		item := pick(row, "node_id", "node_name", "inbound_id", "protocol")
 		endpoint := subscriptionEndpoint(row)
-		item["tag"] = ""
-		intended[publicationKey(item)] = true
-		reason := "missing_binding"
-		if endpoint != nil {
-			item["tag"], item["inbound_id"] = endpoint["tag"], endpoint["inbound_id"]
-			intended[publicationKey(endpoint)] = true
-			previous := active[publicationKey(endpoint)]
+		if endpoint == nil {
+			item := pick(row, "node_id", "node_name", "inbound_id", "protocol")
+			item["tag"] = ""
+			intended[publicationKey(item)] = true
+			item["reason"] = "missing_binding"
+			pending = append(pending, item)
+			continue
+		}
+		endpoint["naming_mode"] = namingMode
+		nid, iid := str(endpoint["node_id"]), str(endpoint["inbound_id"])
+		rt := routes[nid+"\x00"+iid]
+		if rt == nil {
+			rt = routes[nid+"\x00*"]
+		}
+		if rt == nil {
+			rt = routes[nid+"\x00"]
+		}
+		expanded := expandSubscriptionEndpoints(endpoint, row, rt)
+		for _, exp := range expanded {
+			item := pick(row, "node_id", "node_name", "inbound_id", "protocol")
+			item["tag"], item["inbound_id"] = exp["tag"], exp["inbound_id"]
+			if family := str(exp["address_family"]); family != "" {
+				item["address_family"] = family
+			}
+			intended[publicationKey(exp)] = true
+			previous := active[publicationKey(exp)]
+			reason := "awaiting_publication"
 			switch {
 			case row["verified_revision"] == nil:
 				reason = "awaiting_verification"
 			case unknown:
 				continue // The old release has no verified inventory to compare against.
 			default:
-				alpn := strings.Join(stringsOf(endpoint["alpn"]), ", ")
-				if endpoint["protocol"] == "tuic" && alpn == "" {
+				alpn := strings.Join(stringsOf(exp["alpn"]), ", ")
+				if exp["protocol"] == "tuic" && alpn == "" {
 					alpn = "h3"
 				}
 				fields := []string{"protocol", "server", "port", "sni", "credential_generation"}
-				if previous != nil && previous["alpn"] == alpn && digest(pick(endpoint, fields...)) == digest(pick(previous, fields...)) {
+				if previous != nil && previous["alpn"] == alpn && digest(pick(exp, fields...)) == digest(pick(previous, fields...)) {
 					continue
 				}
-				reason = "awaiting_publication"
 			}
+			item["reason"] = reason
+			pending = append(pending, item)
 		}
-		item["reason"] = reason
-		pending = append(pending, item)
 	}
 	if live != nil {
 		for _, entry := range live["entries"].([]M) {
 			if !intended[publicationKey(entry)] {
 				item := pick(entry, "node_id", "node_name", "inbound_id", "tag", "protocol")
+				if family := str(entry["address_family"]); family != "" {
+					item["address_family"] = family
+				}
 				item["reason"] = "awaiting_removal"
 				pending = append(pending, item)
 			}

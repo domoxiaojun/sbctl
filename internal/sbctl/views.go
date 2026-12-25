@@ -307,7 +307,12 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		for _, e := range eps {
 			protocols = append(protocols, protocolDisplayName(str(e["protocol"])))
 		}
-		row := pick(r, "id", "name", "region", "location", "management_address", "public_host", "revision", "users_count", "config_event_seq", "config_semantic_hash", "config_sync_state", "config_sync_at", "config_sync_error")
+		row := pick(r, "id", "name", "region", "location", "management_address", "public_host", "public_ipv4", "public_ipv6", "revision", "users_count", "config_event_seq", "config_semantic_hash", "config_sync_state", "config_sync_at", "config_sync_error")
+		subMode := str(r["subscription_address_mode"])
+		if subMode == "" {
+			subMode = "dual_stack"
+		}
+		row["subscription_address_mode"] = subMode
 		row["enabled"] = integer(r["enabled"]) != 0
 		row["config_external_drift"] = str(r["config_sync_state"]) != "unknown" && str(r["config_sync_state"]) != "synced"
 		row["agent_state"] = agentState
@@ -392,7 +397,7 @@ func (v Views) usersWhere(filterID string) []M {
 	grants, nodes, regions := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	authorized := map[string]int{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
+		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
 		baselines = loadUserQuotaBaselines(d, filterID)
 		for _, r := range d.Rows("SELECT * FROM grants WHERE (?='' OR user_id=?)", filterID, filterID) {
 			id := str(r["user_id"])

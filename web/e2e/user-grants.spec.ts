@@ -15,7 +15,7 @@ for (const width of [375, 1440]) test(`授权调整预览和结果 ${width}px`, 
   await expect(dialog.getByRole('heading', { name: '撤销授权 9 个节点' })).toBeVisible()
   await expect(dialog).toContainText('订阅链接保持不变')
   await expect(dialog).toContainText('失联节点恢复后继续撤销')
-  await dialog.getByLabel('调整原因', { exact: true }).fill('只使用新加坡')
+  await dialog.getByLabel(/^调整原因/).fill('只使用新加坡')
   await expect(dialog.getByRole('button', { name: '确认调整授权' })).toBeEnabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.screenshot({ path: testInfo.outputPath(`grants-preview-${width}.png`), fullPage: true })

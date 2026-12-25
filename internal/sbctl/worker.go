@@ -263,12 +263,12 @@ func (w *Worker) Deliver(task M) {
 // that changes that node, so a slow or unreachable node no longer delays
 // authorization and revocation elsewhere.
 func (w *Worker) Run(ctx context.Context, parallel int) {
-	w.run(ctx, parallel, newAlertWebhook(w.Control.Settings))
+	w.run(ctx, parallel, newControlAlertWebhook(w.Control))
 }
 
 func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	setupErr := Attempt(hook.configure)
-	if hook.url != "" || setupErr != nil {
+	if hook.ctrl != nil || hook.url != "" || setupErr != nil {
 		done := make(chan struct{})
 		noticeCtx, cancel := context.WithCancel(ctx)
 		go func() {
@@ -281,7 +281,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				}
 				setupErr = Attempt(hook.configure)
 			}
-			if hook.url != "" {
+			if hook.ctrl != nil || hook.url != "" {
 				hook.run(noticeCtx)
 			}
 		}()
@@ -359,6 +359,9 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 					defer recoverRuntimePanic("config_sync")
 					if err := Attempt(w.SyncConfigSnapshots); err != nil {
 						logInternalError("config_sync", err)
+					}
+					if err := Attempt(w.SyncProtocolCatalogs); err != nil {
+						logInternalError("protocol_catalog_sync", err)
 					}
 				}()
 			}
@@ -442,6 +445,8 @@ func (w *Worker) Reconcile() {
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	if totalsErr != nil {
 		logInternalError("reconcile_user_quota", totalsErr)
+	} else {
+		c.reconcileMonthlyUserQuotas(time.Now(), rawTotals)
 	}
 	var expiredUsers []string
 	var quotaExceeded []struct {
@@ -561,10 +566,11 @@ func (w *Worker) Reconcile() {
 			}
 			if indexErr == nil && len(usersToPublish) > 0 {
 				globalPubSig = digest(M{
-					"nodes":       d.Rows("SELECT id,name,region,location,enabled,public_host,endpoints_json,applied_revision FROM nodes ORDER BY id"),
+					"nodes":       d.Rows("SELECT id,name,region,location,enabled,public_host,public_ipv4,public_ipv6,subscription_address_mode,endpoints_json,applied_revision FROM nodes ORDER BY id"),
 					"group_nodes": d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
 					"routes":      d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
 					"probes":      d.Rows("SELECT key,value FROM meta WHERE key LIKE 'inbound-probe:%' ORDER BY key"),
+					"naming_mode": subscriptionNamingMode(d),
 				})
 				for _, cr := range d.Rows("SELECT id,user_id,node_id,inbound_id,protocol,generation,verified_revision FROM credentials WHERE revoked=0 ORDER BY id") {
 					uid := str(cr["user_id"])
@@ -866,7 +872,7 @@ func (w *Worker) pruneControlHistoryWithLimits(maxRevocations, maxNodeJobs, maxN
 			d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
 			d.Exec("DELETE FROM idempotency WHERE created_at<?", nowMinus(7*86400))
 			d.Exec("DELETE FROM agent_registrations WHERE expires_at<? OR (used_at IS NOT NULL AND used_at<?)", ts, nowMinus(86400))
-			d.Exec("DELETE FROM agent_commands WHERE state IN ('done','completed','failed','expired') AND (updated_at<? OR (action='config_snapshot' AND updated_at<?))", nowMinus(86400), nowMinus(3600))
+			d.Exec("DELETE FROM agent_commands WHERE state IN ('done','completed','failed','expired') AND (updated_at<? OR (action IN ('config_snapshot','protocols') AND updated_at<?))", nowMinus(86400), nowMinus(3600))
 			d.Exec(`DELETE FROM subscription_publications WHERE revision < COALESCE((SELECT publish_revision FROM subscriptions s WHERE s.user_id=subscription_publications.user_id), 0) AND revision NOT IN (SELECT sp2.revision FROM subscription_publications sp2 WHERE sp2.user_id=subscription_publications.user_id ORDER BY sp2.revision DESC LIMIT 20)`)
 			historyCutoff := nowMinus(90 * 86400)
 			d.Exec("DELETE FROM meta WHERE key LIKE 'operation-revision:%' AND substr(key,20) IN (SELECT id FROM operations WHERE state IN ('completed','superseded','failed') AND created_at<? AND id NOT IN (SELECT operation_id FROM outbox WHERE state<>'done') AND id NOT IN (SELECT operation_id FROM inbound_retirements))", historyCutoff)

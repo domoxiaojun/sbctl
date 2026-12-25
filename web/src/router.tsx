@@ -6,7 +6,7 @@ import { trafficSearch, type TrafficFilters } from './lib/traffic'
 import { searchText } from './lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
 const USER_VIEWS = ['overview', 'access', 'audit'] as const
-const SETTINGS_VIEWS = ['health', 'backup', 'security', 'preferences'] as const
+const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
 
 function allowed<T extends string>(value: unknown, choices: readonly T[]): T | undefined {
   return choices.find(choice => choice === value)

@@ -13,6 +13,7 @@ type UserMetadata struct {
 	Note            string  `json:"note"`
 	ExpiresAt       *string `json:"expires_at,omitempty"`
 	QuotaLimitBytes string  `json:"quota_limit_bytes,omitempty"`
+	QuotaResetDay   *int    `json:"quota_reset_day,omitempty"`
 }
 
 func validateUserMetaFields(expiresAt *string, quotaLimitBytes string) (*string, string) {
@@ -118,7 +119,7 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 }
 
 func userManagement(d *DB, id string) M {
-	u := d.One("SELECT u.*,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", id)
+	u := d.One("SELECT u.*,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", id)
 	if u == nil {
 		fail("NOT_FOUND", "用户不存在", 404)
 	}
@@ -128,7 +129,11 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 	if req.Version == nil || *req.Version < 0 {
 		fail("INVALID_REQUEST", "缺少用户资料版本", 422)
 	}
-	validation := CreateUser{DisplayName: req.DisplayName, Note: req.Note, GroupIDs: []string{"validation"}, ExpiresAt: req.ExpiresAt, QuotaLimitBytes: req.QuotaLimitBytes}
+	resetDayArg := 0
+	if req.QuotaResetDay != nil {
+		resetDayArg = *req.QuotaResetDay
+	}
+	validation := CreateUser{DisplayName: req.DisplayName, Note: req.Note, GroupIDs: []string{"validation"}, ExpiresAt: req.ExpiresAt, QuotaLimitBytes: req.QuotaLimitBytes, QuotaResetDay: resetDayArg}
 	validation.Validate()
 	req.DisplayName = validation.DisplayName
 	req.ExpiresAt = validation.ExpiresAt
@@ -152,8 +157,18 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 			fail("STALE_REVISION", "用户资料已变化，请重新打开编辑", 409)
 		}
 		status = str(u["status"])
+		nextResetDay := int(integer(u["quota_reset_day"]))
+		nextResetCycle := str(u["quota_reset_cycle"])
+		if req.QuotaResetDay != nil {
+			nextResetDay = *req.QuotaResetDay
+			if nextResetDay == 0 {
+				nextResetCycle = ""
+			} else if nextResetDay != int(integer(u["quota_reset_day"])) || nextResetCycle == "" {
+				nextResetCycle = userQuotaCycleKey(time.Now(), nextResetDay)
+			}
+		}
 		d.Exec("UPDATE users SET display_name=?,note=? WHERE id=?", req.DisplayName, req.Note, id)
-		d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes", id, *req.Version+1, expVal, req.QuotaLimitBytes)
+		d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", id, *req.Version+1, expVal, req.QuotaLimitBytes, nextResetDay, nextResetCycle)
 		if totalsErr == nil {
 			base := loadUserQuotaBaselines(d, id)[id]
 			q := computeUserQuotaView(rawTotals[id], base, req.QuotaLimitBytes)
@@ -174,12 +189,14 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 }
 
 type BatchUserMetadataInput struct {
-	UserIDs         []string `json:"user_ids"`
-	SetExpiresAt    bool     `json:"set_expires_at"`
-	ExpiresAt       *string  `json:"expires_at,omitempty"`
-	SetQuotaLimit   bool     `json:"set_quota_limit"`
-	QuotaLimitBytes string   `json:"quota_limit_bytes,omitempty"`
-	Reason          string   `json:"reason"`
+	UserIDs          []string `json:"user_ids"`
+	SetExpiresAt     bool     `json:"set_expires_at"`
+	ExpiresAt        *string  `json:"expires_at,omitempty"`
+	SetQuotaLimit    bool     `json:"set_quota_limit"`
+	QuotaLimitBytes  string   `json:"quota_limit_bytes,omitempty"`
+	SetQuotaResetDay bool     `json:"set_quota_reset_day"`
+	QuotaResetDay    int      `json:"quota_reset_day,omitempty"`
+	Reason           string   `json:"reason"`
 }
 
 func (b *BatchUserMetadataInput) Validate() {
@@ -187,8 +204,8 @@ func (b *BatchUserMetadataInput) Validate() {
 	if len(b.Reason) > 256 {
 		fail("INVALID_REQUEST", "批量调整原因不能超过 256 个字符", 422)
 	}
-	if !b.SetExpiresAt && !b.SetQuotaLimit {
-		fail("INVALID_REQUEST", "请至少选择批量修改到期时间或流量配额之一", 422)
+	if !b.SetExpiresAt && !b.SetQuotaLimit && !b.SetQuotaResetDay {
+		fail("INVALID_REQUEST", "请至少选择批量修改到期时间、流量配额或重置日之一", 422)
 	}
 	if len(b.UserIDs) < 1 || len(b.UserIDs) > 100 {
 		fail("INVALID_REQUEST", "每次批量修改请选择 1 至 100 位用户", 422)
@@ -205,6 +222,9 @@ func (b *BatchUserMetadataInput) Validate() {
 	if b.SetQuotaLimit {
 		_, qNorm := validateUserMetaFields(nil, b.QuotaLimitBytes)
 		b.QuotaLimitBytes = qNorm
+	}
+	if b.SetQuotaResetDay && (b.QuotaResetDay < 0 || b.QuotaResetDay > 31) {
+		fail("INVALID_REQUEST", "每月自动重置日须在 0 至 31 之间（0 表示关闭）", 422)
 	}
 }
 
@@ -242,9 +262,19 @@ func (c *Control) BatchEditUsers(actor, key string, req BatchUserMetadataInput) 
 			if req.SetQuotaLimit {
 				quotaVal = req.QuotaLimitBytes
 			}
+			resetDayVal := int(integer(u["quota_reset_day"]))
+			resetCycleVal := str(u["quota_reset_cycle"])
+			if req.SetQuotaResetDay {
+				resetDayVal = req.QuotaResetDay
+				if resetDayVal == 0 {
+					resetCycleVal = ""
+				} else if resetDayVal != int(integer(u["quota_reset_day"])) || resetCycleVal == "" {
+					resetCycleVal = userQuotaCycleKey(time.Now(), resetDayVal)
+				}
+			}
 			nextVer := integer(u["metadata_version"]) + 1
-			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes",
-				uid, nextVer, expVal, quotaVal)
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle",
+				uid, nextVer, expVal, quotaVal, resetDayVal, resetCycleVal)
 			status := str(u["status"])
 			if req.SetQuotaLimit {
 				if totalsErr == nil {
@@ -420,16 +450,18 @@ type BatchCreateUsersInput struct {
 	GroupIDs        []string        `json:"group_ids"`
 	ExpiresAt       *string         `json:"expires_at,omitempty"`
 	QuotaLimitBytes string          `json:"quota_limit_bytes,omitempty"`
+	QuotaResetDay   int             `json:"quota_reset_day,omitempty"`
 }
 
 func (b *BatchCreateUsersInput) Validate() {
 	if len(b.Users) < 1 || len(b.Users) > 50 {
 		fail("INVALID_REQUEST", "每次批量创建请填写 1 至 50 位用户", 422)
 	}
-	base := CreateUser{DisplayName: "validate", GroupIDs: b.GroupIDs, ExpiresAt: b.ExpiresAt, QuotaLimitBytes: b.QuotaLimitBytes}
+	base := CreateUser{DisplayName: "validate", GroupIDs: b.GroupIDs, ExpiresAt: b.ExpiresAt, QuotaLimitBytes: b.QuotaLimitBytes, QuotaResetDay: b.QuotaResetDay}
 	base.Validate()
 	b.ExpiresAt = base.ExpiresAt
 	b.QuotaLimitBytes = base.QuotaLimitBytes
+	b.QuotaResetDay = base.QuotaResetDay
 	for i := range b.Users {
 		item := CreateUser{DisplayName: b.Users[i].DisplayName, Note: b.Users[i].Note, GroupIDs: b.GroupIDs}
 		item.Validate()
@@ -468,12 +500,13 @@ func (c *Control) BatchCreateUsers(actor, key string, req BatchCreateUsersInput)
 			uid := identifier("usr")
 			createdIDs = append(createdIDs, uid)
 			d.Exec("INSERT INTO users VALUES (?,?,?,?,?,?)", uid, item.DisplayName, item.Note, "provisioning", 1, createdAt)
-			if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") {
+			if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") || req.QuotaResetDay > 0 {
 				var expVal any
 				if req.ExpiresAt != nil {
 					expVal = *req.ExpiresAt
 				}
-				d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,0,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes", uid, expVal, req.QuotaLimitBytes)
+				cycle := userQuotaCycleKey(time.Now(), req.QuotaResetDay)
+				d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,0,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", uid, expVal, req.QuotaLimitBytes, req.QuotaResetDay, cycle)
 			}
 			for _, g := range unique(req.GroupIDs) {
 				d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)

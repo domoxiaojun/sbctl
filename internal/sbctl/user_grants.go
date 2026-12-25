@@ -170,11 +170,13 @@ func (c *Control) publishUserWithBatch(d *DB, u M, batch *PublicIndexBatch, usag
 	for _, rt := range d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override FROM node_subscription_routes") {
 		routes[str(rt["node_id"])+"\x00"+str(rt["inbound_id"])] = rt
 	}
+	namingMode := subscriptionNamingMode(d)
 	eps := []M{}
-	for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
+	for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
 		if e := subscriptionEndpoint(r); e != nil {
 			secret := mapping(c.Vault.Decrypt(str(r["secret_ciphertext"])))
 			ep := merge(e, pick(secret, "password", "uuid"))
+			ep["naming_mode"] = namingMode
 			nid, iid := str(ep["node_id"]), str(ep["inbound_id"])
 			rt := routes[nid+"\x00"+iid]
 			if rt == nil {
@@ -183,18 +185,7 @@ func (c *Control) publishUserWithBatch(d *DB, u M, batch *PublicIndexBatch, usag
 			if rt == nil {
 				rt = routes[nid+"\x00"]
 			}
-			if rt != nil {
-				if so := str(rt["server_override"]); so != "" {
-					ep["server"] = so
-				}
-				if po := integer(rt["port_override"]); po > 0 {
-					ep["port"] = po
-				}
-				if lb := str(rt["route_label"]); lb != "" {
-					ep["route_label"] = lb
-				}
-			}
-			eps = append(eps, ep)
+			eps = append(eps, expandSubscriptionEndpoints(ep, r, rt)...)
 		}
 	}
 	uid := str(u["id"])

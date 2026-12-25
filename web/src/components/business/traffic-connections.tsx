@@ -1,5 +1,5 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { ArrowUpRight, Filter } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -12,6 +12,7 @@ import {
   quickDimensions, sharePercent, type Dimension, type Metric, type FilterDimension,
 } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
+import { SortableTh, SortButton } from './sortable-header'
 import type { ConnectionBarPoint } from './analysis-chart'
 
 const ConnectionBarChart = lazy(() => import('./analysis-chart').then(m => ({ default: m.ConnectionBarChart })))
@@ -188,6 +189,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
   const query = useQuery({
     queryKey: ['traffic-connections', params],
     queryFn: ({ signal }) => api.trafficConnections(params, signal),
+    placeholderData: keepPreviousData,
     enabled: days <= 90,
     staleTime: 25_000,
     refetchInterval: !search.to || search.to >= calendarDate() ? 60_000 : false,
@@ -475,12 +477,46 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="bg-muted/60">
                 <tr className="border-b text-muted-foreground">
-                  <th className="hidden px-3 py-2 lg:table-cell" scope="col">时间 / 时长</th>
+                  <SortableTh
+                    column="started_at"
+                    label="时间 / 时长"
+                    sort={{ key: params.sort, dir: params.order }}
+                    onSort={col => change({ conn_sort: col, conn_order: params.sort === col ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
+                    className="hidden px-3 py-2 lg:table-cell"
+                  />
                   <th className="hidden px-3 py-2 md:table-cell" scope="col">来源 IP</th>
                   <th className="hidden px-3 py-2 lg:table-cell" scope="col">节点 / 入站</th>
                   <th className="px-2 py-2 sm:px-3" scope="col">目标</th>
                   <th className="hidden px-3 py-2 lg:table-cell" scope="col">出站 / 规则</th>
-                  <th className="px-2 py-2 text-right sm:px-3" scope="col">流量</th>
+                  <th
+                    className="px-2 py-2 text-right sm:px-3"
+                    scope="col"
+                    aria-sort={['bytes', 'upload', 'download'].includes(params.sort) ? (params.order === 'asc' ? 'ascending' : 'descending') : 'none'}
+                  >
+                    <div className="inline-flex items-center justify-end gap-2">
+                      <SortButton
+                        label="流量"
+                        active={params.sort === 'bytes'}
+                        dir={params.order}
+                        align="right"
+                        onClick={() => change({ conn_sort: 'bytes', conn_order: params.sort === 'bytes' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
+                      />
+                      <span className="hidden items-center gap-1 text-[11px] xl:inline-flex">
+                        <SortButton
+                          label="↑"
+                          active={params.sort === 'upload'}
+                          dir={params.order}
+                          onClick={() => change({ conn_sort: 'upload', conn_order: params.sort === 'upload' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
+                        />
+                        <SortButton
+                          label="↓"
+                          active={params.sort === 'download'}
+                          dir={params.order}
+                          onClick={() => change({ conn_sort: 'download', conn_order: params.sort === 'download' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
+                        />
+                      </span>
+                    </div>
+                  </th>
                 </tr>
               </thead>
               <tbody>{report.items.map(row => <ConnectionRow key={`${row.node_id}/${row.connection_id}`} row={row} nodeNames={nodeNames} onFilter={change} />)}</tbody>

@@ -1,9 +1,9 @@
 import palette from '@/styles/palette.json'
 import { useState, type FormEvent, type ReactNode } from 'react'
-import { Alert, Button, Checkbox, Modal } from 'antd'
-import { skipToken, useIsMutating, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Checkbox, Collapse, Input as AntInput, Modal, Segmented, Space, Switch, Tag } from 'antd'
+import { keepPreviousData, skipToken, useIsMutating, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
-import { Activity, ArrowUpRight, Bell, Check, Copy, HardDriveDownload, Info, KeyRound, LogOut, Monitor, Moon, RefreshCw, ShieldCheck, ShieldOff, Sun } from 'lucide-react'
+import { Activity, ArrowUpRight, Bell, BellRing, Check, Copy, HardDriveDownload, Info, KeyRound, LogOut, Monitor, Moon, RefreshCw, Send, ShieldCheck, ShieldOff, Sun } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -15,6 +15,7 @@ import { copyText, formatBytes, formatTime } from '@/lib/format'
 import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
 import { useTheme } from '@/lib/theme'
+import { toast } from '@/lib/toast'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
 
 function formatUptime(seconds: number): string {
@@ -43,7 +44,7 @@ export function AlertsPage() {
   if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, ids: [] })
   const selectedIds = selection.scope === selectionScope ? selection.ids : []
   const setSelectedIds = (ids: string[]) => setSelection({ scope: selectionScope, ids })
-  const query = useQuery({ queryKey: ['alerts', filters], queryFn: ({ signal }) => api.alerts(filters, signal) })
+  const query = useQuery({ queryKey: ['alerts', filters], queryFn: ({ signal }) => api.alerts(filters, signal), placeholderData: keepPreviousData })
   const items = query.data?.items ?? []
   const openItems = items.filter(alert => alert.state === 'open')
   const chosenOpenIds = openItems.filter(alert => selectedIds.includes(alert.id)).map(alert => alert.id)
@@ -56,14 +57,18 @@ export function AlertsPage() {
   const ack = useMutation({
     mutationFn: (id: string) => api.acknowledge(id, crypto.randomUUID()),
     onSuccess: async res => {
-      setNotice(res.state === 'acknowledged' ? '已确认这条告警。' : '这条告警状态已变化，请以最新状态为准。')
+      const msg = res.state === 'acknowledged' ? '已确认这条告警。' : '这条告警状态已变化，请以最新状态为准。'
+      setNotice(msg)
+      toast.success(msg)
       await invalidateAlerts()
     },
   })
   const ackBatch = useMutation({
     mutationFn: (vars: { alert_ids?: string[]; ack_all?: boolean }) => api.acknowledgeAlertsBatch({ ...vars, reason: vars.ack_all ? '批量确认全部未处理告警' : '批量确认所选告警' }, crypto.randomUUID()),
     onSuccess: async res => {
-      setNotice(res.acknowledged > 0 ? `已确认 ${res.acknowledged} 条告警。` : '没有需要确认的告警。')
+      const msg = res.acknowledged > 0 ? `已确认 ${res.acknowledged} 条告警。` : '没有需要确认的告警。'
+      setNotice(msg)
+      toast.success(msg)
       setShowAckAll(false)
       setSelectedIds([])
       await invalidateAlerts()
@@ -151,6 +156,7 @@ export function AlertsPage() {
 const settingsViews = [
   { id: 'health', title: '运行状态', icon: Activity },
   { id: 'backup', title: '备份与恢复', icon: HardDriveDownload },
+  { id: 'notifications', title: '通知与订阅', icon: BellRing },
   { id: 'security', title: '账号安全', icon: ShieldCheck },
   { id: 'preferences', title: '界面偏好', icon: Monitor },
 ] as const
@@ -234,7 +240,11 @@ function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'; admin
           </KeyValue>
           <KeyValue label="数据规模">{h.counts.nodes} 节点 · {h.counts.users} 用户 · {h.counts.operations} 操作</KeyValue>
           <KeyValue label="待处理告警"><Link to="/alerts" search={{ status: 'open' }} className="text-primary hover:underline">{h.open_alerts} 条 · 查看告警</Link></KeyValue>
-          <KeyValue label="告警 Webhook">{h.alert_webhook.configured ? `已配置 · 待发 ${h.alert_webhook.pending} / 重试 ${h.alert_webhook.retrying}` : '未配置（可在 server.toml 开启）'}</KeyValue>
+          <KeyValue label="告警 Webhook">
+            <Link to="/settings" search={{ settings_view: 'notifications' }} className="text-primary hover:underline">
+              {h.alert_webhook.configured ? `已启用 · 待发 ${h.alert_webhook.pending} / 重试 ${h.alert_webhook.retrying}` : '未启用 · 前往通知设置'}
+            </Link>
+          </KeyValue>
           {operational && <>
             <KeyValue label="生命周期任务"><QueueMetric queue={operational.lifecycle} /></KeyValue>
             <KeyValue label="授权撤销任务"><QueueMetric queue={operational.revoke} /></KeyValue>
@@ -293,12 +303,20 @@ function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'; admin
             {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时恢复点窗口。</p>}
           </div> : <p className="mt-1 text-xs text-warning">{operational ? restoreLabel : '当前主控未提供隔离恢复记录'}。</p>}
           <p className="mt-1 text-xs leading-5 text-muted-foreground">回执只对应当时验证的快照，不代表更新的备份、异地副本或线上接管已验证。</p>
-          <details className="mt-2 text-xs leading-5">
-            <summary className="cursor-pointer font-medium text-primary">如何验证恢复点？</summary>
-            <p className="mt-1">默认 Compose 部署：确认脚本与主控镜像配套后，在主控宿主机执行：</p>
-            <code className="my-1 block break-all rounded bg-muted px-2 py-1">sudo bash /opt/sbctl/backup-docker.sh --verify</code>
-            <p>这会另建快照并在隔离目录还原、检查双库，通过后按保留策略轮转。完成后刷新此页，核对数据时间与校验时间。</p>
-          </details>
+          <Collapse
+            size="small"
+            ghost
+            className="mt-1"
+            items={[{
+              key: 'verify-guide',
+              label: <span className="text-xs font-medium text-primary">如何验证恢复点？</span>,
+              children: <div className="space-y-1 text-xs leading-5">
+                <p>默认 Compose 部署：确认脚本与主控镜像配套后，在主控宿主机执行：</p>
+                <code className="my-1 block break-all rounded bg-muted px-2 py-1">sudo bash /opt/sbctl/backup-docker.sh --verify</code>
+                <p>这会另建快照并在隔离目录还原、检查双库，通过后按保留策略轮转。完成后刷新此页，核对数据时间与校验时间。</p>
+              </div>,
+            }]}
+          />
         </section>
         {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">未读取到备份记录。若已有备份，请核对目录挂载、权限和主密钥。</p> : <>
           <p className="text-xs text-muted-foreground">最近 {Math.min(6, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
@@ -556,6 +574,221 @@ function PreferencesSettings() {
   </div>
 }
 
+function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettings'] }) {
+  const client = useQueryClient()
+  const [enabled, setEnabled] = useState(data.enabled)
+  const [format, setFormat] = useState<Schema['NotificationSettings']['format']>(data.format)
+  const [urlInput, setUrlInput] = useState('')
+  const [clearUrl, setClearUrl] = useState(false)
+  const [chatId, setChatId] = useState(data.chat_id)
+  const [secretInput, setSecretInput] = useState('')
+  const [clearSecret, setClearSecret] = useState(false)
+  const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
+  const [saveNotice, setSaveNotice] = useState('')
+  const [testResult, setTestResult] = useState<Schema['NotificationTestResult'] | null>(null)
+
+  const saveMutation = useMutation({
+    mutationFn: () => api.saveNotificationSettings({
+      enabled,
+      format,
+      ...(clearUrl ? { clear_url: true } : urlInput.trim() ? { url: urlInput.trim() } : {}),
+      chat_id: chatId.trim(),
+      ...(clearSecret ? { clear_secret: true } : secretInput ? { secret: secretInput } : {}),
+      subscription_naming: naming,
+    }, crypto.randomUUID()),
+    onSuccess: async saved => {
+      setUrlInput('')
+      setClearUrl(false)
+      setSecretInput('')
+      setClearSecret(false)
+      setEnabled(saved.enabled)
+      setFormat(saved.format)
+      setChatId(saved.chat_id)
+      setNaming(saved.subscription_naming)
+      setSaveNotice('设置已保存；若更改了订阅节点命名方式，活跃用户订阅已在后台自动刷新。')
+      toast.success('通知与订阅设置已保存')
+      setTestResult(null)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['notification-settings'] }),
+        client.invalidateQueries({ queryKey: ['system-health'] }),
+      ])
+    },
+  })
+
+  const testMutation = useMutation({
+    mutationFn: () => api.testNotificationSettings(crypto.randomUUID()),
+    onSuccess: res => {
+      setTestResult(res)
+      if (res.delivered) toast.success(res.message)
+      else toast.warning(res.message)
+    },
+  })
+
+  const urlPlaceholder = format === 'telegram'
+    ? 'https://api.telegram.org/bot<TOKEN>/sendMessage'
+    : format === 'bark'
+      ? 'https://api.day.app/<YOUR_KEY>/'
+      : format === 'slack'
+        ? 'https://hooks.slack.com/services/...'
+        : 'https://example.com/webhook/sbctl'
+
+  const sourceLabel = data.source === 'panel' ? '控制台加密保存' : data.source === 'config' ? '来自配置文件' : '尚未配置'
+  const busy = saveMutation.isPending || testMutation.isPending
+  const canTest = data.enabled && data.has_url && !urlInput.trim() && !clearUrl
+
+  return <div className="grid items-start gap-4 xl:grid-cols-2">
+    <section className="panel" aria-label="告警推送通道">
+      <SettingsHeader
+        title="告警推送通道"
+        description="节点离线、证书临期、用户配额耗尽等告警实时推送。地址与密钥均经主密钥加密存储。"
+        action={<Tag color={data.enabled ? 'success' : 'default'} className="!m-0">{data.enabled ? '已开启' : '未开启'} · {sourceLabel}</Tag>}
+      />
+      <form className="space-y-4 p-4 sm:p-5" onSubmit={e => { e.preventDefault(); setSaveNotice(''); saveMutation.mutate() }}>
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3.5 py-2.5">
+          <div>
+            <div className="text-sm font-medium">启用告警推送</div>
+            <p className="text-xs text-muted-foreground">关闭后暂停发送告警，但保留已填写的推送地址配置。</p>
+          </div>
+          <Switch aria-label="启用告警推送" checked={enabled} disabled={busy} onChange={checked => { setEnabled(checked); setSaveNotice('') }} />
+        </div>
+
+        <div className="field">
+          <Label>通知格式</Label>
+          <Segmented
+            block
+            disabled={busy}
+            value={format}
+            onChange={v => { setFormat(v as Schema['NotificationSettings']['format']); setSaveNotice('') }}
+            options={[
+              { label: 'Telegram', value: 'telegram' },
+              { label: 'Bark', value: 'bark' },
+              { label: 'Slack', value: 'slack' },
+              { label: 'JSON Webhook', value: 'json' },
+            ]}
+          />
+        </div>
+
+        <div className="field">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label htmlFor="notif-url">HTTPS 接收地址</Label>
+            {data.has_url && !clearUrl && (
+              <Space size={6}>
+                <code className="text-xs text-muted-foreground">{data.url_masked}</code>
+                <Button size="small" type="link" danger disabled={busy} onClick={() => { setClearUrl(true); setEnabled(false); setUrlInput('') }}>清空地址</Button>
+              </Space>
+            )}
+            {clearUrl && <Button size="small" type="link" disabled={busy} onClick={() => setClearUrl(false)}>撤销清空</Button>}
+          </div>
+          <AntInput
+            id="notif-url"
+            type="url"
+            autoComplete="off"
+            disabled={busy || clearUrl}
+            placeholder={data.has_url && !clearUrl ? '留空保持已保存地址；输入新 HTTPS 地址以替换' : urlPlaceholder}
+            value={urlInput}
+            onChange={e => { setUrlInput(e.target.value); setSaveNotice('') }}
+          />
+          {format === 'telegram' && <p className="text-xs text-muted-foreground">向 @BotFather 获取 Token 后填入 <code>https://api.telegram.org/bot&lt;TOKEN&gt;/sendMessage</code>。</p>}
+        </div>
+
+        {format === 'telegram' && (
+          <div className="field">
+            <Label htmlFor="notif-chat-id">Telegram Chat ID</Label>
+            <AntInput
+              id="notif-chat-id"
+              autoComplete="off"
+              disabled={busy}
+              placeholder="例如：123456789 或群组 -1001234567890"
+              value={chatId}
+              onChange={e => { setChatId(e.target.value); setSaveNotice('') }}
+            />
+          </div>
+        )}
+
+        <div className="field">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label htmlFor="notif-secret">HMAC-SHA256 签名密钥 <span className="font-normal text-muted-foreground">可选</span></Label>
+            {data.has_secret && !clearSecret && (
+              <Space size={6}>
+                <Tag className="!m-0">已设置密钥</Tag>
+                <Button size="small" type="link" danger disabled={busy} onClick={() => { setClearSecret(true); setSecretInput('') }}>清除</Button>
+              </Space>
+            )}
+            {clearSecret && <Button size="small" type="link" disabled={busy} onClick={() => setClearSecret(false)}>撤销清除</Button>}
+          </div>
+          <AntInput.Password
+            id="notif-secret"
+            autoComplete="new-password"
+            disabled={busy || clearSecret}
+            placeholder={data.has_secret && !clearSecret ? '留空保持已保存密钥' : '可选，发送时附加 X-Sbctl-Signature 请求头'}
+            value={secretInput}
+            onChange={e => { setSecretInput(e.target.value); setSaveNotice('') }}
+          />
+        </div>
+
+        {saveMutation.error && <Alert type="error" showIcon title={saveMutation.error.message} />}
+        {saveNotice && <Alert type="success" role="status" showIcon title={saveNotice} />}
+        {testMutation.error && <Alert type="error" showIcon title={testMutation.error.message} />}
+        {testResult && <Alert type={testResult.delivered ? 'success' : 'warning'} role="status" showIcon title={testResult.message} />}
+
+        <Space wrap>
+          <Button htmlType="submit" type="primary" loading={saveMutation.isPending} disabled={busy}>保存配置</Button>
+          <Button
+            icon={<Send size={14} />}
+            loading={testMutation.isPending}
+            disabled={busy || !canTest}
+            title={!canTest ? '请先启用并保存配置后再发送测试通知' : undefined}
+            onClick={() => { setTestResult(null); testMutation.reset(); testMutation.mutate() }}
+          >发送测试通知</Button>
+        </Space>
+      </form>
+    </section>
+
+    <section className="panel" aria-label="订阅节点命名方式">
+      <SettingsHeader
+        title="订阅节点命名方式"
+        description="控制客户端订阅列表中节点的默认名称格式（单节点自定义路由名称优先级更高）。"
+      />
+      <div className="space-y-4 p-4 sm:p-5">
+        <Segmented
+          block
+          disabled={busy}
+          value={naming}
+          onChange={v => { setNaming(v as Schema['NotificationSettings']['subscription_naming']); setSaveNotice('') }}
+          options={[
+            { label: '按节点 ID（兼容默认）', value: 'node_id' },
+            { label: '按友好节点名称', value: 'node_name' },
+          ]}
+        />
+        <div className="rounded-lg border bg-muted/20 p-3.5 space-y-2 text-xs">
+          <div className="font-medium text-foreground">客户端显示效果预览</div>
+          <Space wrap size={[8, 8]}>
+            <Tag color="blue" className="!m-0">{naming === 'node_name' ? '香港 01 · AnyTLS' : 'node_hk-ANYTLS'}</Tag>
+            <Tag color="cyan" className="!m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv4' : 'node_jp-VLESS-IPv4'}</Tag>
+            <Tag color="geekblue" className="!m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv6' : 'node_jp-VLESS-IPv6'}</Tag>
+          </Space>
+          <p className="text-muted-foreground leading-5">
+            切换并点击保存后，系统将自动重新生成所有活跃用户的 Surge / Mihomo / sing-box / V2Ray 订阅文件。
+          </p>
+        </div>
+        <Button type="primary" loading={saveMutation.isPending} disabled={busy || naming === data.subscription_naming} onClick={() => { setSaveNotice(''); saveMutation.mutate() }}>
+          应用订阅命名方式
+        </Button>
+        {data.updated_at && <p className="text-xs text-muted-foreground">最近保存：{formatTime(data.updated_at, true)}</p>}
+      </div>
+    </section>
+  </div>
+}
+
+function NotificationSettingsPanel() {
+  const query = useQuery({ queryKey: ['notification-settings'], queryFn: ({ signal }) => api.notificationSettings(signal) })
+  if (!query.data) return <section className="panel"><DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /></section>
+  return <>
+    {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
+    <NotificationSettingsEditor data={query.data} />
+  </>
+}
+
 export function SettingsPage() {
   const { settings_view: view = 'health' } = useSearch({ strict: false })
   const adminId = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false }).data?.admin_id ?? ''
@@ -564,15 +797,16 @@ export function SettingsPage() {
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
 
   return <>
-    <PageHeader title="系统与安全" description="查看主控状态、管理备份和管理员账号。" />
-    <nav aria-label="设置分类" className="mb-4 grid grid-cols-2 gap-1 rounded-lg border bg-card p-1 sm:inline-grid sm:grid-cols-4">
+    <PageHeader title="系统与安全" description="查看主控状态、通知与订阅策略、备份和管理员账号。" />
+    <nav aria-label="设置分类" className="mb-4 grid grid-cols-2 gap-1 rounded-lg border bg-card p-1 sm:inline-grid sm:grid-cols-5">
       {settingsViews.map(({ id, title, icon: Icon }) => <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
         aria-current={view === id ? 'page' : false}
         className={`flex min-h-10 items-center justify-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium ${view === id ? 'bg-accent text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
         <Icon size={15} aria-hidden />{title}
       </Link>)}
     </nav>
-    {view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
+    {view === 'notifications' ? <NotificationSettingsPanel />
+      : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
       : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}
   </>
 }

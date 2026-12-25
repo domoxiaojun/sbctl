@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { Descriptions, Progress } from 'antd'
+import { Descriptions, Progress, Tag } from 'antd'
 import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, User } from '@/api/types'
@@ -12,11 +12,12 @@ import { CreateUserButton, DisableUserButton, EnableUserButton } from '@/compone
 import { BatchCreateUsersButton, BatchEditUsersButton } from '@/components/business/user-batch'
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { UserSubscriptionAccess } from '@/components/business/user-subscription-access'
-import { SubscriptionDelivery } from '@/components/business/subscription-delivery'
+import { QuickSubscriptionButton, SubscriptionDelivery } from '@/components/business/subscription-delivery'
 import { StatusBadge } from '@/components/business/status'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ArchiveUsersButton, DeleteUsersButton, EditUserButton, ResetUserQuotaButton, RotateCredentialsButton, UserAudit, UserGroupNames } from '@/components/business/user-management'
+import { UserQuickDrawerButton } from '@/components/business/user-quick-drawer'
 import { formatBytes, formatTime } from '@/lib/format'
 
 const userViews = [
@@ -61,6 +62,7 @@ function UserLimit({ user, evaluatedAt }: { user: User; evaluatedAt: number }) {
       : user.quota_used_bytes !== '0' ? formatBytes(user.quota_used_bytes) + ' · 不限' : '不限流量'}</div>
     {user.quota_state === 'exceeded' && <div className="text-destructive">配额已用完</div>}
     {user.quota_state === 'warning' && <div className="text-warning">接近配额上限</div>}
+    {(user.quota_reset_day ?? 0) > 0 && <div className="text-muted-foreground">每月 {user.quota_reset_day} 日重置</div>}
     <div className={expired ? 'text-destructive' : 'text-muted-foreground'}>
       {expires ? (expired ? '已到期 ' : '到期 ') + formatTime(expires) : '永久有效'}
     </div>
@@ -81,6 +83,7 @@ function UserRecords({ items, search, stale }: { items: User[]; search: Filters;
   const allSelected = items.length > 0 && selectedUsers.length === items.length
   const restore = selectedUsers.length > 0 && selectedUsers.every(user => canArchive(user) && user.archived)
   const archive = selectedUsers.length > 0 && selectedUsers.every(user => canArchive(user) && !user.archived)
+  const canDeleteSelected = selectedUsers.length > 0 && selectedUsers.every(canArchive)
   const selection = (user: User) => <Checkbox
     aria-label={'选择 ' + user.display_name + ' ' + user.id}
     checked={selected.includes(user.id)}
@@ -91,12 +94,12 @@ function UserRecords({ items, search, stale }: { items: User[]; search: Filters;
   />
   const columns: DisplayColumn<User>[] = [
     { id: 'select', label: '选择', render: selection },
-    { id: 'identity', label: '用户', render: user => <UserIdentity user={user} search={search} /> },
-    { id: 'state', label: '授权状态', render: user => <UserStatus user={user} /> },
-    { id: 'grants', label: '授权范围', render: user => <div className="text-sm"><strong className="font-medium tabular-nums">{user.node_count} 个节点</strong><div className="max-w-36 text-xs text-muted-foreground break-words"><UserGroupNames user={user} /></div></div> },
-    { id: 'limit', label: '用量 / 有效期', render: user => <UserLimit user={user} evaluatedAt={evaluatedAt} /> },
-    { id: 'subscription', label: '订阅', render: user => <StatusBadge status={user.subscription_state} /> },
-    { id: 'actions', label: '操作', render: user => <AccessLink user={user} search={search} /> },
+    { id: 'identity', label: '用户', defaultSortDir: 'asc', sortValue: user => user.display_name, render: user => <UserIdentity user={user} search={search} /> },
+    { id: 'state', label: '状态', defaultSortDir: 'asc', sortValue: user => user.status, render: user => <UserStatus user={user} /> },
+    { id: 'grants', label: '可用节点', sortValue: user => user.node_count, render: user => <div className="text-sm"><strong className="font-medium tabular-nums">{user.node_count} 个节点</strong><div className="max-w-36 text-xs text-muted-foreground break-words"><UserGroupNames user={user} /></div></div> },
+    { id: 'limit', label: '用量 / 有效期', sortValue: user => BigInt(user.quota_used_bytes || '0'), render: user => <UserLimit user={user} evaluatedAt={evaluatedAt} /> },
+    { id: 'subscription', label: '订阅', defaultSortDir: 'asc', sortValue: user => user.subscription_state, render: user => <StatusBadge status={user.subscription_state} /> },
+    { id: 'actions', label: '操作', render: user => <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div> },
   ]
   const clear = () => setSelected([])
   if (!items.length) return <DataState />
@@ -112,7 +115,7 @@ function UserRecords({ items, search, stale }: { items: User[]; search: Filters;
       {!!selectedUsers.length && <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>}
       {!stale && !!selectedUsers.length && <BatchEditUsersButton users={selectedUsers} onDone={clear} />}
       {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
-      {!stale && restore && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
+      {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
     </div>
     <div className="desktop-table"><DataTable data={items} columns={columns} rowId={user => user.id} /></div>
     <div className="mobile-cards" aria-label="用户列表">{items.map(user => <article className="mobile-record" key={user.id}>
@@ -120,9 +123,9 @@ function UserRecords({ items, search, stale }: { items: User[]; search: Filters;
         <UserIdentity user={user} search={search} />
         {selection(user)}
       </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <div className="flex flex-wrap items-center gap-1.5"><UserStatus user={user} /><StatusBadge status={user.subscription_state} /></div>
-        <AccessLink user={user} search={search} />
+        <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div>
       </div>
       <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 text-xs text-muted-foreground"><strong className="text-foreground tabular-nums">{user.node_count} 个节点</strong><div className="break-words"><UserGroupNames user={user} /></div></div>
@@ -138,10 +141,11 @@ export function UsersPage() {
   const query = useQuery({
     queryKey: ['users', filters],
     queryFn: ({ signal }) => api.users(filters, signal),
+    placeholderData: keepPreviousData,
     refetchInterval: q => q.state.data?.items.some(user => user.status === 'provisioning' || user.subscription_state === 'pending' || user.subscription_state === 'revoke_pending') ? 2000 : false,
   })
   return <>
-    <PageHeader title="用户与授权" description="管理用户、分配节点权限，确认订阅发布后再交付。"
+    <PageHeader title="用户与授权" description="添加用户、分配节点组，并快速复制或管理订阅链接。"
       action={<div className="flex flex-wrap items-center gap-2"><BatchCreateUsersButton /><CreateUserButton /></div>} />
     {query.data && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     <section className="panel [&_.pagination]:flex-wrap" aria-label="用户管理列表">
@@ -170,20 +174,26 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
       </div>
       <Descriptions className="mt-5" layout="vertical" size="small" column={{ xs: 1, sm: 2 }}
         items={[
-          { key: 'id', label: '永久身份', children: <code className="break-all">{user.id}</code> },
+          { key: 'id', label: '用户 ID', children: <code className="break-all">{user.id}</code> },
           { key: 'created', label: '创建时间', children: formatTime(user.created_at) },
           { key: 'groups', label: '授权组', children: <span className="break-words"><UserGroupNames user={user} /></span> },
-          { key: 'revision', label: '授权版本', children: 'v' + user.revision },
-          { key: 'nodes', label: '授权节点', children: user.node_count + ' 个' },
+          { key: 'revision', label: '配置版本', children: 'v' + user.revision },
+          { key: 'nodes', label: '可用节点', children: user.node_count + ' 个' },
           { key: 'subscription', label: '订阅状态', children: <StatusBadge status={user.subscription_state} /> },
         ]} />
       <div className="mt-4 border-t pt-3"><AccessLink user={user} search={search} /></div>
     </section>
     <section className="panel p-4 sm:p-5" aria-labelledby={usageTitle}>
-      <h2 id={usageTitle}>有效期与配额</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id={usageTitle}>有效期与配额</h2>
+        {usageKnown && !stale && !user.archived && <ResetUserQuotaButton user={user} />}
+      </div>
       <dl className="mt-2">
         <KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue>
         <KeyValue label="流量配额">{hasQuota ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue>
+        <KeyValue label="自动重置">{(user.quota_reset_day ?? 0) > 0
+          ? <Tag color="blue" className="!m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag>
+          : <span className="text-muted-foreground">未开启</span>}</KeyValue>
         <KeyValue label="已用流量">{usageKnown ? <>
           <span className="tabular-nums">{formatBytes(user.quota_used_bytes)}</span>
           <span className="block text-xs text-muted-foreground">上传 {formatBytes(user.quota_upload_bytes)} · 下载 {formatBytes(user.quota_download_bytes)}</span>
@@ -195,10 +205,6 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
             : user.quota_state === 'warning' ? <span className="ml-2 text-warning">接近配额上限</span> : null}</p>
         <Progress percent={Math.max(0, Math.min(quota, 100))} showInfo={false} status={user.quota_state === 'exceeded' ? 'exception' : 'normal'} aria-label="配额用量" />
       </div>}
-      {usageKnown && !stale && !user.archived && <details className="mt-3 rounded-md border px-3">
-        <summary className="cursor-pointer py-2.5 text-sm">配额维护</summary>
-        <div className="pb-3"><ResetUserQuotaButton user={user} /></div>
-      </details>}
     </section>
   </div>
 }
@@ -230,24 +236,25 @@ function UserAccessArea({ user, stale, onDelete }: {
           {user.status === 'disabled' ? <EnableUserButton user={user} /> : <UserGrantsButton user={user} />}
         </div>}
       </section>
-      {!stale && <details className="panel px-4 sm:px-5" key={user.id}>
-        <summary className="cursor-pointer py-3.5 text-sm font-medium">
-          {user.archived ? '归档与删除' : user.status === 'disabled' ? '归档管理' : '凭证与停用'}
-        </summary>
-        <div className="space-y-3 border-t py-3.5">
-          {user.archived ? <>
-            <p className="text-sm text-muted-foreground">可恢复到用户列表。永久删除不能撤销。</p>
-            <div className="flex flex-wrap gap-2"><ArchiveUsersButton users={[user]} restore /><DeleteUsersButton users={[user]} onDone={onDelete} /></div>
-          </> : user.status === 'disabled' ? (
-            canArchive(user)
-              ? <><p className="text-sm text-muted-foreground">归档仅从默认列表收起该用户，不清除历史记录。</p><ArchiveUsersButton users={[user]} /></>
-              : <p className="text-sm text-muted-foreground">必须完成订阅和节点权限撤销后才能归档。</p>
-          ) : <>
-            <p className="text-sm text-muted-foreground">轮换凭证会使旧密码失效；禁用将撤销该用户访问权限和订阅。</p>
-            <div className="flex flex-wrap gap-2"><RotateCredentialsButton user={user} /><DisableUserButton user={user} /></div>
-          </>}
-        </div>
-      </details>}
+      {!stale && <section className="panel p-4 sm:p-5 space-y-3" key={user.id} aria-label="账号管理操作">
+        <h2 className="text-sm font-semibold">
+          {user.archived ? '归档与删除' : user.status === 'disabled' ? '归档与删除' : '密码与停用'}
+        </h2>
+        {user.archived ? <>
+          <p className="text-sm text-muted-foreground">可随时恢复到默认列表，或永久删除此账号。</p>
+          <div className="flex flex-wrap gap-2"><ArchiveUsersButton users={[user]} restore /><DeleteUsersButton users={[user]} onDone={onDelete} /></div>
+        </> : user.status === 'disabled' ? (
+          canArchive(user)
+            ? <>
+              <p className="text-sm text-muted-foreground">可归档收起（保留记录），或直接永久删除此用户。</p>
+              <div className="flex flex-wrap gap-2"><ArchiveUsersButton users={[user]} /><DeleteUsersButton users={[user]} onDone={onDelete} /></div>
+            </>
+            : <p className="text-sm text-muted-foreground">正在撤销节点权限与订阅，完成后可归档或删除。</p>
+        ) : <>
+          <p className="text-sm text-muted-foreground">轮换密码会使旧密码失效；禁用将立即撤销节点权限与订阅。</p>
+          <div className="flex flex-wrap gap-2"><RotateCredentialsButton user={user} /><DisableUserButton user={user} /></div>
+        </>}
+      </section>}
     </div>
   </div>
 }

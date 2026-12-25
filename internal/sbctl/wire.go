@@ -376,6 +376,7 @@ type CreateUser struct {
 	GroupIDs        []string `json:"group_ids"`
 	ExpiresAt       *string  `json:"expires_at,omitempty"`
 	QuotaLimitBytes string   `json:"quota_limit_bytes,omitempty"`
+	QuotaResetDay   int      `json:"quota_reset_day,omitempty"`
 }
 
 func (c *CreateUser) Validate() {
@@ -397,6 +398,9 @@ func (c *CreateUser) Validate() {
 	expStr, quota := validateUserMetaFields(c.ExpiresAt, c.QuotaLimitBytes)
 	c.ExpiresAt = expStr
 	c.QuotaLimitBytes = quota
+	if c.QuotaResetDay < 0 || c.QuotaResetDay > 31 {
+		fail("INVALID_REQUEST", "每月自动重置日须在 0 至 31 之间（0 表示关闭）", 422)
+	}
 }
 
 type DisableUser struct {

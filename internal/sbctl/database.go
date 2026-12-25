@@ -118,7 +118,7 @@ func writePragmas() []string {
 
 func openRawDB(path, mode string, maxConns int) *sql.DB {
 	if mode == "ro" {
-		return openPoolDB(path, mode, maxConns, "query_only(1)")
+		return openPoolDB(path, mode, maxConns, "query_only(1)", "mmap_size(67108864)")
 	}
 	return openPoolDB(path, mode, maxConns, writePragmas()...)
 }
@@ -428,6 +428,31 @@ var schemaMigrations = map[string][]schemaMigration{
  secret_ciphertext TEXT NOT NULL, recovery_hashes_json TEXT NOT NULL DEFAULT '[]',
  enabled INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
 )`)
+			},
+		},
+		{
+			metaKey: "migration:node-subscription-addresses",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('nodes') WHERE name='public_ipv4'") == nil {
+					d.Exec("ALTER TABLE nodes ADD COLUMN public_ipv4 TEXT NOT NULL DEFAULT ''")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('nodes') WHERE name='public_ipv6'") == nil {
+					d.Exec("ALTER TABLE nodes ADD COLUMN public_ipv6 TEXT NOT NULL DEFAULT ''")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('nodes') WHERE name='subscription_address_mode'") == nil {
+					d.Exec("ALTER TABLE nodes ADD COLUMN subscription_address_mode TEXT NOT NULL DEFAULT 'dual_stack'")
+				}
+			},
+		},
+		{
+			metaKey: "migration:user-quota-reset",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('user_management') WHERE name='quota_reset_day'") == nil {
+					d.Exec("ALTER TABLE user_management ADD COLUMN quota_reset_day INTEGER NOT NULL DEFAULT 0")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('user_management') WHERE name='quota_reset_cycle'") == nil {
+					d.Exec("ALTER TABLE user_management ADD COLUMN quota_reset_cycle TEXT NOT NULL DEFAULT ''")
+				}
 			},
 		},
 	},

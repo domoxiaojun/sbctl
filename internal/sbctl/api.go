@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"compress/gzip"
 	"crypto/hmac"
 	"errors"
 	"fmt"
@@ -13,9 +14,89 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
+
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		return w
+	},
+}
+
+func shouldGzipRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		return false
+	}
+	p := r.URL.Path
+	// Never compress SSE streams, auth/token endpoints (BREACH defense), agent polling, or already-compressed binaries.
+	if strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.Contains(p, "/subscription-link") {
+		return false
+	}
+	for _, ext := range []string{".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".gz", ".br", ".zip"} {
+		if strings.HasSuffix(p, ext) {
+			return false
+		}
+	}
+	return true
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gz          *gzip.Writer
+	wroteHeader bool
+	compressed  bool
+}
+
+func (g *gzipResponseWriter) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+
+func (g *gzipResponseWriter) start(code int) {
+	if g.wroteHeader {
+		return
+	}
+	g.wroteHeader = true
+	h := g.ResponseWriter.Header()
+	ct := h.Get("Content-Type")
+	if code == http.StatusNoContent || code == http.StatusNotModified || code < 200 || strings.HasPrefix(ct, "text/event-stream") || h.Get("Content-Encoding") != "" {
+		g.ResponseWriter.WriteHeader(code)
+		return
+	}
+	h.Del("Content-Length")
+	h.Set("Content-Encoding", "gzip")
+	h.Add("Vary", "Accept-Encoding")
+	g.compressed = true
+	g.gz = gzipWriterPool.Get().(*gzip.Writer)
+	g.gz.Reset(g.ResponseWriter)
+	g.ResponseWriter.WriteHeader(code)
+}
+
+func (g *gzipResponseWriter) WriteHeader(code int) { g.start(code) }
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) {
+	if !g.wroteHeader {
+		if g.ResponseWriter.Header().Get("Content-Type") == "" {
+			g.ResponseWriter.Header().Set("Content-Type", http.DetectContentType(p))
+		}
+		g.start(http.StatusOK)
+	}
+	if g.compressed && g.gz != nil {
+		return g.gz.Write(p)
+	}
+	return g.ResponseWriter.Write(p)
+}
+
+func (g *gzipResponseWriter) close() {
+	if g.gz != nil {
+		_ = g.gz.Close()
+		gzipWriterPool.Put(g.gz)
+		g.gz = nil
+	}
+}
 
 const CookieName = "sbctl_session"
 
@@ -72,15 +153,24 @@ func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 		}
 		w.Header().Set("X-Request-Id", reqID)
 		sw := &statusResponseWriter{ResponseWriter: w}
+		var target http.ResponseWriter = sw
+		var gzw *gzipResponseWriter
+		if shouldGzipRequest(r) {
+			gzw = &gzipResponseWriter{ResponseWriter: sw}
+			target = gzw
+		}
 		start := time.Now()
-		err := Attempt(func() { next.ServeHTTP(sw, r) })
+		err := Attempt(func() { next.ServeHTTP(target, r) })
 		if err != nil {
 			f := PublicFault(err)
 			var domainErr *Fault
 			if !errors.As(err, &domainErr) || f.Status >= 500 {
 				logInternalError("http", err, "method", r.Method, "path", sanitizeLogPath(r.URL.Path), "request_id", reqID, "status", f.Status)
 			}
-			jsonResponse(sw, f.Status, f)
+			jsonResponse(target, f.Status, f)
+		}
+		if gzw != nil {
+			gzw.close()
 		}
 		status := sw.status
 		if status == 0 {
@@ -334,6 +424,17 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("POST /api/v1/system/backup", func(w http.ResponseWriter, r *http.Request, a M) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 		jsonResponse(w, 201, c.TriggerBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("GET /api/v1/settings/notifications", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.NotificationSettings())
+	})
+	auth("POST /api/v1/settings/notifications", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NotificationSettingsInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveNotificationSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("POST /api/v1/settings/notifications/test", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.TestNotificationSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
 	})
 	auth("DELETE /api/v1/session", func(w http.ResponseWriter, r *http.Request, a M) {
 		c.clearEphemeralForActor(str(a["admin_id"]))
@@ -673,7 +774,11 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 200, c.AcknowledgeBatch(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
-	mux.Handle("GET /assets/", http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(s.WebDir, "assets")))))
+	assetServer := http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(s.WebDir, "assets"))))
+	mux.Handle("GET /assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		assetServer.ServeHTTP(w, r)
+	}))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/s/") {
 			fail("NOT_FOUND", "页面不存在", 404)

@@ -11,9 +11,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { DataState } from '@/components/business/common'
+import { DateTimeField, ExpiryQuickChips, QuotaQuickChips, QuotaResetDayField } from '@/components/business/user-quota-controls'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { gibToQuotaBytes } from '@/lib/quota'
+import { toast } from '@/lib/toast'
 
 function parseBatchUserLines(text: string): { display_name: string; note: string }[] {
   return text
@@ -32,6 +34,7 @@ export function BatchCreateUsersButton() {
   const [groupIDs, setGroupIDs] = useState<string[]>([])
   const [expiresLocal, setExpiresLocal] = useState('')
   const [quotaGib, setQuotaGib] = useState('0')
+  const [quotaResetDay, setQuotaResetDay] = useState(0)
   const [formError, setFormError] = useState('')
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
@@ -46,6 +49,7 @@ export function BatchCreateUsersButton() {
         group_ids: groupIDs,
         ...(expires_at ? { expires_at } : {}),
         ...(quota_limit_bytes !== '0' ? { quota_limit_bytes } : {}),
+        ...(quotaResetDay > 0 ? { quota_reset_day: quotaResetDay } : {}),
       }, key))
     },
     onSuccess: async result => {
@@ -54,6 +58,7 @@ export function BatchCreateUsersButton() {
       setGroupIDs([])
       setExpiresLocal('')
       setQuotaGib('0')
+      setQuotaResetDay(0)
       setFormError('')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['users'] }),
@@ -99,9 +104,18 @@ export function BatchCreateUsersButton() {
             )}
           </fieldset>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="field"><Label htmlFor="batch-expires">统一到期时间 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="batch-expires" type="datetime-local" value={expiresLocal} onChange={e => setExpiresLocal(e.target.value)} /></div>
-            <div className="field"><Label htmlFor="batch-quota-gib">统一流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label><Input id="batch-quota-gib" type="number" min="0" step="any" value={quotaGib} onChange={e => setQuotaGib(e.target.value)} /></div>
+            <div className="field">
+              <Label htmlFor="batch-expires">统一到期时间 <span className="text-muted-foreground font-normal">可选</span></Label>
+              <DateTimeField id="batch-expires" value={expiresLocal} onChange={setExpiresLocal} />
+              <ExpiryQuickChips value={expiresLocal} onChange={setExpiresLocal} />
+            </div>
+            <div className="field">
+              <Label htmlFor="batch-quota-gib">统一流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label>
+              <Input id="batch-quota-gib" type="number" min="0" step="any" value={quotaGib} onChange={e => setQuotaGib(e.target.value)} />
+              <QuotaQuickChips value={quotaGib} onChange={setQuotaGib} />
+            </div>
           </div>
+          <QuotaResetDayField id="batch-quota-reset-day" value={quotaResetDay} onChange={setQuotaResetDay} />
           {(formError || mutation.error) && <p role="alert" className="field-error">{formError || mutation.error?.message}</p>}
           {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}
           <DialogFooter>
@@ -120,6 +134,8 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
   const [expiresLocal, setExpiresLocal] = useState('')
   const [setQuota, setSetQuota] = useState(false)
   const [quotaGib, setQuotaGib] = useState('0')
+  const [setResetDay, setSetResetDay] = useState(false)
+  const [quotaResetDay, setQuotaResetDay] = useState(0)
   const [reason, setReason] = useState('管理员批量调整有效期与流量配额')
   const [key, setKey] = useState(() => crypto.randomUUID())
   const client = useQueryClient()
@@ -130,10 +146,13 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
       ...(setExpires ? { expires_at: permanent ? null : parseDateTimeLocalInput(expiresLocal) } : {}),
       set_quota_limit: setQuota,
       ...(setQuota ? { quota_limit_bytes: gibToQuotaBytes(quotaGib) } : {}),
+      set_quota_reset_day: setResetDay,
+      ...(setResetDay ? { quota_reset_day: quotaResetDay } : {}),
       reason: reason.trim(),
     }, key),
     onSuccess: async () => {
       setOpen(false)
+      toast.success(`已批量更新 ${users.length} 位用户配置`)
       onDone?.()
       await Promise.all(['users', 'user', 'user-audit', 'subscription', 'alerts', 'overview'].map(k => client.invalidateQueries({ queryKey: [k] })))
     },
@@ -145,6 +164,8 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
       setExpiresLocal('')
       setSetQuota(false)
       setQuotaGib('0')
+      setSetResetDay(false)
+      setQuotaResetDay(0)
       setReason('管理员批量调整有效期与流量配额')
       setKey(crypto.randomUUID())
       mutation.reset()
@@ -167,7 +188,8 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
             {setExpires && (
               <div className="field pt-1">
                 <Label htmlFor="batch-edit-exp">到期时间</Label>
-                <Input id="batch-edit-exp" type="datetime-local" required={!permanent} disabled={permanent} value={expiresLocal} onChange={e => { setExpiresLocal(e.target.value); setKey(crypto.randomUUID()) }} />
+                <DateTimeField id="batch-edit-exp" disabled={permanent} value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(crypto.randomUUID()) }} />
+                {!permanent && <ExpiryQuickChips value={expiresLocal} onChange={next => { if (!next) { setPermanent(true); setExpiresLocal('') } else { setExpiresLocal(next) } setKey(crypto.randomUUID()) }} />}
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
                   <Checkbox checked={permanent} onCheckedChange={v => { setPermanent(v === true); setKey(crypto.randomUUID()) }} />
                   清除所选用户的到期时间，设为永久有效
@@ -184,6 +206,18 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
               <div className="field pt-1">
                 <Label htmlFor="batch-edit-quota">配额上限（0 表示不限流量）</Label>
                 <Input id="batch-edit-quota" required type="number" min="0" step="any" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(crypto.randomUUID()) }} />
+                <QuotaQuickChips value={quotaGib} onChange={next => { setQuotaGib(next); setKey(crypto.randomUUID()) }} />
+              </div>
+            )}
+          </div>
+          <div className="rounded-lg border p-3.5 space-y-2">
+            <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+              <Checkbox checked={setResetDay} onCheckedChange={v => { setSetResetDay(v === true); setKey(crypto.randomUUID()) }} />
+              <span>统一调整每月流量自动重置日</span>
+            </label>
+            {setResetDay && (
+              <div className="pt-1">
+                <QuotaResetDayField id="batch-edit-reset-day" value={quotaResetDay} onChange={next => { setQuotaResetDay(next); setKey(crypto.randomUUID()) }} />
               </div>
             )}
           </div>
@@ -194,7 +228,7 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
           {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
-            <Button type="submit" disabled={mutation.isPending || (!setExpires && !setQuota) || (setExpires && !permanent && !expiresLocal)}>
+            <Button type="submit" disabled={mutation.isPending || (!setExpires && !setQuota && !setResetDay) || (setExpires && !permanent && !expiresLocal)}>
               {mutation.isPending && <LoaderCircle size={14} className="animate-spin" />}确认批量更新
             </Button>
           </DialogFooter>

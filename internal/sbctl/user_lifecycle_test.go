@@ -236,7 +236,7 @@ func TestMixedSupersededTargetsAreTerminal(t *testing.T) {
 	c.EnableUser("admin", "mixed-enable-request", id, EnableUser{&rev, "恢复"})
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		// Reuse an existing target with two terminal states from different nodes.
-		d.Exec("INSERT INTO nodes SELECT 'node_other',name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,revision,applied_revision,created_at,enabled FROM nodes WHERE id='node_hk'")
+		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,revision,applied_revision,created_at,enabled) SELECT 'node_other',name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,revision,applied_revision,created_at,enabled FROM nodes WHERE id='node_hk'")
 		d.Exec("UPDATE operation_targets SET state='verified' WHERE operation_id=?", disabled["operation_id"])
 		d.Exec("INSERT INTO operation_targets VALUES (?, 'node_other','superseded','已由后续变更替代',NULL)", disabled["operation_id"])
 	})
@@ -253,7 +253,7 @@ func TestEnableUsesCurrentGroupsAndRetainsHistoricalUsage(t *testing.T) {
 	w.Step()
 	atomicWrite(c.Settings.TrafficSnapshot, canonical(M{"nodes": M{"node_hk": M{"snapshot": M{"started_at": now(), "sampled_at": now()}, "synced_at": now()}}}), 0644)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		d.Exec("INSERT INTO nodes SELECT 'node_new',name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,0,0,created_at,enabled FROM nodes WHERE id='node_hk'")
+		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,revision,applied_revision,created_at,enabled) SELECT 'node_new',name,region,location,management_address,public_host,connection_json,endpoints_json,template_hash,image_digest,0,0,created_at,enabled FROM nodes WHERE id='node_hk'")
 		d.Exec("DELETE FROM group_nodes WHERE group_id='grp_hk'")
 		d.Exec("INSERT INTO group_nodes VALUES ('grp_hk','node_new')")
 	})

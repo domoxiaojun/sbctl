@@ -48,13 +48,13 @@ export function OperationProgress({ operation, detailed = false, search }: {
         {total > 0 && <Progress size={['100%', 5]} status="normal" strokeColor={strokeColor} showInfo={false} percent={100 * verified / total} aria-label="节点验证进度" />}
       </section>
       <section className="flex min-w-0 items-start justify-between gap-3 bg-card p-4 sm:p-5" aria-label="订阅状态">
-        <div><h2 className="mb-1">订阅状态</h2><p className="text-sm text-muted-foreground">订阅交付与各节点回执分别确认。</p></div>
+        <div><h2 className="mb-1">订阅状态</h2><p className="text-sm text-muted-foreground">节点生效后自动更新用户订阅。</p></div>
         <StatusBadge status={operation.subscription_state} />
       </section>
     </div>
     <section className="px-4 py-4 sm:px-5" aria-labelledby="target-results">
       <h2 id="target-results">节点回执</h2>
-      <p className="mt-1 text-xs text-muted-foreground">“已接收”表示任务已保存，“已应用”不等于“已验证”。关闭页面不取消任务。</p>
+      <p className="mt-1 text-xs text-muted-foreground">各节点独立下发并校验，关闭页面不会中断执行。</p>
       {total === 0 ? <p className="mt-4 text-sm text-muted-foreground">这次操作没有记录节点回执。</p> : <ul className="mt-2 divide-y">
         {operation.targets.map(target => {
           const Icon = target.state === 'verified' ? Check : target.state === 'unreachable' ? Unplug : (target.state === 'failed' || target.state === 'revoke_blocked') ? CircleAlert : Clock3

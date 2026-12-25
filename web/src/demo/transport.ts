@@ -4,8 +4,18 @@ import { fixtures } from './fixtures'
 import { demoHostInterface, demoManagedUserTraffic, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
 import { createNodeManagementDemo } from './node-management'
 
+type DemoNotificationState = {
+  enabled: boolean
+  source: 'none' | 'config' | 'panel'
+  format: 'json' | 'telegram' | 'slack' | 'bark'
+  url: string
+  chat_id: string
+  secret: string
+  subscription_naming: 'node_id' | 'node_name'
+  updated_at: string | null
+}
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; security?: DemoSecurityState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -46,12 +56,41 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     user.quota_used_percent = Math.round(Number(used * 10000n / limit)) / 100
     user.quota_state = used >= limit ? 'exceeded' : used * 100n >= limit * 80n ? 'warning' : 'normal'
   }
-  for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1}
+  for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_reset_day??=0;u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1}
+  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', updated_at: null }
+  const maskDemoUrl = (raw: string) => {
+    const trimmed = raw.trim()
+    if (!trimmed) return ''
+    try {
+      const parsed = new URL(trimmed)
+      if (!parsed.pathname || parsed.pathname === '/') return `${parsed.protocol}//${parsed.host}${parsed.pathname}`
+      if (parsed.pathname.startsWith('/bot')) {
+        const rest = parsed.pathname.slice(4)
+        const slash = rest.indexOf('/')
+        return `${parsed.protocol}//${parsed.host}/bot••••••${slash >= 0 ? rest.slice(slash) : ''}`
+      }
+      return `${parsed.protocol}//${parsed.host}/••••••`
+    } catch { return '••••••' }
+  }
+  const notificationView = (): Schema['NotificationSettings'] => {
+    const n = state.notifications!
+    return {
+      enabled: n.enabled && !!n.url,
+      source: n.source,
+      format: n.format,
+      url_masked: maskDemoUrl(n.url),
+      has_url: !!n.url,
+      chat_id: n.chat_id,
+      has_secret: !!n.secret,
+      subscription_naming: n.subscription_naming,
+      updated_at: n.updated_at,
+    }
+  }
   for (const n of state.nodes) {n.enabled??=true;n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.15.3', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.16.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -209,7 +248,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
       const result: Schema['SystemHealth'] = {
-        version: '0.15.3',
+        version: '0.16.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -220,17 +259,61 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         storage: { control_db_bytes: 1_572_864, traffic_db_bytes: 4_718_592 },
         agents: { total: state.nodes.length, online, offline, unregistered },
         open_alerts: state.alerts.filter(a => a.state === 'open').length,
-        alert_webhook: { pending: 0, retrying: 0, oldest_event_unix: null, configured: false },
+        alert_webhook: { pending: 0, retrying: 0, oldest_event_unix: null, configured: Boolean(state.notifications?.enabled && state.notifications?.url) },
         backup_dir: '/data/backups',
         backups: state.backups ?? [],
       }
       return json(result)
     }
+    if (p === '/settings/notifications' && method === 'GET') {
+      return json(notificationView())
+    }
+    if (p === '/settings/notifications' && method === 'POST') {
+      const cur = state.notifications!
+      const next: DemoNotificationState = { ...cur }
+      if (body?.format && ['json', 'telegram', 'slack', 'bark'].includes(body.format)) next.format = body.format
+      if (body?.clear_url) next.url = ''
+      else if (typeof body?.url === 'string' && body.url.trim()) {
+        const trimmed = body.url.trim()
+        try {
+          const parsed = new URL(trimmed)
+          if (parsed.protocol !== 'https:') return fail('INVALID_REQUEST', '告警通知 Webhook 必须使用有效的 HTTPS 地址', 400)
+        } catch { return fail('INVALID_REQUEST', '告警通知 Webhook 必须使用有效的 HTTPS 地址', 400) }
+        next.url = trimmed
+      }
+      if (typeof body?.chat_id === 'string') next.chat_id = body.chat_id.trim()
+      if (body?.clear_secret) next.secret = ''
+      else if (typeof body?.secret === 'string' && body.secret) next.secret = body.secret
+      if (typeof body?.enabled === 'boolean') next.enabled = body.enabled
+      else if (body?.clear_url) next.enabled = false
+      else if (typeof body?.url === 'string' && body.url.trim()) next.enabled = true
+      if (next.enabled && !next.url) return fail('INVALID_REQUEST', '请先填写有效的 HTTPS Webhook 地址再启用告警通知', 400)
+      if (next.enabled && next.format === 'telegram' && !next.chat_id) return fail('INVALID_REQUEST', 'Telegram 通知必须填写 Chat ID', 400)
+      if (body?.subscription_naming === 'node_id' || body?.subscription_naming === 'node_name') {
+        next.subscription_naming = body.subscription_naming
+      }
+      next.source = 'panel'
+      next.updated_at = new Date(now()).toISOString()
+      state.notifications = next
+      const result = notificationView()
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/settings/notifications/test' && method === 'POST') {
+      const cur = state.notifications!
+      if (!cur.enabled || !cur.url) return fail('WEBHOOK_NOT_CONFIGURED', '请先启用并保存有效的 HTTPS 告警通知地址，再发送测试消息', 400)
+      const result: Schema['NotificationTestResult'] = {
+        delivered: true,
+        status_code: 200,
+        message: '测试通知已成功送达（HTTP 200 · 演示模式）',
+        tested_at: new Date(now()).toISOString(),
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
     if (p === '/system/backup' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.15.3', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.16.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -389,7 +472,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         result={saved:true,count:users.length}
       } else {
         const user=state.users.find(u=>u.id===p.split('/')[2]);if(!user)return fail('NOT_FOUND','用户不存在',404)
-        if(p.endsWith('/metadata')){if(user.metadata_version!==body.version)return fail('STALE_REVISION','用户资料已变化，请重新打开编辑',409);user.display_name=body.display_name.trim();user.note=body.note;user.expires_at=body.expires_at||null;user.quota_limit_bytes=body.quota_limit_bytes||'0';recomputeUserQuota(user);user.metadata_version++;result={saved:true,version:user.metadata_version};appendAudit(user.id,'edit_user','编辑用户名称、备注与配额有效期')}
+        if(p.endsWith('/metadata')){if(user.metadata_version!==body.version)return fail('STALE_REVISION','用户资料已变化，请重新打开编辑',409);user.display_name=body.display_name.trim();user.note=body.note;user.expires_at=body.expires_at||null;user.quota_limit_bytes=body.quota_limit_bytes||'0';if(typeof body.quota_reset_day==='number')user.quota_reset_day=body.quota_reset_day;recomputeUserQuota(user);user.metadata_version++;result={saved:true,version:user.metadata_version};appendAudit(user.id,'edit_user','编辑用户名称、备注与配额有效期')}
         else if(p.endsWith('/quota-reset')){if(user.metadata_version!==body?.version)return fail('STALE_REVISION','用户资料已变化，请重新打开操作',409);if(!body?.reason?.trim())return fail('INVALID_REQUEST','请填写重置原因。',422);user.quota_upload_bytes='0';user.quota_download_bytes='0';recomputeUserQuota(user);user.metadata_version++;result={saved:true,version:user.metadata_version,quota_used_bytes:'0'};appendAudit(user.id,'reset_user_quota',body.reason.trim())}
         else {if(user.revision!==body.revision || user.subscription_generation!==body.generation)return fail('STALE_REVISION','订阅已变化，请刷新',409);if(user.status!=='active' || user.subscription_state!=='published')return fail('NOT_READY','订阅未发布或用户已禁用',409);user.subscription_generation++;state.linkRevisions??={};state.linkRevisions[user.id]=(state.linkRevisions[user.id]??user.revision)+1;result={saved:true,generation:user.subscription_generation};appendAudit(user.id,'reset_subscription',body.reason);recordPublication(user)}
       }
@@ -443,6 +526,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
           metadata_version: 0, archived: false, archived_at: null,
           expires_at: body.expires_at || null,
           quota_limit_bytes: body.quota_limit_bytes || '0',
+          quota_reset_day: typeof body.quota_reset_day === 'number' ? body.quota_reset_day : 0,
           quota_upload_bytes: '0', quota_download_bytes: '0', quota_used_bytes: '0', quota_used_percent: 0, quota_state: 'unconfigured',
           subscription_generation: 1, id: `usr-${crypto.randomUUID()}`,
           display_name: displayName, note: String(raw.note ?? ''),
@@ -503,7 +587,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const userIDs = Array.isArray(body?.user_ids) ? [...new Set<string>(body.user_ids as string[])] : []
       const setExpires = body?.set_expires_at === true
       const setQuota = body?.set_quota_limit === true
-      if (userIDs.length < 1 || userIDs.length > 100 || (!setExpires && !setQuota)) {
+      const setResetDay = body?.set_quota_reset_day === true
+      if (userIDs.length < 1 || userIDs.length > 100 || (!setExpires && !setQuota && !setResetDay)) {
         return fail('INVALID_REQUEST', '批量修改参数无效', 422)
       }
       const targets = userIDs.map(id => state.users.find(u => u.id === id))
@@ -511,6 +596,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       for (const u of targets as Schema['User'][]) {
         if (setExpires) u.expires_at = (body?.expires_at as string | null) ?? null
         if (setQuota) u.quota_limit_bytes = String(body?.quota_limit_bytes || '0')
+        if (setResetDay) u.quota_reset_day = Number(body?.quota_reset_day ?? 0)
         u.metadata_version = (u.metadata_version ?? 0) + 1
         recomputeUserQuota(u)
       }
@@ -518,7 +604,21 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (/^\/alerts\/[^/]+\/ack$/.test(p)) { const alert = state.alerts.find(a => a.id === p.split('/')[2]); if (!alert) return fail('NOT_FOUND', '告警不存在。', 404); alert.state = 'acknowledged'; save(); return json(alert) }
-    if (/^\/users\/[^/]+\/subscription-link$/.test(p)) { const u = state.users.find(u => u.id === p.split('/')[2]); if (!u || u.subscription_state !== 'published') return fail('NOT_READY', '订阅尚未发布，当前不能交付。', 409); const revision = state.linkRevisions?.[u.id] ?? u.revision; const base = `https://subscription.example.invalid/s/DEMO-NOT-A-SECRET-${u.id}-r${revision}`; return json({ url: `${base}/surge.conf`, adaptive_url: base, mihomo_url: `${base}/mihomo.yaml`, proxies_url: `${base}/proxies.yaml`, singbox_url: `${base}/sing-box.json`, v2ray_url: `${base}/v2ray.txt` } satisfies Schema['SubscriptionLink']) }
+    if (/^\/users\/[^/]+\/subscription-link$/.test(p)) {
+      const u = state.users.find(u => u.id === p.split('/')[2])
+      if (!u || u.subscription_state !== 'published') return fail('NOT_READY', '订阅尚未发布，当前不能交付。', 409)
+      const revision = state.linkRevisions?.[u.id] ?? u.revision
+      const base = `https://subscription.example.invalid/s/DEMO-NOT-A-SECRET-${u.id}-r${revision}`
+      const naming = state.notifications?.subscription_naming ?? 'node_id'
+      const pubEntries = state.publications?.[u.id]?.at(-1)?.entries ?? []
+      const nodes: Schema['SubscriptionNodeURI'][] = pubEntries.map((entry, idx) => {
+        const label = naming === 'node_name' ? `${entry.node_name} · ${entry.protocol.toUpperCase()}` : `${entry.node_id}-${entry.protocol.toUpperCase()}`
+        const scheme = entry.protocol === 'shadowsocks' ? 'ss' : entry.protocol
+        const uri = `${scheme}://DEMO-NOT-A-SECRET-${idx + 1}@${entry.server}:${entry.port}?sni=${encodeURIComponent(entry.sni || entry.server)}#${encodeURIComponent(label)}`
+        return { name: label, protocol: entry.protocol, uri }
+      })
+      return json({ url: `${base}/surge.conf`, adaptive_url: base, mihomo_url: `${base}/mihomo.yaml`, proxies_url: `${base}/proxies.yaml`, singbox_url: `${base}/sing-box.json`, v2ray_url: `${base}/v2ray.txt`, nodes } satisfies Schema['SubscriptionLink'])
+    }
     if (method === 'POST' && /^\/users\/[^/]+\/grants(?:\/preview)?$/.test(p)) {
       const user = state.users.find(u => u.id === p.split('/')[2])
       if (!user) return fail('NOT_FOUND', '用户不存在。', 404)
@@ -579,7 +679,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (isCreate) {
       if (!body?.display_name?.trim() || !Array.isArray(body.group_ids) || !body.group_ids.length || !body.group_ids.every((id: string) => state.groups.some(g => g.id === id))) return fail('VALIDATION_ERROR', '请填写名称并选择有效节点组。')
       const targets = new Set(state.groups.filter(g => body.group_ids.includes(g.id)).flatMap(g => g.node_ids))
-      user = { ...state.users[0], metadata_version:0,archived:false,archived_at:null,expires_at:body.expires_at||null,quota_limit_bytes:body.quota_limit_bytes||'0',quota_upload_bytes:'0',quota_download_bytes:'0',quota_used_bytes:'0',quota_used_percent:0,quota_state:'unconfigured',subscription_generation:1,id: `usr-${crypto.randomUUID()}`, display_name: body.display_name.trim(), note: body.note ?? '', status: 'provisioning', revision: 1, group_ids: body.group_ids, node_count: targets.size, subscription_state: 'pending', created_at: new Date(now()).toISOString(), quality: { ...state.users[0].quality, started_at: new Date(now()).toISOString(), has_historical_gap: false, gap_count: 0 } }
+      user = { ...state.users[0], metadata_version:0,archived:false,archived_at:null,expires_at:body.expires_at||null,quota_limit_bytes:body.quota_limit_bytes||'0',quota_reset_day:typeof body.quota_reset_day==='number'?body.quota_reset_day:0,quota_upload_bytes:'0',quota_download_bytes:'0',quota_used_bytes:'0',quota_used_percent:0,quota_state:'unconfigured',subscription_generation:1,id: `usr-${crypto.randomUUID()}`, display_name: body.display_name.trim(), note: body.note ?? '', status: 'provisioning', revision: 1, group_ids: body.group_ids, node_count: targets.size, subscription_state: 'pending', created_at: new Date(now()).toISOString(), quality: { ...state.users[0].quality, started_at: new Date(now()).toISOString(), has_historical_gap: false, gap_count: 0 } }
       recomputeUserQuota(user)
       state.users.unshift(user)
     } else if (isDisable || isEnable) {

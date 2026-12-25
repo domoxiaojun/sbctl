@@ -11,7 +11,22 @@ import { ManagedUserTraffic } from '@/components/business/traffic-managed-users'
 import { TrafficLivePanel } from '@/components/business/traffic-live'
 import { TrafficMinutes } from '@/components/business/traffic-minutes'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
-import { trafficViewDateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters } from '@/lib/traffic'
+import { Button } from '@/components/ui/button'
+import { trafficViewDateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters, type TrafficView } from '@/lib/traffic'
+
+const topTrafficTabs = [
+  { value: 'realtime', label: '实时' },
+  { value: 'stats', label: '统计' },
+] as const
+const realtimeSubViews: readonly { value: TrafficView; label: string }[] = [
+  { value: 'live', label: '实时速率' },
+  { value: 'minutes', label: '分钟回看' },
+]
+const statsSubViews: readonly { value: TrafficView; label: string }[] = [
+  { value: 'ledger', label: '用量账本' },
+  { value: 'managed-users', label: '授权用户' },
+  { value: 'connections', label: '历史连接' },
+]
 
 async function trafficNodes(signal: AbortSignal) {
   const props = { page_size: 50, sort: 'name' } as const
@@ -31,6 +46,8 @@ export default function UsagePage() {
   const hash = useLocation({ select: location => location.hash })
   const navigate = useNavigate()
   const view = resolveTrafficView(search, hash)
+  const isRealtime = view === 'live' || view === 'minutes'
+  const topTab = isRealtime ? 'realtime' : 'stats'
   const viewContainer = useRef<HTMLElement>(null)
   const followDrill = useRef(false)
   const update = useCallback((next: TrafficFilters) => {
@@ -67,9 +84,35 @@ export default function UsagePage() {
   })
   const dated = view === 'connections' || view === 'managed-users'
   const error = dated ? trafficViewDateError(search.from, search.to, view) : ''
+  const subViews = isRealtime ? realtimeSubViews : statsSubViews
   return <div className="min-w-0">
-    <PageHeader title="流量统计" description="查看节点实时速率、追踪连接，或按账本核对用量。" />
-    <WorkspaceTabs label="流量视图" value={view} options={trafficViews} onChange={traffic_view => update({ traffic_view })} />
+    <PageHeader title="流量统计" description="查看实时速率与活跃连接，或按节点、授权用户与历史连接统计用量。" />
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <WorkspaceTabs
+        label="流量视图"
+        value={topTab}
+        options={topTrafficTabs}
+        onChange={next => {
+          if (next === 'realtime' && !isRealtime) update({ traffic_view: 'live' })
+          if (next === 'stats' && isRealtime) update({ traffic_view: 'ledger' })
+        }}
+      />
+      <nav aria-label={isRealtime ? '实时模式' : '统计维度'} className="flex flex-wrap items-center gap-1 rounded-lg border bg-card p-1">
+        {subViews.map(option => (
+          <Button
+            key={option.value}
+            type="button"
+            size="sm"
+            variant={view === option.value ? 'secondary' : 'ghost'}
+            aria-current={view === option.value ? 'page' : undefined}
+            className="h-8 px-3 text-xs sm:text-sm"
+            onClick={() => { if (view !== option.value) update({ traffic_view: option.value }) }}
+          >
+            {option.label}
+          </Button>
+        ))}
+      </nav>
+    </div>
     <section ref={viewContainer} className="mt-4 min-w-0 space-y-4 rounded-md focus-visible:outline-2 focus-visible:outline-ring scroll-mt-20" tabIndex={-1} aria-label={trafficViews.find(option => option.value === view)?.label}>
       {view !== 'ledger' && <section aria-label="分析范围" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 sm:px-4">
         <TrafficNodeSelector nodes={inventory.data ?? []} node={search.node} onChange={node => {

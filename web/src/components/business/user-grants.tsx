@@ -14,7 +14,7 @@ import { DataState } from './common'
 
 export function UserGrantsButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [selected, setSelected] = useState<string[]>([])
-  const [reason, setReason] = useState('调整使用区域')
+  const [reason, setReason] = useState('')
   const client = useQueryClient(), navigate = useNavigate(), pending = usePendingRequest()
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
   const preview = useMutation({ mutationFn: () => api.previewGrants(user.id, { revision: user.revision, group_ids: selected }), onError: error => {
@@ -23,7 +23,7 @@ export function UserGrantsButton({ user }: { user: User }) {
   const save = useMutation({
     mutationFn: () => {
       const impact = preview.data!
-      return submitUserRequest('update_grants', key => api.updateGrants(user.id, { revision: impact.revision, group_ids: impact.group_ids, preview_hash: impact.preview_hash, reason: reason.trim() }, key), user.id)
+      return submitUserRequest('update_grants', key => api.updateGrants(user.id, { revision: impact.revision, group_ids: impact.group_ids, preview_hash: impact.preview_hash, reason: reason.trim() || '调整可用节点组' }, key), user.id)
     },
     onSuccess: async result => {
       setOpen(false)
@@ -40,12 +40,12 @@ export function UserGrantsButton({ user }: { user: User }) {
   })
   const busy = preview.isPending || save.isPending
   return <>
-    <Button variant="outline" disabled={user.status === 'disabled'} onClick={() => { setSelected(user.group_ids); preview.reset(); save.reset(); setOpen(true) }}><ListFilter size={16} />调整授权</Button>
+    <Button variant="outline" disabled={user.status === 'disabled'} onClick={() => { setSelected(user.group_ids); setReason(''); preview.reset(); save.reset(); setOpen(true) }}><ListFilter size={16} />调整授权</Button>
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
       <DialogContent className="sm:max-w-xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>调整「{user.display_name}」的授权</DialogTitle>
-          <DialogDescription>{preview.data ? '第 2 步 · 确认节点影响' : '第 1 步 · 选择授权节点组'}。多个组按节点并集授权，保留用户身份和历史用量。{isDemo && '当前操作仅作用于演示数据。'}</DialogDescription>
+          <DialogDescription>{preview.data ? '第 2 步 · 确认节点变更' : '第 1 步 · 选择可用节点组'}。多个组按节点并集生效，账号和历史流量保留。{isDemo && '（演示数据）'}</DialogDescription>
         </DialogHeader>
         {!preview.data ? <>
           <fieldset disabled={busy}>
@@ -57,7 +57,7 @@ export function UserGrantsButton({ user }: { user: User }) {
               </label>)}
             </div>}
           </fieldset>
-          <p className="text-sm text-muted-foreground">至少保留一个有可管理节点的组。停止全部访问请使用“禁用用户”。</p>
+          <p className="text-sm text-muted-foreground">至少保留一个含可用节点的分组；如需停止全部访问，请使用“禁用用户”。</p>
         </> : <>
           <div className="space-y-3" aria-label="授权影响预览">
             {([['added', '新增授权'], ['retained', '保留授权'], ['removed', '撤销授权']] as const).map(([key, label]) => <section key={key} className="rounded-lg border p-4">
@@ -65,15 +65,15 @@ export function UserGrantsButton({ user }: { user: User }) {
               <p className="mt-2 break-words text-sm text-muted-foreground">{preview.data[key].map(node => node.name).join('、') || '无'}</p>
             </section>)}
           </div>
-          <p className="text-sm text-muted-foreground leading-relaxed">保留节点沿用现有凭据。新增和撤销可能重启节点，连接会短暂中断；失联节点恢复后继续撤销。订阅链接保持不变，内容仅发布仍授权且验证通过的节点，更新期间可能暂时不可用。</p>
+          <p className="text-sm text-muted-foreground leading-relaxed">保留节点沿用原密码，订阅链接保持不变（失联节点恢复后继续撤销）。</p>
           {!preview.data.changed && <p role="status" className="notice">授权范围没有变化，可以返回重新选择。</p>}
-          <div className="field"><Label htmlFor="grant-reason">调整原因</Label><Input id="grant-reason" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} disabled={save.isPending} /></div>
+          <div className="field"><Label htmlFor="grant-reason">调整原因 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="grant-reason" placeholder="默认：调整可用节点组" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} disabled={save.isPending} /></div>
         </>}
         {(preview.error || save.error) && <p role="alert" className="field-error">{(save.error || preview.error)?.message}</p>}
-        {pending && !save.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}
+        {pending && !save.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
         <DialogFooter>
           <Button variant="outline" disabled={busy} onClick={() => { if (preview.data) { preview.reset(); save.reset() } else setOpen(false) }}>{preview.data && <ArrowLeft size={15} />}{preview.data ? '返回选择' : '取消'}</Button>
-          {preview.data ? <Button disabled={save.isPending || !!pending || !reason.trim() || !preview.data.changed} onClick={() => save.mutate()}>{save.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认调整授权</Button>
+          {preview.data ? <Button disabled={save.isPending || !!pending || !preview.data.changed} onClick={() => save.mutate()}>{save.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认调整授权</Button>
             : <Button disabled={busy || !!pending || !selected.length || groups.isPending || !!groups.error} onClick={() => { save.reset(); preview.mutate() }}>{preview.isPending && <LoaderCircle className="animate-spin" />}预览授权影响</Button>}
         </DialogFooter>
       </DialogContent>

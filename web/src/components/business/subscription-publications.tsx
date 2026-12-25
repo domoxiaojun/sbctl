@@ -8,12 +8,12 @@ import { DataState } from '@/components/business/common'
 import { formatTime } from '@/lib/format'
 
 type Entry = Schema['PublicationEntry']
-type Binding = Pick<Entry, 'node_id' | 'node_name' | 'inbound_id' | 'tag' | 'protocol'>
-const entryKey = (entry: Binding) => `${entry.node_id}/${entry.inbound_id || entry.protocol}`
-const entryLabel = (entry: Binding) => `${entry.node_name} · ${entry.protocol.toUpperCase()} · ${entry.tag || entry.inbound_id || '旧版入口'}`
+type Binding = Pick<Entry, 'node_id' | 'node_name' | 'inbound_id' | 'tag' | 'protocol'> & { address_family?: Entry['address_family'] }
+const entryKey = (entry: Binding) => `${entry.node_id}/${entry.inbound_id || entry.protocol}${entry.address_family ? `/${entry.address_family}` : ''}`
+const entryLabel = (entry: Binding) => `${entry.node_name} · ${entry.protocol.toUpperCase()} · ${entry.tag || entry.inbound_id || '旧版入口'}${entry.address_family ? ` · ${entry.address_family.toUpperCase()}` : ''}`
 const fields = {
   node_name: '节点名称', tag: '入口标签', protocol: '协议', client_name: '客户端名称', server: '地址', port: '端口',
-  sni: 'TLS 域名', alpn: 'ALPN', credential_generation: '凭据代数',
+  sni: 'TLS 域名', alpn: 'ALPN', credential_generation: '密码版本',
 } as const
 const reasons = { awaiting_removal: '已撤销授权，等待从订阅移除', missing_binding: '找不到对应的节点入口', awaiting_verification: '等待节点验证', awaiting_publication: '已验证，等待发布' }
 

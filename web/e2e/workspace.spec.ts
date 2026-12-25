@@ -30,7 +30,7 @@ for (const width of [375, 1440]) test(`板块职责、协议清单和双向跳�
   await page.getByRole('navigation', { name: '节点工作区' }).getByRole('button', { name: '配置与协议' }).click()
   await expect(page.getByRole('heading', { name: 'sing-box 管理' })).toBeVisible()
   const inventory = page.getByRole('region', { name: '协议入口', exact: true })
-  await expect(inventory).toContainText('19 个当前入口、1 种协议')
+  await expect(inventory).toContainText('当前启用 19 个入口（1 种协议）')
   await expect(inventory).not.toContainText('retired-inbound')
   await expect(page.getByLabel('流量筛选')).toHaveCount(0)
   await inventory.getByRole('button', { name: '下一页', exact: true }).click()
@@ -86,8 +86,8 @@ test('尚未同步的节点不会显示零入口为实际配置', async ({ page 
   await expect(pendingRow.getByText('待登记', { exact: true })).toBeVisible()
   await page.goto(`/nodes/${n.id}?node_view=config`)
   const inventory = page.getByRole('region', { name: '协议入口', exact: true })
-  await expect(inventory).toContainText('尚未收到入口快照')
-  await expect(inventory).not.toContainText('0 个当前入口')
+  await expect(inventory).toContainText('尚未收到节点协议列表')
+  await expect(inventory).not.toContainText('当前启用 0 个入口')
 })
 
 test('已有节点绑定更新后保留结果并返回当前节点', async ({ page }) => {

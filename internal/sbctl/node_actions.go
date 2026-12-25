@@ -121,6 +121,7 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			}
 		}
 	}
+	var autoReconciledUsers []string
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if d.Value("SELECT lease_owner FROM node_jobs WHERE id=?", job["id"]) != w.Owner {
 			fail("LEASE_LOST", "任务已交给另一执行器恢复", 409)
@@ -134,6 +135,18 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			for _, e := range endpoints {
 				if retirement != nil && (e.InboundID == input.Change.RetireID || e.Tag == input.Change.Tag) {
 					fail("NODE_RESPONSE", "退役入口仍登记为授权入口", 409)
+				}
+			}
+			nodeRow := d.One("SELECT enabled,endpoints_json FROM nodes WHERE id=?", id)
+			beforeIDs := map[string]bool{}
+			for _, ep := range decodeEndpoints(nodeRow["endpoints_json"]) {
+				beforeIDs[ep.InboundID] = true
+			}
+			addedManaged := false
+			for _, ep := range endpoints {
+				if !beforeIDs[ep.InboundID] {
+					addedManaged = true
+					break
 				}
 			}
 			row := d.One("SELECT version,binding_json FROM node_management WHERE node_id=?", id)
@@ -160,8 +173,21 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			}
 			d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=excluded.binding_json,checked_at=excluded.checked_at", id, input.ExpectedVersion+1, string(canonical(binding)), now())
 			audit(d, "worker", "node_"+input.Kind, id, "节点维护完成，已保存回执与配置版本")
+			if addedManaged && input.Kind == "protocol_change" && input.Change != nil && input.Change.PublicHost != "" && integer(nodeRow["enabled"]) == 1 {
+				syncState := str(d.Value("SELECT state FROM node_config_snapshots WHERE node_id=?", id))
+				if syncState != "conflict" && syncState != "pending_restart" && syncState != "pending_sync" {
+					var opIDs []string
+					autoReconciledUsers, opIDs = reconcileNodeUsers(d, c, "worker", id, "新增订阅入口自动同步分组用户授权")
+					if len(opIDs) > 0 {
+						audit(d, "worker", "reconcile_node", id, "新增订阅入口自动同步分组用户授权")
+					}
+				}
+			}
 		}
 	})
+	if len(autoReconciledUsers) > 0 {
+		c.refreshAffectedUsers(autoReconciledUsers)
+	}
 	return result
 }
 func encodeNodeInput(c *Control, input NodeJobInput) string {
