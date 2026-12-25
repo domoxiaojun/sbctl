@@ -108,6 +108,22 @@ function syntheticAgent(agentBase, id, token, endpoints) {
         if (!candidate || req.node_id !== undefined) assert.equal(req.node_id, id)
         result = { ...observed, node_id: id, config, template_hash: template, config_hash: template,
           applied: true, external: false, node_revision: agent.latest?.node_revision ?? 0 }
+      } else if (command.action === 'protocols') {
+        result = {
+          node_id: id,
+          hash: observed.semantic_hash,
+          items: endpoints.map(ep => ({
+            inbound_id: ep.inbound_id,
+            tag: ep.tag,
+            protocol: ep.protocol,
+            port: ep.port,
+            managed: true,
+            enabled: true,
+            public_host: ep.server ?? '',
+            sni: ep.sni ?? '',
+            alpn: ep.alpn ?? [],
+          })),
+        }
       } else if (command.action === 'submit') {
         const document = req.request
         assert.equal(document.node_id, id)
