@@ -44,6 +44,27 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
         colorWarning: p.warning,
         colorSuccess: p.success,
         colorError: p.destructive,
+        ...(mode === 'light'
+          ? {
+              colorSuccessBg: '#edf7f1',
+              colorSuccessBorder: '#b7dfc8',
+              colorWarningBg: '#fef6eb',
+              colorWarningBorder: '#f2d3a2',
+              colorErrorBg: '#fdf0f3',
+              colorErrorBorder: '#f0bcc8',
+              colorInfoBg: '#f1effe',
+              colorInfoBorder: '#cdc6f7',
+            }
+          : {
+              colorSuccessBg: '#172821',
+              colorSuccessBorder: '#284a3b',
+              colorWarningBg: '#2b2216',
+              colorWarningBorder: '#523e22',
+              colorErrorBg: '#2c1720',
+              colorErrorBorder: '#59293b',
+              colorInfoBg: '#1f1e38',
+              colorInfoBorder: '#3b3766',
+            }),
         colorText: p.foreground,
         colorTextSecondary: p.mutedForeground,
         colorTextPlaceholder: p.mutedForeground,
@@ -67,8 +88,8 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
           headerColor: p.mutedForeground,
           rowHoverBg: p.accent,
           headerBorderRadius: 0,
-          cellPaddingBlockMD: 12,
-          cellPaddingInlineMD: 15,
+          cellPaddingBlockMD: 14,
+          cellPaddingInlineMD: 16,
         },
         Button: {
           defaultShadow: 'none', primaryShadow: 'none', primaryColor: p.primaryForeground,

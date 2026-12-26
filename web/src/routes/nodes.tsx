@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
-import { Alert, Button as AntButton, Card, Collapse, Progress, Segmented, Tag } from 'antd'
+import { Alert, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RefreshCw, Server, ShieldAlert, Trash2, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -420,10 +420,10 @@ function LedgerRecovery({ node, ledger, readError, showDetails, onViewStatus }: 
 }
 
 function HealthCard({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
-  return <Card size="small" className="min-w-0">
-    <h2 className="mb-2 flex items-center gap-2 text-sm font-medium text-muted-foreground"><Icon size={16} className="shrink-0 text-primary" aria-hidden />{title}</h2>
-    {children}
-  </Card>
+  return <section className="panel min-w-0 p-5 flex flex-col justify-between gap-2.5">
+    <h2 className="flex items-center gap-2 text-sm font-medium text-muted-foreground"><Icon size={16} className="shrink-0 text-primary" aria-hidden />{title}</h2>
+    <div className="space-y-2">{children}</div>
+  </section>
 }
 
 const syncStates: Record<Node['config_sync_state'], string> = {
@@ -442,7 +442,9 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
     onSuccess: async res => {
       const reachable = res.entries.filter(e => e.status === 'ok' && e.reachable).length
       const tcpTotal = res.entries.filter(e => e.status !== 'udp_skipped').length
-      toast.success(tcpTotal > 0 ? `入口延迟巡检完成：${reachable}/${tcpTotal} 可达` : '入口延迟巡检完成')
+      if (tcpTotal > 0) toast.success(`入口延迟巡检完成：${reachable}/${tcpTotal} 个 TCP 入口可达`)
+      else if (res.entries.length > 0) toast.info(`当前仅有 ${res.entries.length} 个 UDP 入口（跳过 TCP 测速）`)
+      else toast.warning('未发现可测速的代理入口，请先同步协议配置并核对节点公网地址')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node', n.id] }),
         client.invalidateQueries({ queryKey: ['node-probe-history', n.id] }),
@@ -454,8 +456,8 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
     },
   })
   const b = n.billing
-  return <div className="grid min-w-0 gap-4">
-    <div className="grid gap-3 sm:grid-cols-3">
+  return <div className="grid min-w-0 gap-5">
+    <div className="grid items-stretch gap-4 sm:grid-cols-3">
       <HealthCard title="节点连接" icon={Radio}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
@@ -478,8 +480,8 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
       </HealthCard>
     </div>
     <NodeProbeChart nodeId={n.id} active={active} />
-    <div className="grid min-w-0 gap-4 min-[1180px]:grid-cols-2">
-      <section id="node-sync" className="panel min-w-0 p-4 sm:p-5 space-y-3 scroll-mt-20" aria-label="节点资料">
+    <div className="grid min-w-0 items-stretch gap-5 min-[1180px]:grid-cols-2">
+      <section id="node-sync" className="panel min-w-0 p-5 sm:p-6 space-y-3 scroll-mt-20" aria-label="节点资料">
         <h2>节点资料</h2>
         <dl>
           <KeyValue label="节点 ID"><code className="wrap-anywhere">{n.id}</code></KeyValue>
@@ -511,7 +513,7 @@ function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolea
   const history = useQuery({
     queryKey: ['node-billing-history', node.id], queryFn: ({ signal }) => api.nodeBillingHistory(node.id, 6, signal), enabled: active && historyOpen,
   })
-  return <section className="panel min-w-0 p-4 sm:p-5 space-y-3" aria-label="节点流量账单">
+  return <section className="panel min-w-0 p-5 sm:p-6 space-y-3" aria-label="节点流量账单">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2>{b.source === 'host_interface' ? '宿主机网卡月用量' : '代理入口月用量'}</h2>
       <AntButton type="link" className="!px-0" onClick={onConfigure}>调整配额</AntButton>

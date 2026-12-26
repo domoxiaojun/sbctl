@@ -1,48 +1,64 @@
-import { Tag, Tooltip } from 'antd'
+import { Tooltip } from 'antd'
 import type { Schema } from '@/api/types'
 import { formatTime } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 type Probe = Schema['NodeEndpointProbe']
 type ProbeEntry = Schema['NodeEndpointProbeEntry']
+type Tone = 'good' | 'warn' | 'bad' | 'neutral'
 
-function latencyTagColor(ms: number): 'success' | 'warning' | 'error' {
-  if (ms < 150) return 'success'
-  if (ms < 350) return 'warning'
-  return 'error'
+function latencyTone(ms: number): Tone {
+  if (ms < 350) return 'good'
+  if (ms < 600) return 'warn'
+  return 'bad'
+}
+
+function LatencyPill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+  return (
+    <span
+      className={cn(
+        'inline-flex h-6 shrink-0 items-center rounded-md border px-2 text-xs font-normal leading-none tabular-nums whitespace-nowrap',
+        tone === 'good' && 'border-success/25 bg-success/8 text-success',
+        tone === 'warn' && 'border-warning/25 bg-warning/8 text-warning',
+        tone === 'bad' && 'border-destructive/25 bg-destructive/8 text-destructive',
+        tone === 'neutral' && 'border-border bg-muted text-muted-foreground',
+      )}
+    >
+      {children}
+    </span>
+  )
 }
 
 export function EndpointLatencyBadge({ entry, checkedAt }: { entry?: ProbeEntry; checkedAt?: string }) {
   if (!entry) return null
   if (entry.status === 'udp_skipped') {
     return (
-      <Tooltip title={`${entry.server}:${entry.port} 为 UDP 协议，主控不做 TCP 延迟探活${checkedAt ? ` · 检测于 ${formatTime(checkedAt, true)}` : ''}`}>
-        <Tag color="default" className="!m-0 text-[11px]">UDP</Tag>
+      <Tooltip title={`${entry.server}:${entry.port} 为 UDP 协议，主控不做 TCP 探活${checkedAt ? ` · 检测于 ${formatTime(checkedAt, true)}` : ''}`}>
+        <span><LatencyPill tone="neutral">UDP</LatencyPill></span>
       </Tooltip>
     )
   }
   if (entry.status === 'ok' && entry.reachable && entry.latency_ms !== null) {
     const detail = [
-      `${entry.server}:${entry.port}`,
-      `延迟 ${entry.latency_ms} ms`,
+      `主控 → ${entry.server}:${entry.port}`,
+      `TCP 连通耗时 ${entry.latency_ms} ms`,
       entry.tls_days_remaining !== undefined ? `TLS 剩余 ${entry.tls_days_remaining} 天` : '',
       checkedAt ? `检测于 ${formatTime(checkedAt, true)}` : '',
     ].filter(Boolean).join(' · ')
     return (
       <Tooltip title={detail}>
-        <Tag color={latencyTagColor(entry.latency_ms)} className="!m-0 tabular-nums text-[11px]">
-          {entry.latency_ms} ms
-        </Tag>
+        <span><LatencyPill tone={latencyTone(entry.latency_ms)}>{entry.latency_ms} ms</LatencyPill></span>
       </Tooltip>
     )
   }
   const detail = [
-    `${entry.server}:${entry.port}`,
+    `主控 → ${entry.server}:${entry.port}`,
     entry.error || '连接失败',
     checkedAt ? `检测于 ${formatTime(checkedAt, true)}` : '',
   ].filter(Boolean).join(' · ')
   return (
     <Tooltip title={detail}>
-      <Tag color="error" className="!m-0 text-[11px]">不可达</Tag>
+      <span><LatencyPill tone="bad">不可达</LatencyPill></span>
     </Tooltip>
   )
 }
@@ -54,7 +70,7 @@ export function NodeLatencySummaryBadge({ probe }: { probe?: Probe | null }) {
   const udpOnly = probe.entries.filter(e => e.status === 'udp_skipped')
 
   const tooltipText = [
-    `最近巡检：${formatTime(probe.checked_at, true)}`,
+    `主控侧最近巡检：${formatTime(probe.checked_at, true)}`,
     ...probe.entries.map(e => {
       if (e.status === 'ok' && e.reachable && e.latency_ms !== null) return `${e.tag} (${e.protocol.toUpperCase()}): ${e.latency_ms} ms`
       if (e.status === 'udp_skipped') return `${e.tag} (${e.protocol.toUpperCase()}): UDP`
@@ -64,28 +80,28 @@ export function NodeLatencySummaryBadge({ probe }: { probe?: Probe | null }) {
 
   if (reachable.length > 0) {
     const minMs = Math.min(...reachable.map(e => e.latency_ms ?? 0))
-    const color = unreachable.length > 0 ? 'warning' : latencyTagColor(minMs)
+    const tone: Tone = unreachable.length > 0 ? 'warn' : latencyTone(minMs)
     return (
       <Tooltip title={<span className="whitespace-pre-line text-xs">{tooltipText}</span>}>
-        <Tag color={color} className="!m-0 tabular-nums text-[11px]">
-          {minMs} ms{unreachable.length > 0 ? ` · ${unreachable.length} 异常` : ''}
-        </Tag>
+        <span>
+          <LatencyPill tone={tone}>
+            {minMs} ms{unreachable.length > 0 ? ` · ${unreachable.length} 异常` : ''}
+          </LatencyPill>
+        </span>
       </Tooltip>
     )
   }
   if (unreachable.length > 0) {
     return (
       <Tooltip title={<span className="whitespace-pre-line text-xs">{tooltipText}</span>}>
-        <Tag color="error" className="!m-0 text-[11px]">
-          不可达 ({unreachable.length})
-        </Tag>
+        <span><LatencyPill tone="bad">不可达 ({unreachable.length})</LatencyPill></span>
       </Tooltip>
     )
   }
   if (udpOnly.length > 0) {
     return (
       <Tooltip title={<span className="whitespace-pre-line text-xs">{tooltipText}</span>}>
-        <Tag color="default" className="!m-0 text-[11px]">UDP ({udpOnly.length})</Tag>
+        <span><LatencyPill tone="neutral">UDP ({udpOnly.length})</LatencyPill></span>
       </Tooltip>
     )
   }

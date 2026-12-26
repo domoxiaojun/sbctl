@@ -11,9 +11,9 @@ import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } fr
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
 
 export function SettingsHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
-  return <header className="flex flex-wrap items-start justify-between gap-3 border-b px-4 py-4 sm:px-5">
-    <div className="min-w-0"><h2>{title}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>
-    {action}
+  return <header className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4 sm:flex-nowrap sm:px-6">
+    <div className="min-w-0 flex-1"><h2>{title}</h2><p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p></div>
+    {action && <div className="shrink-0 pt-0.5">{action}</div>}
   </header>
 }
 

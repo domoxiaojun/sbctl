@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ArrowDownLeft, ArrowUpRight, Pause, Play, Radio } from 'lucide-react'
+import { Activity, ArrowDownLeft, ArrowUpRight, Download, Pause, Play, Radio } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -67,10 +67,16 @@ function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema
     connections: r => r.active_connections,
     bytes: r => BigInt(r.upload_bytes) + BigInt(r.download_bytes),
   }, r => r.name) : [], [rank, dimension, sort])
-  return <section className="min-w-0 space-y-2 border-t p-3 sm:p-4 xl:border-l xl:border-t-0" aria-label="实时活跃目标排行"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">活跃目标排行</h3><FilterSelect label="实时排行维度" value={dimension} onChange={v => update({ live_dimension: v === 'domains' ? undefined : 'destination_ips' })} options={[{ value: 'domains', label: '域名' }, { value: 'destination_ips', label: '目标 IP' }]} /></div>
+  return <section className="min-w-0 space-y-3 border-t p-4 sm:p-5 xl:border-l xl:border-t-0" aria-label="实时活跃目标排行">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="text-sm font-semibold">活跃目标排行</h3>
+      <div className="flex items-center gap-2">
+        {items.length > 0 && <Button size="sm" variant="outline" onClick={() => downloadTrafficCsv(liveRankingCsv(live, dimension), `sbctl-live-rank-${dimension}.csv`)}><Download size={13} />导出实时排行前 {items.length} 项</Button>}
+        <FilterSelect label="实时排行维度" triggerClassName="!h-8 !min-h-8 text-xs" value={dimension} onChange={v => update({ live_dimension: v === 'domains' ? undefined : 'destination_ips' })} options={[{ value: 'domains', label: '域名' }, { value: 'destination_ips', label: '目标 IP' }]} />
+      </div>
+    </div>
     {!rank?.sampled_nodes ? <p className="text-xs text-muted-foreground">暂无支持目标排行的有效节点采样。</p> : <>
-      <p className="text-xs text-muted-foreground">目标覆盖 {rank.sampled_nodes}/{live.expected_node_count} 台 · 速率覆盖 {rank.rate_nodes}/{live.expected_node_count} 台 · 可归属{domain ? '域名' : '路由目标 IP'}的活跃连接 {count} 条{truncated ? ` · ${truncated} 台仅上报部分候选` : ''}。点击列头可排序，点击目标可查看历史连接。</p>
-      {items.length > 0 && <Button size="sm" variant="ghost" onClick={() => downloadTrafficCsv(liveRankingCsv(live, dimension), `sbctl-live-rank-${dimension}.csv`)}>导出实时排行前 {items.length} 项</Button>}
+      <p className="text-xs leading-relaxed text-muted-foreground">目标覆盖 {rank.sampled_nodes}/{live.expected_node_count} 台 · 速率覆盖 {rank.rate_nodes}/{live.expected_node_count} 台 · 可归属{domain ? '域名' : '路由目标 IP'}的活跃连接 {count} 条{truncated ? ` · ${truncated} 台仅上报部分候选` : ''}。点击列头可排序，点击目标可查看历史连接。</p>
       {items.length ? <div className="max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-card"><tr className="border-b text-muted-foreground">
         <SortableTh column="name" label={domain ? '域名' : '路由目标 IP'} sort={sort} onSort={handleSort} defaultDir="asc" className="py-2 pr-2" />
         <SortableTh column="bps" label="上传 / 下载速率" sort={sort} onSort={handleSort} className="py-2 pr-2" />

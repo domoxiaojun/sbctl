@@ -84,14 +84,14 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const canTest = data.enabled && data.has_url && !urlInput.trim() && !clearUrl
   const subSettingsChanged = naming !== data.subscription_naming || rulePreset !== (data.subscription_rule_preset ?? 'balanced')
 
-  return <div className="grid items-start gap-4 xl:grid-cols-2">
-    <section className="panel" aria-label="告警推送通道">
+  return <div className="grid items-stretch gap-5 xl:grid-cols-2">
+    <section className="panel flex flex-col" aria-label="告警推送通道">
       <SettingsHeader
         title="告警推送通道"
-        description="节点离线、证书临期、入口不可达、订阅疑似泄露等告警实时推送。地址与密钥均经主密钥加密存储。"
-        action={<Tag color={data.enabled ? 'success' : 'default'} className="!m-0">{data.enabled ? '已开启' : '未开启'} · {sourceLabel}</Tag>}
+        description="节点离线、证书临期、入口不可达等告警实时推送，凭据均加密存储。"
+        action={<Tag color={data.enabled ? 'success' : 'default'} className="!m-0 whitespace-nowrap">{data.enabled ? '已开启' : '未开启'} · {sourceLabel}</Tag>}
       />
-      <form className="space-y-4 p-4 sm:p-5" onSubmit={e => { e.preventDefault(); setSaveNotice(''); saveMutation.mutate() }}>
+      <form className="flex-1 space-y-4 p-5 sm:p-6" onSubmit={e => { e.preventDefault(); setSaveNotice(''); saveMutation.mutate() }}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3.5 py-2.5">
           <div>
             <div className="text-sm font-medium">启用告警推送</div>
@@ -192,12 +192,12 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       </form>
     </section>
 
-    <section className="panel" aria-label="订阅节点命名方式">
+    <section className="panel flex flex-col" aria-label="订阅节点命名方式">
       <SettingsHeader
         title="订阅交付与分流策略"
-        description="控制客户端订阅节点的默认命名方式，以及完整客户端配置（clash.yaml / sing-box-profile.json）的默认分流规则。"
+        description="控制订阅节点命名与完整配置（clash.yaml / sing-box）分流规则。"
       />
-      <div className="space-y-5 p-4 sm:p-5">
+      <div className="flex-1 space-y-5 p-5 sm:p-6">
         <div className="space-y-2.5">
           <Label>订阅节点命名方式</Label>
           <Segmented

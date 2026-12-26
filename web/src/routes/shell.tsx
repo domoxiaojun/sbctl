@@ -237,7 +237,7 @@ function ConsoleLayout(account: AccountProps) {
             <kbd className="hide-small ml-1 rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
           </Button>
           {isDemo && <span className="console-preview-badge" title="数据与操作仅供演示，不连接服务器"><FlaskConical size={13} />演示环境<span className="sr-only">，数据与操作仅供演示，不连接服务器</span></span>}
-          <Button type="text" aria-label={themeLabel} title={themeLabel}
+          <Button type="text" className="!h-9 !w-9" aria-label={themeLabel} title={themeLabel}
             onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
             icon={resolvedTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />} />
         </div>

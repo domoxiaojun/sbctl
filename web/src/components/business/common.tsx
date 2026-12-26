@@ -113,9 +113,9 @@ export function useFilters() {
   return { filters, update }
 }
 
-export function FilterSelect({ label, value, onChange, options, icon }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[]; icon?: ReactNode }) {
+export function FilterSelect({ label, value, onChange, options, icon, triggerClassName }: { label: string; value: string; onChange: (value: string) => void; options: { value: string; label: string }[]; icon?: ReactNode; triggerClassName?: string }) {
   return <div className="filter-select-field"><Select value={value} onValueChange={next => { if (next !== null) onChange(next) }} items={options}>
-    <SelectTrigger aria-label={label} className="filter-select w-full">{icon}<SelectValue /></SelectTrigger>
+    <SelectTrigger aria-label={label} className={`filter-select w-full${triggerClassName ? ` ${triggerClassName}` : ''}`}>{icon}<SelectValue /></SelectTrigger>
     <SelectContent align="start" alignItemWithTrigger={false}>{options.map(option => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
   </Select></div>
 }
@@ -224,7 +224,7 @@ export function Pagination({ data, onChange, showPageSize = false }: { data: { p
     {showPageSize && pages > 1 && (
       <Input
         aria-label="跳转页码"
-        className="h-8 w-14 px-2 text-center text-xs tabular-nums"
+        className="h-9 w-16 px-2 text-center text-xs tabular-nums"
         inputMode="numeric"
         placeholder="页码"
         value={jumpInput}

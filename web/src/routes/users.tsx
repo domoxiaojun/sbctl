@@ -76,7 +76,7 @@ function UserLimit({ user, evaluatedAt }: { user: User; evaluatedAt: number }) {
 
 function AccessLink({ user, search }: { user: User; search: Filters }) {
   return <Link to="/users/$userId" params={{ userId: user.id }} search={{ ...search, user_view: 'access' }}
-    className="inline-flex min-h-9 items-center gap-1.5 rounded-sm text-sm font-medium text-primary hover:underline"
+    className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-primary hover:bg-primary/5 hover:underline whitespace-nowrap"
     aria-label={'访问与交付：' + user.display_name}>访问与交付 <ChevronRight size={14} aria-hidden="true" /></Link>
 }
 
@@ -336,7 +336,7 @@ function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean }) {
   const canQuickEdit = !stale && !user.archived && user.status !== 'disabled'
 
   return (
-    <section className="panel p-4 sm:p-5 space-y-4" aria-labelledby={titleId}>
+    <section className="panel p-5 sm:p-6 space-y-5" aria-labelledby={titleId}>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 id={titleId}>已授权节点与协议</h2>
@@ -352,12 +352,12 @@ function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean }) {
       </div>
 
       {groupedActive.size > 0 || emptyGroupNodes.length > 0 ? (
-        <div className="grid gap-3 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2">
           {[...groupedActive.values()].map(group => {
             const nodeObj = nodesQuery.data?.find(n => n.id === group.node_id)
             const unmanaged = nodeObj ? unmanagedProxyInboundsCount(nodeObj) : 0
             return (
-              <div key={group.node_id} className="rounded-lg border bg-muted/15 p-3.5 space-y-2.5">
+              <div key={group.node_id} className="rounded-xl border bg-muted/15 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Link
                     to="/nodes/$nodeId"
@@ -465,12 +465,12 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
   const hasQuota = user.quota_limit_bytes !== '0'
   const quota = user.quota_used_percent
   const usageKnown = user.quota_state !== 'unknown'
-  return <div className="space-y-4">
-    <div className="grid items-start gap-4 lg:grid-cols-2">
-      <section className="panel p-4 sm:p-5" aria-labelledby={infoTitle}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+  return <div className="space-y-5">
+    <div className="grid items-stretch gap-5 lg:grid-cols-2">
+      <section className="panel flex flex-col p-5 sm:p-6" aria-labelledby={infoTitle}>
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           <h2 id={infoTitle}>用户信息</h2>
-          {!stale && <EditUserButton user={user} />}
+          {!stale && <EditUserButton user={user} size="sm" />}
         </div>
         <Descriptions className="mt-5" layout="vertical" size="small" column={{ xs: 1, sm: 2 }}
           items={[
@@ -481,10 +481,10 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
             { key: 'nodes', label: '可用节点', children: user.node_count + ' 个' },
             { key: 'subscription', label: '订阅状态', children: <StatusBadge status={user.subscription_state} /> },
           ]} />
-        <div className="mt-4 border-t pt-3"><AccessLink user={user} search={search} /></div>
+        <div className="mt-auto border-t pt-3.5"><AccessLink user={user} search={search} /></div>
       </section>
-      <section className="panel p-4 sm:p-5" aria-labelledby={usageTitle}>
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section className="panel flex flex-col p-5 sm:p-6" aria-labelledby={usageTitle}>
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
           <h2 id={usageTitle}>有效期与配额</h2>
           {usageKnown && !stale && !user.archived && <ResetUserQuotaButton user={user} />}
         </div>

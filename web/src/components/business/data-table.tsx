@@ -43,7 +43,8 @@ export function DataTable<T extends object>({ data, columns, rowId, selectedRowI
       'aria-sort': sort?.key === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
     }) : undefined,
     render: (_: unknown, record: T) => column.render(record),
-    width: column.id === 'select' ? 60 : column.id === 'detail' ? 48 : undefined,
+    align: column.id === 'select' ? 'center' : undefined,
+    width: column.id === 'select' ? 56 : column.id === 'detail' ? 48 : undefined,
   })), [columns, sort])
 
   if (!data.length) return <DataState />

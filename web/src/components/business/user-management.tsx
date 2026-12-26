@@ -25,7 +25,7 @@ function useUserRefresh() {
   const client = useQueryClient()
   return async () => { await Promise.all(['users', 'user', 'user-audit', 'subscription', 'alerts', 'overview'].map(key => client.invalidateQueries({ queryKey: [key] }))) }
 }
-export function EditUserButton({ user, compact = false }: { user: User; compact?: boolean }) {
+export function EditUserButton({ user, compact = false, size }: { user: User; compact?: boolean; size?: 'sm' | 'default' }) {
   const [open, setOpen] = useState(false)
   const [name, setName] = useState(user.display_name)
   const [note, setNote] = useState(user.note)
@@ -61,7 +61,7 @@ export function EditUserButton({ user, compact = false }: { user: User; compact?
   return <>
     <Button
       variant="outline"
-      size={compact ? 'sm' : 'default'}
+      size={size ?? (compact ? 'sm' : 'default')}
       aria-label={compact ? `编辑用户：${user.display_name}` : undefined}
       onClick={openEditor}
     ><Pencil size={14} />编辑</Button>

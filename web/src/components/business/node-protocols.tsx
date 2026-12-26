@@ -33,9 +33,12 @@ export function NodeProtocols({ node }: { node: Node }) {
     onSuccess: async res => {
       const reachable = res.entries.filter(e => e.status === 'ok' && e.reachable).length
       const tcpTotal = res.entries.filter(e => e.status !== 'udp_skipped').length
-      toast.success(tcpTotal > 0 ? `入口延迟巡检完成：${reachable}/${tcpTotal} 个 TCP 入口可达` : `入口延迟巡检完成（共 ${res.entries.length} 个入口）`)
+      if (tcpTotal > 0) toast.success(`入口延迟巡检完成：${reachable}/${tcpTotal} 个 TCP 入口可达`)
+      else if (res.entries.length > 0) toast.info(`当前仅有 ${res.entries.length} 个 UDP 入口（跳过 TCP 测速）`)
+      else toast.warning('未发现可测速的代理入口，请先点击「读取协议配置」并核对节点公网地址')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node', node.id] }),
+        client.invalidateQueries({ queryKey: ['node-probe-history', node.id] }),
         client.invalidateQueries({ queryKey: ['nodes'] }),
         client.invalidateQueries({ queryKey: ['node-config', node.id] }),
       ])
@@ -113,7 +116,7 @@ export function NodeProtocols({ node }: { node: Node }) {
   ]
   const protocolJob = !unreadId && job.data && ['protocols', 'protocol_change', 'verify_inbounds'].includes(job.data.kind) ? job.data : null
   return <section className="panel overflow-hidden" aria-labelledby="node-protocols-heading">
-    <div className="p-5 space-y-4">
+    <div className="p-5 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="node-protocols-heading">协议入口</h2>
@@ -157,7 +160,7 @@ export function NodeProtocols({ node }: { node: Node }) {
             ? (protocolJob.message || '执行失败，请检查节点连接或前往「管理任务」查看原因。')
             : (protocolJob.message || '正在向节点下发并验证配置，请稍候…')}</span>
       </div>}
-      <div className="flex flex-wrap gap-2"><div className="relative grow basis-48"><Search className="absolute left-3 top-3.5 text-muted-foreground" size={16} /><Input className="pl-9 min-h-11" aria-label="搜索协议入口" placeholder="搜索入口标签、协议或端口" value={q} onChange={e => { setQ(e.target.value); setPage(1) }} /></div><div className="grow sm:grow-0 basis-40"><FilterSelect label="入口协议类型" value={protocol} onChange={v => { setProtocol(v); setPage(1) }} options={[{ value: 'all', label: '全部协议' }, ...protocols.map(p => ({ value: p, label: p.toUpperCase() }))]} /></div>{(q || protocol !== 'all') && <Button variant="ghost" className="min-h-11" onClick={() => { setQ(''); setProtocol('all'); setPage(1) }}>清除筛选</Button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><div className="relative grow basis-48"><Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} /><Input className="pl-9 h-10" aria-label="搜索协议入口" placeholder="搜索入口标签、协议或端口" value={q} onChange={e => { setQ(e.target.value); setPage(1) }} /></div><div className="grow sm:grow-0 basis-40"><FilterSelect label="入口协议类型" value={protocol} onChange={v => { setProtocol(v); setPage(1) }} options={[{ value: 'all', label: '全部协议' }, ...protocols.map(p => ({ value: p, label: p.toUpperCase() }))]} /></div>{(q || protocol !== 'all') && <Button variant="ghost" className="h-10" onClick={() => { setQ(''); setProtocol('all'); setPage(1) }}>清除筛选</Button>}</div>
     </div>
     {rows.length ? <>
       <div className="desktop-table"><DataTable data={visible} columns={columns} rowId={itemKey} selectedRowId={selectedId} onRowClick={toggleSelected} /></div>

@@ -48,8 +48,8 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
   }, [query.data])
 
   return (
-    <section className="panel min-w-0 p-4 sm:p-5 space-y-3" aria-label="24 小时延迟与可达趋势">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <section className="panel min-w-0 p-5 sm:p-6 space-y-4" aria-label="24 小时延迟与可达趋势">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="flex items-center gap-1.5">
@@ -57,7 +57,7 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
               24 小时入口延迟趋势
             </h2>
             {summary.avgMs !== null && (
-              <Tag color={summary.avgMs > 150 ? 'warning' : 'success'} className="!m-0 tabular-nums">
+              <Tag color={summary.avgMs > 350 ? 'warning' : 'success'} className="!m-0 tabular-nums">
                 均值 {summary.avgMs} ms
               </Tag>
             )}
@@ -70,8 +70,8 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
               </Tag>
             )}
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            后台 Worker 每 15 分钟自动巡检一次 TCP 入口延迟并保留近 48 小时记录；连续 2 次全入口不可达自动触发高危告警。
+          <p className="mt-1.5 text-xs text-muted-foreground">
+            后台每 15 分钟巡检一次主控到节点所有活跃 TCP 代理入口的连通耗时（保留 48 小时）；连续 2 次全不可达自动告警。
           </p>
         </div>
         <AntButton

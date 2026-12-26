@@ -79,9 +79,10 @@ export default function UsagePage() {
   const subViews = isRealtime ? realtimeSubViews : statsSubViews
   return <div className="min-w-0">
     <PageHeader title="流量统计" description="查看实时速率与活跃连接，或按节点、授权用户与历史连接统计用量。" />
-    <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-border">
       <WorkspaceTabs
         label="流量视图"
+        className="!mb-0 !border-b-0"
         value={topTab}
         options={topTrafficTabs}
         onChange={next => {
@@ -89,7 +90,7 @@ export default function UsagePage() {
           if (next === 'stats' && isRealtime) update({ traffic_view: 'ledger' })
         }}
       />
-      <nav aria-label={isRealtime ? '实时模式' : '统计维度'} className="flex flex-wrap items-center gap-1 rounded-lg border bg-card p-1">
+      <nav aria-label={isRealtime ? '实时模式' : '统计维度'} className="mb-1.5 flex flex-wrap items-center gap-1 rounded-lg border bg-card p-1">
         {subViews.map(option => (
           <Button
             key={option.value}
@@ -105,7 +106,7 @@ export default function UsagePage() {
         ))}
       </nav>
     </div>
-    <section ref={viewContainer} className="mt-4 min-w-0 space-y-4 rounded-md focus-visible:outline-2 focus-visible:outline-ring scroll-mt-20" tabIndex={-1} aria-label={trafficViews.find(option => option.value === view)?.label}>
+    <section ref={viewContainer} className="min-w-0 space-y-5 rounded-md focus-visible:outline-2 focus-visible:outline-ring scroll-mt-20" tabIndex={-1} aria-label={trafficViews.find(option => option.value === view)?.label}>
       {view !== 'ledger' && <section aria-label="分析范围" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2 sm:px-4">
         <TrafficNodeSelector nodes={inventory.data ?? []} node={search.node} onChange={node => {
           if (node !== search.node) update({ node, local_user: undefined })
