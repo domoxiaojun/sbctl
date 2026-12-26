@@ -136,9 +136,15 @@ func (w *Worker) refreshNodeCatalog(id string, link NodeConnection) {
 }
 
 func (w *Worker) SyncProtocolCatalogs() {
+	w.syncProtocolCatalogs(nil)
+}
+
+func (w *Worker) syncProtocolCatalogs(skip map[string]bool) {
 	var nodes []M
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-		nodes = d.Rows(`SELECT n.id,n.connection_json,cs.updated_at AS snapshot_updated_at,cs.state AS sync_state,nc.checked_at AS catalog_checked_at,a.state AS agent_state,a.last_seen AS agent_last_seen
+		nodes = d.Rows(`SELECT n.id,n.connection_json,cs.updated_at AS snapshot_updated_at,cs.state AS sync_state,nc.checked_at AS catalog_checked_at,a.state AS agent_state,a.last_seen AS agent_last_seen,
+EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=n.id AND o.state<>'done') AS has_pending_outbox,
+EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=n.id AND j.state IN ('queued','running')) AS has_active_job
 FROM nodes n
 LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id
 LEFT JOIN node_catalog nc ON nc.node_id=n.id
@@ -150,6 +156,9 @@ ORDER BY n.id`)
 	var wg sync.WaitGroup
 	for _, n := range nodes {
 		id := str(n["id"])
+		if skip[id] || integer(n["has_pending_outbox"]) > 0 || integer(n["has_active_job"]) > 0 {
+			continue
+		}
 		if isAgent && !agentOnline(str(n["agent_state"]), str(n["agent_last_seen"])) {
 			continue
 		}
@@ -159,6 +168,9 @@ ORDER BY n.id`)
 		}
 		catalogChecked := str(n["catalog_checked_at"])
 		snapshotUpdated := str(n["snapshot_updated_at"])
+		if isAgent && snapshotUpdated == "" {
+			continue
+		}
 		if catalogChecked != "" && (snapshotUpdated == "" || catalogChecked >= snapshotUpdated) {
 			continue
 		}
@@ -180,6 +192,10 @@ ORDER BY n.id`)
 }
 
 func (w *Worker) SyncConfigSnapshots() {
+	w.syncConfigSnapshots()
+}
+
+func (w *Worker) syncConfigSnapshots() map[string]bool {
 	var nodes []M
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
 		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.runtime_epoch,cs.checked_at,cs.state,cs.error_code,a.state AS agent_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id")
@@ -190,6 +206,8 @@ func (w *Worker) SyncConfigSnapshots() {
 	legacyCutoff := nowMinus(5 * 60)
 	sem := make(chan struct{}, 4)
 	var wg sync.WaitGroup
+	var unreachableMu sync.Mutex
+	unreachable := map[string]bool{}
 	for _, n := range nodes {
 		id := str(n["id"])
 		if isAgent && !agentOnline(str(n["agent_state"]), str(n["agent_last_seen"])) {
@@ -222,6 +240,11 @@ func (w *Worker) SyncConfigSnapshots() {
 				w.syncNodeConfig(nodeID, link)
 			}); err != nil {
 				code := PublicFault(err).Code
+				if code == "NODE_UNREACHABLE" || code == "LOCK_BUSY" || code == "NODE_BUSY" {
+					unreachableMu.Lock()
+					unreachable[nodeID] = true
+					unreachableMu.Unlock()
+				}
 				if code != "LOCK_BUSY" && code != "NODE_BUSY" && code != "NODE_UNREACHABLE" {
 					if dbErr := Attempt(func() {
 						transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
@@ -236,6 +259,7 @@ func (w *Worker) SyncConfigSnapshots() {
 		}(id, str(n["connection_json"]))
 	}
 	wg.Wait()
+	return unreachable
 }
 func syncContext(d *DB, id string) string {
 	return digest(M{"users": d.Rows("SELECT c.id,c.generation,c.fingerprint,c.revoked,u.status,u.revision FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.node_id=? ORDER BY c.id", id), "template": d.Value("SELECT template_hash FROM nodes WHERE id=?", id)})

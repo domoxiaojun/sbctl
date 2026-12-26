@@ -371,10 +371,11 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				go func() {
 					defer func() { syncDone <- struct{}{} }()
 					defer recoverRuntimePanic("config_sync")
-					if err := Attempt(w.SyncConfigSnapshots); err != nil {
+					var unreachable map[string]bool
+					if err := Attempt(func() { unreachable = w.syncConfigSnapshots() }); err != nil {
 						logInternalError("config_sync", err)
 					}
-					if err := Attempt(w.SyncProtocolCatalogs); err != nil {
+					if err := Attempt(func() { w.syncProtocolCatalogs(unreachable) }); err != nil {
 						logInternalError("protocol_catalog_sync", err)
 					}
 				}()
