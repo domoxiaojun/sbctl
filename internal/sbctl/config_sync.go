@@ -182,8 +182,6 @@ ORDER BY n.id`)
 			defer recoverRuntimePanic("protocol_catalog_sync_node")
 			_ = Attempt(func() {
 				link := parseConnection(object([]byte(rawConnection)))
-				unlock := w.nodeLock(nodeID)
-				defer unlock()
 				w.refreshNodeCatalog(nodeID, link)
 			})
 		}(id, str(n["connection_json"]))
@@ -265,16 +263,19 @@ func syncContext(d *DB, id string) string {
 	return digest(M{"users": d.Rows("SELECT c.id,c.generation,c.fingerprint,c.revoked,u.status,u.revision FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.node_id=? ORDER BY c.id", id), "template": d.Value("SELECT template_hash FROM nodes WHERE id=?", id)})
 }
 func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
-	unlock := w.nodeLock(id)
-	defer unlock()
 	var base string
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) { base = syncContext(d, id) })
+	// Fetch the read-only config_snapshot before acquiring nodeLock so an
+	// unreachable agent timing out here cannot starve credential delivery or
+	// revocation on the same node.
 	response := w.Transport.Call(link, M{"action": "config_snapshot", "node_id": id}, false)
 	snap := parseNodeSnapshot(response)
 	_, reportsApplied := response["applied"]
 	if snap.NodeID != id {
 		fail("NODE_IDENTITY", "配置快照节点不一致", 409)
 	}
+	unlock := w.nodeLock(id)
+	defer unlock()
 	c := w.Control
 	var plan configSyncPlan
 	var sequenceFault *Fault
@@ -322,6 +323,9 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 				work = true
 				state = "pending_sync"
 			} else if !snap.External {
+				if snap.TemplateHash != str(d.Value("SELECT template_hash FROM nodes WHERE id=?", id)) && base != syncContext(d, id) {
+					fail("CONFIG_CHANGED", "同步期间中心授权已变化，重新读取", 409)
+				}
 				state = "synced"
 				d.Exec("UPDATE nodes SET template_hash=? WHERE id=?", snap.TemplateHash, id)
 			} else if base != syncContext(d, id) {
