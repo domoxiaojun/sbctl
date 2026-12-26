@@ -36,6 +36,7 @@ func grantChange(t *testing.T, c *Control, id string, groups ...string) (UpdateG
 }
 
 func TestGrantsUnionPreservesCredentialsAndSubscription(t *testing.T) {
+	t.Parallel()
 	c, w, f, id := grantControl(t)
 	old := f.Requests[0]
 	link := c.SubscriptionLink("admin", "grants-link-000001", id)
@@ -79,6 +80,7 @@ func TestGrantsUnionPreservesCredentialsAndSubscription(t *testing.T) {
 }
 
 func TestGrantsRevokeBeforeAddAndReaddUsesNewSecrets(t *testing.T) {
+	t.Parallel()
 	c, w, f, id := grantControl(t)
 	old := f.Requests[0].Users
 	tok := strings.Split(str(c.SubscriptionLink("admin", "grants-link-000001", id)["url"]), "/")[4]
@@ -137,6 +139,7 @@ func TestGrantsRevokeBeforeAddAndReaddUsesNewSecrets(t *testing.T) {
 }
 
 func TestGrantsPreviewConflictAndValidationDoNotMutate(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"membership", "binding", "missing-hash", "stale", "unchanged", "disabled", "busy", "empty", "unknown", "reason"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, _, _, id := grantControl(t)
@@ -180,6 +183,7 @@ func TestGrantsPreviewConflictAndValidationDoNotMutate(t *testing.T) {
 }
 
 func TestGrantsPublicationFailureDoesNotBlockRevocation(t *testing.T) {
+	t.Parallel()
 	c, w, f, id := grantControl(t)
 	req, _ := grantChange(t, c, id, "grp_sg")
 	index := filepath.Join(c.Settings.PublicDir, "index.json")
@@ -202,6 +206,7 @@ func TestGrantsPublicationFailureDoesNotBlockRevocation(t *testing.T) {
 }
 
 func TestGrantsConcurrentReplayAndDisableSupersedes(t *testing.T) {
+	t.Parallel()
 	c, w, f, id := grantControl(t)
 	req, _ := grantChange(t, c, id, "grp_sg")
 	var wg sync.WaitGroup
@@ -255,6 +260,7 @@ func TestGrantsCLIUsesPreviewAndFixedRequestKey(t *testing.T) {
 }
 
 func TestGrantsPendingRemovalSurvivesNextIntent(t *testing.T) {
+	t.Parallel()
 	c, w, f, id := grantControl(t)
 	req, _ := grantChange(t, c, id, "grp_sg")
 	old := c.UpdateGrants("admin", "grants-update-001", id, req)

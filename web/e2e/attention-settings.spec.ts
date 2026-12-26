@@ -25,7 +25,7 @@ for (const width of [375, 1440]) test(`总览区分实际待处理告警和不�
   await expect(attention).not.toContainText(data.alerts[2].title)
   await expect(attention).not.toContainText('未完成的新任务')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: info.outputPath(`attention-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath(`attention-${width}.png`), fullPage: true })
 
   await attention.getByRole('link', { name: /禁用用户 · 远山/ }).click()
   await expect(page).toHaveURL(/\/operations\/op-demo-001\?status=partial$/)
@@ -97,7 +97,7 @@ test('设置链接可刷新直达，安全流程仍校验密码与动态码', as
   await expect(totp.getByText('请立即保存以下一次性备用恢复码')).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }))
-  await page.screenshot({ path: info.outputPath('settings-security-375.png'), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('settings-security-375.png'), fullPage: true })
 
   await nav.getByRole('link', { name: '界面偏好' }).click()
   await expect(page).toHaveURL(/settings_view=preferences/)

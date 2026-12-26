@@ -307,8 +307,24 @@ func (m *metricsRegistry) writeSubscriptionMetrics(store PublicStore) {
 
 func exportSubscriptionMetrics(ctx context.Context, store PublicStore) {
 	defer recoverRuntimePanic("subscription_metrics")
+	var lastPayload string
+	var lastWrite time.Time
 	for {
-		if err := Attempt(func() { globalMetrics.writeSubscriptionMetrics(store) }); err != nil {
+		if err := Attempt(func() {
+			snapshot := subscriptionMetrics{At: time.Now().Unix(), Requests: map[string]uint64{}, Dropped: globalMetrics.accessDrops.Load()}
+			globalMetrics.mu.Lock()
+			for key, count := range globalMetrics.subReqs {
+				snapshot.Requests[key] = count
+			}
+			globalMetrics.mu.Unlock()
+			sig := string(canonical(M{"requests": snapshot.Requests, "dropped": snapshot.Dropped}))
+			if sig == lastPayload && !lastWrite.IsZero() && time.Since(lastWrite) < 10*time.Second {
+				return
+			}
+			atomicWrite(filepath.Join(store.accessDir(), ".metrics.json"), canonical(snapshot), 0644)
+			lastPayload = sig
+			lastWrite = time.Now()
+		}); err != nil {
 			logInternalError("subscription_metrics", err)
 		}
 		if stopped(ctx, 5*time.Second) {

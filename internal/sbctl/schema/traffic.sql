@@ -17,10 +17,13 @@ CREATE TABLE IF NOT EXISTS history_days (
  node_id TEXT NOT NULL, day TEXT NOT NULL, document TEXT NOT NULL, dirty INTEGER NOT NULL DEFAULT 1,
  PRIMARY KEY(node_id, day)
 );
+CREATE INDEX IF NOT EXISTS history_days_dirty ON history_days(node_id,day) WHERE dirty=1;
 CREATE TABLE IF NOT EXISTS history_hours (
  node_id TEXT NOT NULL, hour TEXT NOT NULL, document TEXT NOT NULL, dirty INTEGER NOT NULL DEFAULT 1,
  PRIMARY KEY(node_id, hour)
 );
+CREATE INDEX IF NOT EXISTS history_hours_dirty ON history_hours(node_id,hour) WHERE dirty=1;
+CREATE INDEX IF NOT EXISTS history_hours_hour ON history_hours(hour);
 CREATE TABLE IF NOT EXISTS connections (
  node_id TEXT NOT NULL, connection_id TEXT NOT NULL, inbound_id TEXT NOT NULL DEFAULT '', inbound_tag TEXT NOT NULL DEFAULT '',
  inbound_type TEXT NOT NULL DEFAULT '', network TEXT NOT NULL DEFAULT '', domain TEXT NOT NULL DEFAULT '',
@@ -33,7 +36,9 @@ CREATE TABLE IF NOT EXISTS connections (
  PRIMARY KEY(node_id, connection_id)
 );
 CREATE INDEX IF NOT EXISTS traffic_connections_started ON connections(started_at);
+CREATE INDEX IF NOT EXISTS traffic_connections_started_order ON connections(started_at DESC,connection_id DESC,node_id DESC);
 CREATE INDEX IF NOT EXISTS traffic_connections_node_started ON connections(node_id,started_at DESC);
+CREATE INDEX IF NOT EXISTS traffic_connections_node_started_order ON connections(node_id,started_at DESC,connection_id DESC);
 CREATE INDEX IF NOT EXISTS traffic_connections_source_ip_time ON connections(source_ip,started_at) WHERE source_ip<>'';
 CREATE INDEX IF NOT EXISTS traffic_connections_ip_time ON connections(destination_ip,started_at) WHERE destination_ip<>'';
 CREATE INDEX IF NOT EXISTS traffic_connections_port_time ON connections(destination_port,started_at) WHERE destination_port>0;

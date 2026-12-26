@@ -37,6 +37,7 @@ func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) 
 	}
 	if maxRows > 0 {
 		trimmed := false
+		maxTrimmedStarted := ""
 		for {
 			var excess int64
 			transaction(t.Path, false, func(d *DB) {
@@ -49,17 +50,30 @@ func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) 
 				break
 			}
 			var deleted int64
+			var batchMax string
 			transaction(t.Path, true, func(d *DB) {
+				batchMax = str(d.Value("SELECT coalesce(max(started_at),'') FROM (SELECT started_at FROM connections ORDER BY started_at,rowid LIMIT ?)", excess))
 				deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections ORDER BY started_at,rowid LIMIT ?)", excess)
 			})
 			totalDeleted += deleted
-			trimmed = trimmed || deleted > 0
+			if deleted > 0 {
+				trimmed = true
+				if batchMax > maxTrimmedStarted {
+					maxTrimmedStarted = batchMax
+				}
+			}
 			if deleted == 0 {
 				break
 			}
 		}
 		if trimmed {
-			purgeCachedConnectionGroups(t.Path, at.AddDate(100, 0, 0))
+			purgeCutoff := at.AddDate(100, 0, 0)
+			if maxTrimmedStarted != "" {
+				if parsed, err := time.Parse(time.RFC3339Nano, maxTrimmedStarted); err == nil {
+					purgeCutoff = parsed.Add(time.Nanosecond)
+				}
+			}
+			purgeCachedConnectionGroups(t.Path, purgeCutoff)
 		}
 	}
 	hourCutoff := at.UTC().AddDate(0, 0, -hourlyRetentionDays).Format(hourKey)
@@ -96,7 +110,7 @@ func (t Traffic) maintainConnectionRetention(ctx context.Context, days int, maxR
 		if err := Attempt(func() { t.pruneConnectionHistoryWithCap(days, capRows, time.Now()) }); err != nil {
 			logInternalError("connection_retention", err)
 		}
-		if stopped(ctx, time.Minute) {
+		if stopped(ctx, 10*time.Minute) {
 			return
 		}
 	}

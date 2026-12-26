@@ -3,6 +3,7 @@ package sbctl
 import "testing"
 
 func TestDeleteArchivedUsersAndHistory(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	transport := &fakeTransport{}
 	w := NewWorker(c, transport)
@@ -84,6 +85,7 @@ func TestDeleteArchivedUsersAndHistory(t *testing.T) {
 }
 
 func TestDeleteUsersBatchIsAtomic(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, &fakeTransport{})
 	for _, name := range []string{"a", "b"} {

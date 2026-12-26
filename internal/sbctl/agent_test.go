@@ -60,6 +60,7 @@ func testCredential() Credential {
 	return Credential{"usr_alice", "anytls", "cred_alice", 1, "alice-password", nil, 0, ""}
 }
 func TestNodeRevocationAndReplay(t *testing.T) {
+	t.Parallel()
 	a, e := testAgent(t)
 	c := testCredential()
 	original := agentRequest(a, 1, []Credential{c}, nil)
@@ -97,6 +98,7 @@ func TestNodeRevocationAndReplay(t *testing.T) {
 }
 
 func TestNodeSupersedesOlderAcceptedRequest(t *testing.T) {
+	t.Parallel()
 	a, _ := testAgent(t)
 	a.Accept(agentRequest(a, 1, []Credential{testCredential()}, nil))
 	a.Accept(agentRequest(a, 2, []Credential{testCredential()}, nil))
@@ -107,6 +109,7 @@ func TestNodeSupersedesOlderAcceptedRequest(t *testing.T) {
 	})
 }
 func TestNodeInitializeRepairsHistoricalSupersededRequest(t *testing.T) {
+	t.Parallel()
 	a, e := testAgent(t)
 	a.Accept(agentRequest(a, 1, []Credential{testCredential()}, nil))
 	a.Accept(agentRequest(a, 2, []Credential{testCredential()}, nil))
@@ -125,6 +128,7 @@ func TestNodeInitializeRepairsHistoricalSupersededRequest(t *testing.T) {
 	})
 }
 func TestNodeEnableUsesNewGenerationAndRetainsRevocations(t *testing.T) {
+	t.Parallel()
 	a, _ := testAgent(t)
 	old := testCredential()
 	a.Accept(agentRequest(a, 1, []Credential{old}, nil))
@@ -145,6 +149,7 @@ func TestNodeEnableUsesNewGenerationAndRetainsRevocations(t *testing.T) {
 }
 
 func TestNodeFailedRevocationPolicy(t *testing.T) {
+	t.Parallel()
 	for _, policy := range []string{"stop", "preserve"} {
 		t.Run(policy, func(t *testing.T) {
 			a, e := testAgent(t)
@@ -165,6 +170,7 @@ func TestNodeFailedRevocationPolicy(t *testing.T) {
 	}
 }
 func TestNodeResumesWithoutSecondRestart(t *testing.T) {
+	t.Parallel()
 	a, e := testAgent(t)
 	a.Accept(agentRequest(a, 1, []Credential{testCredential()}, nil))
 	e.crash = true
@@ -182,6 +188,7 @@ func TestNodeResumesWithoutSecondRestart(t *testing.T) {
 	}
 }
 func TestNodeRejectsLostState(t *testing.T) {
+	t.Parallel()
 	a, _ := testAgent(t)
 	a.Guard(false, "", 0)
 	check(os.Remove(a.DBPath))
@@ -189,6 +196,7 @@ func TestNodeRejectsLostState(t *testing.T) {
 }
 
 func TestNodeMigratesLegacyGuardManifest(t *testing.T) {
+	t.Parallel()
 	a, _ := testAgent(t)
 	path := filepath.Join(a.Settings.SafetyDir, "manifest")
 	atomicWrite(path, []byte("allowed\n"+strings.Repeat("a", 64)+"\n7\n"), 0644)
@@ -199,6 +207,7 @@ func TestNodeMigratesLegacyGuardManifest(t *testing.T) {
 }
 
 func TestVerifyConfigCredentialsChecksActiveAndRevocations(t *testing.T) {
+	t.Parallel()
 	a, _ := testAgent(t)
 	activePath := filepath.Join(a.Settings.ConfigDir, "config.json")
 	tuicUUID := "d754b796-4d5c-4b91-83e9-5f2951e85c97"

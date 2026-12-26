@@ -185,7 +185,6 @@ func (c *Control) remember(d *DB, actor, key, path string, body, result any, sta
 	if secret {
 		v = "enc:" + c.Vault.Encrypt(result)
 	}
-	d.Exec("DELETE FROM idempotency WHERE created_at<?", nowMinus(7*86400))
 	d.Exec("INSERT INTO idempotency VALUES (?,?,?,?,?,?,?,?)", actor, key, "POST", path, digest(body), v, status, now())
 }
 func unique(in []string) []string {
@@ -216,18 +215,6 @@ func groupNodes(d *DB, groups []string) []M {
 		fail("GROUP_UNKNOWN", "节点组不存在")
 	}
 	return d.Rows("SELECT DISTINCT n.* FROM nodes n JOIN group_nodes g ON g.node_id=n.id WHERE g.group_id IN ("+q+") AND n.enabled=1 ORDER BY n.id", args...)
-}
-func targets(d *DB, groups []string) []M {
-	eligible := []M{}
-	for _, node := range groupNodes(d, groups) {
-		if len(grantableEndpoints(d, node)) > 0 {
-			eligible = append(eligible, node)
-		}
-	}
-	if len(eligible) == 0 {
-		fail("GRANT_EMPTY", "所选节点组没有通过当前配置验证的授权入口")
-	}
-	return eligible
 }
 func shadowsocksUserKey(method string) string {
 	if strings.HasPrefix(method, "2022-") {
@@ -580,6 +567,7 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 }
 func alert(d *DB, key, title, description, severity string, node any) {
 	d.Exec("INSERT INTO alerts(id,dedupe_key,title,description,severity,state,node_id,created_at) VALUES (?,?,?,?,?,'open',?,?) ON CONFLICT(dedupe_key) DO UPDATE SET title=excluded.title,description=excluded.description,severity=excluded.severity,state=CASE WHEN alerts.state='resolved' OR alerts.severity<>excluded.severity THEN 'open' ELSE alerts.state END", identifier("alert"), key, title, description, severity, node, now())
+	notifyAlertWebhook(d.path, false)
 }
 func (c *Control) SubscriptionLink(actor, key, user string) M {
 	var result M
@@ -601,12 +589,14 @@ func (c *Control) SubscriptionLink(actor, key, user string) M {
 			return
 		}
 		result = M{
-			"url":          base + "surge.conf",
-			"adaptive_url": strings.TrimSuffix(base, "/"),
-			"mihomo_url":   base + "mihomo.yaml",
-			"proxies_url":  base + "proxies.yaml",
-			"singbox_url":  base + "sing-box.json",
-			"v2ray_url":    base + "v2ray.txt",
+			"url":                 base + "surge.conf",
+			"adaptive_url":        strings.TrimSuffix(base, "/"),
+			"mihomo_url":          base + "mihomo.yaml",
+			"clash_url":           base + "clash.yaml",
+			"proxies_url":         base + "proxies.yaml",
+			"singbox_url":         base + "sing-box.json",
+			"singbox_profile_url": base + "sing-box-profile.json",
+			"v2ray_url":           base + "v2ray.txt",
 		}
 		var nodes []M
 		_ = Attempt(func() {

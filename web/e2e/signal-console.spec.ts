@@ -20,7 +20,7 @@ for (const width of [375, 1440]) {
     await expect(monitor.getByRole('link', { name: `需关注 ${degraded.length}`, exact: true })).toBeVisible()
     await expect(monitor.locator('.atlas-health-figure')).toHaveText(`${data.nodes.filter(n => n.status === 'online').length}/${data.nodes.length}`)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
+    if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
 
     await monitor.getByRole('link', { name: `需关注 ${degraded.length}`, exact: true }).click()
     await expect(page).toHaveURL(/\/nodes\?status=degraded$/)
@@ -38,7 +38,7 @@ for (const width of [375, 1440]) {
     await page.goto('/nodes')
     await expect(directory.locator('.directory-count')).toHaveText(`匹配 ${data.nodes.length} 台`)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
-    await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
+    if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
   })
 }
 

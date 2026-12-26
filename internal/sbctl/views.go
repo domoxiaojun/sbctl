@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -81,25 +82,45 @@ func Paginate(rows []M, f Filters) M {
 		}
 		filtered = append(filtered, r)
 	}
-	sort.SliceStable(filtered, func(i, j int) bool {
-		a, b := filtered[i], filtered[j]
-		switch f.Sort {
-		case "bytes":
-			return totalOf(a).Cmp(totalOf(b)) > 0
-		case "name":
-			name := func(r M) string {
-				for _, k := range []string{"display_name", "name", "subject", "title"} {
-					if r[k] != nil {
-						return strings.ToLower(str(r[k]))
-					}
-				}
-				return ""
-			}
-			return name(a) < name(b)
-		default:
-			return str(a["created_at"]) > str(b["created_at"])
+	switch f.Sort {
+	case "bytes":
+		type keyed struct {
+			row M
+			val *big.Int
 		}
-	})
+		ks := make([]keyed, len(filtered))
+		for i, r := range filtered {
+			ks[i] = keyed{row: r, val: totalOf(r)}
+		}
+		sort.SliceStable(ks, func(i, j int) bool { return ks[i].val.Cmp(ks[j].val) > 0 })
+		for i, k := range ks {
+			filtered[i] = k.row
+		}
+	case "name":
+		type keyed struct {
+			row  M
+			name string
+		}
+		ks := make([]keyed, len(filtered))
+		for i, r := range filtered {
+			nm := ""
+			for _, k := range []string{"display_name", "name", "subject", "title"} {
+				if r[k] != nil {
+					nm = strings.ToLower(str(r[k]))
+					break
+				}
+			}
+			ks[i] = keyed{row: r, name: nm}
+		}
+		sort.SliceStable(ks, func(i, j int) bool { return ks[i].name < ks[j].name })
+		for i, k := range ks {
+			filtered[i] = k.row
+		}
+	default:
+		sort.SliceStable(filtered, func(i, j int) bool {
+			return str(filtered[i]["created_at"]) > str(filtered[j]["created_at"])
+		})
+	}
 	total := len(filtered)
 	start := min((f.Page-1)*f.PageSize, total)
 	end := min(start+f.PageSize, total)
@@ -154,7 +175,7 @@ func (v Views) Telemetry() M {
 			fail("INPUT_TOO_LARGE", "遥测快照超过 64 MiB 上限", 413)
 		}
 		var doc M
-		dec := json.NewDecoder(strings.NewReader(string(b)))
+		dec := json.NewDecoder(bytes.NewReader(b))
 		dec.UseNumber()
 		check(dec.Decode(&doc))
 		nodes = mapping(doc["nodes"])
@@ -277,11 +298,11 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		for _, cr := range d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 AND (?='' OR node_id=?) GROUP BY node_id,inbound_id", filterID, filterID) {
 			inboundUserCounts[str(cr["node_id"])+"\x00"+str(cr["inbound_id"])] = int(integer(cr["total"]))
 		}
-		for _, pr := range d.Rows("SELECT key,value FROM meta WHERE key LIKE 'endpoint-probe:%'") {
+		for _, pr := range d.Rows("SELECT key,value FROM meta WHERE key >= 'endpoint-probe:' AND key < 'endpoint-probe;'") {
 			nid := strings.TrimPrefix(str(pr["key"]), "endpoint-probe:")
 			if filterID == "" || nid == filterID {
 				_ = Attempt(func() {
-					endpointProbes[nid] = object([]byte(str(pr["value"])))
+					endpointProbes[nid] = objectTrusted([]byte(str(pr["value"])))
 				})
 			}
 		}
@@ -292,6 +313,7 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		liveByNode = hub.nodeRates(rows, time.Now().UTC())
 	}
 	nowTime := time.Now()
+	ifaceBatch := prefetchHostInterfaceBilling(v.Settings.TrafficDB, rows, billingMap, nowTime)
 	heartbeatCutoff := nowTime.Add(-agentHeartbeatTimeoutSecs * time.Second)
 	result := []M{}
 	for _, r := range rows {
@@ -382,9 +404,9 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 			localUsers = append(localUsers, mapping(raw))
 		}
 		live := liveByNode[id]
-		ver := str(object([]byte(str(r["connection_json"])))["version"])
-		if str(r["agent_version"]) != "" && str(r["agent_version"]) != "unknown" {
-			ver = str(r["agent_version"])
+		ver := str(r["agent_version"])
+		if ver == "" || ver == "unknown" {
+			ver = str(objectTrusted([]byte(str(r["connection_json"])))["version"])
 		}
 		merge(row, M{
 			"protocols":               protocols,
@@ -406,7 +428,7 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 			"live_rate_valid":         boolean(live["rate_valid"]),
 			"live_sampled_at":         live["sampled_at"],
 			"live_received_at":        live["received_at"],
-			"billing":                 computeNodeBillingView(v.Settings, id, billingMap[id], nowTime),
+			"billing":                 computeNodeBillingViewWithBatch(v.Settings, id, billingMap[id], nowTime, ifaceBatch),
 		})
 		result = append(result, row)
 	}
@@ -429,7 +451,6 @@ func (v Views) usersWhere(filterID string) []M {
 	grants, nodes, regions := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	directGrants := map[string][]EndpointGrant{}
 	activeEndpoints := map[string][]M{}
-	authorized := map[string]int{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
 		baselines = loadUserQuotaBaselines(d, filterID)
@@ -451,7 +472,9 @@ func (v Views) usersWhere(filterID string) []M {
 			epMap, ok := nodeEndpointMap[nid]
 			if !ok {
 				epMap = map[string]Endpoint{}
-				for _, ep := range decodeEndpoints(r["endpoints_json"]) {
+				var eps []Endpoint
+				decodeTrusted([]byte(str(r["endpoints_json"])), &eps)
+				for _, ep := range normalizeEndpoints(eps) {
 					epMap[ep.InboundID] = ep
 				}
 				nodeEndpointMap[nid] = epMap
@@ -470,9 +493,6 @@ func (v Views) usersWhere(filterID string) []M {
 				"port":       ep.Port,
 				"verified":   r["verified_revision"] != nil,
 			})
-		}
-		for _, r := range d.Rows("SELECT user_id,count(DISTINCT node_id) AS total FROM credentials WHERE (?='' OR user_id=?) AND revoked=0 GROUP BY user_id", filterID, filterID) {
-			authorized[str(r["user_id"])] = int(integer(r["total"]))
 		}
 	})
 	for _, u := range users {
@@ -505,7 +525,6 @@ func (v Views) usersWhere(filterID string) []M {
 			"quota_used_percent":   q.UsedPercent,
 			"quota_state":          q.State,
 		})
-		u["node_count"] = authorized[id]
 	}
 	return users
 }
@@ -568,10 +587,15 @@ func (v Views) operationsLimit(limit int) []M {
 func (v Views) Groups() []M {
 	out := []M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		nodesByGroup := map[string][]string{}
+		for _, n := range d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id") {
+			gid := str(n["group_id"])
+			nodesByGroup[gid] = append(nodesByGroup[gid], str(n["node_id"]))
+		}
 		for _, r := range d.Rows("SELECT * FROM groups ORDER BY name LIMIT 1000") {
-			ids := []string{}
-			for _, n := range d.Rows("SELECT node_id FROM group_nodes WHERE group_id=? ORDER BY node_id", r["id"]) {
-				ids = append(ids, str(n["node_id"]))
+			ids := nodesByGroup[str(r["id"])]
+			if ids == nil {
+				ids = []string{}
 			}
 			out = append(out, M{"id": r["id"], "name": r["name"], "node_ids": ids})
 		}

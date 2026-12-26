@@ -14,6 +14,7 @@ func historySnapshot(seq int64, sampled string, upload, download string) Snapsho
 	return s
 }
 func TestTrafficHistoryUpgradeDatesAndFilters(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -59,6 +60,7 @@ func TestTrafficHistoryUpgradeDatesAndFilters(t *testing.T) {
 }
 
 func TestTrafficPortChangePreservesHistoryAndSnapshot(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -80,6 +82,7 @@ func TestTrafficPortChangePreservesHistoryAndSnapshot(t *testing.T) {
 }
 
 func TestTrafficConnectionsAreStoredAndQueryable(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -98,6 +101,7 @@ func TestTrafficConnectionsAreStoredAndQueryable(t *testing.T) {
 }
 
 func TestConnectionSequenceResetsWithRuntimeEpoch(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -115,6 +119,7 @@ func TestConnectionSequenceResetsWithRuntimeEpoch(t *testing.T) {
 	}
 }
 func TestTrafficHistoryGapAndExportRecovery(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -139,6 +144,7 @@ func TestTrafficHistoryGapAndExportRecovery(t *testing.T) {
 	expectFault(t, "TOTAL_REGRESSION", func() { tr.Ingest("node_hk", bad) })
 }
 func TestTrafficDateValidation(t *testing.T) {
+	t.Parallel()
 	for _, q := range []url.Values{{"from": {"2026-01-01"}}, {"from": {"2026-02-30"}, "to": {"2026-03-01"}}, {"from": {"2026-02-02"}, "to": {"2026-02-01"}}, {"from": {"2020-01-01"}, "to": {"2026-01-01"}}, {"from": {"2099-01-01"}, "to": {"2099-01-02"}}, {"from": {"../../bad"}, "to": {"2026-01-01"}}} {
 		expectFault(t, "DATE_RANGE_INVALID", func() { trafficDates(q) })
 	}
@@ -149,6 +155,7 @@ func TestTrafficDateValidation(t *testing.T) {
 }
 
 func TestTrafficHistoryExistingSnapshotBaseline(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -179,6 +186,7 @@ func TestTrafficHistoryExistingSnapshotBaseline(t *testing.T) {
 }
 
 func TestTrafficTrendFiltersAndMissingDays(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -217,6 +225,7 @@ func TestTrafficTrendFiltersAndMissingDays(t *testing.T) {
 }
 
 func TestTrafficTrendMixedNodeCoverage(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

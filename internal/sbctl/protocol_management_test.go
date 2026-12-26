@@ -26,6 +26,7 @@ func updatedMaintenance(m NodeMaintenance) NodeMaintenance {
 	return m
 }
 func TestProtocolCreateEditDisableEnableDelete(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	before := object(read(filepath.Join(m.Settings.ConfigDir, "config.json")))
 	secretBefore := canonical(findInbound(before, "anytls-in")["users"])
@@ -81,6 +82,7 @@ func TestProtocolCreateEditDisableEnableDelete(t *testing.T) {
 	}
 }
 func TestProtocolValidationAndProtection(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	p := protocolInput(m, "disable", "anytls-in")
 	expectFault(t, "RETIREMENT_REQUIRED", func() { m.Apply("maintenance_disable_managed", &p) })
@@ -102,6 +104,7 @@ func TestProtocolValidationAndProtection(t *testing.T) {
 }
 
 func TestProtocolMixedRouteReferences(t *testing.T) {
+	t.Parallel()
 	m, _ := maintenanceFixture(t)
 	config := object(read(filepath.Join(m.Settings.ConfigDir, "config.json")))
 	template := object(read(m.Settings.TemplateFile))
@@ -122,6 +125,7 @@ func TestProtocolMixedRouteReferences(t *testing.T) {
 	}
 }
 func TestProtocolRollbackAndRecovery(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	before := read(filepath.Join(m.Settings.ConfigDir, "config.json"))
 	template := read(m.Settings.TemplateFile)
@@ -143,6 +147,7 @@ func TestProtocolRollbackAndRecovery(t *testing.T) {
 	}
 }
 func TestProtocolSecretStorageAndMaskedCatalog(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	p := ProtocolChange{Action: "create", Tag: "extra_tls", SourceTag: "anytls-in", BaseHash: stringsRepeatHash(), Listen: "0.0.0.0", Port: 5444, Username: "local_alice", Password: "unique-new-password-that-must-be-encrypted"}
 	input := NodeJobInput{Kind: "protocol_change", Draft: draftFor(c), Change: &p}
@@ -184,6 +189,7 @@ func (e *maintenanceFailure) Restart() {
 	}
 }
 func TestProtocolCrashRecoveryDoesNotRepeatRestart(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	p := protocolInput(m, "edit", "legacy")
 	p.Listen = "127.0.0.1"
@@ -208,6 +214,7 @@ func TestProtocolCrashRecoveryDoesNotRepeatRestart(t *testing.T) {
 }
 
 func TestMaintenanceReceiptClearsOnlyCompletedBarrier(t *testing.T) {
+	t.Parallel()
 	m, _ := maintenanceFixture(t)
 	id := "maintenance_receipt_barrier"
 	inputHash := digest(M{"action": "edit"})

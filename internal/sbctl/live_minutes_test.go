@@ -8,6 +8,7 @@ import (
 )
 
 func TestMinuteReplayReplacesProvisionalSamplesAndSurvivesRestart(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -44,6 +45,7 @@ func TestMinuteReplayReplacesProvisionalSamplesAndSurvivesRestart(t *testing.T) 
 }
 
 func TestScopedLiveSubscriptionsAndAttributableTargetRows(t *testing.T) {
+	t.Parallel()
 	h := NewAgentHub()
 	a, closeA := h.SubscribeLive("node_a")
 	defer closeA()
@@ -85,6 +87,7 @@ func TestScopedLiveSubscriptionsAndAttributableTargetRows(t *testing.T) {
 }
 
 func TestDeferredExportRebuildsFromDurableSnapshots(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

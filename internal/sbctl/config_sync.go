@@ -374,7 +374,7 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 			histSource = "external"
 			histSummary = "检测到节点外部修改（事件 #" + str(snap.EventSeq) + "）"
 		}
-		recordNodeConfigHistory(d, id, snap.EventSeq, snap.SemanticHash, histSource, state, histSummary, snap.Config)
+		recordNodeConfigHistory(d, c.Vault, id, snap.EventSeq, snap.SemanticHash, histSource, state, histSummary, snap.Config)
 		audit(d, "worker", "config_observed", id, "配置事件 "+str(snap.EventSeq)+"，状态 "+state)
 	})
 	if sequenceFault != nil {

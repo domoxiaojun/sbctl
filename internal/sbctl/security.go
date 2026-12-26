@@ -65,7 +65,7 @@ func (v *Vault) Decrypt(value string) any {
 		fail("KEY_MISMATCH", "密钥与数据不匹配", 503)
 	}
 	var r any
-	decode(plain, &r)
+	decodeTrusted(plain, &r)
 	return r
 }
 func (v *Vault) CSRF(t string) string {
@@ -151,23 +151,19 @@ func loginSource(client string) string {
 	}
 	return a.String()
 }
-func reserveLoginAttempt(s Settings, name, client string) []any {
-	source := loginSource(client)
-	budgets := []struct {
-		subject string
-		limit   int64
-	}{
-		{hash([]byte("login-pair:" + name + "\x00" + source)), loginPairLimit},
-		{hash([]byte("login-source:" + source)), loginSourceLimit},
-		{hash([]byte("login-account:" + name)), loginAccountLimit},
-	}
-	subjects := []any{}
+type rateBudget struct {
+	subject string
+	limit   int64
+}
+
+func reserveRateBudgets(s Settings, budgets []rateBudget, errCode, errMsg string) []any {
+	subjects := make([]any, 0, len(budgets))
 	ts := timestamp()
 	transaction(s.ControlDB, true, func(d *DB) {
 		d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
 		for _, b := range budgets {
 			if integer(d.Value("SELECT count(*) FROM login_failures WHERE subject=?", b.subject)) >= b.limit {
-				fail("LOGIN_RATE_LIMIT", "登录尝试过多，请稍后再试", 429)
+				fail(errCode, errMsg, 429)
 			}
 		}
 		// Reserve before hashing so parallel requests cannot all pass the same limit.
@@ -181,32 +177,21 @@ func reserveLoginAttempt(s Settings, name, client string) []any {
 	return subjects
 }
 
+func reserveLoginAttempt(s Settings, name, client string) []any {
+	source := loginSource(client)
+	return reserveRateBudgets(s, []rateBudget{
+		{hash([]byte("login-pair:" + name + "\x00" + source)), loginPairLimit},
+		{hash([]byte("login-source:" + source)), loginSourceLimit},
+		{hash([]byte("login-account:" + name)), loginAccountLimit},
+	}, "LOGIN_RATE_LIMIT", "登录尝试过多，请稍后再试")
+}
+
 func reserveAgentRegisterAttempt(s Settings, nodeID, client string) []any {
 	source := loginSource(client)
-	budgets := []struct {
-		subject string
-		limit   int64
-	}{
+	return reserveRateBudgets(s, []rateBudget{
 		{hash([]byte("agent-reg-source:" + source)), 20},
 		{hash([]byte("agent-reg-node:" + nodeID)), 20},
-	}
-	subjects := []any{}
-	ts := timestamp()
-	transaction(s.ControlDB, true, func(d *DB) {
-		d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
-		for _, b := range budgets {
-			if integer(d.Value("SELECT count(*) FROM login_failures WHERE subject=?", b.subject)) >= b.limit {
-				fail("AGENT_RATE_LIMIT", "Agent 注册尝试过多，请稍后再试", 429)
-			}
-		}
-		for _, b := range budgets {
-			d.Exec("INSERT INTO login_failures VALUES (?,?)", b.subject, ts)
-		}
-	})
-	for _, b := range budgets {
-		subjects = append(subjects, b.subject)
-	}
-	return subjects
+	}, "AGENT_RATE_LIMIT", "Agent 注册尝试过多，请稍后再试")
 }
 
 // reserveSensitiveAuthAttempt bounds authenticated password / TOTP checks per
@@ -214,30 +199,10 @@ func reserveAgentRegisterAttempt(s Settings, nodeID, client string) []any {
 // 6-digit TOTP codes or the current administrator password.
 func reserveSensitiveAuthAttempt(s Settings, adminID, action, client string) []any {
 	source := loginSource(client)
-	budgets := []struct {
-		subject string
-		limit   int64
-	}{
+	return reserveRateBudgets(s, []rateBudget{
 		{hash([]byte("auth-pair:" + action + "\x00" + adminID + "\x00" + source)), 10},
 		{hash([]byte("auth-account:" + action + "\x00" + adminID)), 20},
-	}
-	subjects := make([]any, 0, len(budgets))
-	ts := timestamp()
-	transaction(s.ControlDB, true, func(d *DB) {
-		d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
-		for _, b := range budgets {
-			if integer(d.Value("SELECT count(*) FROM login_failures WHERE subject=?", b.subject)) >= b.limit {
-				fail("AUTH_RATE_LIMIT", "安全校验尝试过多，请稍后再试", 429)
-			}
-		}
-		for _, b := range budgets {
-			d.Exec("INSERT INTO login_failures VALUES (?,?)", b.subject, ts)
-		}
-	})
-	for _, b := range budgets {
-		subjects = append(subjects, b.subject)
-	}
-	return subjects
+	}, "AUTH_RATE_LIMIT", "安全校验尝试过多，请稍后再试")
 }
 
 func checkAccountTOTPLimit(s Settings, adminID string) string {

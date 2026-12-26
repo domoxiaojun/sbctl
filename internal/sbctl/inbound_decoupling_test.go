@@ -9,6 +9,7 @@ import (
 )
 
 func TestRegisterAllowsZeroAndMultipleSameProtocolEntrances(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Register(M{
 		"id": "node_zero", "name": "零入口", "region": "test", "location": "测试",
@@ -35,6 +36,7 @@ func TestRegisterAllowsZeroAndMultipleSameProtocolEntrances(t *testing.T) {
 }
 
 func TestRetireManagedInboundThroughController(t *testing.T) {
+	t.Parallel()
 	c, w, bridge, user := syncFixture(t)
 	var subscription string
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
@@ -85,6 +87,7 @@ func TestRetireManagedInboundThroughController(t *testing.T) {
 }
 
 func TestCredentialsAreIsolatedByInboundID(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Register(M{
 		"id": "node_same", "name": "同协议", "region": "test", "location": "测试",
@@ -106,6 +109,7 @@ func TestCredentialsAreIsolatedByInboundID(t *testing.T) {
 }
 
 func TestOnDemandVerifyInboundsUpdatesProbeState(t *testing.T) {
+	t.Parallel()
 	c, w, b, _ := syncFixture(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		d.Exec("DELETE FROM meta WHERE key=?", "inbound-probe:node_hk")

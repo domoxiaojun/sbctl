@@ -8,6 +8,7 @@ import (
 )
 
 func TestTrafficReportAfterLedgerReplacements(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	traffic := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	traffic.Initialize()
@@ -89,6 +90,7 @@ func TestTrafficReportAfterLedgerReplacements(t *testing.T) {
 }
 
 func TestLegacyHistoryReusedTagAndStableRename(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	traffic := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	traffic.Initialize()

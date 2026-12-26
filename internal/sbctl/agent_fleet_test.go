@@ -14,6 +14,7 @@ func registerFleetAgent(c *Control, id, peer, key string) string {
 }
 
 func TestAgentTelemetryThrottlesUnchangedVersions(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	token := registerFleetAgent(c, "node_hk", "100.70.0.10", "fleet-test-versions")
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
@@ -52,6 +53,7 @@ func TestAgentTelemetryThrottlesUnchangedVersions(t *testing.T) {
 }
 
 func TestAgentFleetConfigAndReconnect(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	registerSecondHKNode(c, "node_hk2", "100.70.0.11")
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
@@ -158,6 +160,7 @@ func TestAgentFleetConfigAndReconnect(t *testing.T) {
 }
 
 func TestAgentRegistrationResetsOnlyReplacedRuntime(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	registerSecondHKNode(c, "node_hk2", "100.70.0.11")
 	registerFleetAgent(c, "node_hk", "100.70.0.10", "fleet-registration-first")
@@ -181,6 +184,7 @@ func TestAgentRegistrationResetsOnlyReplacedRuntime(t *testing.T) {
 }
 
 func TestAgentClaimAndReceiptAcrossRegistrationChange(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	old := registerFleetAgent(c, "node_hk", "100.70.0.10", "fleet-claim-original")
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
@@ -222,6 +226,7 @@ func TestAgentClaimAndReceiptAcrossRegistrationChange(t *testing.T) {
 }
 
 func TestAgentConfigEvidenceExpiresAndDoesNotRegress(t *testing.T) {
+	t.Parallel()
 	h := NewAgentHub()
 	at := time.Now().UTC()
 	h.applyLive("node_hk", liveSample{}, false, at.Add(-2*time.Minute), 1, "same", "expired", false)
@@ -236,6 +241,7 @@ func TestAgentConfigEvidenceExpiresAndDoesNotRegress(t *testing.T) {
 }
 
 func TestAgentRoutingRejectsAmbiguousAddress(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	expectFault(t, "NODE_EXISTS", func() { registerSecondHKNode(c, "node_hk2", "100.70.0.10") })
 	registerSecondHKNode(c, "node_hk2", "100.70.0.11")

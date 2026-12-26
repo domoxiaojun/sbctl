@@ -71,6 +71,7 @@ func TestPublicStoreIsolatedReadOnlySubscriptionAndTrustedProxy(t *testing.T) {
 }
 
 func TestAgentHubSinglePollSessionAuthGenDisconnectReleaseAndLateReceipt(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	reg := c.CreateAgentRegistration("admin", "stab-agent-reg-001", "node_hk")
 	tok := str(c.AgentRegister(M{
@@ -193,6 +194,7 @@ func TestAgentHubSinglePollSessionAuthGenDisconnectReleaseAndLateReceipt(t *test
 }
 
 func TestConfigSyncPreservesDisabledAndAutoDrainedNodeState(t *testing.T) {
+	t.Parallel()
 	c, w, b, _ := syncFixture(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		d.Exec("UPDATE nodes SET enabled=0 WHERE id='node_hk'")
@@ -212,6 +214,7 @@ func TestConfigSyncPreservesDisabledAndAutoDrainedNodeState(t *testing.T) {
 }
 
 func TestWorkerPruneControlHistoryAndRevocations(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, nil)
 	opCreate := str(c.CreateUser("admin", "prune-create-user-01", CreateUser{DisplayName: "裁剪测试", GroupIDs: []string{"grp_hk"}}, nil)["operation_id"])
@@ -278,6 +281,7 @@ func TestWorkerPruneControlHistoryAndRevocations(t *testing.T) {
 }
 
 func TestTelemetryReadsOver2MiBCacheAndTimezoneInterfaceBilling(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 
 	// Telemetry export larger than 2 MiB MaxDocument must still parse & cache cleanly.

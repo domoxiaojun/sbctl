@@ -362,7 +362,7 @@ func buildSubscriptionUserinfo(q UserQuotaView, mgmt M) string {
 const userinfoSyncThresholdBytes = 10 * 1024 * 1024
 const userinfoSyncInterval = 5 * time.Minute
 
-func shouldSyncUserinfo(d *DB, userID, liveUserinfo, nextUserinfo string) bool {
+func shouldSyncUserinfoWithLast(lastSync, liveUserinfo, nextUserinfo string) bool {
 	if liveUserinfo == nextUserinfo {
 		return false
 	}
@@ -387,12 +387,21 @@ func shouldSyncUserinfo(d *DB, userID, liveUserinfo, nextUserinfo string) bool {
 	if diff.Cmp(big.NewInt(userinfoSyncThresholdBytes)) >= 0 {
 		return true
 	}
-	lastSync := str(d.Value("SELECT value FROM meta WHERE key=?", "userinfo_sync:"+userID))
 	if lastSync == "" {
 		return true
 	}
 	t, err := time.Parse(time.RFC3339Nano, lastSync)
 	return err != nil || time.Since(t) >= userinfoSyncInterval
+}
+
+func shouldSyncUserinfo(d *DB, userID, liveUserinfo, nextUserinfo string) bool {
+	if liveUserinfo == nextUserinfo {
+		return false
+	}
+	if liveUserinfo == "" {
+		return true
+	}
+	return shouldSyncUserinfoWithLast(str(d.Value("SELECT value FROM meta WHERE key=?", "userinfo_sync:"+userID)), liveUserinfo, nextUserinfo)
 }
 
 func (c *Control) ResetUserQuota(actor, key, id string, req ResetUserQuota) M {
@@ -473,8 +482,13 @@ func (c *Control) reconcileMonthlyUserQuotas(nowTime time.Time, rawTotals map[st
 	}
 	var initCycles []resetCandidate
 	var dueResets []resetCandidate
+	var retryAutoEnable []struct {
+		uid      string
+		cycle    string
+		resetDay int
+	}
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		rows := d.Rows("SELECT u.id,m.quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle FROM users u JOIN user_management m ON m.user_id=u.id WHERE m.quota_reset_day>0 AND m.archived_at IS NULL")
+		rows := d.Rows("SELECT u.id,u.status,m.expires_at,m.quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle FROM users u JOIN user_management m ON m.user_id=u.id WHERE m.quota_reset_day>0 AND m.archived_at IS NULL")
 		for _, r := range rows {
 			uid := str(r["id"])
 			day := int(integer(r["quota_reset_day"]))
@@ -487,6 +501,24 @@ func (c *Control) reconcileMonthlyUserQuotas(nowTime time.Time, rawTotals map[st
 				initCycles = append(initCycles, resetCandidate{uid: uid, resetDay: day, storedCycle: stored, currentCycle: current})
 			} else if current > stored {
 				dueResets = append(dueResets, resetCandidate{uid: uid, resetDay: day, storedCycle: stored, currentCycle: current})
+			} else if stored == current && str(r["status"]) == "disabled" {
+				expired := false
+				if expRaw := str(r["expires_at"]); expRaw != "" {
+					if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !nowTime.UTC().Before(exp) {
+						expired = true
+					}
+				}
+				if !expired {
+					lastRow := d.One("SELECT id,action FROM audit WHERE target_id=? AND action IN ('disable_user','expire_user','quota_exceeded_user','enable_user','auto_enable_quota_user') ORDER BY id DESC LIMIT 1", uid)
+					if lastRow != nil && str(lastRow["action"]) == "quota_exceeded_user" &&
+						d.One("SELECT 1 FROM audit WHERE target_id=? AND action='auto_reset_user_quota' AND id>? LIMIT 1", uid, integer(lastRow["id"])) != nil {
+						retryAutoEnable = append(retryAutoEnable, struct {
+							uid      string
+							cycle    string
+							resetDay int
+						}{uid: uid, cycle: current, resetDay: day})
+					}
+				}
 			}
 		}
 	})
@@ -497,68 +529,70 @@ func (c *Control) reconcileMonthlyUserQuotas(nowTime time.Time, rawTotals map[st
 			}
 		})
 	}
-	if len(dueResets) == 0 {
+	if len(dueResets) == 0 && len(retryAutoEnable) == 0 {
 		return
 	}
 	var toRefresh []string
-	var toAutoEnable []struct {
+	toAutoEnable := append([]struct {
 		uid      string
 		cycle    string
 		resetDay int
+	}{}, retryAutoEnable...)
+	if len(dueResets) > 0 {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			for _, item := range dueResets {
+				row := d.One("SELECT u.status,m.version,m.archived_at,m.expires_at,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle FROM users u JOIN user_management m ON m.user_id=u.id WHERE u.id=?", item.uid)
+				if row == nil || row["archived_at"] != nil {
+					continue
+				}
+				day := int(integer(row["quota_reset_day"]))
+				stored := str(row["quota_reset_cycle"])
+				current := userQuotaCycleKey(nowTime, day)
+				if day < 1 || current == "" || stored == "" || !(current > stored) {
+					continue
+				}
+				raw := rawTotals[item.uid]
+				rawUp := nonNegativeBigInt(raw.Upload)
+				rawDown := nonNegativeBigInt(raw.Download)
+				d.Exec("INSERT INTO user_quota_baselines(user_id,upload_offset,download_offset,reset_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET upload_offset=excluded.upload_offset,download_offset=excluded.download_offset,reset_at=excluded.reset_at", item.uid, rawUp.String(), rawDown.String(), now())
+				d.Exec("UPDATE user_management SET version=version+1,quota_reset_cycle=? WHERE user_id=?", current, item.uid)
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+item.uid)
+				audit(d, "system", "auto_reset_user_quota", item.uid, fmt.Sprintf("到达每月 %d 日配额重置周期（%s），系统已自动清零已用流量", day, current))
+				status := str(row["status"])
+				if status != "" && status != "disabled" {
+					toRefresh = append(toRefresh, item.uid)
+					continue
+				}
+				if status == "disabled" {
+					expired := false
+					if expRaw := str(row["expires_at"]); expRaw != "" {
+						if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !nowTime.UTC().Before(exp) {
+							expired = true
+						}
+					}
+					if !expired {
+						lastAction := str(d.Value("SELECT action FROM audit WHERE target_id=? AND action IN ('disable_user','expire_user','quota_exceeded_user','enable_user','auto_enable_quota_user') ORDER BY id DESC LIMIT 1", item.uid))
+						if lastAction == "quota_exceeded_user" {
+							toAutoEnable = append(toAutoEnable, struct {
+								uid      string
+								cycle    string
+								resetDay int
+							}{uid: item.uid, cycle: current, resetDay: day})
+						}
+					}
+				}
+			}
+		})
 	}
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		for _, item := range dueResets {
-			row := d.One("SELECT u.status,m.version,m.archived_at,m.expires_at,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle FROM users u JOIN user_management m ON m.user_id=u.id WHERE u.id=?", item.uid)
-			if row == nil || row["archived_at"] != nil {
-				continue
-			}
-			day := int(integer(row["quota_reset_day"]))
-			stored := str(row["quota_reset_cycle"])
-			current := userQuotaCycleKey(nowTime, day)
-			if day < 1 || current == "" || stored == "" || !(current > stored) {
-				continue
-			}
-			raw := rawTotals[item.uid]
-			rawUp := nonNegativeBigInt(raw.Upload)
-			rawDown := nonNegativeBigInt(raw.Download)
-			d.Exec("INSERT INTO user_quota_baselines(user_id,upload_offset,download_offset,reset_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET upload_offset=excluded.upload_offset,download_offset=excluded.download_offset,reset_at=excluded.reset_at", item.uid, rawUp.String(), rawDown.String(), now())
-			d.Exec("UPDATE user_management SET version=version+1,quota_reset_cycle=? WHERE user_id=?", current, item.uid)
-			d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+item.uid)
-			audit(d, "system", "auto_reset_user_quota", item.uid, fmt.Sprintf("到达每月 %d 日配额重置周期（%s），系统已自动清零已用流量", day, current))
-			status := str(row["status"])
-			if status != "" && status != "disabled" {
-				toRefresh = append(toRefresh, item.uid)
-				continue
-			}
-			if status == "disabled" {
-				expired := false
-				if expRaw := str(row["expires_at"]); expRaw != "" {
-					if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !nowTime.UTC().Before(exp) {
-						expired = true
-					}
-				}
-				if !expired {
-					lastAction := str(d.Value("SELECT action FROM audit WHERE target_id=? AND action IN ('disable_user','expire_user','quota_exceeded_user','enable_user','auto_enable_quota_user') ORDER BY id DESC LIMIT 1", item.uid))
-					if lastAction == "quota_exceeded_user" {
-						toAutoEnable = append(toAutoEnable, struct {
-							uid      string
-							cycle    string
-							resetDay int
-						}{uid: item.uid, cycle: current, resetDay: day})
-					}
-				}
-			}
-		}
-	})
 	if len(toRefresh) > 0 {
 		c.refreshAffectedUsers(toRefresh)
 	}
 	for _, item := range toAutoEnable {
-		c.autoReenableQuotaUser(item.uid, item.cycle, item.resetDay)
+		c.autoReenableQuotaUser(item.uid, item.cycle, item.resetDay, nowTime)
 	}
 }
 
-func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int) {
+func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int, nowTime time.Time) {
 	enabled := false
 	err := Attempt(func() {
 		unlock := c.Public.Lock()
@@ -573,7 +607,7 @@ func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int) {
 				return
 			}
 			if expRaw := str(mgmt["expires_at"]); expRaw != "" {
-				if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !time.Now().UTC().Before(exp) {
+				if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !nowTime.UTC().Before(exp) {
 					return
 				}
 			}

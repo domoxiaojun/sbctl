@@ -7,6 +7,7 @@ import (
 )
 
 func TestUserManagementMetadataArchiveAndSubscription(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.CreateUser("admin", "management-create-1", CreateUser{DisplayName: "原名", GroupIDs: []string{"grp_hk"}}, nil)
 	worker := NewWorker(c, &fakeTransport{})
@@ -74,6 +75,7 @@ func TestUserManagementMetadataArchiveAndSubscription(t *testing.T) {
 	}
 }
 func TestArchiveBatchIsAtomic(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	for _, name := range []string{"a", "b"} {
 		c.CreateUser("admin", "batch-create-user-"+name, CreateUser{DisplayName: name, GroupIDs: []string{"grp_hk"}}, nil)

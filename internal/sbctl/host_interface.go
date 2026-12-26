@@ -168,7 +168,7 @@ func (v Views) hostInterface(q url.Values, at time.Time) M {
 		resetDay = int(integer(row["reset_day"]))
 		tzName = str(row["cycle_timezone"])
 	})
-	loc, locErr := time.LoadLocation(tzName)
+	loc, locErr := cachedLocation(tzName)
 	if locErr != nil {
 		loc = trafficZone
 	}

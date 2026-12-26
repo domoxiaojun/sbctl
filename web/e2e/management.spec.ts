@@ -21,7 +21,7 @@ for (const width of [375, 1440]) test(`删除已归档用户：确认、批量�
   await page.getByRole('button', { name: '删除所选 2 位', exact: true }).click()
   await page.getByLabel('输入“删除”确认', { exact: true }).fill('删除')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath(`delete-confirm-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath(`delete-confirm-${width}.png`), fullPage: true })
   await page.getByRole('button', { name: '确认删除', exact: true }).click()
   await expect(page.getByText('共 0 条记录')).toBeVisible()
   await page.reload()
@@ -159,7 +159,7 @@ for (const width of [375, 1440]) test(`用户资料、订阅重置和归档恢�
     await card.getByRole('button', { name: '显示二维码' }).click()
     await expect(qr).toBeVisible()
     expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
-    await qr.screenshot({ path: testInfo.outputPath(`${format}-qr.png`) })
+    if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await qr.screenshot({ path: testInfo.outputPath(`${format}-qr.png`) })
     await card.getByRole('button', { name: '收起二维码' }).click()
     await expect(qr).toHaveCount(0)
   }
@@ -210,7 +210,7 @@ for (const width of [375, 1440]) test(`用户资料、订阅重置和归档恢�
   await expect(page.getByRole('button', { name: '重新启用', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: testInfo.outputPath(`user-management-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath(`user-management-${width}.png`), fullPage: true })
 })
 
 for (const width of [375, 1440]) test(`协议配置增改启停删除及节点重启 ${width}px`, async ({ page }, testInfo) => {
@@ -264,7 +264,7 @@ for (const width of [375, 1440]) test(`协议配置增改启停删除及节点�
   await expect(page.getByRole('region', { name: '节点管理任务' })).toContainText('变更协议配置')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: testInfo.outputPath(`protocol-management-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath(`protocol-management-${width}.png`), fullPage: true })
 })
 
 test('批量仅改配额保留到期时间，重新打开不沿用清空选择', async ({ page }) => {

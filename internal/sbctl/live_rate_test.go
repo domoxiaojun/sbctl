@@ -8,6 +8,7 @@ import (
 )
 
 func TestLiveRateWindowThroughTelemetryAndViews(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	v := Views{c.Settings}
@@ -86,6 +87,7 @@ func TestLiveRateWindowThroughTelemetryAndViews(t *testing.T) {
 }
 
 func TestLiveMinuteExistingDatabaseAndBaselineAverages(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

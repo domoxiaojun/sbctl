@@ -1,4 +1,4 @@
-import { useEffect, useRef, type PointerEvent } from 'react'
+import { useEffect, useMemo, useRef, type PointerEvent } from 'react'
 import landRows from './land-mask.json'
 import { regionView, type Region, type View } from './regions'
 import palette from '@/styles/palette.json'
@@ -82,14 +82,25 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     }
     ctx.stroke()
   }
-  // Use three paths (not thousands of DOM nodes); the geographic mask never needs a network request.
-  for (const [min, max, fill] of [[0, .34, tone.landLow], [.34, .68, tone.landMid], [.68, 1.01, tone.landHigh]] as const) {
+  // Single-pass projection into three shading buckets (66% fewer 3D projections per frame).
+  const bucketLow: number[] = []
+  const bucketMid: number[] = []
+  const bucketHigh: number[] = []
+  const baseDot = Math.max(.65, r * .0048)
+  for (const p of land) {
+    const [x, y, z] = tr(p)
+    if (z < 0) continue
+    const size = baseDot * (.64 + z * .48)
+    const px = cx + r * x, py = cy + r * y
+    if (z < .34) bucketLow.push(px, py, size)
+    else if (z < .68) bucketMid.push(px, py, size)
+    else bucketHigh.push(px, py, size)
+  }
+  for (const [pts, fill] of [[bucketLow, tone.landLow], [bucketMid, tone.landMid], [bucketHigh, tone.landHigh]] as const) {
+    if (!pts.length) continue
     ctx.beginPath()
-    for (const p of land) {
-      const [x, y, z] = tr(p)
-      if (z < min || z >= max) continue
-      const size = Math.max(.65, r * .0048) * (.64 + z * .48)
-      const px = cx + r * x, py = cy + r * y
+    for (let i = 0; i < pts.length; i += 3) {
+      const px = pts[i], py = pts[i + 1], size = pts[i + 2]
       ctx.moveTo(px + size, py)
       ctx.arc(px, py, size, 0, Math.PI * 2)
     }
@@ -150,6 +161,12 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
   const hotspots = useRef<Hotspot[]>([])
   const renderedView = useRef(view)
   const drag = useRef<{ id: number; x: number; y: number; travel: number } | null>(null)
+  const regionsKey = regions.map(r => `${r.id}:${r.online_count}/${r.node_count}`).join('|')
+  const stableRegions = useMemo<Region[]>(() => regionsKey ? regionsKey.split('|').map(entry => {
+    const [id, counts] = entry.split(':')
+    const [online, total] = counts.split('/')
+    return { id, online_count: Number(online), node_count: Number(total) } as Region
+  }) : [], [regionsKey])
   useEffect(() => {
     const element = canvas.current
     if (!element) return
@@ -173,7 +190,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
       const eased = 1 - (1 - progress) ** 3
       const current = progress >= 1 ? view : { lon: previous.lon + lonDelta * eased, lat: previous.lat + latDelta * eased }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      hotspots.current = paint(ctx, width, height, { regions, selectedId, view: current }, mode)
+      hotspots.current = paint(ctx, width, height, { regions: stableRegions, selectedId, view: current }, mode)
       renderedView.current = current
       if (progress < 1) frame = requestAnimationFrame(draw)
     }
@@ -185,7 +202,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
     const observer = new ResizeObserver(render)
     observer.observe(element)
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
-  }, [regions, selectedId, view, mode])
+  }, [stableRegions, selectedId, view, mode])
 
   function start(e: PointerEvent<HTMLCanvasElement>) {
     if (!e.isPrimary || e.button !== 0) return

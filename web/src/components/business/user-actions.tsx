@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
-import { zodResolver } from '@hookform/resolvers/zod'
-import { z } from 'zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Progress } from 'antd'
 import { ArrowRight, CheckCircle2, LoaderCircle, Plus, ShieldCheck, ShieldOff } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
 import type { Schema, User } from '@/api/types'
+type EndpointGrant = Schema['EndpointGrant']
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
@@ -25,29 +23,34 @@ import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { gibToQuotaBytes } from '@/lib/quota'
 
-function localInputToRFC3339(raw: string): string | null {
-  return parseDateTimeLocalInput(raw)
+type CreateFormErrors = { display_name?: string; note?: string; group_ids?: string }
+
+function validateCreateForm(data: { display_name: string; note: string; group_ids: string[]; endpoints: EndpointGrant[] }): CreateFormErrors {
+  const errors: CreateFormErrors = {}
+  const trimmedName = data.display_name.trim()
+  if (!trimmedName) errors.display_name = '请输入显示名称'
+  else if (trimmedName.length > 40) errors.display_name = '名称最多 40 个字符'
+  else if ([...trimmedName].some(char => char.charCodeAt(0) < 32)) errors.display_name = '名称不能包含控制字符'
+  if (data.note.length > 160) errors.note = '备注最多 160 个字符'
+  if (data.group_ids.length === 0 && data.endpoints.length === 0) errors.group_ids = '至少选择一个节点组或具体节点/协议'
+  return errors
 }
-const createSchema = z.object({
-  display_name: z.string().trim().min(1, '请输入显示名称').max(40, '名称最多 40 个字符').refine(value => [...value].every(char => char.charCodeAt(0) >= 32), '名称不能包含控制字符'),
-  note: z.string().max(160, '备注最多 160 个字符'),
-  group_ids: z.array(z.string()),
-  endpoints: z.array(z.object({ node_id: z.string(), inbound_id: z.string() })),
-  expires_local: z.string().optional(),
-  quota_gib: z.string().optional(),
-  quota_reset_day: z.number().int().min(0).max(31).optional(),
-}).refine(data => data.group_ids.length > 0 || data.endpoints.length > 0, {
-  message: '至少选择一个节点组或具体节点/协议',
-  path: ['group_ids'],
-})
+
 export function CreateUserButton() {
   const [open, setOpen] = useState(false)
   const [createdOpId, setCreatedOpId] = useState('')
   const [links, setLinks] = useState<Schema['SubscriptionLink'] | null>(null)
+  const [displayName, setDisplayName] = useState('')
+  const [note, setNote] = useState('')
+  const [groupIds, setGroupIds] = useState<string[]>([])
+  const [endpoints, setEndpoints] = useState<EndpointGrant[]>([])
+  const [expiresLocal, setExpiresLocal] = useState('')
+  const [quotaGib, setQuotaGib] = useState('0')
+  const [quotaResetDay, setQuotaResetDay] = useState(0)
+  const [errors, setErrors] = useState<CreateFormErrors>({})
   const fetchedForRef = useRef('')
   const client = useQueryClient()
   const pending = usePendingRequest()
-  const form = useForm<z.infer<typeof createSchema>>({ resolver: zodResolver(createSchema), defaultValues: { display_name: '', note: '', group_ids: [], endpoints: [], expires_local: '', quota_gib: '0', quota_reset_day: 0 } })
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open && !createdOpId })
   const nodesQuery = useAllNodesForGrants(open && !createdOpId)
   const opQuery = useQuery({
@@ -71,21 +74,31 @@ export function CreateUserButton() {
     void client.invalidateQueries({ queryKey: ['overview'] })
     fetchLinks.mutate(op.user_id)
   }, [open, op?.user_id, op?.subscription_state, client, fetchLinks])
+  const resetForm = () => {
+    setDisplayName('')
+    setNote('')
+    setGroupIds([])
+    setEndpoints([])
+    setExpiresLocal('')
+    setQuotaGib('0')
+    setQuotaResetDay(0)
+    setErrors({})
+  }
   const closeDialog = () => {
     setOpen(false)
     setCreatedOpId('')
     setLinks(null)
     fetchedForRef.current = ''
-    form.reset()
+    resetForm()
     mutation.reset()
     fetchLinks.reset()
   }
-  const mutation = useMutation({ mutationFn: async (data: z.infer<typeof createSchema>) => {
-    const expires_at = localInputToRFC3339(data.expires_local ?? '')
-    const quota_limit_bytes = gibToQuotaBytes(data.quota_gib ?? '0')
-    const quota_reset_day = data.quota_reset_day ?? 0
+  const mutation = useMutation({ mutationFn: async (data: { display_name: string; note: string; group_ids: string[]; endpoints: EndpointGrant[]; expires_local: string; quota_gib: string; quota_reset_day: number }) => {
+    const expires_at = parseDateTimeLocalInput(data.expires_local)
+    const quota_limit_bytes = gibToQuotaBytes(data.quota_gib)
+    const quota_reset_day = Math.max(0, Math.min(31, Math.trunc(data.quota_reset_day || 0)))
     return submitUserRequest('create_user', key => api.createUser({
-      display_name: data.display_name,
+      display_name: data.display_name.trim(),
       note: data.note,
       group_ids: data.group_ids,
       ...(data.endpoints.length > 0 ? { endpoints: data.endpoints } : {}),
@@ -104,9 +117,16 @@ export function CreateUserButton() {
       client.invalidateQueries({ queryKey: ['nodes'] }),
     ])
   } })
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    const nextErrors = validateCreateForm({ display_name: displayName, note, group_ids: groupIds, endpoints })
+    setErrors(nextErrors)
+    if (Object.keys(nextErrors).length > 0) return
+    mutation.mutate({ display_name: displayName, note, group_ids: groupIds, endpoints, expires_local: expiresLocal, quota_gib: quotaGib, quota_reset_day: quotaResetDay })
+  }
   const totalTargets = op?.targets.length ?? 0
   const verifiedTargets = op?.targets.filter(t => t.state === 'verified').length ?? 0
-  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className={createdOpId ? 'sm:max-w-2xl' : 'sm:max-w-2xl max-h-[90vh] overflow-y-auto'} showCloseButton={!mutation.isPending}>
+  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; resetForm(); mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className={createdOpId ? 'sm:max-w-2xl' : 'sm:max-w-2xl max-h-[90vh] overflow-y-auto'} showCloseButton={!mutation.isPending}>
     {createdOpId ? <>
       <DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
@@ -147,57 +167,42 @@ export function CreateUserButton() {
       </DialogFooter>
     </> : <>
       <DialogHeader><DialogTitle>添加用户</DialogTitle><DialogDescription>创建新用户并分配可用节点，完成后直接生成订阅链接。{isDemo ? '（演示数据）' : ''}</DialogDescription></DialogHeader>
-      <form onSubmit={form.handleSubmit(data => mutation.mutate(data))} className="space-y-5">
-        <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!form.formState.errors.display_name} aria-describedby="name-error" {...form.register('display_name')} /><p id="name-error" className="field-error" role="alert">{form.formState.errors.display_name?.message}</p></div>
-        <fieldset><legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <Controller name="group_ids" control={form.control} render={({ field }) => <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={field.value.includes(group.id)} onCheckedChange={checked => field.onChange(checked ? [...field.value, group.id] : field.value.filter(id => id !== group.id))} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>} />}<p className="field-error" role="alert">{form.formState.errors.group_ids?.message}</p></fieldset>
+      <form onSubmit={handleSubmit} className="space-y-5">
+        <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!errors.display_name} aria-describedby="name-error" value={displayName} onChange={e => { setDisplayName(e.target.value); if (errors.display_name) setErrors(prev => ({ ...prev, display_name: undefined })) }} /><p id="name-error" className="field-error" role="alert">{errors.display_name}</p></div>
+        <fieldset><legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={groupIds.includes(group.id)} onCheckedChange={checked => { const next = checked ? [...groupIds, group.id] : groupIds.filter(id => id !== group.id); setGroupIds(next); if (errors.group_ids && (next.length > 0 || endpoints.length > 0)) setErrors(prev => ({ ...prev, group_ids: undefined })) }} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>}<p className="field-error" role="alert">{errors.group_ids}</p></fieldset>
         {nodesQuery.data && nodesQuery.data.length > 0 && (
-          <Controller
-            name="endpoints"
-            control={form.control}
-            render={({ field: epField }) => (
-              <Controller
-                name="group_ids"
-                control={form.control}
-                render={({ field: grpField }) => (
-                  <div className="rounded-lg border p-3.5">
-                    <NodeEndpointPicker
-                      nodes={nodesQuery.data}
-                      groups={groups.data ?? []}
-                      selectedGroups={grpField.value}
-                      selectedEndpoints={epField.value}
-                      disabled={mutation.isPending}
-                      onChange={(nextGroups, nextEndpoints) => {
-                        grpField.onChange(nextGroups)
-                        epField.onChange(nextEndpoints)
-                      }}
-                      onNavigateAway={closeDialog}
-                    />
-                  </div>
-                )}
-              />
-            )}
-          />
+          <div className="rounded-lg border p-3.5">
+            <NodeEndpointPicker
+              nodes={nodesQuery.data}
+              groups={groups.data ?? []}
+              selectedGroups={groupIds}
+              selectedEndpoints={endpoints}
+              disabled={mutation.isPending}
+              onChange={(nextGroups, nextEndpoints) => {
+                setGroupIds(nextGroups)
+                setEndpoints(nextEndpoints)
+                if (errors.group_ids && (nextGroups.length > 0 || nextEndpoints.length > 0)) {
+                  setErrors(prev => ({ ...prev, group_ids: undefined }))
+                }
+              }}
+              onNavigateAway={closeDialog}
+            />
+          </div>
         )}
         <div className="grid gap-4 sm:grid-cols-2">
-          <Controller name="expires_local" control={form.control} render={({ field }) => (
-            <div className="field">
-              <Label htmlFor="user-expires">到期时间 <span className="text-muted-foreground font-normal">留空永不过期</span></Label>
-              <DateTimeField id="user-expires" value={field.value ?? ''} onChange={field.onChange} />
-              <ExpiryQuickChips value={field.value ?? ''} onChange={field.onChange} />
-            </div>
-          )} />
-          <Controller name="quota_gib" control={form.control} render={({ field }) => (
-            <div className="field">
-              <Label htmlFor="user-quota-gib">流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label>
-              <Input id="user-quota-gib" type="number" min="0" step="any" placeholder="0" value={field.value ?? '0'} onChange={e => field.onChange(e.target.value)} onBlur={field.onBlur} />
-              <QuotaQuickChips value={field.value ?? '0'} onChange={field.onChange} />
-            </div>
-          )} />
+          <div className="field">
+            <Label htmlFor="user-expires">到期时间 <span className="text-muted-foreground font-normal">留空永不过期</span></Label>
+            <DateTimeField id="user-expires" value={expiresLocal} onChange={setExpiresLocal} />
+            <ExpiryQuickChips value={expiresLocal} onChange={setExpiresLocal} />
+          </div>
+          <div className="field">
+            <Label htmlFor="user-quota-gib">流量配额 (GiB) <span className="text-muted-foreground font-normal">0 不限</span></Label>
+            <Input id="user-quota-gib" type="number" min="0" step="any" placeholder="0" value={quotaGib} onChange={e => setQuotaGib(e.target.value)} />
+            <QuotaQuickChips value={quotaGib} onChange={setQuotaGib} />
+          </div>
         </div>
-        <Controller name="quota_reset_day" control={form.control} render={({ field }) => (
-          <QuotaResetDayField id="user-quota-reset-day" value={field.value ?? 0} onChange={field.onChange} />
-        )} />
-        <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" {...form.register('note')} /><p className="field-error" role="alert">{form.formState.errors.note?.message}</p></div>
+        <QuotaResetDayField id="user-quota-reset-day" value={quotaResetDay} onChange={setQuotaResetDay} />
+        <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" value={note} onChange={e => { setNote(e.target.value); if (errors.note) setErrors(prev => ({ ...prev, note: undefined })) }} /><p className="field-error" role="alert">{errors.note}</p></div>
         {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
         {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
         <DialogFooter><Button variant="outline" type="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}提交配置</Button></DialogFooter>

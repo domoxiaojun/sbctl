@@ -24,10 +24,7 @@ export default defineConfig({
     dedupe: ['react', 'react-dom'],
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
-  // The mobile drawer loads separately in production. Prebundle its subpath
-  // during development so the first mobile navigation does not re-optimize
-  // shared React modules while the tab still holds the previous module graph.
-  optimizeDeps: { include: ['antd', 'antd/es/drawer'] },
+  optimizeDeps: { include: ['antd'] },
   // Keep even tiny Unicode shards as same-origin files. The Go CSP only allows font-src 'self'.
   build: {
     assetsInlineLimit: path => /\.woff2?$/i.test(path) ? false : undefined,
@@ -36,11 +33,12 @@ export default defineConfig({
         codeSplitting: {
           groups: [
             { name: 'vendor-react', test: /node_modules[\\/](?:react|react-dom|scheduler|react-is)[\\/]/, priority: 40 },
+            { name: 'vendor-utils', test: /node_modules[\\/](?:clsx|tailwind-merge|class-variance-authority)[\\/]/, priority: 35 },
             { name: 'vendor-tanstack', test: /node_modules[\\/]@tanstack[\\/]/, priority: 30 },
-            { name: 'vendor-charts', test: /node_modules[\\/](?:recharts|d3-[^\\/]+|victory-vendor|@reduxjs|redux)[\\/]/, priority: 30 },
             { name: 'vendor-antd-icons', test: /node_modules[\\/]@ant-design[\\/]/, priority: 25 },
             { name: 'vendor-antd-rc', test: /node_modules[\\/](?:rc-[^\\/]+|@rc-component)[\\/]/, priority: 22 },
             { name: 'vendor-antd', test: /node_modules[\\/]antd[\\/]/, priority: 20 },
+            { name: 'vendor-charts', test: /node_modules[\\/](?:recharts|d3-[^\\/]+|victory-vendor|@reduxjs|redux|immer)[\\/]/, priority: 18 },
             { name: 'vendor-ui', test: /node_modules[\\/]lucide-react[\\/]/, priority: 15 },
           ],
         },

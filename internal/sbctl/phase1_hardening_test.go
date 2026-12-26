@@ -17,6 +17,7 @@ import (
 )
 
 func TestDatabaseReadWritePoolSeparationAndMigrations(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "control.db")
 	initialize(dbPath, "control")
@@ -24,7 +25,7 @@ func TestDatabaseReadWritePoolSeparationAndMigrations(t *testing.T) {
 	// Simulate an older control.db missing agent_commands.expires_at and migration metadata.
 	invalidatePooledDB(dbPath)
 	rawDB, rawConn := connectMode(dbPath, "rw")
-	d := &DB{rawConn}
+	d := &DB{conn: rawConn}
 	d.Exec("DROP INDEX IF EXISTS agent_commands_ready")
 	d.Exec("DROP TABLE agent_commands")
 	d.Exec(`CREATE TABLE agent_commands (
@@ -124,6 +125,7 @@ func TestDatabaseReadWritePoolSeparationAndMigrations(t *testing.T) {
 }
 
 func TestHotReloadPreservesShortIntervalDailyAndBillingTotals(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -190,6 +192,7 @@ func TestHotReloadPreservesShortIntervalDailyAndBillingTotals(t *testing.T) {
 }
 
 func TestOrphanedQueuedAgentCommandsExpireAcrossRestart(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	reg := c.CreateAgentRegistration("admin", "orphan-cmd-reg-0001", "node_hk")
 	tok := str(c.AgentRegister(M{"node_id": "node_hk", "registration_code": reg["registration_code"], "public_key": strings.Repeat("k", 40)}, "100.70.0.10")["agent_token"])
@@ -219,6 +222,7 @@ func TestOrphanedQueuedAgentCommandsExpireAcrossRestart(t *testing.T) {
 }
 
 func TestAgentPeerAddressBindingRejectsLateralSpoofing(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
@@ -282,6 +286,7 @@ func TestAgentPeerAddressBindingRejectsLateralSpoofing(t *testing.T) {
 }
 
 func TestVLESSClonePreservesVisionFlowAndSubscriptionCleanup(t *testing.T) {
+	t.Parallel()
 	s := NodeSettings{
 		NodeID:       "node_vless",
 		StateDir:     t.TempDir(),

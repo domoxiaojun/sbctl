@@ -9,6 +9,7 @@ import (
 )
 
 func TestBackupRestoresSubscriptionsRevocationsAndTrafficInIsolation(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Settings.AlertWebhookURL = "https://example.invalid/notify"
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
@@ -88,6 +89,7 @@ func TestBackupRestoresSubscriptionsRevocationsAndTrafficInIsolation(t *testing.
 }
 
 func TestBackupListingAndRetentionRejectIncompleteSnapshots(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -124,6 +126,7 @@ func TestBackupListingAndRetentionRejectIncompleteSnapshots(t *testing.T) {
 }
 
 func TestRetentionCountsOnlyMatchingBackupDigests(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	parent := t.TempDir()
@@ -145,6 +148,7 @@ func TestRetentionCountsOnlyMatchingBackupDigests(t *testing.T) {
 }
 
 func TestUnrestorableSourceCannotReplaceLastBackup(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	parent := t.TempDir()
@@ -152,7 +156,7 @@ func TestUnrestorableSourceCannotReplaceLastBackup(t *testing.T) {
 	// Simulate an inconsistent offline import. A byte-for-byte copy can
 	// match its own digest and still fail the restore foreign-key check.
 	db, conn := connectMode(c.Settings.ControlDB, "rw")
-	d := &DB{conn}
+	d := &DB{conn: conn}
 	d.Exec("PRAGMA foreign_keys=OFF")
 	d.Exec("INSERT INTO group_nodes VALUES ('grp_hk','missing_node')")
 	check(conn.Close())

@@ -1,15 +1,18 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Button as AntButton, Empty, Segmented, Select, Space, Switch, Tag } from 'antd'
-import { Check, Copy, GitCompareArrows, RefreshCw } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button as AntButton, Empty, Popconfirm, Segmented, Select, Space, Switch, Tag } from 'antd'
+import { Check, Copy, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from './common'
-import { copyText, formatTime } from '@/lib/format'
+import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { formatTime } from '@/lib/format'
+import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 
 type HistoryItem = Schema['NodeConfigHistoryItem']
 type SectionFilter = 'all' | 'inbounds' | 'route' | 'dns' | 'log' | 'ntp'
+type RollbackSection = 'route' | 'dns' | 'log' | 'ntp'
 
 type DiffLine = {
   kind: 'same' | 'add' | 'del'
@@ -99,7 +102,16 @@ function sourceLabel(source: HistoryItem['source']) {
   return source === 'controller' ? '主控下发' : '外部修改'
 }
 
+function isRollbackSection(s: SectionFilter): s is RollbackSection {
+  return s === 'route' || s === 'dns' || s === 'log' || s === 'ntp'
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
 export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
+  const client = useQueryClient()
   const query = useQuery({
     queryKey: ['node-config-history', nodeId],
     queryFn: ({ signal }) => api.nodeConfigHistory(nodeId, signal),
@@ -110,10 +122,59 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
   const [changesOnly, setChangesOnly] = useState(true)
   const [pickedBaseId, setPickedBaseId] = useState<number | null>(null)
   const [pickedTargetId, setPickedTargetId] = useState<number | null>(null)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopyFeedback()
 
   const targetItem = items.find(i => i.id === pickedTargetId) ?? items[0] ?? null
   const baseItem = items.find(i => i.id === pickedBaseId) ?? items[1] ?? items[0] ?? null
+
+  const rollbackSection = isRollbackSection(section) ? section : null
+  const rollbackContent = rollbackSection && baseItem && isPlainObject(baseItem.config?.[rollbackSection])
+    ? baseItem.config[rollbackSection] as Record<string, unknown>
+    : null
+  const rollbackSectionLabel = SECTION_OPTIONS.find(o => o.value === section)?.label ?? section
+
+  const rollback = useMutation({
+    mutationFn: async () => {
+      if (!rollbackSection || !rollbackContent || !baseItem) {
+        throw new Error('所选快照不包含可回滚的片段配置')
+      }
+      const cfg = await api.nodeConfig(nodeId)
+      const readAccepted = await api.submitNodeJob({
+        kind: 'config',
+        expected_version: cfg.version,
+        inspection_id: '',
+        draft: cfg.draft,
+      }, crypto.randomUUID())
+      const readJob = await waitNodeJob(readAccepted.job_id)
+      const view = readJob.result as unknown as Schema['NodeConfigView'] | null
+      if (!view?.hash) throw new Error('无法读取节点当前配置基线哈希')
+      const applyAccepted = await api.submitNodeJob({
+        kind: 'config_change',
+        expected_version: cfg.version,
+        inspection_id: '',
+        draft: cfg.draft,
+        config_change: {
+          base_hash: view.hash,
+          section: rollbackSection,
+          content: rollbackContent,
+        },
+      }, crypto.randomUUID())
+      await waitNodeJob(applyAccepted.job_id)
+      return { section: rollbackSectionLabel, eventSeq: baseItem.event_seq }
+    },
+    onSuccess: async res => {
+      toast.success(`已将「${res.section}」回滚至快照 #${res.eventSeq}（已完成预检并生效）`)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node-config-history', nodeId] }),
+        client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
+        client.invalidateQueries({ queryKey: ['node', nodeId] }),
+        client.invalidateQueries({ queryKey: ['node-jobs', nodeId] }),
+      ])
+    },
+    onError: error => {
+      toast.error(error.message)
+    },
+  })
 
   const { lines, added, removed } = useMemo(() => {
     if (!baseItem || !targetItem) return { lines: [] as DiffLine[], added: 0, removed: 0 }
@@ -159,13 +220,7 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
 
   const copyUnified = () => {
     const unified = lines.map(l => `${l.kind === 'add' ? '+' : l.kind === 'del' ? '-' : ' '} ${l.text}`).join('\n')
-    void copyText(unified).then(ok => {
-      if (ok) {
-        setCopied(true)
-        toast.success('已复制配置差异内容')
-        setTimeout(() => setCopied(false), 1800)
-      }
-    })
+    copy(unified, '已复制配置差异内容')
   }
 
   if (query.isPending || query.error) {
@@ -188,7 +243,20 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           <GitCompareArrows size={14} className="text-primary" />
           <span>已归档最近 {items.length} 个配置快照（最多保留 20 份，密码 / UUID / 私钥均已在服务端脱敏）。</span>
         </div>
-        <Space size={6}>
+        <Space size={6} wrap>
+          {rollbackSection && rollbackContent && baseItem && (
+            <Popconfirm
+              title={`恢复基准快照 #${baseItem.event_seq} 的「${rollbackSectionLabel}」配置？`}
+              description="将通过节点预检（sing-box check）并热重载生效；若预检失败节点将自动回滚。"
+              okText="确认恢复"
+              cancelText="取消"
+              onConfirm={() => rollback.mutate()}
+            >
+              <AntButton size="small" type="primary" ghost icon={<RotateCcw size={12} />} loading={rollback.isPending}>
+                恢复旧版「{rollbackSectionLabel}」
+              </AntButton>
+            </Popconfirm>
+          )}
           <AntButton size="small" icon={<RefreshCw size={12} />} loading={query.isFetching} onClick={() => { void query.refetch() }}>
             刷新历史
           </AntButton>
@@ -197,6 +265,15 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           </AntButton>
         </Space>
       </div>
+      {rollback.error && <Alert type="error" showIcon title={rollback.error.message} />}
+      {rollback.isSuccess && (
+        <Alert
+          type="success"
+          role="status"
+          showIcon
+          title={`已成功将「${rollback.data.section}」恢复为快照 #${rollback.data.eventSeq} 的配置。`}
+        />
+      )}
 
       <div className="grid gap-3 md:grid-cols-2">
         <div className="space-y-1">

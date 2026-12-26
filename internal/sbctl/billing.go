@@ -7,8 +7,29 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 )
+
+var locationCache sync.Map
+
+func cachedLocation(tz string) (*time.Location, error) {
+	if tz == "" || tz == "Asia/Singapore" {
+		return trafficZone, nil
+	}
+	if tz == "UTC" {
+		return time.UTC, nil
+	}
+	if v, ok := locationCache.Load(tz); ok {
+		return v.(*time.Location), nil
+	}
+	loc, err := time.LoadLocation(tz)
+	if err != nil {
+		return nil, err
+	}
+	locationCache.Store(tz, loc)
+	return loc, nil
+}
 
 type NodeBilling struct {
 	QuotaBytes       string `json:"quota_bytes"`
@@ -331,7 +352,7 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 				}
 			})
 		})
-		loc, err := time.LoadLocation(tz)
+		loc, err := cachedLocation(tz)
 		expStart, expEnd := billingCycleWindowIn(nowTime, dbReset, loc)
 		if err == nil && dbReset == reqReset && dbTz == tz && cycleStart.Equal(expStart) && cycleEnd.Equal(expEnd) {
 			var info M
@@ -396,7 +417,108 @@ func interfaceCycleUsage(s Settings, nodeID string, cfg NodeBilling, cycleStart,
 	return rxSum, txSum, completeness
 }
 
+type hostInterfaceBillingPrefetch struct {
+	activeByNode map[string]M
+	daysByNode   map[string][]M
+}
+
+func prefetchHostInterfaceBilling(trafficDB string, rows []M, billingMap map[string]NodeBilling, nowTime time.Time) *hostInterfaceBillingPrefetch {
+	if trafficDB == "" || !exists(trafficDB) {
+		return nil
+	}
+	needed := map[string]bool{}
+	earliestDay := nowTime.In(trafficZone).Format(time.DateOnly)
+	for _, r := range rows {
+		id := str(r["id"])
+		cfg := billingMap[id]
+		if cfg.Source != "host_interface" {
+			continue
+		}
+		needed[id] = true
+		resetDay := cfg.ResetDay
+		if resetDay < 1 || resetDay > 31 {
+			resetDay = 1
+		}
+		loc, err := cachedLocation(cfg.CycleTimezone)
+		if err != nil {
+			loc = trafficZone
+		}
+		cycleStart, _ := billingCycleWindowIn(nowTime, resetDay, loc)
+		firstDay := cycleStart.In(trafficZone).Format(time.DateOnly)
+		if firstDay < earliestDay {
+			earliestDay = firstDay
+		}
+	}
+	if len(needed) == 0 {
+		return nil
+	}
+	batch := &hostInterfaceBillingPrefetch{
+		activeByNode: map[string]M{},
+		daysByNode:   map[string][]M{},
+	}
+	today := nowTime.In(trafficZone).Format(time.DateOnly)
+	_ = Attempt(func() {
+		readTrafficDB(trafficDB, func(d *DB) {
+			for _, r := range d.Rows("SELECT node_id,name,sampled_ns,received_ns,rate_rx,last_gap_ns FROM host_interfaces ORDER BY node_id,sampled_ns DESC,name") {
+				nid := str(r["node_id"])
+				if !needed[nid] {
+					continue
+				}
+				if _, exists := batch.activeByNode[nid]; !exists {
+					batch.activeByNode[nid] = r
+				}
+			}
+			for _, r := range d.Rows("SELECT node_id,name,day,rx,tx,covered_ns,boundary_rx,boundary_tx,boundary_ns,gaps FROM host_interface_days WHERE day>=? AND day<=? ORDER BY node_id,day", earliestDay, today) {
+				nid := str(r["node_id"])
+				active := batch.activeByNode[nid]
+				if active == nil || str(r["name"]) != str(active["name"]) {
+					continue
+				}
+				batch.daysByNode[nid] = append(batch.daysByNode[nid], r)
+			}
+		})
+	})
+	return batch
+}
+
+func interfaceCycleUsageFromBatch(batch *hostInterfaceBillingPrefetch, nodeID string, cycleStart, cycleEnd, nowTime time.Time) (rxSum, txSum *big.Int, completeness string) {
+	rxSum, txSum = new(big.Int), new(big.Int)
+	completeness = "unavailable"
+	if batch == nil {
+		return rxSum, txSum, completeness
+	}
+	active := batch.activeByNode[nodeID]
+	if active == nil {
+		return rxSum, txSum, completeness
+	}
+	firstDay := cycleStart.In(trafficZone).Format(time.DateOnly)
+	today := nowTime.In(trafficZone).Format(time.DateOnly)
+	var sums interfaceCycleTotals
+	for _, r := range batch.daysByNode[nodeID] {
+		day := str(r["day"])
+		if day >= firstDay && day <= today {
+			sums.add(r, cycleStart, cycleEnd)
+		}
+	}
+	if sums.covered <= 0 {
+		return rxSum, txSum, completeness
+	}
+	rxSum, txSum = &sums.rx, &sums.tx
+	last := integer(active["sampled_ns"])
+	received := integer(active["received_ns"])
+	fresh := last >= nowTime.Add(-liveFreshnessWindow).UnixNano() && received >= nowTime.Add(-liveFreshnessWindow).UnixNano() && active["rate_rx"] != nil
+	completeness = "partial"
+	if !sums.partial && fresh && sums.covered >= last-cycleStart.UnixNano() {
+		completeness = "complete"
+	}
+	return rxSum, txSum, completeness
+}
+
 func computeNodeBillingView(s Settings, nodeID string, cfg NodeBilling, nowTime time.Time) M {
+	return computeNodeBillingViewWithBatch(s, nodeID, cfg, nowTime, nil)
+}
+
+func computeNodeBillingViewWithBatch(s Settings, nodeID string, cfg NodeBilling, nowTime time.Time, batch *hostInterfaceBillingPrefetch) M {
 	if cfg.ResetDay < 1 || cfg.ResetDay > 31 {
 		cfg = defaultNodeBilling()
 	}
@@ -406,23 +528,33 @@ func computeNodeBillingView(s Settings, nodeID string, cfg NodeBilling, nowTime 
 	if cfg.CycleTimezone == "" {
 		cfg.CycleTimezone = "Asia/Singapore"
 	}
-	loc, err := time.LoadLocation(cfg.CycleTimezone)
+	loc, err := cachedLocation(cfg.CycleTimezone)
 	if err != nil {
 		loc = trafficZone
 		cfg.CycleTimezone = "Asia/Singapore"
 	}
 	cycleStart, cycleEnd := billingCycleWindowIn(nowTime, cfg.ResetDay, loc)
-	return computeCycleBillingView(s, nodeID, cfg, cycleStart, cycleEnd, loc, nowTime)
+	return computeCycleBillingViewWithBatch(s, nodeID, cfg, cycleStart, cycleEnd, loc, nowTime, batch)
 }
 
 func computeCycleBillingView(s Settings, nodeID string, cfg NodeBilling, cycleStart, cycleEnd time.Time, loc *time.Location, nowTime time.Time) M {
+	return computeCycleBillingViewWithBatch(s, nodeID, cfg, cycleStart, cycleEnd, loc, nowTime, nil)
+}
+
+func computeCycleBillingViewWithBatch(s Settings, nodeID string, cfg NodeBilling, cycleStart, cycleEnd time.Time, loc *time.Location, nowTime time.Time, batch *hostInterfaceBillingPrefetch) M {
 	if loc == nil {
 		loc = trafficZone
 	}
 	var used, upReport, downReport, bUpReport, bDownReport, ifUsed *big.Int
 	var completeness string
 	if cfg.Source == "host_interface" {
-		ifRx, ifTx, ifComp := interfaceCycleUsage(s, nodeID, cfg, cycleStart, cycleEnd, nowTime)
+		var ifRx, ifTx *big.Int
+		var ifComp string
+		if batch != nil && !nowTime.Before(cycleStart) && nowTime.Before(cycleEnd) {
+			ifRx, ifTx, ifComp = interfaceCycleUsageFromBatch(batch, nodeID, cycleStart, cycleEnd, nowTime)
+		} else {
+			ifRx, ifTx, ifComp = interfaceCycleUsage(s, nodeID, cfg, cycleStart, cycleEnd, nowTime)
+		}
 		ifUsed = billedBytes(cfg.AccountingMode, ifRx, ifTx)
 		used, upReport, downReport = ifUsed, ifRx, ifTx
 		bUpReport, bDownReport, completeness = new(big.Int), new(big.Int), ifComp
@@ -531,12 +663,12 @@ func billedBytes(mode string, up, down *big.Int) *big.Int {
 // Existing alerts survive ordinary missing telemetry. On upgrade, correct a
 // legacy alert only when its threshold lies inside the newly identified band
 // of uncertainty. Confirmed alerts can keep their incident and acknowledgement.
-func reconcileBillingBasis(d *DB, id string, b M) (allowDowngrade bool) {
+func billingBasisHash(b M) (basis, legacy string) {
 	if b["state"] == "unconfigured" {
-		return false
+		return "", ""
 	}
 	policy := pick(b, "cycle_from", "quota_bytes", "warn_percent", "accounting_mode")
-	legacy := digest(policy)
+	legacy = digest(policy)
 	policy["attribution_version"] = 2
 	if src := str(b["source"]); src != "" && src != "inbounds" {
 		policy["source"] = src
@@ -544,7 +676,14 @@ func reconcileBillingBasis(d *DB, id string, b M) (allowDowngrade bool) {
 	if tz := str(b["cycle_timezone"]); tz != "" && tz != "Asia/Singapore" {
 		policy["cycle_timezone"] = tz
 	}
-	basis := digest(policy)
+	return digest(policy), legacy
+}
+
+func reconcileBillingBasis(d *DB, id string, b M) (allowDowngrade bool) {
+	basis, legacy := billingBasisHash(b)
+	if basis == "" {
+		return false
+	}
 	key := "billing-basis:" + id
 	previous := str(d.Value("SELECT value FROM meta WHERE key=?", key))
 	if previous == basis {

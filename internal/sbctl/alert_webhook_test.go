@@ -12,6 +12,7 @@ import (
 )
 
 func TestAlertWebhookPersistsTransitionsAndOrderedRetries(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	received := make(chan M, 8)
 	var calls atomic.Int32
@@ -93,6 +94,7 @@ func TestAlertWebhookPersistsTransitionsAndOrderedRetries(t *testing.T) {
 }
 
 func TestSlowAlertWebhookDoesNotHoldRevocations(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	arrived, release := make(chan struct{}, 1), make(chan struct{})
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

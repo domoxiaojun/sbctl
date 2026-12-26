@@ -141,7 +141,9 @@ func (r *NodeRequest) Validate() {
 	}
 }
 func (r NodeRequest) ComputedHash() string {
-	return digest(without(object(canonical(r)), "payload_hash"))
+	m := objectTrusted(canonical(r))
+	delete(m, "payload_hash")
+	return digest(m)
 }
 func (r *NodeRequest) Seal() { r.Validate(); r.PayloadHash = r.ComputedHash() }
 func (r *NodeRequest) Verify() {
@@ -152,7 +154,7 @@ func (r *NodeRequest) Verify() {
 }
 func parseRequest(v any) NodeRequest {
 	var r NodeRequest
-	decode(canonical(v), &r)
+	decodeTrusted(canonical(v), &r)
 	r.Verify()
 	return r
 }
@@ -275,7 +277,11 @@ type Snapshot struct {
 	Checksum       string              `json:"checksum"`
 }
 
-func (s Snapshot) ComputedHash() string { return digest(without(object(canonical(s)), "checksum")) }
+func (s Snapshot) ComputedHash() string {
+	m := objectTrusted(canonical(s))
+	delete(m, "checksum")
+	return digest(m)
+}
 func (s *Snapshot) Seal()               { s.Checksum = s.ComputedHash() }
 
 func (s Snapshot) Verify() {

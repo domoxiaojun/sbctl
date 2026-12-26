@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '@/api/client'
+import { fetchAllNodes } from '@/lib/grants'
 import { PageHeader } from '@/components/business/common'
 import { TrafficConnections } from '@/components/business/traffic-connections'
 import { TrafficNodeSelector } from '@/components/business/traffic-context'
@@ -29,16 +29,8 @@ const statsSubViews: readonly { value: TrafficView; label: string }[] = [
 ]
 
 async function trafficNodes(signal: AbortSignal) {
-  const props = { page_size: 50, sort: 'name' } as const
-  const first = await api.nodes({ ...props, page: 1 }, signal)
-  const byID = new Map(first.items.map(({ id, name }) => [id, { id, name }]))
-  const pages = Math.ceil(first.total / first.page_size)
-  for (let page = 2; page <= pages; page++) {
-    const batch = await api.nodes({ ...props, page }, signal)
-    if (!batch.items.length) break
-    for (const { id, name } of batch.items) byID.set(id, { id, name })
-  }
-  return [...byID.values()]
+  const nodes = await fetchAllNodes(signal, { sort: 'name' })
+  return nodes.map(({ id, name }) => ({ id, name }))
 }
 
 export default function UsagePage() {

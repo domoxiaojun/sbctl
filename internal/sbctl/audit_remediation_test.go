@@ -34,6 +34,7 @@ func TestTimezoneEmbeddedAndBillingLocations(t *testing.T) {
 }
 
 func TestUserQuotaTrafficFailureDoesNotZeroBaselinesOrResolveAlerts(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -213,6 +214,7 @@ func TestUserQuotaTrafficFailureDoesNotZeroBaselinesOrResolveAlerts(t *testing.T
 }
 
 func TestAgentPeerRejectsProxiedAndSpoofedLoopbackRequests(t *testing.T) {
+	t.Parallel()
 	doRegister := func(h http.Handler, remoteAddr string, hdrs map[string]string) (int, string) {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/register", strings.NewReader("{}"))
 		req.RemoteAddr = remoteAddr
@@ -276,6 +278,7 @@ func TestAgentPeerRejectsProxiedAndSpoofedLoopbackRequests(t *testing.T) {
 }
 
 func TestMultiGroupNodeMetadataPreservesMemberships(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		d.Exec("INSERT INTO groups VALUES ('grp_vip','VIP 分组')")
@@ -318,6 +321,7 @@ func TestMultiGroupNodeMetadataPreservesMemberships(t *testing.T) {
 }
 
 func TestSaveNodeRoutesRejectsEqualsInRouteLabel(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	var inboundID string
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
@@ -338,6 +342,7 @@ func TestSaveNodeRoutesRejectsEqualsInRouteLabel(t *testing.T) {
 }
 
 func TestPaginateSortByBytesForNodesAndUsers(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Register(M{
 		"id":            "node_jp",
@@ -451,6 +456,7 @@ func TestServingGracefulShutdownCancelsLiveSSE(t *testing.T) {
 }
 
 func TestAlertWebhookDeliversUserQuotaCategory(t *testing.T) {
+	t.Parallel()
 	var received M
 	var mu sync.Mutex
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -596,6 +602,7 @@ func TestPublicStorePeriodicAccessPrune(t *testing.T) {
 }
 
 func TestPooledDBConcurrentEvictionSafety(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	n := maxPooledDatabases + 4
 	paths := make([]string, n)

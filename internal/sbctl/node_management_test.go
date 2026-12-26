@@ -37,6 +37,7 @@ func (m *managementTransport) Call(n NodeConnection, b M, stats bool) M {
 }
 
 func TestNodeActionReconcilesCompletedMaintenanceReceipt(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	draft := draftFor(c)
 	catalog := ProtocolCatalog{NodeID: draft.ID, Hash: strings.Repeat("c", 64), CheckedAt: now(), Items: []ProtocolItem{}}
@@ -88,6 +89,7 @@ func (tr *lostMaintenanceReplyTransport) Call(_ NodeConnection, body M, _ bool) 
 }
 
 func TestLostMaintenanceReplyThenDisableRecovers(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := &lostMaintenanceReplyTransport{}
 	w := NewWorker(c, tr)
@@ -138,6 +140,7 @@ func draftFor(c *Control) NodeDraft {
 	return d
 }
 func TestNodeManagementInspectConfigureEdit(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	draft := draftFor(c)
 	tr := &managementTransport{}
@@ -194,6 +197,7 @@ func TestNodeManagementInspectConfigureEdit(t *testing.T) {
 	}
 }
 func TestNodeManagementFailureAndExpiry(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	draft := draftFor(c)
 	tr := &managementTransport{FailCode: "HOST_KEY_MISMATCH"}
@@ -215,6 +219,7 @@ func TestNodeManagementFailureAndExpiry(t *testing.T) {
 	})
 }
 func TestDiscoverySnapshotAndCustomNames(t *testing.T) {
+	t.Parallel()
 	if digest(inspectionALPN("h3")) != digest(inspectionALPN([]string{"h3"})) {
 		t.Fatal("sing-box listable ALPN string must be supported")
 	}
@@ -251,6 +256,7 @@ func TestDiscoverySnapshotAndCustomNames(t *testing.T) {
 	}
 }
 func TestGroupChangeCannotImplicitlyMoveGrants(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.CreateUser("admin", "group-change-user1", CreateUser{DisplayName: "Alice", GroupIDs: []string{"grp_hk"}}, nil)
 	d := draftFor(c)
@@ -258,6 +264,7 @@ func TestGroupChangeCannotImplicitlyMoveGrants(t *testing.T) {
 	expectFault(t, "GROUP_IN_USE", func() { c.UpdateNodeLabels("admin", "group-change-edit1", d.ID, 0, d) })
 }
 func TestRenderPreservesUnmanagedUsers(t *testing.T) {
+	t.Parallel()
 	a, _ := testAgent(t)
 	template := object(read(a.Settings.TemplateFile))
 	in := mapping(array(template["inbounds"])[0])
@@ -318,6 +325,7 @@ func (tr *interruptedMaintenanceTransport) Call(_ NodeConnection, body M, _ bool
 }
 
 func TestInterruptedMaintenanceResumesAheadOfQueuedRevocation(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"protocol_change", "restart"} {
 		t.Run(kind, func(t *testing.T) {
 			c := testControl(t)

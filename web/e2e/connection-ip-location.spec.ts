@@ -40,5 +40,5 @@ for (const width of [375, 1440]) test(`连接明细显示离线双栈 IP 归属�
   await expect(v6).toContainText('日本')
   await expect(report).toContainText('国内 IPv4 未配置 · 国内 IPv6 正常')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await report.screenshot({ path: info.outputPath('ip-geolocation.png'), animations: 'disabled' })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await report.screenshot({ path: info.outputPath('ip-geolocation.png'), animations: 'disabled' })
 })

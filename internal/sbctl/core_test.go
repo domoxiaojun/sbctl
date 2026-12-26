@@ -38,6 +38,10 @@ func testControl(t *testing.T) *Control {
 	s.PublicDir = filepath.Join(dir, "publication", "subscriptions")
 	s.TrafficSnapshot = filepath.Join(dir, "traffic.json")
 	s.TrafficDB = filepath.Join(dir, "traffic.db")
+	t.Cleanup(func() {
+		invalidatePooledDB(s.ControlDB)
+		invalidatePooledDB(s.TrafficDB)
+	})
 	s.InventoryFile = filepath.Join(dir, "inventory.json")
 	s.PublicBaseURL = "https://sub.test"
 	s.AllowedOrigins = []string{"https://admin.test"}
@@ -103,6 +107,7 @@ func TestAuthenticationAndVault(t *testing.T) {
 	expectFault(t, "KEY_EXISTS", func() { CreateKey(s.KeyFile) })
 }
 func TestControlPublishRevokeAndLateTask(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	req := CreateUser{DisplayName: "用户 & <> ", GroupIDs: []string{"grp_hk"}}
 	created := c.CreateUser("admin", "request-create-0001", req, nil)
@@ -155,6 +160,7 @@ func TestControlPublishRevokeAndLateTask(t *testing.T) {
 	}
 }
 func TestConcurrentIdempotentCreateAndClaims(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	var wg sync.WaitGroup
 	out := make(chan M, 6)
@@ -205,6 +211,7 @@ func TestConcurrentIdempotentCreateAndClaims(t *testing.T) {
 	}
 }
 func TestJSONAndWireValidation(t *testing.T) {
+	t.Parallel()
 	for _, raw := range []string{`{"a":1,"a":2}`, `{"a":{"b":1,"b":2}}`, `{} {}`, `{"a":NaN}`, "{\"a\":\"\xff\"}"} {
 		expectFault(t, "INVALID_JSON", func() { object([]byte(raw)) })
 	}
@@ -233,6 +240,7 @@ func counters(up, down string) []M {
 	return []M{{"name": "inbound>>>relay>>>traffic>>>uplink", "value": up}, {"name": "inbound>>>relay>>>traffic>>>downlink", "value": down}}
 }
 func TestLedgerAndTrafficMonotonicity(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	l := Ledger{filepath.Join(dir, "ledger.db"), filepath.Join(dir, "export.json"), "node_hk"}
 	l.Create()
@@ -295,6 +303,7 @@ func TestLedgerAndTrafficMonotonicity(t *testing.T) {
 	}
 }
 func TestLegacyDataRefused(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "legacy.db")
 	initialize(path, "control")
@@ -608,6 +617,7 @@ func TestAPIContractFlow(t *testing.T) {
 	}
 }
 func TestPublicationTamperAndTraversal(t *testing.T) {
+	t.Parallel()
 	p := PublicStore{Root: t.TempDir()}
 	tok := token(48)
 	key := hash([]byte(tok))
@@ -617,6 +627,7 @@ func TestPublicationTamperAndTraversal(t *testing.T) {
 	expectFault(t, "NOT_FOUND", func() { p.Read(tok, "../../etc/passwd") })
 }
 func TestFreshnessAndLargeTotals(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	snapshot := M{"started_at": now(), "sampled_at": now(), "inbounds": []M{{"tag": "relay", "protocol": "direct", "upload_bytes": "9223372036854775807", "download_bytes": "9223372036854775807", "started_at": now(), "active": true}}, "data_quality": M{"integrity_state": "ok", "gap_count": 0, "has_historical_gap": false}}
 	atomicWrite(c.Settings.TrafficSnapshot, canonical(M{"nodes": M{"node_hk": M{"snapshot": snapshot, "synced_at": now()}}}), 0644)

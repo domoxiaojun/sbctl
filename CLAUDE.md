@@ -15,6 +15,8 @@ This file provides guidance to AI coding assistants (Claude Code, Codex, Antigra
 ```sh
 make test                 # go test ./...
 make check                # go vet ./... + go test -race ./...（CI 必过项）
+make script-check         # shellcheck + preflight + release-gate + version-check
+make web-check            # 前端 api:check + test + lint + typecheck + build
 make check-all            # Go + Web + 脚本 + 版本号一致性全量本地门禁
 make version-check        # 校验多处版本号是否同步
 make bump VERSION=vX.Y.Z  # 同步更新全仓版本号
@@ -61,12 +63,15 @@ pnpm e2e                  # Playwright（先 build 且安装 chromium；自启 1
 
 ## API 契约与前端规则
 
-- `contracts/openapi.json` 是唯一接口契约并嵌入二进制。修改接口必须同步四处：
+- 模块索引与 `jq` 局部查询技巧见 [AGENTS.md](AGENTS.md)（避免整文件读取 300KB 的 `contracts/openapi.json`）。
+- `contracts/openapi.json` 是唯一接口契约并嵌入二进制。修改接口或 Agent 命令必须同步五处：
   1. `contracts/openapi.json`
   2. Go handler（`internal/sbctl/api.go` 及领域实现）
   3. 前端生成类型（`pnpm --dir web api:generate`，并确保 `pnpm --dir web api:check` 通过）
   4. 演示后端（`web/src/demo/transport.ts` 及相关 demo/tests）
+  5. 若新增后台 Agent 命令，同步更新 `scripts/http-lifecycle-smoke.mjs` 模拟 Agent
 - 前端统一通过 `web/src/api/client.ts` 请求接口；演示代码只能经 `import.meta.env.DEV` 分支加载，`web/scripts/check-production.mjs` 会在 `pnpm build` 时拦截任何泄漏到 `web/dist` 的演示标记。
+- Playwright E2E 同时启动 `:15186`（演示开发服）与 `:14186`（生产预览服）；截图调用须加 `if (process.env.SBCTL_CAPTURE_CONSOLE === '1')` 门控。
 - 列表与流量筛选状态保存在 URL search 参数（`web/src/router.tsx` 的 `validateSearch`）。
 
 ## 版本发布与操作边界

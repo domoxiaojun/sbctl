@@ -589,7 +589,27 @@ func endpointMaps(value any) []M {
 	out := make([]M, 0, len(eps))
 	for _, ep := range eps {
 		var m M
-		decode(canonical(ep), &m)
+		decodeTrusted(canonical(ep), &m)
+		out = append(out, m)
+	}
+	return out
+}
+
+func endpointMapsTrusted(value any) []M {
+	var eps []Endpoint
+	switch raw := value.(type) {
+	case []byte:
+		decodeTrusted(raw, &eps)
+	case string:
+		decodeTrusted([]byte(raw), &eps)
+	default:
+		decodeTrusted(canonical(value), &eps)
+	}
+	eps = normalizeEndpoints(eps)
+	out := make([]M, 0, len(eps))
+	for _, ep := range eps {
+		var m M
+		decodeTrusted(canonical(ep), &m)
 		out = append(out, m)
 	}
 	return out

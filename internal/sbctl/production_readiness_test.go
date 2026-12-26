@@ -91,6 +91,7 @@ func TestProdReadyObservabilityMetricsAuthAndRequests(t *testing.T) {
 }
 
 func TestProdReadyAutoDisableUserTOCTOUAndRegionsSort(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -182,6 +183,7 @@ func TestProdReadyAutoDisableUserTOCTOUAndRegionsSort(t *testing.T) {
 }
 
 func TestProdReadyDeleteNodeCleansAlertsMetaAndTrafficRuntime(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -195,6 +197,7 @@ func TestProdReadyDeleteNodeCleansAlertsMetaAndTrafficRuntime(t *testing.T) {
 		StartedAt:     ts,
 		SampledAt:     &ts,
 		Inbounds:      []LedgerInbound{{InboundID: "inb_1", Tag: "anytls-in", Protocol: "anytls", Upload: "100", Download: "200", Port: 443, StartedAt: ts, Active: true}},
+		ManagedUsers:  []LedgerLocalUser{{Name: "usr_del_quota", Upload: "1000", Download: "2000", StartedAt: ts, Active: true}},
 		TotalInbounds: 1,
 		Quality:       DataQuality{Integrity: "ok"},
 	}
@@ -249,9 +252,17 @@ func TestProdReadyDeleteNodeCleansAlertsMetaAndTrafficRuntime(t *testing.T) {
 			t.Fatal("expected durable snapshots preserved after node delete")
 		}
 	})
+	totals, err := loadManagedUserTotals(c.Settings.TrafficDB)
+	if err != nil {
+		t.Fatalf("loadManagedUserTotals failed: %v", err)
+	}
+	if totals["usr_del_quota"].Upload.String() != "1000" || totals["usr_del_quota"].Download.String() != "2000" {
+		t.Fatalf("expected managed user lifetime quota preserved after DeleteNode, got %+v", totals["usr_del_quota"])
+	}
 }
 
 func TestProdReadyWorkerHistoryPruneAndTrafficConnectionCap(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -343,6 +354,7 @@ func TestProdReadyWorkerHistoryPruneAndTrafficConnectionCap(t *testing.T) {
 }
 
 func TestProdReadyPublicIndexBatchAndAsyncAccessDedupe(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tokA := token(48)
 	keyA := hash([]byte(tokA))
@@ -397,6 +409,7 @@ func TestProdReadyPublicIndexBatchAndAsyncAccessDedupe(t *testing.T) {
 }
 
 func TestProdReadyAsyncGroupAndResetSubscriptionRefresh(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 
@@ -476,6 +489,7 @@ func TestProdReadyAsyncGroupAndResetSubscriptionRefresh(t *testing.T) {
 }
 
 func TestProdReadyEncryptedBindingPresetsAndBootstrapping(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	draft := draftFor(c)
 	draft.ID = "node_enc_preset"
@@ -560,6 +574,7 @@ func TestProdReadyArgon2OutsideTxAndRecoveryCodes16Hex(t *testing.T) {
 }
 
 func TestProdReadyWebhookSSRFBlockAndHMACSignature(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	event := M{"id": "evt_1", "title": "测试告警", "severity": "high", "state": "open", "created_at": now()}
 
@@ -780,6 +795,7 @@ func TestProdReadyBatchAckAlertsAndBatchUserMetadataOpenAPI(t *testing.T) {
 }
 
 func TestProdReadyBackupPaginatedExportAndRestorePathRewrite(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 
@@ -822,6 +838,7 @@ func TestProdReadyBackupPaginatedExportAndRestorePathRewrite(t *testing.T) {
 }
 
 func TestProdReadyTLSProbeUDPSkipComposeBaselineAndCLIHealthcheckUsage(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		eps := []Endpoint{{InboundID: "inb_tuic_only", Tag: "tuic-in", Protocol: "tuic", Server: "tuic.example.test", Port: 8443, SNI: "tuic.example.test"}}

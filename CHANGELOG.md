@@ -6,6 +6,31 @@
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
+### Added
+- **完整客户端订阅配置与可配分流策略**：
+  - 公开订阅新增 `/s/{token}/clash.yaml`（Clash / Mihomo 完整配置，含 DNS、`proxy-groups` 与分流 `rules`）与 `/s/{token}/sing-box-profile.json`（sing-box 1.12+ 完整客户端配置，含 `dns`、`inbounds`、selector/urltest `outbounds` 与 `route`），`SubscriptionLink` 同步返回 `clash_url` 与 `singbox_profile_url`，客户端一键唤起导入默认指向完整配置。
+  - 「系统与安全 → 通知与订阅」新增全局「完整订阅分流策略」配置（`balanced` 均衡分流 / `global` 全局代理 / `minimal` 极简模式），保存后自动刷新所有活跃用户订阅。
+  - 新增覆盖全部 7 种受管协议（`anytls`、`tuic`、`vless` Reality、`vmess` WS/TLS、`trojan`、`hysteria2`、`shadowsocks` 2022）与 3 套分流预设的客户端语法兼容性回归测试。
+- **无状态子订阅筛选与在线脱敏预览**：
+  - 公开订阅接口支持通过查询参数 `?region=...&protocol=...&stack=...&q=...` 无状态按地区、协议、IP 协议栈或关键词切分子订阅（基于内部非公开 `_meta.json` 索引，直接访问 `/_meta.json` 严格返回 404）。
+  - 新增 `POST /api/v1/users/{id}/subscription-preview` 管理接口与用户详情「在线预览与筛选子订阅」弹窗，支持格式切换、实时语法校验、密码/UUID 脱敏开关以及一键复制带筛选参数的子订阅链接。
+- **订阅访问审计与防泄露告警增强**：
+  - `GET /api/v1/users/{id}/subscription-access` 自动识别拉取客户端（`client_name`）、离线 GeoIP 解析归属地（`ip_location`）并统计 24 小时独立归属地数（`unique_locations_24h`）与异常原因（`anomaly_reasons`）；后台 Worker 每 2 分钟巡检并对疑似多地/多 IP 分享的用户去重触发 `subscription-leak:{uid}` 告警。
+  - 同步升级用户审计页「订阅拉取与防泄露审计」展示并修复模板字符串字面量转义问题。
+- **定时入口延迟巡检、24h 趋势图与连续故障自愈告警**：
+  - `control.db` 新增 `node_probe_history` 表及自动无损迁移 `migration:node-probe-history`（自动保留 48h / 200 条上限），后台 Worker 每 15 分钟并发安全执行自动 TCP 延迟巡检；连续 2 次全 TCP 入口不可达自动触发高危告警 `endpoint-probe:{id}`，恢复后自动标记已解决。
+  - 新增 `GET /api/v1/nodes/{id}/probe/history` 接口，并在节点详情「运行状态」页集成 24 小时延迟与可用率趋势图（Recharts AreaChart）。
+- **配置历史 Diff 一键回滚与多节点舰队健康矩阵**：
+  - 节点配置「历史对比 (Diff)」在选中 `route` / `dns` / `log` / `ntp` 片段时支持一键回滚至所选历史快照，经由实时 `config` → `config_change` 预检并热重载生效（失败自动回滚）。
+  - 节点页顶栏新增「节点目录 / 舰队健康矩阵」视图切换，支持按地区或节点组聚合展示在线率、全网均值延迟、sing-box/Agent 版本灰度一致性、配额预警与配置漂移，并提供一键问题筛选。
+
+### Changed
+- **全栈工程模块化与性能/CI 加固**：
+  - 将 812 行的 `web/src/routes/secondary.tsx` 拆分为 `alerts-center.tsx`、`settings-system.tsx`、`settings-security.tsx` 与 `settings-notifications.tsx` 四个职责清晰的业务模块，并将侧栏折叠 Tooltip 与抽屉等残余组件彻底收敛至 Ant Design 6（零 `@base-ui/react` 依赖）。
+  - 并行化 GitHub Actions `CI`（拆分 `scripts-and-security` / `go-check` / `web-build` / `web-e2e` 四个任务）与 `Release`（前端只构建一次并启用 Docker GHA 缓存），显著缩短构建与发布耗时，同时新增 `AGENTS.md` 代码库索引。
+
 ## [0.18.0] - 2026-12-26
 
 ### Added

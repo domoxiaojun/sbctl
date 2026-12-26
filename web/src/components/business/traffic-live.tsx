@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowDownLeft, ArrowUpRight, Pause, Play, Radio } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
@@ -61,12 +61,12 @@ function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema
   const rank = live.rankings, dimension = search.live_dimension ?? 'domains', domain = dimension === 'domains'
   const count = domain ? rank?.domain_connections : rank?.ip_connections
   const truncated = domain ? rank?.domain_truncated_nodes : rank?.ip_truncated_nodes
-  const items = rank ? sortRows(rank[dimension], sort, {
+  const items = useMemo(() => rank ? sortRows(rank[dimension], sort, {
     name: r => r.name,
     bps: r => r.upload_bps + r.download_bps,
     connections: r => r.active_connections,
     bytes: r => BigInt(r.upload_bytes) + BigInt(r.download_bytes),
-  }, r => r.name) : []
+  }, r => r.name) : [], [rank, dimension, sort])
   return <section className="min-w-0 space-y-2 border-t p-3 sm:p-4 xl:border-l xl:border-t-0" aria-label="实时活跃目标排行"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">活跃目标排行</h3><FilterSelect label="实时排行维度" value={dimension} onChange={v => update({ live_dimension: v === 'domains' ? undefined : 'destination_ips' })} options={[{ value: 'domains', label: '域名' }, { value: 'destination_ips', label: '目标 IP' }]} /></div>
     {!rank?.sampled_nodes ? <p className="text-xs text-muted-foreground">暂无支持目标排行的有效节点采样。</p> : <>
       <p className="text-xs text-muted-foreground">目标覆盖 {rank.sampled_nodes}/{live.expected_node_count} 台 · 速率覆盖 {rank.rate_nodes}/{live.expected_node_count} 台 · 可归属{domain ? '域名' : '路由目标 IP'}的活跃连接 {count} 条{truncated ? ` · ${truncated} 台仅上报部分候选` : ''}。点击列头可排序，点击目标可查看历史连接。</p>
@@ -91,7 +91,9 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
   const [visible, setVisible] = useState(() => typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
+  const [fallbackArmed, setFallbackArmed] = useState(isDemo || typeof EventSource === 'undefined')
   const frozenData = frozen && frozen.node === node ? frozen.data : undefined
+  const isFrozen = Boolean(frozenData)
   const markDisconnected = useCallback(() => setStream(previous => previous?.connected ? { ...previous, connected: false } : previous), [])
 
   useEffect(() => {
@@ -117,13 +119,14 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   }, [markDisconnected])
 
   useEffect(() => {
-    if (!visible || !online || isDemo || typeof EventSource === 'undefined') return
+    if (!visible || !online || isFrozen || isDemo || typeof EventSource === 'undefined') return
     const url = `/api/v1/traffic/live/stream${node ? `?node=${encodeURIComponent(node)}` : ''}`
     let closed = false
     let attempt = 0
     let es: EventSource | null = null
     let heartbeatTimeout: number | undefined
     let reconnectTimeout: number | undefined
+    const fallbackTimer = window.setTimeout(() => { if (!closed) setFallbackArmed(true) }, 1_500)
 
     const closeStream = () => {
       window.clearTimeout(heartbeatTimeout)
@@ -136,6 +139,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
     const scheduleReconnect = () => {
       if (closed) return
       markDisconnected()
+      setFallbackArmed(true)
       const base = Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4))
       const delay = Math.round(base * (0.8 + Math.random() * 0.4))
       attempt++
@@ -165,6 +169,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
           const parsed = JSON.parse(event.data) as Schema['LiveTraffic']
           if (!parsed || !Array.isArray(parsed.history) || !Array.isArray(parsed.active_items)) return
           attempt = 0
+          window.clearTimeout(fallbackTimer)
           armTimeout(current)
           setStream({ node, data: parsed, connected: true })
         } catch {
@@ -181,15 +186,16 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
     connect()
     return () => {
       closed = true
+      window.clearTimeout(fallbackTimer)
       window.clearTimeout(reconnectTimeout)
       closeStream()
     }
-  }, [node, visible, online, markDisconnected])
+  }, [node, visible, online, isFrozen, markDisconnected])
 
   const fallback = useQuery({
     queryKey: ['traffic-live', node ?? ''],
     queryFn: ({ signal }) => api.trafficLive(node, signal),
-    enabled: visible && online && (isDemo || !streamConnected),
+    enabled: visible && online && !isFrozen && (isDemo || (fallbackArmed && !streamConnected)),
     refetchInterval: 2_500,
   })
 

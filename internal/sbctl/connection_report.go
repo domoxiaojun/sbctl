@@ -340,6 +340,229 @@ func cachedConnectionGroups(key, dbPath string, start time.Time, source iter.Seq
 	}
 }
 
+func lookupCachedConnectionGroups(key string) ([]connectionGroup, bool) {
+	cache := &historicalConnectionGroups
+	cache.Lock()
+	defer cache.Unlock()
+	entry, found := cache.entries[key]
+	if !found {
+		return nil, false
+	}
+	return entry.groups, true
+}
+
+func storeCachedConnectionGroups(key, dbPath string, start time.Time, groups []connectionGroup) {
+	size := 128
+	for _, g := range groups {
+		size += len(g.name) + 256
+	}
+	if size > 2<<20 {
+		return
+	}
+	cache := &historicalConnectionGroups
+	cache.Lock()
+	defer cache.Unlock()
+	if _, ok := cache.entries[key]; ok {
+		return
+	}
+	for len(cache.order) >= 128 || cache.bytes+size > 16<<20 {
+		old := cache.order[0]
+		cache.order = cache.order[1:]
+		cache.bytes -= cache.entries[old].bytes
+		delete(cache.entries, old)
+	}
+	cache.entries[key] = connectionCacheEntry{start, dbPath, size, groups}
+	cache.order = append(cache.order, key)
+	cache.bytes += size
+}
+
+// Single-pass streaming aggregator: scans matching connections once and accumulates
+// totals, trend buckets, and all requested dimensions simultaneously using arbitrary-precision big.Int.
+func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time.Time) map[string][]connectionGroup {
+	out := make(map[string][]connectionGroup, len(dims))
+	if !start.Before(end) || len(dims) == 0 {
+		return out
+	}
+	// Map each unique SQL column we need to scan.
+	colIdx := map[string]int{}
+	cols := []string{"upload", "download"}
+	addCol := func(name string) int {
+		if idx, ok := colIdx[name]; ok {
+			return idx
+		}
+		idx := len(cols)
+		cols = append(cols, name)
+		colIdx[name] = idx
+		return idx
+	}
+	type dimSpec struct {
+		dim    string
+		kind   int // 0=total, 1=day, 2=hour, 3=unattributed, 4=port, 5=text
+		colPos int
+		acc    map[string]*connectionGroup
+	}
+	specs := make([]dimSpec, len(dims))
+	for i, dim := range dims {
+		spec := dimSpec{dim: dim, acc: map[string]*connectionGroup{}}
+		switch dim {
+		case "":
+			spec.kind = 0
+		case "day":
+			spec.kind = 1
+			spec.colPos = addCol("started_at")
+		case "hour":
+			spec.kind = 2
+			spec.colPos = addCol("started_at")
+		case "source_ips_unattributed":
+			spec.kind = 3
+			spec.colPos = addCol("source_ip")
+		case "destination_ports":
+			spec.kind = 4
+			spec.colPos = addCol("destination_port")
+		default:
+			spec.kind = 5
+			spec.colPos = addCol(connectionDimensions[dim])
+		}
+		specs[i] = spec
+	}
+	rows, err := d.conn.QueryContext(context.Background(), "SELECT "+strings.Join(cols, ",")+connectionRange+f.conditions, f.bounds(start, end)...)
+	check(err)
+	defer rows.Close()
+
+	var upVal, downVal int64
+	strVals := make([]string, len(cols))
+	intVals := make([]int64, len(cols))
+	ptrs := make([]any, len(cols))
+	ptrs[0] = &upVal
+	ptrs[1] = &downVal
+	for i := 2; i < len(cols); i++ {
+		if cols[i] == "destination_port" {
+			ptrs[i] = &intVals[i]
+		} else {
+			ptrs[i] = &strVals[i]
+		}
+	}
+	addTo := func(acc map[string]*connectionGroup, key string, up, down int64) {
+		g := acc[key]
+		if g == nil {
+			g = &connectionGroup{name: key, up: new(big.Int), down: new(big.Int)}
+			acc[key] = g
+		}
+		g.count++
+		if up != 0 {
+			g.up.Add(g.up, big.NewInt(up))
+		}
+		if down != 0 {
+			g.down.Add(g.down, big.NewInt(down))
+		}
+	}
+	for rows.Next() {
+		check(rows.Scan(ptrs...))
+		for i := range specs {
+			sp := &specs[i]
+			switch sp.kind {
+			case 0:
+				addTo(sp.acc, "", upVal, downVal)
+			case 1, 2:
+				raw := strVals[sp.colPos]
+				if len(raw) >= 19 {
+					if ts, parseErr := time.Parse("2006-01-02T15:04:05", raw[:19]); parseErr == nil {
+						loc := ts.UTC().In(trafficZone)
+						var key string
+						if sp.kind == 1 {
+							key = loc.Format("2006-01-02") + "T00:00:00+08:00"
+						} else {
+							key = loc.Format("2006-01-02T15") + ":00:00+08:00"
+						}
+						addTo(sp.acc, key, upVal, downVal)
+					}
+				}
+			case 3:
+				if strVals[sp.colPos] == "" {
+					addTo(sp.acc, "", upVal, downVal)
+				}
+			case 4:
+				if p := intVals[sp.colPos]; p > 0 {
+					addTo(sp.acc, strconv.FormatInt(p, 10), upVal, downVal)
+				}
+			case 5:
+				if val := strVals[sp.colPos]; val != "" {
+					addTo(sp.acc, val, upVal, downVal)
+				}
+			}
+		}
+	}
+	check(rows.Err())
+	for _, sp := range specs {
+		slice := make([]connectionGroup, 0, len(sp.acc))
+		for _, g := range sp.acc {
+			g.total = new(big.Int).Add(g.up, g.down)
+			slice = append(slice, *g)
+		}
+		slices.SortFunc(slice, func(a, b connectionGroup) int { return strings.Compare(a.name, b.name) })
+		out[sp.dim] = slice
+	}
+	return out
+}
+
+func mergeGroupSlices(parts ...[]connectionGroup) []connectionGroup {
+	var cur iter.Seq[connectionGroup]
+	for _, p := range parts {
+		if len(p) == 0 {
+			continue
+		}
+		seq := slices.Values(p)
+		if cur == nil {
+			cur = seq
+		} else {
+			cur = mergeConnectionGroups(cur, seq)
+		}
+	}
+	if cur == nil {
+		return nil
+	}
+	out := []connectionGroup{}
+	for g := range cur {
+		out = append(out, g)
+	}
+	return out
+}
+
+func (f connectionQuery) reportAllGroups(d *DB, dims []string, cut time.Time, baseKey string) map[string][]connectionGroup {
+	if baseKey == "" {
+		return f.scanRangeMultiDim(d, dims, f.start, f.end)
+	}
+	sealed := make(map[string][]connectionGroup, len(dims))
+	var missed []string
+	for _, dim := range dims {
+		if cached, ok := lookupCachedConnectionGroups(baseKey + "/" + dim); ok {
+			sealed[dim] = cached
+		} else {
+			missed = append(missed, dim)
+		}
+	}
+	if len(missed) > 0 {
+		scanned := f.scanRangeMultiDim(d, missed, f.sealedStart, cut)
+		for _, dim := range missed {
+			groups := scanned[dim]
+			sealed[dim] = groups
+			storeCachedConnectionGroups(baseKey+"/"+dim, f.dbPath, f.sealedStart, groups)
+		}
+	}
+	var lead, tail map[string][]connectionGroup
+	if f.start.Before(f.sealedStart) {
+		lead = f.scanRangeMultiDim(d, dims, f.start, f.sealedStart)
+	}
+	if cut.Before(f.end) {
+		tail = f.scanRangeMultiDim(d, dims, cut, f.end)
+	}
+	out := make(map[string][]connectionGroup, len(dims))
+	for _, dim := range dims {
+		out[dim] = mergeGroupSlices(lead[dim], sealed[dim], tail[dim])
+	}
+	return out
+}
+
 func (f connectionQuery) reportGroups(d *DB, dim string, cut time.Time, baseKey string) iter.Seq[connectionGroup] {
 	if baseKey == "" {
 		return f.groups(d, dim, f.start, f.end)
@@ -427,10 +650,23 @@ func (v Views) TrafficConnections(q url.Values) M {
 			revisions := d.Rows("SELECT day,revision FROM connection_day_revisions WHERE day BETWEEN ? AND ? ORDER BY day", f.sealedStart.UTC().Format(time.DateOnly), cut.Add(-time.Nanosecond).UTC().Format(time.DateOnly))
 			baseKey = digest([]any{v.Settings.TrafficDB, d.Value("SELECT value FROM meta WHERE key='connection-cache-identity'"), revisions, f.conditions, f.bounds(f.sealedStart, cut)})
 		}
+		allDims := make([]string, 0, len(f.dimensions)+2)
+		allDims = append(allDims, f.trend)
+		for _, dim := range f.dimensions {
+			if !slices.Contains(allDims, dim) {
+				allDims = append(allDims, dim)
+			}
+		}
+		hasUnattributed := slices.Contains(f.dimensions, "source_ips")
+		if hasUnattributed {
+			allDims = append(allDims, "source_ips_unattributed")
+		}
+		grouped := f.reportAllGroups(d, allDims, cut, baseKey)
+
 		var total int64
 		up, down := new(big.Int), new(big.Int)
 		trend := []M{}
-		for g := range f.reportGroups(d, f.trend, cut, baseKey) {
+		for _, g := range grouped[f.trend] {
 			total += g.count
 			up.Add(up, g.up)
 			down.Add(down, g.down)
@@ -449,7 +685,7 @@ func (v Views) TrafficConnections(q url.Values) M {
 		}
 		for _, dim := range f.dimensions {
 			top := make([]connectionGroup, 0, 20)
-			for g := range f.reportGroups(d, dim, cut, baseKey) {
+			for _, g := range grouped[dim] {
 				if len(top) == 20 && !g.better(top[19], f.rank) {
 					continue
 				}
@@ -468,8 +704,8 @@ func (v Views) TrafficConnections(q url.Values) M {
 			}
 			summary[dim] = items
 		}
-		if slices.Contains(f.dimensions, "source_ips") {
-			for g := range f.reportGroups(d, "source_ips_unattributed", cut, baseKey) {
+		if hasUnattributed {
+			for _, g := range grouped["source_ips_unattributed"] {
 				item := g.item()
 				delete(item, "name")
 				result["source_ip_unattributed"] = item
@@ -500,7 +736,7 @@ func (v Views) TrafficConnections(q url.Values) M {
 		items := make([]M, 0, len(rows))
 		for _, r := range rows {
 			var chain []string
-			decode([]byte(str(r["chain_json"])), &chain)
+			decodeTrusted([]byte(str(r["chain_json"])), &chain)
 			if chain == nil {
 				chain = []string{}
 			}

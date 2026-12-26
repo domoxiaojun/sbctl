@@ -23,6 +23,7 @@ import (
 )
 
 func TestPhase3LiveConnectionRateAndSorting(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	reg := c.CreateAgentRegistration("admin", "phase3-live-reg-001", "node_hk")
@@ -183,6 +184,7 @@ func TestPhase3RichAlertWebhooksAndAutoDrainCategory(t *testing.T) {
 }
 
 func TestPhase3DualTrackBillingTimezoneHistoryAutoDrainAndResume(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -303,6 +305,7 @@ func TestPhase3DualTrackBillingTimezoneHistoryAutoDrainAndResume(t *testing.T) {
 }
 
 func TestPhase3UserExpiryAutoDisableAndEnableGuard(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, &fakeTransport{})
 	futureExp := time.Now().UTC().Add(24 * time.Hour).Format(time.RFC3339)

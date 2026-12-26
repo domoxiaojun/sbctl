@@ -10,6 +10,7 @@ import (
 )
 
 func TestNodeSubscriptionAddressModesAndSplitPublishing(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := &fakeTransport{}
 	w := NewWorker(c, tr)

@@ -46,7 +46,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 	point := ""
 	transaction(s.ControlDB, true, func(_ *DB) {
 		for _, conn := range []*sql.Conn{controlConn, trafficConn} {
-			src := &DB{conn}
+			src := &DB{conn: conn}
 			src.Exec("BEGIN")
 			if str(src.Value("SELECT value FROM meta WHERE key='schema_version'")) != schemaVersion {
 				fail("SCHEMA_MISMATCH", "备份数据库版本不兼容")
@@ -54,7 +54,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 		}
 		point = now()
 	})
-	control := &DB{controlConn}
+	control := &DB{conn: controlConn}
 	checkMasterKey(control, v)
 	auditSeq := integer(control.Value("SELECT COALESCE(MAX(id),0) FROM audit"))
 	sources := []struct {
@@ -84,7 +84,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 			}
 			return op.Finish()
 		}))
-		(&DB{source.conn}).Exec("ROLLBACK")
+		(&DB{conn: source.conn}).Exec("ROLLBACK")
 		check(os.Chmod(dst, 0600))
 	}
 	// Check the completed copies after releasing both WAL snapshots. A
@@ -194,7 +194,7 @@ func validateBackupDB(path, name string, v *Vault) {
 	conn, err := db.Conn(context.Background())
 	check(err)
 	defer conn.Close()
-	d := &DB{conn}
+	d := &DB{conn: conn}
 	if !matchesControllerDB(d, name) || str(d.Value("PRAGMA quick_check(1)")) != "ok" || d.Value("SELECT 1 FROM pragma_foreign_key_check LIMIT 1") != nil {
 		fail("BACKUP_INVALID", "数据库完整性检查失败")
 	}

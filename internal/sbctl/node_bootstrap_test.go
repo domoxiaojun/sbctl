@@ -9,6 +9,7 @@ import (
 )
 
 func TestBootstrapFilesProtectExistingState(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	project, cfg, state := filepath.Join(dir, "project"), filepath.Join(dir, "config"), filepath.Join(dir, "state")
 	if err := os.Mkdir(project, 0700); err != nil {
@@ -83,6 +84,7 @@ func TestBootstrapFilesProtectExistingState(t *testing.T) {
 }
 
 func TestBootstrapEnrollmentRenewalAndInspect(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	draft := draftFor(c)
 	draft.ID = "node_boot"
@@ -122,6 +124,7 @@ func TestBootstrapEnrollmentRenewalAndInspect(t *testing.T) {
 }
 
 func TestBootstrapCertificatePreflight(t *testing.T) {
+	t.Parallel()
 	if _, err := exec.LookPath("openssl"); err != nil {
 		t.Skip("OpenSSL unavailable")
 	}
@@ -155,6 +158,7 @@ func TestBootstrapCertificatePreflight(t *testing.T) {
 }
 
 func TestBootstrapAcceptsOnlyPinnedNodeRepository(t *testing.T) {
+	t.Parallel()
 	if pinnedNodeImage("") != bootstrapImage {
 		t.Fatal("missing default image")
 	}
@@ -164,6 +168,7 @@ func TestBootstrapAcceptsOnlyPinnedNodeRepository(t *testing.T) {
 }
 
 func TestBootstrapTrafficInterfaceRequiresAnExplicitLinuxName(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	draft := draftFor(c)
 	if strings.Contains(renderSingleContainerCompose("https://admin.test", draft.ID, "test", draft, NodeBootstrapOptions{}, bootstrapImage), "SBCTL_TRAFFIC_INTERFACE") {

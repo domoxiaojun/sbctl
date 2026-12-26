@@ -8,29 +8,86 @@ import (
 const maxNodeConfigHistory = 20
 
 var sensitiveConfigKeys = map[string]bool{
-	"password":       true,
-	"uuid":           true,
-	"private_key":    true,
-	"secret":         true,
-	"secret_key":     true,
-	"token":          true,
-	"auth":           true,
-	"auth_str":       true,
-	"pre_shared_key": true,
-	"key":            true,
-	"short_id":       true,
-	"obfs_password":  true,
+	"password":        true,
+	"passwd":          true,
+	"uuid":            true,
+	"private_key":     true,
+	"secret":          true,
+	"secret_key":      true,
+	"token":           true,
+	"auth":            true,
+	"auth_str":        true,
+	"auth_key":        true,
+	"hmac_key":        true,
+	"api_key":         true,
+	"api_token":       true,
+	"access_key":      true,
+	"pre_shared_key":  true,
+	"preshared_key":   true,
+	"shared_key":      true,
+	"certificate_key": true,
+	"tls_key":         true,
+	"encryption_key":  true,
+	"signing_key":     true,
+	"key":             true,
+	"short_id":        true,
+	"short_ids":       true,
+	"obfs_password":   true,
+	"server_password": true,
+}
+
+var safeConfigKeyAllowlist = map[string]bool{
+	"public_key":        true,
+	"server_public_key": true,
+	"key_path":          true,
+	"key_file":          true,
+	"key_id":            true,
+	"key_type":          true,
+	"key_usage":         true,
+	"key_exchange":      true,
+	"auth_type":         true,
+	"auth_method":       true,
+	"short_id_length":   true,
+}
+
+func isSensitiveConfigKey(key string) bool {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if lower == "" || safeConfigKeyAllowlist[lower] {
+		return false
+	}
+	if sensitiveConfigKeys[lower] {
+		return true
+	}
+	for _, suffix := range []string{"_password", "_passwd", "_secret", "_token", "_private_key", "_auth_key", "_api_key", "_hmac_key", "_preshared_key", "_pre_shared_key", "_shared_key", "_encryption_key", "_signing_key", "_access_key", "_secret_key", "_tls_key", "_certificate_key", "_key"} {
+		if strings.HasSuffix(lower, suffix) {
+			return true
+		}
+	}
+	for _, sub := range []string{"secret", "password", "passwd", "private_key", "api_token", "access_key_secret"} {
+		if strings.Contains(lower, sub) {
+			return true
+		}
+	}
+	return false
 }
 
 func sanitizeConfigValue(key string, v any) any {
-	lower := strings.ToLower(strings.TrimSpace(key))
-	if sensitiveConfigKeys[lower] {
+	if isSensitiveConfigKey(key) {
 		switch s := v.(type) {
 		case string:
 			if s == "" {
 				return ""
 			}
 			return "••••••"
+		case []string:
+			if len(s) == 0 {
+				return []string{}
+			}
+			out := make([]string, len(s))
+			for i := range s {
+				out[i] = "••••••"
+			}
+			return out
 		case []any:
 			if len(s) == 0 {
 				return []any{}
@@ -71,7 +128,7 @@ func sanitizeNodeConfig(cfg M) M {
 	return sanitized
 }
 
-func recordNodeConfigHistory(d *DB, nodeID string, eventSeq int64, semanticHash, source, state, summary string, rawConfig M) {
+func recordNodeConfigHistory(d *DB, vault *Vault, nodeID string, eventSeq int64, semanticHash, source, state, summary string, rawConfig M) {
 	if nodeID == "" || semanticHash == "" || rawConfig == nil {
 		return
 	}
@@ -83,9 +140,13 @@ func recordNodeConfigHistory(d *DB, nodeID string, eventSeq int64, semanticHash,
 		return
 	}
 	sanitized := sanitizeNodeConfig(rawConfig)
+	stored := string(canonical(sanitized))
+	if vault != nil {
+		stored = "enc:" + vault.Encrypt(sanitized)
+	}
 	d.Exec(
 		"INSERT INTO node_config_history(node_id,event_seq,semantic_hash,source,state,summary,config_json,created_at) VALUES (?,?,?,?,?,?,?,?)",
-		nodeID, eventSeq, semanticHash, source, state, summary, string(canonical(sanitized)), now(),
+		nodeID, eventSeq, semanticHash, source, state, summary, stored, now(),
 	)
 	d.Exec(
 		`DELETE FROM node_config_history WHERE node_id=? AND id NOT IN (
@@ -109,7 +170,13 @@ func (c *Control) NodeConfigHistory(nodeID string) M {
 		for _, r := range rows {
 			cfg := M{}
 			if raw := str(r["config_json"]); raw != "" {
-				cfg = object([]byte(raw))
+				if strings.HasPrefix(raw, "enc:") {
+					cfg = sanitizeNodeConfig(mapping(c.Vault.Decrypt(strings.TrimPrefix(raw, "enc:"))))
+				} else {
+					var parsed M
+					decodeTrusted([]byte(raw), &parsed)
+					cfg = sanitizeNodeConfig(parsed)
+				}
 			}
 			items = append(items, M{
 				"id":            integer(r["id"]),

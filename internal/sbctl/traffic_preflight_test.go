@@ -8,6 +8,7 @@ import (
 )
 
 func TestPreflightInterfaceBillingExcludesSplitDays(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{Path: c.Settings.TrafficDB}
 	tr.Initialize()
@@ -56,6 +57,7 @@ func TestPreflightInterfaceBillingExcludesSplitDays(t *testing.T) {
 }
 
 func TestPreflightDrainIgnoresLostTelemetry(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{Path: c.Settings.TrafficDB}
 	tr.Initialize()
@@ -91,6 +93,7 @@ func TestPreflightDrainIgnoresLostTelemetry(t *testing.T) {
 }
 
 func TestPreflightResumeRequiresNewCycleMeasurementOrOperator(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{Path: c.Settings.TrafficDB}
 	tr.Initialize()
@@ -130,6 +133,7 @@ func TestPreflightResumeRequiresNewCycleMeasurementOrOperator(t *testing.T) {
 }
 
 func TestPreflightMissingQuotaLedgerPreservesBaselineAndPublication(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

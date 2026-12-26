@@ -73,6 +73,7 @@ func subscriptionProfile(t *testing.T, c *Control, key, user string) (string, fu
 }
 
 func TestClusterCreateContinuesPastAnUnreachableNode(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	f := newFaultyCluster()
 	f.down["node_sg"] = true
@@ -107,6 +108,7 @@ func TestClusterCreateContinuesPastAnUnreachableNode(t *testing.T) {
 }
 
 func TestClusterDisableRevokesSubscriptionBeforeAnUnreachableNodeRecovers(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	f := newFaultyCluster()
 	w := NewWorker(c, f)
@@ -150,6 +152,7 @@ func TestClusterDisableRevokesSubscriptionBeforeAnUnreachableNodeRecovers(t *tes
 }
 
 func TestClusterNodeFailureIsContainedAndAlerted(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	f := newFaultyCluster()
 	f.state["node_sg"] = "failed"
@@ -180,6 +183,7 @@ func TestClusterNodeFailureIsContainedAndAlerted(t *testing.T) {
 }
 
 func TestClusterRecoveredNodeReceivesRevocationWithItsFirstRequest(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	f := newFaultyCluster()
 	w := NewWorker(c, f)

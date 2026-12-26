@@ -2,14 +2,29 @@ package sbctl
 
 import "strings"
 
-// Match the same binding when building a profile and when explaining pending work.
-func subscriptionEndpoint(row M) M {
-	for _, endpoint := range endpointMaps(row["endpoints_json"]) {
+func subscriptionEndpointWithCache(row M, parsedByNode map[string][]M) M {
+	var eps []M
+	if parsedByNode != nil {
+		nid := str(row["node_id"])
+		var ok bool
+		if eps, ok = parsedByNode[nid]; !ok {
+			eps = endpointMapsTrusted(row["endpoints_json"])
+			parsedByNode[nid] = eps
+		}
+	} else {
+		eps = endpointMapsTrusted(row["endpoints_json"])
+	}
+	for _, endpoint := range eps {
 		if endpoint["inbound_id"] == row["inbound_id"] || (str(row["inbound_id"]) == "" && endpoint["protocol"] == row["protocol"]) {
 			return merge(endpoint, M{"node_id": row["node_id"], "node_name": row["node_name"], "credential_generation": row["generation"]})
 		}
 	}
 	return nil
+}
+
+// Match the same binding when building a profile and when explaining pending work.
+func subscriptionEndpoint(row M) M {
+	return subscriptionEndpointWithCache(row, nil)
 }
 
 func recordPublication(d *DB, user string, revision int64, generation any, kind string, at any, entries []M) {
@@ -18,7 +33,7 @@ func recordPublication(d *DB, user string, revision int64, generation any, kind 
 
 func (p PublicStore) livePublication(key string) (revision any, known bool) {
 	err := Attempt(func() {
-		if entry := p.Current()[key]; entry != nil {
+		if entry := p.cachedCurrent()[key]; entry != nil {
 			rev := integer(mapping(entry)["revision"])
 			if rev < 1 {
 				fail("PUBLICATION_INVALID", "订阅索引版本无效", 503)

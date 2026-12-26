@@ -5,7 +5,6 @@ import { RouterProvider } from '@tanstack/react-router'
 import { ApiError } from './api/client'
 import { router } from './router'
 import { ThemeProvider } from './lib/theme'
-import { TooltipProvider } from './components/ui/tooltip'
 import { ConsoleTheme } from './components/ui/console-theme'
 import './styles/globals.css'
 
@@ -63,9 +62,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
     <RootErrorBoundary>
       <QueryClientProvider client={client}>
         <ThemeProvider>
-          <TooltipProvider delay={300}>
-            <ConsoleTheme><RouterProvider router={router} /></ConsoleTheme>
-          </TooltipProvider>
+          <ConsoleTheme><RouterProvider router={router} /></ConsoleTheme>
         </ThemeProvider>
       </QueryClientProvider>
     </RootErrorBoundary>

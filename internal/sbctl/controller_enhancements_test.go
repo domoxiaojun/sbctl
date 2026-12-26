@@ -83,6 +83,7 @@ func TestHTTPGzipAndStaticAssetCacheHeaders(t *testing.T) {
 }
 
 func TestUserQuotaCycleKeyClamping(t *testing.T) {
+	t.Parallel()
 	loc := userQuotaTimezone()
 	// Normal date before/on reset day.
 	if got := userQuotaCycleKey(time.Date(2026, 5, 14, 23, 59, 0, 0, loc), 15); got != "2026-04" {
@@ -105,6 +106,7 @@ func TestUserQuotaCycleKeyClamping(t *testing.T) {
 }
 
 func TestUserMonthlyQuotaAutoResetAndReenable(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	traffic := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	traffic.Initialize()
@@ -207,6 +209,7 @@ func TestUserMonthlyQuotaAutoResetAndReenable(t *testing.T) {
 }
 
 func TestNotificationSettingsEncryptedAndSubscriptionNamingAndNodeURIs(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := &fakeTransport{}
 	w := NewWorker(c, tr)

@@ -22,6 +22,7 @@ func disabledUser(t *testing.T, c *Control, w *Worker) (string, M) {
 }
 
 func TestEnablePreservesIdentityAndRotatesAllSecrets(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	f := &fakeTransport{}
 	w := NewWorker(c, f)
@@ -110,6 +111,7 @@ func TestEnablePreservesIdentityAndRotatesAllSecrets(t *testing.T) {
 }
 
 func TestEnableConcurrentRetryAndPendingRevocation(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	f := &fakeTransport{}
 	w := NewWorker(c, f)
@@ -168,6 +170,7 @@ func TestEnableConcurrentRetryAndPendingRevocation(t *testing.T) {
 }
 
 func TestEnableRejectsUnsafeInputsWithoutMutation(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"stale", "missing-revision", "empty-reason", "control-character", "capacity", "empty-group", "busy", "publication"} {
 		t.Run(scenario, func(t *testing.T) {
 			c := testControl(t)
@@ -212,6 +215,7 @@ func TestEnableRejectsUnsafeInputsWithoutMutation(t *testing.T) {
 }
 
 func TestExpiredWorkerCannotAllocateRequest(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.CreateUser("admin", "expired-worker-create", CreateUser{DisplayName: "测试", GroupIDs: []string{"grp_hk"}}, nil)
 	old := NewWorker(c, &fakeTransport{})
@@ -230,6 +234,7 @@ func TestExpiredWorkerCannotAllocateRequest(t *testing.T) {
 }
 
 func TestMixedSupersededTargetsAreTerminal(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	id, disabled := disabledUser(t, c, NewWorker(c, &fakeTransport{}))
 	rev := int64(2)
@@ -247,6 +252,7 @@ func TestMixedSupersededTargetsAreTerminal(t *testing.T) {
 }
 
 func TestEnableUsesCurrentGroupsAndRetainsHistoricalUsage(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, &fakeTransport{})
 	id, _ := disabledUser(t, c, w)

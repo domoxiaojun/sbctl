@@ -1,6 +1,6 @@
 import * as React from "react"
 import { Popover } from "antd"
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 type SelectOptionItem = { value: string; label: string }
@@ -83,17 +83,6 @@ function Select({
         {triggerNode}
       </Popover>
     </SelectContext.Provider>
-  )
-}
-
-function SelectGroup({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      role="group"
-      data-slot="select-group"
-      className={cn("scroll-my-1 p-1", className)}
-      {...props}
-    />
   )
 }
 
@@ -217,16 +206,6 @@ function SelectContent({
   )
 }
 
-function SelectLabel({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      data-slot="select-label"
-      className={cn("px-1.5 py-1 text-xs text-muted-foreground", className)}
-      {...props}
-    />
-  )
-}
-
 function SelectItem({
   className,
   value,
@@ -268,42 +247,10 @@ function SelectItem({
   )
 }
 
-function SelectSeparator({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div
-      role="separator"
-      data-slot="select-separator"
-      className={cn("pointer-events-none -mx-1 my-1 h-px bg-border", className)}
-      {...props}
-    />
-  )
-}
-
-function SelectScrollUpButton({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div className={cn("flex items-center justify-center py-1", className)} {...props}>
-      <ChevronUpIcon className="size-4" />
-    </div>
-  )
-}
-
-function SelectScrollDownButton({ className, ...props }: React.ComponentProps<"div">) {
-  return (
-    <div className={cn("flex items-center justify-center py-1", className)} {...props}>
-      <ChevronDownIcon className="size-4" />
-    </div>
-  )
-}
-
 export {
   Select,
   SelectContent,
-  SelectGroup,
   SelectItem,
-  SelectLabel,
-  SelectScrollDownButton,
-  SelectScrollUpButton,
-  SelectSeparator,
   SelectTrigger,
   SelectValue,
 }

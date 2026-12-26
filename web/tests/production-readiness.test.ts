@@ -294,6 +294,7 @@ describe('挂起操作锁存储故障与 API 容错、Single-Flight 与批量接
     expect(r1).toEqual({ saved: true })
     expect(r2).toEqual({ saved: true })
     expect(sessionCalls).toBe(2)
+    expect(events).toEqual(['sbctl-session-expired'])
   })
 
   it('batchEditUsers 与 acknowledgeAlertsBatch 发送准确路由、载荷与 Idempotency-Key', async () => {

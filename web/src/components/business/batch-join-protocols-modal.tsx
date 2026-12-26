@@ -1,9 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Checkbox as AntCheckbox, Input as AntInput, Modal, Progress, Select, Space, Tag } from 'antd'
 import { CheckCircle2, Layers, LoaderCircle, XCircle } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
+import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 
 type ProtocolItem = Schema['ProtocolItem']
@@ -14,15 +15,6 @@ type StepResult = {
   port: number
   state: 'pending' | 'running' | 'done' | 'failed'
   message?: string
-}
-
-async function waitForNodeJob(jobId: string): Promise<Schema['NodeJob']> {
-  for (let i = 0; i < 180; i++) {
-    const job = await api.nodeJob(jobId)
-    if (job.state === 'completed' || job.state === 'failed') return job
-    await new Promise(resolve => setTimeout(resolve, 1000))
-  }
-  throw new Error('等待节点回执超时，请前往「管理任务」确认状态。')
 }
 
 export function BatchJoinProtocolsModal({
@@ -47,6 +39,8 @@ export function BatchJoinProtocolsModal({
   const [extraUserIds, setExtraUserIds] = useState<string[]>([])
   const [running, setRunning] = useState(false)
   const [results, setResults] = useState<StepResult[]>([])
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => { abortRef.current?.abort() }, [])
 
   const usersQuery = useQuery({
     queryKey: ['users', 'active-for-batch-join'],
@@ -67,6 +61,10 @@ export function BatchJoinProtocolsModal({
   const handleRun = async () => {
     const host = subscriptionHost.trim()
     if (!host || pickedItems.length === 0) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const { signal } = controller
     setRunning(true)
     const initial: StepResult[] = pickedItems.map(i => ({
       tag: i.tag,
@@ -79,10 +77,11 @@ export function BatchJoinProtocolsModal({
     let succeeded = 0
     const joinedInboundIds: string[] = []
     for (let idx = 0; idx < pickedItems.length; idx++) {
+      if (signal.aborted) return
       const target = pickedItems[idx]
       setResults(prev => prev.map((r, i) => i === idx ? { ...r, state: 'running', message: '正在下发并校验…' } : r))
       try {
-        const latestCfg = await api.nodeConfig(node.id)
+        const latestCfg = await api.nodeConfig(node.id, signal)
         const latestCat = latestCfg.protocol_catalog
         if (!latestCat) throw new Error('节点协议清单暂不可用')
         const freshItem = latestCat.items.find(it => it.tag === target.tag)
@@ -106,23 +105,26 @@ export function BatchJoinProtocolsModal({
           { kind: 'protocol_change', draft: latestCfg.draft, expected_version: latestCfg.version, inspection_id: '', protocol_change: change },
           crypto.randomUUID(),
         )
-        const doneJob = await waitForNodeJob(accepted.job_id)
+        const doneJob = await waitNodeJob(accepted.job_id, { signal, maxPolls: 180, throwOnFailed: false })
         if (doneJob.state !== 'completed') {
           throw new Error(doneJob.message || doneJob.error_code || '节点执行失败')
         }
-        const refreshedCfg = await api.nodeConfig(node.id)
+        const refreshedCfg = await api.nodeConfig(node.id, signal)
         const updatedItem = refreshedCfg.protocol_catalog?.items.find(it => it.tag === target.tag)
         if (updatedItem?.inbound_id) joinedInboundIds.push(updatedItem.inbound_id)
         setResults(prev => prev.map((r, i) => i === idx ? { ...r, state: 'done', message: '已加入订阅托管' } : r))
         succeeded++
       } catch (err) {
+        if (signal.aborted) return
         const msg = err instanceof Error ? err.message : '执行失败'
         setResults(prev => prev.map((r, i) => i === idx ? { ...r, state: 'failed', message: msg } : r))
       }
     }
 
+    if (signal.aborted) return
     if (extraUserIds.length > 0 && joinedInboundIds.length > 0) {
       for (const inboundId of joinedInboundIds) {
+        if (signal.aborted) return
         try {
           await api.updateInboundUsers(
             node.id,
@@ -137,13 +139,13 @@ export function BatchJoinProtocolsModal({
     }
 
     await Promise.all([
-      client.invalidateQueries({ queryKey: ['node-config', node.id] }),
-      client.invalidateQueries({ queryKey: ['node', node.id] }),
-      client.invalidateQueries({ queryKey: ['nodes'] }),
-      client.invalidateQueries({ queryKey: ['users'] }),
-      client.invalidateQueries({ queryKey: ['user'] }),
-      client.invalidateQueries({ queryKey: ['operations'] }),
-      client.invalidateQueries({ queryKey: ['overview'] }),
+      client.invalidateQueries({ queryKey: ['node-config', node.id], refetchType: 'active' }),
+      client.invalidateQueries({ queryKey: ['node', node.id], refetchType: 'active' }),
+      client.invalidateQueries({ queryKey: ['nodes'], refetchType: 'active' }),
+      client.invalidateQueries({ queryKey: ['users'], refetchType: 'active' }),
+      client.invalidateQueries({ queryKey: ['user'], refetchType: 'active' }),
+      client.invalidateQueries({ queryKey: ['operations'], refetchType: 'active' }),
+      client.invalidateQueries({ queryKey: ['overview'], refetchType: 'active' }),
     ])
     setRunning(false)
     if (succeeded === pickedItems.length) {

@@ -4,12 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -22,7 +24,10 @@ var extraSchemas = map[string][]byte{}
 
 const schemaVersion = "3"
 
-type DB struct{ conn *sql.Conn }
+type DB struct {
+	conn *sql.Conn
+	path string
+}
 
 func (d *DB) Exec(query string, args ...any) int64 {
 	r, e := d.conn.ExecContext(context.Background(), query, args...)
@@ -37,17 +42,19 @@ func (d *DB) Rows(query string, args ...any) []M {
 	defer rows.Close()
 	cols, e := rows.Columns()
 	check(e)
+	n := len(cols)
+	vals := make([]any, n)
+	ptrs := make([]any, n)
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
 	out := []M{}
 	for rows.Next() {
-		vals := make([]any, len(cols))
-		ptrs := make([]any, len(cols))
-		for i := range vals {
-			ptrs[i] = &vals[i]
-		}
 		check(rows.Scan(ptrs...))
-		m := M{}
+		m := make(M, n)
 		for i, k := range cols {
 			m[k] = vals[i]
+			vals[i] = nil
 		}
 		out = append(out, m)
 	}
@@ -55,24 +62,42 @@ func (d *DB) Rows(query string, args ...any) []M {
 	return out
 }
 func (d *DB) One(query string, args ...any) M {
-	r := d.Rows(query, args...)
-	if len(r) == 0 {
+	rows, e := d.conn.QueryContext(context.Background(), query, args...)
+	check(e)
+	defer rows.Close()
+	if !rows.Next() {
+		check(rows.Err())
 		return nil
 	}
-	return r[0]
+	cols, e := rows.Columns()
+	check(e)
+	n := len(cols)
+	vals := make([]any, n)
+	ptrs := make([]any, n)
+	for i := range vals {
+		ptrs[i] = &vals[i]
+	}
+	check(rows.Scan(ptrs...))
+	m := make(M, n)
+	for i, k := range cols {
+		m[k] = vals[i]
+	}
+	return m
 }
 func (d *DB) Value(query string, args ...any) any {
-	row := d.One(query, args...)
-	for _, v := range row {
-		return v
+	var val any
+	err := d.conn.QueryRowContext(context.Background(), query, args...).Scan(&val)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	return nil
+	check(err)
+	return val
 }
 
 type pooledHandle struct {
 	path     string
 	inode    uint64
-	verified bool
+	verified atomic.Bool
 	lastUsed time.Time
 	active   int
 	closed   bool
@@ -89,7 +114,7 @@ func (h *pooledHandle) close() {
 	}
 }
 
-const maxPooledDatabases = 16
+const maxPooledDatabases = 32
 
 var dbPool = struct {
 	sync.Mutex
@@ -98,15 +123,22 @@ var dbPool = struct {
 
 func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB {
 	u := url.URL{Scheme: "file", Path: path}
+	cachePragma := "cache_size(-8192)"
+	if maxConns > 1 {
+		cachePragma = "cache_size(-4096)"
+	}
 	pragmas := make([]string, 0, 4+len(extraPragmas))
-	pragmas = append(pragmas, "foreign_keys(1)", "busy_timeout(10000)", "cache_size(-16384)", "temp_store(MEMORY)")
+	pragmas = append(pragmas, "foreign_keys(1)", "busy_timeout(10000)", cachePragma, "temp_store(MEMORY)")
 	pragmas = append(pragmas, extraPragmas...)
 	q := url.Values{"mode": {mode}, "_pragma": pragmas}
 	u.RawQuery = q.Encode()
 	db, e := sql.Open("sqlite", u.String())
 	check(e)
 	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(maxConns)
+	db.SetMaxIdleConns(min(maxConns, 4))
+	if maxConns > 1 {
+		db.SetConnMaxIdleTime(2 * time.Minute)
+	}
 	return db
 }
 
@@ -193,7 +225,7 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
 				} else {
 					_ = f.Close()
 				}
-				h.readDB = openPoolDB(path, readMode, 8, "query_only(1)")
+				h.readDB = openPoolDB(path, readMode, 8, "query_only(1)", "mmap_size(67108864)")
 			}
 			chosen = h.readDB
 		}
@@ -303,7 +335,7 @@ func compactDB(path, kind string) M {
 		_ = db.Close()
 		invalidatePooledDB(path)
 	}()
-	d := &DB{conn}
+	d := &DB{conn: conn, path: path}
 	requireControllerDB(d, kind)
 	autoBefore := integer(d.Value("PRAGMA auto_vacuum"))
 	freeBefore := integer(d.Value("PRAGMA freelist_count"))
@@ -341,19 +373,14 @@ func transaction(path string, write bool, fn func(*DB)) {
 		_ = conn.Close()
 		release()
 	}()
-	d := &DB{conn}
+	d := &DB{conn: conn, path: path}
 
-	dbPool.Lock()
-	verified := h.verified
-	dbPool.Unlock()
-	if !verified {
+	if !h.verified.Load() {
 		if str(d.Value("SELECT value FROM meta WHERE key='schema_version'")) != schemaVersion {
 			invalidatePooledDB(path)
 			fail("SCHEMA_MISMATCH", "数据库版本不兼容", 503)
 		}
-		dbPool.Lock()
-		h.verified = true
-		dbPool.Unlock()
+		h.verified.Store(true)
 	}
 
 	if write {
@@ -484,6 +511,37 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("CREATE INDEX IF NOT EXISTS node_config_history_node ON node_config_history(node_id,id DESC)")
 			},
 		},
+		{
+			metaKey: "migration:node-probe-history",
+			apply: func(d *DB) {
+				d.Exec(`CREATE TABLE IF NOT EXISTS node_probe_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ status TEXT NOT NULL,
+ min_latency_ms INTEGER,
+ reachable_count INTEGER NOT NULL DEFAULT 0,
+ total_tcp_count INTEGER NOT NULL DEFAULT 0,
+ checked_at TEXT NOT NULL
+)`)
+				d.Exec("CREATE INDEX IF NOT EXISTS node_probe_history_node ON node_probe_history(node_id,id DESC)")
+			},
+		},
+		{
+			metaKey: "migration:hot-path-indexes-v18",
+			apply: func(d *DB) {
+				d.Exec("CREATE INDEX IF NOT EXISTS outbox_node_lease ON outbox(node_id,lease_until) WHERE lease_until>0")
+				d.Exec("CREATE INDEX IF NOT EXISTS node_jobs_node_running ON node_jobs(node_id,state,lease_until) WHERE state='running'")
+				d.Exec("CREATE INDEX IF NOT EXISTS node_jobs_node_created ON node_jobs(node_id,created_at DESC,id DESC)")
+				d.Exec("CREATE INDEX IF NOT EXISTS agent_commands_active_exp ON agent_commands(state,expires_at) WHERE state IN ('queued','running')")
+				d.Exec("CREATE INDEX IF NOT EXISTS agent_commands_done_upd ON agent_commands(updated_at) WHERE state IN ('done','completed','failed','expired')")
+				d.Exec("CREATE INDEX IF NOT EXISTS idempotency_created ON idempotency(created_at)")
+				d.Exec("CREATE INDEX IF NOT EXISTS login_failures_time ON login_failures(attempted_at)")
+				d.Exec("CREATE INDEX IF NOT EXISTS operations_created ON operations(created_at DESC)")
+				d.Exec("CREATE INDEX IF NOT EXISTS operations_active ON operations(state) WHERE state NOT IN ('completed','failed','superseded')")
+				d.Exec("CREATE INDEX IF NOT EXISTS alerts_state_created ON alerts(state,created_at DESC)")
+				d.Exec("CREATE INDEX IF NOT EXISTS audit_target_id ON audit(target_id,id DESC)")
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {
@@ -503,6 +561,16 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("DROP INDEX IF EXISTS traffic_connections_domain")
 				d.Exec("DROP INDEX IF EXISTS traffic_connections_outbound")
 				d.Exec("DROP INDEX IF EXISTS traffic_connections_rule")
+			},
+		},
+		{
+			metaKey: "migration:traffic-hot-path-indexes-v18",
+			apply: func(d *DB) {
+				d.Exec("CREATE INDEX IF NOT EXISTS history_days_dirty ON history_days(node_id,day) WHERE dirty=1")
+				d.Exec("CREATE INDEX IF NOT EXISTS history_hours_dirty ON history_hours(node_id,hour) WHERE dirty=1")
+				d.Exec("CREATE INDEX IF NOT EXISTS history_hours_hour ON history_hours(hour)")
+				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_started_order ON connections(started_at DESC,connection_id DESC,node_id DESC)")
+				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_node_started_order ON connections(node_id,started_at DESC,connection_id DESC)")
 			},
 		},
 	},
@@ -567,7 +635,7 @@ func preflightControllerDB(path, kind string) {
 	db, conn := connectMode(path, "ro")
 	defer db.Close()
 	defer conn.Close()
-	requireControllerDB(&DB{conn}, kind)
+	requireControllerDB(&DB{conn: conn}, kind)
 }
 
 func initialize(path, kind string) {
@@ -588,7 +656,7 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 	db, conn := connectMode(path, modeStr)
 	defer db.Close()
 	defer conn.Close()
-	d := &DB{conn}
+	d := &DB{conn: conn, path: path}
 	if !create {
 		requireControllerDB(d, kind)
 	}

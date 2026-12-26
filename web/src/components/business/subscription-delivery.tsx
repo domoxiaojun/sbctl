@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Collapse, Popover, Space, Tag } from 'antd'
-import { ArrowRight, Check, Copy, ExternalLink, EyeOff, Link2, LoaderCircle, QrCode } from 'lucide-react'
+import { ArrowRight, Check, Copy, ExternalLink, EyeOff, FileCode2, Link2, LoaderCircle, QrCode } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api, ApiError, isDemo } from '@/api/client'
 import type { Filters, Schema, User } from '@/api/types'
@@ -11,10 +11,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { SubscriptionLinkCard } from '@/components/business/subscription-link-card'
+import { SubscriptionPreviewModal } from '@/components/business/subscription-preview-modal'
 import { SubscriptionPublications } from '@/components/business/subscription-publications'
 import { ResetSubscriptionButton } from '@/components/business/user-management'
-import { copyText } from '@/lib/format'
-import { toast } from '@/lib/toast'
+import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 
 function encodeBase64Utf8(value: string): string {
   const bytes = new TextEncoder().encode(value)
@@ -24,7 +24,7 @@ function encodeBase64Utf8(value: string): string {
 }
 
 function SingleNodeRow({ node }: { node: Schema['SubscriptionNodeURI'] }) {
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopyFeedback()
   return <li className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-1.5">
@@ -34,15 +34,7 @@ function SingleNodeRow({ node }: { node: Schema['SubscriptionNodeURI'] }) {
       <code className="mt-0.5 block truncate text-[11px] text-muted-foreground" title={node.uri}>{node.uri}</code>
     </div>
     <Space size={6} className="shrink-0">
-      <AntButton size="small" icon={copied ? <Check size={13} /> : <Copy size={13} />} onClick={() => {
-        void copyText(node.uri).then(ok => {
-          if (ok) {
-            setCopied(true)
-            toast.success(`已复制节点链接：${node.name}`)
-            setTimeout(() => setCopied(false), 1800)
-          }
-        })
-      }}>{copied ? '已复制' : '复制'}</AntButton>
+      <AntButton size="small" icon={copied ? <Check size={13} /> : <Copy size={13} />} onClick={() => copy(node.uri, `已复制节点链接：${node.name}`)}>{copied ? '已复制' : '复制'}</AntButton>
       <Popover trigger="click" placement="left" title={node.name} content={
         <div className="flex flex-col items-center gap-2 p-1">
           <div className="rounded bg-white p-2"><QRCodeSVG value={node.uri} size={156} title={`${node.name} 节点二维码`} /></div>
@@ -60,8 +52,8 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
   userName: string
   compact?: boolean
 }) {
-  const mihomoTarget = links.mihomo_url || links.adaptive_url || links.url
-  const singboxTarget = links.singbox_url || links.adaptive_url || links.url
+  const mihomoTarget = links.clash_url || links.mihomo_url || links.adaptive_url || links.url
+  const singboxTarget = links.singbox_profile_url || links.singbox_url || links.adaptive_url || links.url
   const shadowrocketTarget = links.v2ray_url || links.adaptive_url || links.url
   const importItems = [
     { label: '一键导入 Mihomo / Clash', href: `clash://install-config?url=${encodeURIComponent(mihomoTarget)}&name=${encodeURIComponent(userName)}` },
@@ -88,7 +80,7 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
   ]
   return <div className="space-y-3">
     <div className="rounded-lg border bg-muted/20 px-3 py-2.5">
-      <p className="mb-2 text-xs font-medium text-muted-foreground">客户端一键唤起导入（本机已安装对应客户端时直接拉起）</p>
+      <p className="mb-2 text-xs font-medium text-muted-foreground">客户端一键唤起导入（默认使用含分流规则的完整配置，本机已安装对应客户端时直接拉起）</p>
       <Space size={[8, 8]} wrap>
         {importItems.map(item => (
           <AntButton key={item.label} size="small" href={item.href} icon={<ExternalLink size={12} />}>{item.label}</AntButton>
@@ -121,15 +113,16 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>「{user.display_name}」的订阅链接</DialogTitle>
-          <DialogDescription>直接复制链接、一键拉起客户端或扫码导入（仅含节点列表，不含分流规则）。{isDemo ? '演示链接不可连接。' : ''}</DialogDescription>
+          <DialogDescription>提供含分流规则的完整配置（Clash/Mihomo、sing-box）与纯节点列表，直接复制、一键拉起或扫码导入。{isDemo ? '演示链接不可连接。' : ''}</DialogDescription>
         </DialogHeader>
         {reveal.isPending && <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
         {reveal.error && <p role="alert" className="field-error">{reveal.error.message}</p>}
         {links && <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2">
+            {links.clash_url && <SubscriptionLinkCard format="Clash / Mihomo 完整配置" url={links.clash_url} />}
+            {links.singbox_profile_url && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url} />}
             {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
             <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
-            {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
           </div>
           <SubscriptionExtras links={links} userName={user.display_name} compact />
         </div>}
@@ -144,6 +137,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
 
 function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => void }) {
   const [links, setLinks] = useState<Schema['SubscriptionLink'] | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
   const client = useQueryClient()
   const reveal = useMutation({
     gcTime: 0,
@@ -166,17 +160,21 @@ function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => v
       ) : (
         <Button disabled={reveal.isPending} onClick={() => reveal.mutate()}><Link2 size={15} />{reveal.isPending ? '正在获取…' : '获取订阅链接'}</Button>
       )}
+      <Button variant="outline" onClick={() => setPreviewOpen(true)}><FileCode2 size={15} />在线预览与筛选子订阅</Button>
       <ResetSubscriptionButton user={user} onResetStart={onResetStart} />
     </div>
     {reveal.error && <p className="field-error" role="alert">{reveal.error.message}</p>}
     {links && <>
       <div className="grid gap-3 xl:grid-cols-2">
+        {links.clash_url && <SubscriptionLinkCard format="Clash / Mihomo 完整配置" url={links.clash_url} />}
+        {links.singbox_profile_url && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url} />}
         {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
         <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
         {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
       </div>
       <SubscriptionExtras links={links} userName={user.display_name} />
     </>}
+    <SubscriptionPreviewModal open={previewOpen} onClose={() => setPreviewOpen(false)} user={user} links={links} />
   </div>
 }
 
@@ -184,7 +182,7 @@ function deliveryGuidance(state: Schema['Subscription']['state'], user: User): s
   if (state === 'revoke_pending') return '正在作废旧订阅，请稍候。'
   if (state === 'revoked' || user.status === 'disabled') return '账号已禁用，订阅已失效。重新启用后会生成新链接。'
   if (state === 'pending' || user.status === 'provisioning') return '正在向节点下发配置并生成订阅，完成后即可复制链接。'
-  return '直接复制链接或扫码导入客户端（仅含节点列表，不含分流规则）。如链接疑似泄露，可随时重置。'
+  return '同时提供含分流规则的完整配置（Clash / Mihomo、sing-box）与纯节点列表，支持在线预览和按地区 / 协议筛选子订阅。如链接疑似泄露，可随时重置。'
 }
 
 export function SubscriptionDelivery({ user, userStale = false }: { user: User; userStale?: boolean }) {

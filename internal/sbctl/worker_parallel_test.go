@@ -35,6 +35,9 @@ type gatedTransport struct {
 	mu                   sync.Mutex
 	gates                map[string]chan struct{}
 	delay                time.Duration
+	overlapTarget        int
+	overlapReady         chan struct{}
+	overlapOnce          sync.Once
 	inflight, calls      map[string]int
 	total                int
 	maxPerNode, maxTotal int
@@ -74,6 +77,11 @@ func (g *gatedTransport) Call(n NodeConnection, body M, stats bool) M {
 		gate = g.gates[":"+action]
 	}
 	delay := g.delay
+	waitOverlap := g.overlapTarget > 0 && action == "submit"
+	overlapReady := g.overlapReady
+	if waitOverlap && g.total >= g.overlapTarget {
+		g.overlapOnce.Do(func() { close(overlapReady) })
+	}
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
@@ -84,7 +92,15 @@ func (g *gatedTransport) Call(n NodeConnection, body M, stats bool) M {
 	if gate != nil {
 		<-gate
 	}
-	time.Sleep(delay)
+	if waitOverlap && overlapReady != nil {
+		select {
+		case <-overlapReady:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if delay > 0 {
+		time.Sleep(delay)
+	}
 	switch action {
 	case "submit":
 		r := parseRequest(body["request"])
@@ -143,11 +159,11 @@ func targetStates(c *Control, id string) map[string]string {
 }
 
 func TestWorkerRunKeepsOtherNodesMovingWhileOneIsBlocked(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	tr := newGatedTransport()
 	release := tr.block("node_sg", "submit")
 	defer release()
-	tr.delay = 500 * time.Millisecond
 	stop := runWorker(t, NewWorker(c, tr), 4)
 	defer stop()
 	op := str(c.CreateUser("admin", "parallel-create-key-01", CreateUser{DisplayName: "并行下发", GroupIDs: []string{"grp_hk"}}, nil)["operation_id"])
@@ -163,9 +179,11 @@ func TestWorkerRunKeepsOtherNodesMovingWhileOneIsBlocked(t *testing.T) {
 }
 
 func TestWorkerRunNeverOverlapsAuthorizationOnOneNode(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	tr := newGatedTransport()
-	tr.delay = 500 * time.Millisecond
+	tr.overlapTarget = 2
+	tr.overlapReady = make(chan struct{})
 	ops := []string{}
 	for i := 0; i < 3; i++ {
 		ops = append(ops, str(c.CreateUser("admin", fmt.Sprintf("parallel-batch-key-%02d", i), CreateUser{DisplayName: fmt.Sprintf("批量 %d", i), GroupIDs: []string{"grp_hk"}}, nil)["operation_id"]))
@@ -192,6 +210,7 @@ func TestWorkerRunNeverOverlapsAuthorizationOnOneNode(t *testing.T) {
 }
 
 func TestWorkerRunKeepsASlotForAuthorizationDuringNodeJobs(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	tr := newGatedTransport()
 	stop := runWorker(t, NewWorker(c, tr), 2)
@@ -246,6 +265,7 @@ func (s *statsTransport) Call(n NodeConnection, body M, stats bool) M {
 }
 
 func TestSyncNodesIsolatesAnUnreachableNode(t *testing.T) {
+	t.Parallel()
 	c := clusterControl(t)
 	nodes := array(object(read(c.Settings.InventoryFile))["nodes"])
 	if len(nodes) != 3 {

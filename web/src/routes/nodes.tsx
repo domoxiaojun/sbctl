@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
-import { Alert, Button as AntButton, Card, Collapse, Progress, Tag } from 'antd'
+import { Alert, Button as AntButton, Card, Collapse, Progress, Segmented, Tag } from 'antd'
 import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RefreshCw, Server, ShieldAlert, Trash2, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -10,9 +10,12 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
+import { useCompactContainer } from '@/hooks/use-mobile'
 import { NodeLatencySummaryBadge } from '@/components/business/latency-badge'
+import { NodeFleetMatrix } from '@/components/business/node-fleet-matrix'
 import { NodeManagementPanel } from '@/components/business/node-management'
 import { NodeInterfaceTraffic } from '@/components/business/node-interface'
+import { NodeProbeChart } from '@/components/business/node-probe-chart'
 import { NodeTasks } from '@/components/business/node-tasks'
 import { NodeProtocols } from '@/components/business/node-protocols'
 import { NodeConfigSections } from '@/components/business/node-config'
@@ -23,6 +26,7 @@ import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { accountingModeNames, formatBytes, formatRate, formatTime } from '@/lib/format'
+import { fetchAllNodes } from '@/lib/grants'
 import { nodeListSearch } from '@/lib/node-view'
 import { toast } from '@/lib/toast'
 import type { Filters, Node, Schema } from '@/api/types'
@@ -114,18 +118,9 @@ function GroupManagerButton({ nodes }: { nodes: Node[] }) {
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
   const allNodesQuery = useQuery({
     queryKey: ['nodes', 'all-for-groups'],
-    queryFn: async ({ signal }) => {
-      const first = await api.nodes({ page: 1, page_size: 50 }, signal)
-      const items = [...first.items]
-      const totalPages = Math.ceil(first.total / 50)
-      for (let p = 2; p <= totalPages; p++) {
-        const next = await api.nodes({ page: p, page_size: 50 }, signal)
-        items.push(...next.items)
-      }
-      const seen = new Set<string>()
-      return items.filter(n => !seen.has(n.id) && seen.add(n.id))
-    },
+    queryFn: ({ signal }) => fetchAllNodes(signal),
     enabled: open,
+    staleTime: 15_000,
   })
   const nodePool = allNodesQuery.data?.length ? allNodesQuery.data : nodes
   const filteredPool = nodeSearch.trim()
@@ -216,7 +211,9 @@ export function NodesPage() {
   const search = useSearch({ strict: false })
   const listSearch = useMemo(() => nodeListSearch(search), [search])
   const { filters, update } = useFilters()
+  const compact = useCompactContainer()
   const [batchConfigOpen, setBatchConfigOpen] = useState(false)
+  const [viewMode, setViewMode] = useState<'directory' | 'matrix'>('directory')
   const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: 5_000 })
   const nodes = query.data?.items ?? []
   const regionOptions = Array.from(new Map(nodes.map(n => [n.region, { value: n.region, label: n.location || n.region }])).values())
@@ -232,6 +229,15 @@ export function NodesPage() {
   ], [listSearch])
   return <div className="node-workspace">
     <PageHeader title="节点与协议" description="查看连接状态与配额，进入单个节点管理协议和任务。" action={<div className="flex flex-wrap items-center gap-2">
+      <Segmented
+        aria-label="节点视图模式"
+        value={viewMode}
+        onChange={v => setViewMode(v as 'directory' | 'matrix')}
+        options={[
+          { label: '节点目录', value: 'directory' },
+          { label: '舰队健康矩阵', value: 'matrix' },
+        ]}
+      />
       {nodes.length > 0 && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />批量配置下发</Button>}
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />添加节点</Link>
@@ -243,6 +249,9 @@ export function NodesPage() {
         onClose={() => setBatchConfigOpen(false)}
       />
     )}
+    {viewMode === 'matrix' ? (
+      <NodeFleetMatrix listSearch={listSearch} />
+    ) : <>
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     <section className="panel node-directory overflow-hidden" aria-label="节点目录">
       <header className="directory-head">
@@ -252,30 +261,34 @@ export function NodesPage() {
       <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={true} />
       <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>
         {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
-          <div className="desktop-table"><DataTable data={nodes} columns={columns} rowId={n => n.id} /></div>
-          <div className="mobile-cards">
-            {nodes.map(n => <article className="mobile-record space-y-3 !p-4" key={n.id}>
-              <div className="flex items-center gap-3">
-                <NodeSelectBox node={n} /><div className="min-w-0 flex-1"><NodeLink node={n} search={listSearch} /></div>
-                <NodeQuickDrawerButton node={n} listSearch={listSearch} />
-                <NodeStatusBadge node={n} />
-              </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span><NodeLatencySummaryBadge probe={n.endpoint_probe} /><DataFreshness quality={n.quality} compact /></div>
-              <dl className="grid grid-cols-2 gap-3 border-t pt-3">
-                <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
-                <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>
-              </dl>
-              <div className="space-y-2">
-                <div className="text-xs text-muted-foreground">月度配额</div><BillingBar node={n} />
-                <ProtocolSummary node={n} />
-              </div>
-            </article>)}
-            {!nodes.length && <DataState />}
-          </div>
+          {!compact ? (
+            <div className="desktop-table"><DataTable data={nodes} columns={columns} rowId={n => n.id} /></div>
+          ) : (
+            <div className="mobile-cards">
+              {nodes.map(n => <article className="mobile-record space-y-3 !p-4" key={n.id}>
+                <div className="flex items-center gap-3">
+                  <NodeSelectBox node={n} /><div className="min-w-0 flex-1"><NodeLink node={n} search={listSearch} /></div>
+                  <NodeQuickDrawerButton node={n} listSearch={listSearch} />
+                  <NodeStatusBadge node={n} />
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span><NodeLatencySummaryBadge probe={n.endpoint_probe} /><DataFreshness quality={n.quality} compact /></div>
+                <dl className="grid grid-cols-2 gap-3 border-t pt-3">
+                  <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
+                  <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>
+                </dl>
+                <div className="space-y-2">
+                  <div className="text-xs text-muted-foreground">月度配额</div><BillingBar node={n} />
+                  <ProtocolSummary node={n} />
+                </div>
+              </article>)}
+              {!nodes.length && <DataState />}
+            </div>
+          )}
           <Pagination data={query.data!} onChange={update} showPageSize />
         </>}
       </NodeBatch>
     </section>
+    </>}
   </div>
 }
 
@@ -305,7 +318,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   if (!visited.has(view)) setVisited(new Set([...visited, view]))
 
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
-  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: 10_000 })
+  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: view === 'status' ? 10_000 : false })
   const n = nodeQuery.data
   const hash = useRouterState({ select: state => state.location.hash })
   const loadedNodeId = n?.id
@@ -432,6 +445,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
       toast.success(tcpTotal > 0 ? `入口延迟巡检完成：${reachable}/${tcpTotal} 可达` : '入口延迟巡检完成')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node', n.id] }),
+        client.invalidateQueries({ queryKey: ['node-probe-history', n.id] }),
         client.invalidateQueries({ queryKey: ['nodes'] }),
       ])
     },
@@ -463,6 +477,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
         <ProtocolSummary node={n} />
       </HealthCard>
     </div>
+    <NodeProbeChart nodeId={n.id} active={active} />
     <div className="grid min-w-0 gap-4 min-[1180px]:grid-cols-2">
       <section id="node-sync" className="panel min-w-0 p-4 sm:p-5 space-y-3 scroll-mt-20" aria-label="节点资料">
         <h2>节点资料</h2>

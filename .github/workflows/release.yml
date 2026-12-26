@@ -36,8 +36,34 @@ jobs:
           source scripts/release-gate.sh
           release_verify_candidate "$GITHUB_REF_NAME" "$(git rev-parse HEAD)"
 
-  build:
+  build-web:
     needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - name: Build platform-independent frontend once
+        run: |
+          npm install --global pnpm@12.29.0
+          pnpm --dir web install --frozen-lockfile
+          pnpm --dir web api:check
+          pnpm --dir web test
+          pnpm --dir web lint
+          pnpm --dir web build
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  build:
+    needs: [verify, build-web]
     strategy:
       fail-fast: false
       matrix:
@@ -55,6 +81,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-web-dist
+          path: web/dist
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -62,29 +92,22 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
-      - name: Verify Go and frontend
+      - name: Verify Go and compile native binary
         id: verify
         env:
           ARCH: ${{ matrix.arch }}
         run: |
-          make check
-          npm install --global pnpm@12.29.0
-          pnpm --dir web install --frozen-lockfile
-          pnpm --dir web api:check
-          pnpm --dir web test
-          pnpm --dir web lint
-          pnpm --dir web build
+          # amd64 race tests and Playwright E2E were already verified on this exact SHA by CI.
+          if [ "$ARCH" = "arm64" ]; then
+            make check
+          else
+            go vet ./...
+          fi
           mkdir -p "dist/linux-$ARCH"
           CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o "dist/linux-$ARCH/sbctl" ./cmd/sbctl
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[1-9][0-9]*)?$ ]]
           test "v$("dist/linux-$ARCH/sbctl" version | jq -r .version)" = "$GITHUB_REF_NAME"
           printf 'commit=%s\n' "$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-      - name: Verify browser lifecycle
-        if: matrix.arch == 'amd64'
-        working-directory: web
-        run: |
-          pnpm exec playwright install --with-deps chromium
-          pnpm exec playwright test
       - name: Package native executables
         env:
           ARCH: ${{ matrix.arch }}
@@ -111,6 +134,8 @@ jobs:
           build-args: |
             BUILD_REVISION=${{ steps.verify.outputs.commit }}
             BUILD_VERSION=${{ github.ref_name }}
+          cache-from: type=gha,scope=sbctl-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=sbctl-${{ matrix.arch }}
           provenance: mode=min
           sbom: true
       - name: Smoke-test candidate runtime

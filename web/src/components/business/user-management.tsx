@@ -163,9 +163,9 @@ export function RotateCredentialsButton({ user }: { user: User }) {
   })
   return <><Button variant="outline" disabled={user.status === 'disabled' || user.archived} onClick={() => { setReason(''); setResetSub(true); mutation.reset(); setOpen(true) }}><RefreshCw size={14} />轮换密码</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>轮换「{user.display_name}」的节点密码？</DialogTitle><DialogDescription>向节点下发新密码/UUID 并撤销旧密码，建议同时作废旧订阅链接。节点重载时连接可能短暂中断。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={`${id}-reason`}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={`${id}-reason`} placeholder="默认：管理员轮换节点密码" value={reason} maxLength={160} onChange={e => setReason(e.target.value)} /></div><label htmlFor={`${id}-reset`} className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reset`} checked={resetSub} onCheckedChange={v => setResetSub(v === true)} className="mt-1" /><span>同时重置订阅链接并立即作废旧订阅地址</span></label>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认轮换密码</Button></DialogFooter></DialogContent></Dialog></>
 }
-export function UserGroupNames({ user }: { user: User }) {
-  const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
-  const groupNames = user.group_ids.map(id => groups.data?.find(g => g.id === id)?.name ?? id)
+export function UserGroupNames({ user, groupMap }: { user: User; groupMap?: Map<string, string> }) {
+  const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000, enabled: !groupMap })
+  const groupNames = user.group_ids.map(id => groupMap ? (groupMap.get(id) ?? id) : (groups.data?.find(g => g.id === id)?.name ?? id))
   const directCount = user.direct_grants?.length ?? 0
   if (groupNames.length > 0 && directCount > 0) {
     return <span>{groupNames.join('、')} + 直选 {directCount} 项</span>

@@ -7,6 +7,7 @@ import (
 )
 
 func TestBackupVerificationRecordsOnlyMatchingRecoveredSnapshot(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	s := c.Settings
 	Traffic{s.TrafficDB, s.TrafficSnapshot}.Initialize()
@@ -64,6 +65,7 @@ func TestBackupVerificationRecordsOnlyMatchingRecoveredSnapshot(t *testing.T) {
 }
 
 func TestBackupVerificationRejectsChangedSnapshotOrReceipt(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	s := c.Settings
 	Traffic{s.TrafficDB, s.TrafficSnapshot}.Initialize()
@@ -99,6 +101,7 @@ func TestBackupVerificationRejectsChangedSnapshotOrReceipt(t *testing.T) {
 }
 
 func TestBackupVerificationPrunesOnlyAfterNewVerifiedPoint(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	s := c.Settings
 	Traffic{s.TrafficDB, s.TrafficSnapshot}.Initialize()

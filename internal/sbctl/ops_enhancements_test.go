@@ -14,6 +14,7 @@ import (
 )
 
 func TestNodeConfigHistoryRedactsSecretsAndRetainsCap(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		for seq := int64(1); seq <= 24; seq++ {
@@ -31,14 +32,38 @@ func TestNodeConfigHistoryRedactsSecretsAndRetainsCap(t *testing.T) {
 							"reality": M{
 								"enabled":     true,
 								"private_key": "raw-private-key-material",
+								"public_key":  "keep-public-key-visible",
 								"short_id":    []any{"deadbeef"},
+								"short_ids":   []string{"cafebabe"},
 							},
 						},
+						"acme": M{
+							"dns01_challenge": M{
+								"api_token":         "cf-secret-token-123",
+								"access_key_secret": "aliyun-secret-456",
+							},
+							"external_account": M{
+								"hmac_key": "eab-hmac-secret",
+								"key_id":   "eab-public-key-id",
+							},
+						},
+						"tailscale": M{"auth_key": "tskey-auth-secret-789"},
 					},
 				},
 				"route": M{"final": "direct", "seq_marker": seq},
 			}
-			recordNodeConfigHistory(d, "node_hk", seq, digest(cfg), "external", "synced", "外部修改", cfg)
+			recordNodeConfigHistory(d, c.Vault, "node_hk", seq, digest(cfg), "external", "synced", "外部修改", cfg)
+		}
+	})
+
+	// Verify config_json is encrypted at rest in SQLite.
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		stored := str(d.Value("SELECT config_json FROM node_config_history WHERE node_id='node_hk' ORDER BY id DESC LIMIT 1"))
+		if !strings.HasPrefix(stored, "enc:") {
+			t.Fatalf("expected encrypted config_json at rest, got prefix %q", stored[:min(20, len(stored))])
+		}
+		if strings.Contains(stored, "vless-in") || strings.Contains(stored, "cf-secret-token-123") {
+			t.Fatalf("config_json at rest should not expose plaintext config")
 		}
 	})
 
@@ -51,9 +76,14 @@ func TestNodeConfigHistoryRedactsSecretsAndRetainsCap(t *testing.T) {
 		t.Fatalf("unexpected history ordering: newest=%v oldest=%v", items[0]["event_seq"], items[len(items)-1]["event_seq"])
 	}
 	raw := string(canonical(items[0]["config"]))
-	for _, secret := range []string{"super-secret-password", "11111111-2222-3333-4444-555555555555", "raw-private-key-material", "deadbeef"} {
+	for _, secret := range []string{"super-secret-password", "11111111-2222-3333-4444-555555555555", "raw-private-key-material", "deadbeef", "cafebabe", "cf-secret-token-123", "aliyun-secret-456", "eab-hmac-secret", "tskey-auth-secret-789"} {
 		if strings.Contains(raw, secret) {
 			t.Fatalf("config history leaked secret %q in sanitized config: %s", secret, raw)
+		}
+	}
+	for _, keep := range []string{"keep-public-key-visible", "eab-public-key-id"} {
+		if !strings.Contains(raw, keep) {
+			t.Fatalf("expected non-secret key %q preserved in sanitized config: %s", keep, raw)
 		}
 	}
 	if !strings.Contains(raw, "••••••") {
@@ -98,7 +128,7 @@ func TestNodeEndpointProbeAndOpenAPIContracts(t *testing.T) {
 	}
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		d.Exec("UPDATE nodes SET endpoints_json=?,public_host='127.0.0.1' WHERE id='node_hk'", string(canonical(eps)))
-		recordNodeConfigHistory(d, "node_hk", 1, strings.Repeat("a", 64), "controller", "synced", "初始快照", M{"log": M{"level": "info"}})
+		recordNodeConfigHistory(d, c.Vault, "node_hk", 1, strings.Repeat("a", 64), "controller", "synced", "初始快照", M{"log": M{"level": "info"}})
 	})
 
 	h := API(c)

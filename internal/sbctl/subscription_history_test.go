@@ -8,6 +8,7 @@ import (
 )
 
 func TestSubscriptionPublicationsTrackDeliveredEntries(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.CreateUser("admin", "history-create-user1", CreateUser{DisplayName: "版本验收", GroupIDs: []string{"grp_hk"}}, nil)
 	id := str(Views{c.Settings}.Users()[0]["id"])
@@ -94,6 +95,7 @@ func TestSubscriptionPublicationsTrackDeliveredEntries(t *testing.T) {
 }
 
 func TestSubscriptionPublicationsUpgradeAndFailure(t *testing.T) {
+	t.Parallel()
 	c, w, _, id := grantControl(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) { d.Exec("DROP TABLE subscription_publications") })
 	c.Initialize()
@@ -134,6 +136,7 @@ func TestSubscriptionPublicationsUpgradeAndFailure(t *testing.T) {
 }
 
 func TestLegacyPublicationMismatchStartsNewHistory(t *testing.T) {
+	t.Parallel()
 	c, w, _, id := grantControl(t)
 	var key string
 	transaction(c.Settings.ControlDB, true, func(d *DB) {

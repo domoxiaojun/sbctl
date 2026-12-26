@@ -18,7 +18,7 @@ for (const width of [375, 1440]) test(`授权调整预览和结果 ${width}px`, 
   await dialog.getByLabel(/^调整原因/).fill('只使用新加坡')
   await expect(dialog.getByRole('button', { name: '确认调整授权' })).toBeEnabled()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath(`grants-preview-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath(`grants-preview-${width}.png`), fullPage: true })
   await dialog.getByRole('button', { name: '返回选择' }).click()
   await expect(dialog.getByRole('checkbox', { name: '新加坡 6 个节点', exact: true })).toBeChecked()
   await dialog.getByRole('button', { name: '预览授权影响' }).click()

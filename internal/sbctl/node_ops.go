@@ -17,6 +17,22 @@ import (
 
 var tlsProbeCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
+func newPublicOnlyDialer(timeout time.Duration, blockMsg string) *net.Dialer {
+	dialer := &net.Dialer{Timeout: timeout}
+	dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
+		host, _, err := net.SplitHostPort(address)
+		if err != nil {
+			return errors.New("目标地址无效")
+		}
+		addr, err := netip.ParseAddr(host)
+		if err != nil || isBlockedTLSProbeIP(addr) {
+			return errors.New(blockMsg)
+		}
+		return nil
+	}
+	return dialer
+}
+
 func isBlockedTLSProbeIP(addr netip.Addr) bool {
 	addr = addr.Unmap()
 	return !addr.IsValid() ||
@@ -212,17 +228,7 @@ func (c *Control) probeNodeTLS(id string) M {
 			defer epCancel()
 			dialer := &net.Dialer{Timeout: 5 * time.Second}
 			if !c.allowPrivateTLSDial {
-				dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
-					host, _, err := net.SplitHostPort(address)
-					if err != nil {
-						return errors.New("目标探测地址无效")
-					}
-					addr, err := netip.ParseAddr(host)
-					if err != nil || isBlockedTLSProbeIP(addr) {
-						return errors.New("禁止对本机或内网保留地址发起 TLS 证书探测")
-					}
-					return nil
-				}
+				dialer = newPublicOnlyDialer(5*time.Second, "禁止对本机或内网保留地址发起 TLS 证书探测")
 			}
 			tlsDialer := &tls.Dialer{
 				NetDialer: dialer,
@@ -357,6 +363,64 @@ func (c *Control) probeNodeTLS(id string) M {
 	return out
 }
 
+const maxNodeProbeHistory = 200
+
+func recordEndpointProbeResult(d *DB, id string, out M) {
+	putMeta(d, "endpoint-probe:"+id, string(canonical(out)))
+	entries, _ := out["entries"].([]M)
+	var minLatency *int64
+	reachableCount := 0
+	totalTCPCount := 0
+	for _, entry := range entries {
+		if str(entry["transport"]) != "tcp" {
+			continue
+		}
+		totalTCPCount++
+		if boolean(entry["reachable"]) {
+			reachableCount++
+			if entry["latency_ms"] != nil {
+				ms := integer(entry["latency_ms"])
+				if minLatency == nil || ms < *minLatency {
+					v := ms
+					minLatency = &v
+				}
+			}
+		}
+	}
+	var minLatencyArg any
+	if minLatency != nil {
+		minLatencyArg = *minLatency
+	}
+	checkedAt := str(out["checked_at"])
+	if checkedAt == "" {
+		checkedAt = now()
+	}
+	d.Exec(
+		"INSERT INTO node_probe_history(node_id,status,min_latency_ms,reachable_count,total_tcp_count,checked_at) VALUES (?,?,?,?,?,?)",
+		id, str(out["status"]), minLatencyArg, reachableCount, totalTCPCount, checkedAt,
+	)
+	d.Exec(
+		`DELETE FROM node_probe_history WHERE node_id=? AND (checked_at<? OR id NOT IN (
+			SELECT id FROM node_probe_history WHERE node_id=? ORDER BY id DESC LIMIT ?
+		))`,
+		id, nowMinus(48*3600), id, maxNodeProbeHistory,
+	)
+
+	dedupeKey := "endpoint-probe:" + id
+	streakKey := "endpoint-probe-fail-streak:" + id
+	enabled := integer(d.Value("SELECT enabled FROM nodes WHERE id=?", id)) == 1
+	if !enabled || totalTCPCount == 0 || reachableCount > 0 {
+		putMeta(d, streakKey, "0")
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=? AND state<>'resolved'", dedupeKey)
+		return
+	}
+	streak := integer(d.Value("SELECT value FROM meta WHERE key=?", streakKey)) + 1
+	putMeta(d, streakKey, strconv.FormatInt(streak, 10))
+	if streak >= 2 {
+		alert(d, dedupeKey, "节点代理入口不可达", fmt.Sprintf("连续 %d 次巡检均未连上该节点的 %d 个 TCP/TLS 代理入口，请检查端口放行或 sing-box 运行状态", streak, totalTCPCount), "high", id)
+	}
+}
+
 func (c *Control) ProbeNodeEndpoints(actor, key, id string) M {
 	validIdentity(id)
 	path := "/nodes/" + id + "/probe"
@@ -375,12 +439,57 @@ func (c *Control) ProbeNodeEndpoints(actor, key, id string) M {
 				out = replayed
 				return
 			}
-			putMeta(d, "endpoint-probe:"+id, string(canonical(out)))
+			recordEndpointProbeResult(d, id, out)
 			c.remember(d, actor, key, path, reqBody, out, 200, false)
 			audit(d, actor, "probe_node_endpoints", id, fmt.Sprintf("巡检节点协议入口连通性：%s", out["status"]))
 		})
 	})
 	return out
+}
+
+func (c *Control) autoProbeNodeEndpoints(id string) M {
+	out := c.probeEndpoints(id)
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if d.One("SELECT 1 FROM nodes WHERE id=? AND enabled=1", id) == nil {
+			return
+		}
+		recordEndpointProbeResult(d, id, out)
+	})
+	return out
+}
+
+func (c *Control) NodeProbeHistory(id string) M {
+	validIdentity(id)
+	items := []M{}
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if d.One("SELECT 1 FROM nodes WHERE id=?", id) == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		rows := d.Rows(
+			`SELECT id,status,min_latency_ms,reachable_count,total_tcp_count,checked_at FROM (
+				SELECT id,status,min_latency_ms,reachable_count,total_tcp_count,checked_at
+				FROM node_probe_history
+				WHERE node_id=? AND checked_at>=?
+				ORDER BY id DESC LIMIT 96
+			) ORDER BY id ASC`,
+			id, nowMinus(24*3600),
+		)
+		for _, r := range rows {
+			var minMs any
+			if r["min_latency_ms"] != nil {
+				minMs = integer(r["min_latency_ms"])
+			}
+			items = append(items, M{
+				"id":              integer(r["id"]),
+				"status":          str(r["status"]),
+				"min_latency_ms":  minMs,
+				"reachable_count": integer(r["reachable_count"]),
+				"total_tcp_count": integer(r["total_tcp_count"]),
+				"checked_at":      str(r["checked_at"]),
+			})
+		}
+	})
+	return M{"node_id": id, "items": items}
 }
 
 func (c *Control) probeEndpoints(id string) M {
@@ -462,17 +571,7 @@ func (c *Control) probeEndpoints(id string) M {
 			defer epCancel()
 			dialer := &net.Dialer{Timeout: 4 * time.Second}
 			if !c.allowPrivateTLSDial {
-				dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
-					h, _, err := net.SplitHostPort(address)
-					if err != nil {
-						return errors.New("目标探测地址无效")
-					}
-					addr, err := netip.ParseAddr(h)
-					if err != nil || isBlockedTLSProbeIP(addr) {
-						return errors.New("禁止对本机或内网保留地址发起连通性探测")
-					}
-					return nil
-				}
+				dialer = newPublicOnlyDialer(4*time.Second, "禁止对本机或内网保留地址发起连通性探测")
 			}
 			useTLS := (target.Protocol == "anytls" || target.Protocol == "trojan" || (target.TLS != nil && *target.TLS)) && target.RealityPublicKey == ""
 			start := time.Now()

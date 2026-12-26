@@ -44,7 +44,7 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
   await expect(nav.getByRole('link', { name: '总览', exact: true })).toBeInViewport()
   await expect(page.getByRole('button', { name: '退出登录' })).toBeInViewport()
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
 
   for (const route of ['节点与协议', '用户与授权', '流量统计', '告警中心', '操作记录', '系统与安全']) {
     await nav.getByRole('link', { name: route, exact: true }).click()
@@ -56,10 +56,10 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
     if (route === '节点与协议') {
       await expect(page.getByRole('link', { name: '添加节点', exact: true })).toHaveCSS('background-color', rgb(p.primary))
       await expect(page.locator('.console-data-table').first()).toBeVisible()
-      await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
+      if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
     } else if (route === '流量统计') {
       await expect(page.getByRole('region', { name: '实时活跃目标排行' })).toBeVisible()
-      await page.screenshot({ path: info.outputPath('traffic.png'), fullPage: true, animations: 'disabled' })
+      if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('traffic.png'), fullPage: true, animations: 'disabled' })
     }
   }
   await page.getByRole('link', { name: '界面偏好', exact: true }).click()
@@ -71,5 +71,5 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
   await page.reload()
   await expect(group.getByRole('button', { name: next, exact: true })).toHaveAttribute('aria-pressed', 'true')
   await expect(page.getByRole('link', { name: '界面偏好', exact: true })).toHaveAttribute('aria-current', 'page')
-  await page.screenshot({ path: info.outputPath('preferences.png'), fullPage: true, animations: 'disabled' })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('preferences.png'), fullPage: true, animations: 'disabled' })
 })

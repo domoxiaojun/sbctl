@@ -8,6 +8,7 @@ import (
 )
 
 func TestRotationJobAndCrashRecovery(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	raw := encodeNodeInput(c, NodeJobInput{Kind: "protocol_change", Draft: draftFor(c), Change: &ProtocolChange{Password: "fixture-password", UUID: "fixture-uuid"}})
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
@@ -50,6 +51,7 @@ func TestRotationJobAndCrashRecovery(t *testing.T) {
 }
 
 func TestRotationBackupFailureKeepsOriginalKey(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.CreateUser("admin", "review-create-001", CreateUser{DisplayName: "sample", GroupIDs: []string{"grp_hk"}}, nil)
 	path := filepath.Join(filepath.Dir(c.Settings.KeyFile), strings.Repeat("a", 245))
@@ -61,4 +63,36 @@ func TestRotationBackupFailureKeepsOriginalKey(t *testing.T) {
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		NewVault(path).Decrypt(str(d.Value("SELECT token_ciphertext FROM subscriptions LIMIT 1")))
 	})
+}
+
+func TestRotationReencryptsAlertWebhookMetaAndConfigHistory(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	enabled := true
+	c.SaveNotificationSettings("admin", "rot-notify-00001", NotificationSettingsInput{
+		Enabled: &enabled,
+		Format:  "json",
+		URL:     "https://alerts.example.test/hook",
+		Secret:  "super-webhook-secret",
+	})
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		recordNodeConfigHistory(d, c.Vault, "node_hk", 1, strings.Repeat("e", 64), "controller", "synced", "基线", M{"log": M{"level": "info"}})
+	})
+	res := RotateMasterKey(c.Settings, "", true)
+	if integer(mapping(res["reencrypted"])["meta"]) < 1 {
+		t.Fatalf("expected encrypted meta rows rotated, got %+v", res["reencrypted"])
+	}
+	if integer(mapping(res["reencrypted"])["node_config_history"]) != 1 {
+		t.Fatalf("expected encrypted config history rotated, got %+v", res["reencrypted"])
+	}
+	rotated := NewControl(c.Settings)
+	rotated.Initialize()
+	settings := rotated.NotificationSettings()
+	if !boolean(settings["enabled"]) || !boolean(settings["has_url"]) || !boolean(settings["has_secret"]) || str(settings["url_masked"]) != "https://alerts.example.test/••••••" {
+		t.Fatalf("notification settings unreadable after key rotation: %+v", settings)
+	}
+	hist := rotated.NodeConfigHistory("node_hk")
+	if len(hist["items"].([]M)) != 1 {
+		t.Fatalf("config history unreadable after key rotation: %+v", hist)
+	}
 }

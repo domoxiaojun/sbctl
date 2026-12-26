@@ -34,6 +34,7 @@ func testNodeEndpointID(t *testing.T, c *Control, nodeID, tag string) string {
 }
 
 func TestDirectEndpointGrantCreateUpdateEnableAndRotate(t *testing.T) {
+	t.Parallel()
 	c, w, f, _ := grantControl(t)
 	hkAnytls := testNodeEndpointID(t, c, "node_hk", "anytls-in")
 	hkTuic := testNodeEndpointID(t, c, "node_hk", "tuic-in")
@@ -148,6 +149,7 @@ func TestDirectEndpointGrantCreateUpdateEnableAndRotate(t *testing.T) {
 }
 
 func TestInboundUsersAddAndRemoveWithGroupMaterialization(t *testing.T) {
+	t.Parallel()
 	c, w, _, domoID := grantControl(t)
 	// Grant domo grp_both (node_hk + node_sg).
 	reqBoth, _ := grantChange(t, c, domoID, "grp_both")
@@ -227,6 +229,7 @@ func TestInboundUsersAddAndRemoveWithGroupMaterialization(t *testing.T) {
 }
 
 func TestDirectWildcardGrantSurvivesGroupTrimAndReconciles(t *testing.T) {
+	t.Parallel()
 	c, w, _, uid := grantControl(t)
 	// Add whole-node wildcard direct grant for node_hk alongside grp_hk.
 	rev := integer((Views{c.Settings}).User(uid)["revision"])

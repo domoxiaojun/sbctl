@@ -58,8 +58,8 @@ for (const width of [375, 1440]) test(`下方并列显示所有已部署地区�
   expect(positions.local).toBeGreaterThan(positions.global)
   expect(positions.fits).toBe(true)
   await expect(page).toHaveURL(/\/$/)
-  await page.screenshot({ path: info.outputPath('overview-live.png'), animations: 'disabled', fullPage: true })
-  await digest.screenshot({ path: info.outputPath('regional-live.png'), animations: 'disabled' })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('overview-live.png'), animations: 'disabled', fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await digest.screenshot({ path: info.outputPath('regional-live.png'), animations: 'disabled' })
 })
 
 test('没有登记节点时，不展示空地区统计', async ({ page }) => {
@@ -90,7 +90,7 @@ test('十台节点示例：香港六台、美国两台、新加坡两台', async
   await expect(digest.getByRole('region', { name: '中国香港' })).toContainText('6 台节点')
   await expect(digest.getByRole('region', { name: '美国' })).toContainText('2 台节点')
   await expect(digest.getByRole('region', { name: '新加坡' })).toContainText('2 台节点')
-  await digest.screenshot({ path: info.outputPath('regional-6-2-2.png'), animations: 'disabled' })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await digest.screenshot({ path: info.outputPath('regional-6-2-2.png'), animations: 'disabled' })
   await page.evaluate(() => scrollTo(0, 0))
-  await page.screenshot({ path: info.outputPath('overview-6-2-2.png'), fullPage: true, animations: 'disabled' })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('overview-6-2-2.png'), fullPage: true, animations: 'disabled' })
 })

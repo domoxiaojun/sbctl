@@ -9,6 +9,7 @@ import (
 )
 
 func TestIndexFailureKeepsPublicationAndRevocationRetryable(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, &fakeTransport{})
 	create := c.CreateUser("admin", "review-create-001", CreateUser{DisplayName: "sample", GroupIDs: []string{"grp_hk"}}, nil)
@@ -52,6 +53,7 @@ func TestIndexFailureKeepsPublicationAndRevocationRetryable(t *testing.T) {
 }
 
 func TestPublicIndexAtMaxUsers(t *testing.T) {
+	t.Parallel()
 	p := PublicStore{Root: t.TempDir()}
 	batch := p.NewIndexBatch()
 	files := map[string]string{}
@@ -69,6 +71,7 @@ func TestPublicIndexAtMaxUsers(t *testing.T) {
 }
 
 func TestSubscriptionMetricsFromSharedVolume(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	public := &metricsRegistry{subReqs: map[string]uint64{}}
 	public.observeSub("mihomo.yaml", "delivered")

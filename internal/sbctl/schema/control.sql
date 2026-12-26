@@ -230,4 +230,25 @@ BEGIN
 END;
 CREATE INDEX IF NOT EXISTS subscriptions_by_state ON subscriptions(state,user_id);
 CREATE INDEX IF NOT EXISTS outbox_unfinished ON outbox(operation_id,node_id) WHERE state<>'done';
+CREATE INDEX IF NOT EXISTS outbox_node_lease ON outbox(node_id,lease_until) WHERE lease_until>0;
 CREATE INDEX IF NOT EXISTS node_jobs_unfinished ON node_jobs(created_at) WHERE state IN ('queued','running');
+CREATE INDEX IF NOT EXISTS node_jobs_node_running ON node_jobs(node_id,state,lease_until) WHERE state='running';
+CREATE INDEX IF NOT EXISTS node_jobs_node_created ON node_jobs(node_id,created_at DESC,id DESC);
+CREATE INDEX IF NOT EXISTS agent_commands_done_upd ON agent_commands(updated_at) WHERE state IN ('done','completed','failed','expired');
+CREATE INDEX IF NOT EXISTS idempotency_created ON idempotency(created_at);
+CREATE INDEX IF NOT EXISTS login_failures_time ON login_failures(attempted_at);
+CREATE INDEX IF NOT EXISTS operations_created ON operations(created_at DESC);
+CREATE INDEX IF NOT EXISTS operations_active ON operations(state) WHERE state NOT IN ('completed','failed','superseded');
+CREATE INDEX IF NOT EXISTS alerts_state_created ON alerts(state,created_at DESC);
+CREATE INDEX IF NOT EXISTS audit_target_id ON audit(target_id,id DESC);
+
+CREATE TABLE IF NOT EXISTS node_probe_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ status TEXT NOT NULL,
+ min_latency_ms INTEGER,
+ reachable_count INTEGER NOT NULL DEFAULT 0,
+ total_tcp_count INTEGER NOT NULL DEFAULT 0,
+ checked_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS node_probe_history_node ON node_probe_history(node_id,id DESC);

@@ -22,6 +22,7 @@ import (
 func boolPtr(v bool) *bool { return &v }
 
 func TestProtocolMatrixSevenProtocolsAndPureNodelist(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	ssServerKey := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef"))
 	endpoints := []Endpoint{

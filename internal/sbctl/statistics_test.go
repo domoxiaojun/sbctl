@@ -7,6 +7,7 @@ import (
 )
 
 func TestStatisticsConfigPreservesCredentials(t *testing.T) {
+	t.Parallel()
 	config := object([]byte(`{"inbounds":[{"type":"vless","listen_port":9443,"users":[{"uuid":"unchanged"}]},{"type":"direct","tag":"relay","listen_port":443},{"type":"anytls","tag":"any","users":[{"name":"usr_alice","password":"secret"},{"name":"sys_probe","password":"probe"}]}],"experimental":{"clash_api":{"secret":"preserved"}}}`))
 	configureStatistics(config, []string{"usr_alice"})
 	once := digest(config)
@@ -31,6 +32,7 @@ func TestStatisticsConfigPreservesCredentials(t *testing.T) {
 	}
 }
 func TestStatisticsSeriesLifecycleAndUpgrade(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	l := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
 	l.Create()
@@ -87,6 +89,7 @@ func TestStatisticsSeriesLifecycleAndUpgrade(t *testing.T) {
 }
 
 func TestStatisticsSeriesPortChangeKeepsAccumulating(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	l := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
 	l.Create()
@@ -106,6 +109,7 @@ func TestStatisticsSeriesPortChangeKeepsAccumulating(t *testing.T) {
 }
 
 func TestInboundHistorySurvivesRenameAndSeparatesSameTagRecreation(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	ledger := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
 	ledger.Create()
@@ -150,6 +154,7 @@ func TestInboundHistorySurvivesRenameAndSeparatesSameTagRecreation(t *testing.T)
 }
 
 func TestReplacementLedgerRequiresRegistrationAndPreservesArchive(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	traffic := Traffic{filepath.Join(root, "traffic.db"), filepath.Join(root, "traffic.json")}
 	traffic.Initialize()
@@ -176,6 +181,7 @@ func TestReplacementLedgerRequiresRegistrationAndPreservesArchive(t *testing.T) 
 	}
 }
 func TestSnapshotChecksumWithoutOptionalSeries(t *testing.T) {
+	t.Parallel()
 	s := Snapshot{SchemaVersion: 1, NodeID: "node_hk", LedgerID: "ledger_1", Seq: 1, StartedAt: now(), Quality: DataQuality{"ok", false, 0}}
 	s.Seal()
 	raw := string(canonical(s))
@@ -188,6 +194,7 @@ func TestSnapshotChecksumWithoutOptionalSeries(t *testing.T) {
 }
 
 func TestStatisticsProtoZeroValues(t *testing.T) {
+	t.Parallel()
 	root := t.TempDir()
 	l := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
 	l.Create()

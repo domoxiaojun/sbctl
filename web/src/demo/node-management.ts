@@ -1,5 +1,5 @@
 import type { Schema } from '../api/types'
-type NodeState = { nodes: Schema['Node'][]; groups: Schema['Group'][]; users?: Schema['User'][]; operations?: Schema['Operation'][]; authorizedNodes?: Record<string, string[]> }
+type NodeState = { nodes: Schema['Node'][]; groups: Schema['Group'][]; users?: Schema['User'][]; operations?: Schema['Operation'][]; authorizedNodes?: Record<string, string[]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]> }
 const demoImage = 'ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8'
 const demoInstallCommand = "printf '%s\\n' '演示模式：请在真实主控的快速部署页生成目标 VPS 的部署命令。'"
 const defaultBilling = (): Schema['NodeBilling'] => ({ quota_bytes: '0', reset_day: 1, accounting_mode: 'both', warn_percent: 80, source: 'inbounds', cycle_timezone: 'Asia/Singapore', auto_drain_percent: 0 })
@@ -255,6 +255,24 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
           if(JSON.stringify(change.content).includes('demo-preflight-failure'))return failure('候选配置预检失败')
           current.sections={...current.sections,[change.section]:change.content}
           current.hash=crypto.randomUUID().replaceAll('-','').repeat(2)
+          const curState = state()
+          curState.nodeConfigHistory ??= {}
+          const prevHist = curState.nodeConfigHistory[d.id] ?? []
+          const nextId = (prevHist[0]?.id ?? 0) + 1
+          const nextSeq = (prevHist[0]?.event_seq ?? 0) + 1
+          curState.nodeConfigHistory[d.id] = [{
+            id: nextId,
+            event_seq: nextSeq,
+            semantic_hash: current.hash.slice(0, 64),
+            source: 'controller',
+            state: 'synced',
+            summary: `主控下发 ${change.section} 配置变更（事件 #${nextSeq}）`,
+            created_at: stamp,
+            config: {
+              ...current.sections,
+              inbounds: n.inbounds.map(i => ({ tag: i.tag, type: i.protocol, listen: '::', listen_port: i.port })),
+            },
+          }, ...prevHist].slice(0, 20)
         } else {
           for (const key of Object.keys(result)) delete result[key]
           Object.assign(result,{node_id:d.id,hash:current.hash,checked_at:stamp,sections:current.sections,outbounds:[{tag:'direct',type:'direct',server:'',server_port:0}],inbound_tags:n.inbounds.filter(i=>i.active).map(i=>i.tag)} satisfies Schema['NodeConfigView'])

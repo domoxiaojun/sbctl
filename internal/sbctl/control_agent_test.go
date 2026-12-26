@@ -18,6 +18,7 @@ import (
 )
 
 func TestAgentRegistrationPollAndReceipt(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	registration := c.CreateAgentRegistration("admin", "agent-reg-key-0001", "node_hk")
 	replay := c.CreateAgentRegistration("admin", "agent-reg-key-0001", "node_hk")
@@ -85,6 +86,7 @@ func TestAgentRegistrationPollAndReceipt(t *testing.T) {
 }
 
 func TestAgentTransportZeroPollingWakeupAndOfflineReject(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	reg := c.CreateAgentRegistration("admin", "agent-tr-reg-0001", "node_hk")
 	tok := str(c.AgentRegister(M{"node_id": "node_hk", "registration_code": reg["registration_code"], "public_key": strings.Repeat("k", 40), "version": Version}, "100.70.0.10")["agent_token"])
@@ -426,6 +428,7 @@ func TestAgentHTTPBoundariesEnrollTelemetryAndLiveSSE(t *testing.T) {
 }
 
 func TestNodeBillingCycleClampingModesAndThresholdAlerts(t *testing.T) {
+	t.Parallel()
 	// Reset day 31 clamps cleanly across February (non-leap & leap) and 30-day months.
 	febNonLeap := time.Date(2026, 2, 10, 12, 0, 0, 0, trafficZone)
 	start, end := billingCycleWindow(febNonLeap, 31)
@@ -515,6 +518,7 @@ func TestNodeBillingCycleClampingModesAndThresholdAlerts(t *testing.T) {
 }
 
 func TestLiveCoverageUsesNodeTimeAndPreservesMeasuredZero(t *testing.T) {
+	t.Parallel()
 	h := NewAgentHub()
 	at := time.Now().UTC().Add(-time.Second)
 	sample := func(t time.Time, rate int) M {
@@ -555,6 +559,7 @@ func TestLiveCoverageUsesNodeTimeAndPreservesMeasuredZero(t *testing.T) {
 }
 
 func TestStandaloneAgentCommandUsesSharedDatabase(t *testing.T) {
+	t.Parallel()
 	api := testControl(t)
 	reg := api.CreateAgentRegistration("admin", "standalone-test-key", "node_hk")
 	tok := str(api.AgentRegister(M{"node_id": "node_hk", "registration_code": reg["registration_code"], "public_key": strings.Repeat("k", 40)}, "100.70.0.10")["agent_token"])
@@ -580,6 +585,7 @@ func TestStandaloneAgentCommandUsesSharedDatabase(t *testing.T) {
 }
 
 func TestLegacyNodeJobConnection(t *testing.T) {
+	t.Parallel()
 	job := decodeNodeInput(nil, `{"kind":"inspect","draft":{"connection":{"address":"100.70.0.10","port":22,"publish_user":"sbctl-publish","stats_user":"sbctl-stats","version":"1.12.9"}}}`)
 	if job.Draft.Connection.Address != "100.70.0.10" || job.Draft.Connection.Version != "1.12.9" {
 		t.Fatalf("lost stored connection: %+v", job.Draft.Connection)

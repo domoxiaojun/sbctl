@@ -75,14 +75,31 @@ func (w *asyncAccessWriter) ensureStarted() {
 	w.mu.Unlock()
 	go func() {
 		defer recoverRuntimePanic("public-access-writer")
-		ticker := time.NewTicker(50 * time.Millisecond)
-		defer ticker.Stop()
 		for {
-			select {
-			case <-w.wakeCh:
-				w.flushOnce()
-			case <-ticker.C:
-				w.flushOnce()
+			// Sleep completely when idle (0 wakeups/sec). Once an item arrives,
+			// coalesce writes for up to 50ms unless the high-water mark triggers an immediate flush.
+			<-w.wakeCh
+			w.mu.Lock()
+			urgent := w.totalPending >= 32
+			w.mu.Unlock()
+			if !urgent {
+				timer := time.NewTimer(50 * time.Millisecond)
+				select {
+				case <-w.wakeCh:
+					timer.Stop()
+				case <-timer.C:
+				}
+			}
+			w.flushOnce()
+			// Drain any items enqueued while flushing.
+			w.mu.Lock()
+			more := w.totalPending > 0
+			w.mu.Unlock()
+			if more {
+				select {
+				case w.wakeCh <- struct{}{}:
+				default:
+				}
 			}
 		}
 	}()
@@ -133,11 +150,12 @@ func (w *asyncAccessWriter) enqueue(store PublicStore, key, clientIP, status, li
 		w.totalPending -= excess
 		globalMetrics.accessDrops.Add(uint64(excess))
 	}
+	wasEmpty := w.totalPending == 0
 	w.pending[k] = q
 	w.meta[k] = store
 	w.order = append(w.order, k)
 	w.totalPending++
-	shouldWake := w.totalPending >= 32
+	shouldWake := wasEmpty || w.totalPending >= 32
 	w.mu.Unlock()
 	if shouldWake {
 		select {
@@ -288,7 +306,7 @@ func markAccessPruned(dir string, nowTime time.Time) {
 	accessPruneMu.Unlock()
 }
 
-var subscriptionFiles = []string{"surge.conf", "mihomo.yaml", "proxies.yaml", "sing-box.json", "v2ray.txt"}
+var subscriptionFiles = []string{"surge.conf", "mihomo.yaml", "clash.yaml", "proxies.yaml", "sing-box.json", "sing-box-profile.json", "v2ray.txt"}
 
 type PublicStore struct {
 	Root      string
@@ -387,12 +405,15 @@ func (p PublicStore) PreparePublishFiles(key string, rev int64, files map[string
 	if !hashRE.MatchString(key) || rev < 1 || len(files) < 2 || files["surge.conf"] == "" || files["mihomo.yaml"] == "" {
 		fail("PUBLICATION_INVALID", "订阅发布标识或文件无效")
 	}
+	dir := filepath.Join(p.Root, "data", key, fmt.Sprint(rev))
+	check(os.MkdirAll(dir, 0755))
 	for name, body := range files {
-		if !contains(subscriptionFiles, name) || body == "" {
+		if (!contains(subscriptionFiles, name) && name != internalSubscriptionMetaFile) || body == "" {
 			fail("PUBLICATION_INVALID", "订阅文件名无效")
 		}
-		atomicWrite(filepath.Join(p.Root, "data", key, fmt.Sprint(rev), name), []byte(body), 0644)
+		atomicWriteNoDirSync(filepath.Join(dir, name), []byte(body), 0644)
 	}
+	syncDir(dir)
 }
 func (p PublicStore) CleanupOldRevisions(key string, keepRev int64) {
 	if !hashRE.MatchString(key) {
@@ -432,7 +453,12 @@ type PublicIndexBatch struct {
 }
 
 func (p PublicStore) NewIndexBatch() *PublicIndexBatch {
-	return &PublicIndexBatch{store: p, idx: p.Current()}
+	cur := p.cachedCurrent()
+	cloned := make(M, len(cur))
+	for k, v := range cur {
+		cloned[k] = v
+	}
+	return &PublicIndexBatch{store: p, idx: cloned}
 }
 
 func (b *PublicIndexBatch) CurrentEntry(key string) M {
@@ -989,11 +1015,16 @@ func appendTransportParams(q url.Values, trType, trPath, trHost, trSvc string) {
 	}
 }
 
-func renderSubscriptions(endpoints []M) (map[string]string, []M) {
+func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string, []M) {
+	rulePreset := "balanced"
+	if len(presetArgs) > 0 && presetArgs[0] != "" {
+		rulePreset = presetArgs[0]
+	}
 	proxies := []M{}
 	sbOutbounds := []M{}
 	uris := []string{}
 	entries := make([]M, 0, len(endpoints))
+	metaEntries := make([]M, 0, len(endpoints))
 	surge := []string{}
 	nameCounts := map[string]int{}
 	for _, e := range endpoints {
@@ -1290,6 +1321,15 @@ func renderSubscriptions(endpoints []M) (map[string]string, []M) {
 		entry["client_name"] = name
 		entry["alpn"] = strings.Join(alpn, ", ")
 		entries = append(entries, entry)
+		metaEntry := M{
+			"client_name":    name,
+			"node_id":        str(e["node_id"]),
+			"node_name":      str(e["node_name"]),
+			"region":         str(e["region"]),
+			"protocol":       protocol,
+			"address_family": str(e["address_family"]),
+		}
+		metaEntries = append(metaEntries, metaEntry)
 	}
 	if len(proxies) == 0 {
 		fail("NOT_READY", "尚无已验证的订阅节点", 409)
@@ -1301,13 +1341,19 @@ func renderSubscriptions(endpoints []M) (map[string]string, []M) {
 	proxiesOnly, err := yaml.Marshal(M{"proxies": proxies})
 	check(err)
 	nodelistYAML := string(proxiesOnly)
+	clashYAML := buildClashFullProfile(proxies, rulePreset)
 	sbJSON := string(canonical(M{"outbounds": sbOutbounds}))
+	sbProfileJSON := buildSingBoxFullProfile(sbOutbounds, rulePreset)
 	v2rayTxt := base64.StdEncoding.EncodeToString([]byte(strings.Join(uris, "\n")))
+	metaIndex := buildSubscriptionMetaIndex(metaEntries)
 	return map[string]string{
-		"surge.conf":    surgeList,
-		"mihomo.yaml":   nodelistYAML,
-		"proxies.yaml":  nodelistYAML,
-		"sing-box.json": sbJSON,
-		"v2ray.txt":     v2rayTxt,
+		"surge.conf":                surgeList,
+		"mihomo.yaml":               nodelistYAML,
+		"clash.yaml":                clashYAML,
+		"proxies.yaml":              nodelistYAML,
+		"sing-box.json":             sbJSON,
+		"sing-box-profile.json":     sbProfileJSON,
+		"v2ray.txt":                 v2rayTxt,
+		internalSubscriptionMetaFile: metaIndex,
 	}, entries
 }

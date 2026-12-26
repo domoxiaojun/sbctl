@@ -14,6 +14,7 @@ type Worker struct {
 	Transport       Transport
 	Owner           string
 	tlsCheckRunning atomic.Bool
+	probeRunning    atomic.Bool
 }
 
 func NewWorker(c *Control, t Transport) *Worker {
@@ -81,12 +82,18 @@ func (w *Worker) requestWithReceipt(task M) (NodeRequest, NodeConnection, M) {
 		req.Seal()
 		if last != nil {
 			old := parseRequest(w.Control.Vault.Decrypt(str(last["payload_ciphertext"])))
-			a := without(object(canonical(req)), "request_id", "node_revision", "payload_hash")
-			b := without(object(canonical(old)), "request_id", "node_revision", "payload_hash")
+			a := objectTrusted(canonical(req))
+			delete(a, "request_id")
+			delete(a, "node_revision")
+			delete(a, "payload_hash")
+			b := objectTrusted(canonical(old))
+			delete(b, "request_id")
+			delete(b, "node_revision")
+			delete(b, "payload_hash")
 			if integer(last["revision"]) == integer(n["revision"]) && digest(a) == digest(b) {
 				req = old
 				if raw := str(last["receipt_json"]); raw != "" {
-					cand := object([]byte(raw))
+					cand := objectTrusted([]byte(raw))
 					if str(cand["id"]) == req.RequestID && str(cand["payload_hash"]) == req.PayloadHash && integer(cand["revision"]) == req.NodeRevision && str(cand["state"]) == "verified" {
 						cachedReceipt = cand
 					}
@@ -99,7 +106,7 @@ func (w *Worker) requestWithReceipt(task M) (NodeRequest, NodeConnection, M) {
 		}
 		d.Exec("UPDATE outbox SET request_id=? WHERE id=? AND lease_owner=? AND claim_generation=?", req.RequestID, task["id"], w.Owner, task["claim_generation"])
 		d.Exec("UPDATE operation_targets SET request_id=? WHERE operation_id=? AND node_id=?", req.RequestID, task["operation_id"], n["id"])
-		link = parseConnection(object([]byte(str(n["connection_json"]))))
+		link = parseConnection(objectTrusted([]byte(str(n["connection_json"]))))
 	})
 	return req, link, cachedReceipt
 }
@@ -147,8 +154,16 @@ func (w *Worker) Deliver(task M) {
 			newest := integer(d.Value("SELECT revision FROM nodes WHERE id=?", req.NodeID))
 			if receipt["state"] == "verified" && newest == req.NodeRevision {
 				d.Exec("UPDATE nodes SET applied_revision=? WHERE id=?", req.NodeRevision, req.NodeID)
-				for _, c := range req.Users {
-					d.Exec("UPDATE credentials SET verified_revision=? WHERE id=? AND revoked=0 AND user_id IN (SELECT id FROM users WHERE status<>'disabled')", req.NodeRevision, c.CredentialID)
+				for start := 0; start < len(req.Users); start += 200 {
+					end := min(start+200, len(req.Users))
+					args := make([]any, 0, 1+end-start)
+					args = append(args, req.NodeRevision)
+					marks := make([]string, 0, end-start)
+					for _, c := range req.Users[start:end] {
+						args = append(args, c.CredentialID)
+						marks = append(marks, "?")
+					}
+					d.Exec("UPDATE credentials SET verified_revision=? WHERE id IN ("+strings.Join(marks, ",")+") AND revoked=0 AND user_id IN (SELECT id FROM users WHERE status<>'disabled')", args...)
 				}
 				op := d.One("SELECT id,kind,user_id FROM operations WHERE id=?", task["operation_id"])
 				presentSet := map[string]bool{}
@@ -338,6 +353,8 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	if w.Control.Settings.TLSAutoCheckHours > 0 {
 		nextTLSCheckAt = time.Now().Add(2 * time.Minute)
 	}
+	nextEndpointProbeAt := time.Now().Add(3 * time.Minute)
+	nextLeakCheckAt := time.Now().Add(2 * time.Minute)
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -389,6 +406,16 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				if !w.tlsCheckRunning.Swap(true) {
 					go w.runAutoTLSCheck(ctx)
 				}
+			}
+			if !time.Now().Before(nextEndpointProbeAt) {
+				nextEndpointProbeAt = time.Now().Add(15 * time.Minute)
+				if !w.probeRunning.Swap(true) {
+					go w.runAutoEndpointProbe(ctx)
+				}
+			}
+			if !time.Now().Before(nextLeakCheckAt) {
+				nextLeakCheckAt = time.Now().Add(2 * time.Minute)
+				w.checkSubscriptionLeaks()
 			}
 		})
 		delay := time.Second
@@ -537,7 +564,7 @@ func (w *Worker) Reconcile() {
 	needQuotaSync := false
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		openQuotaAlerts = map[string]bool{}
-		for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'user-quota:%' AND state<>'resolved'") {
+		for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key >= 'user-quota:' AND dedupe_key < 'user-quota;' AND state<>'resolved'") {
 			openQuotaAlerts[str(a["dedupe_key"])] = true
 		}
 		for _, item := range quotaAlerts {
@@ -569,6 +596,8 @@ func (w *Worker) Reconcile() {
 		directGrantsByUser := map[string][]string{}
 		openSubAlerts := map[string]bool{}
 		mgmtByUser := map[string]M{}
+		lastSyncByUser := map[string]string{}
+		var sharedPubCtx *publishSharedContext
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			usersToPublish = d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'")
 			// Older versions could mark a disable complete before switching
@@ -583,12 +612,14 @@ func (w *Worker) Reconcile() {
 				}
 			}
 			if indexErr == nil && len(usersToPublish) > 0 {
+				sharedPubCtx = loadPublishSharedContext(d)
 				globalPubSig = digest(M{
 					"nodes":       d.Rows("SELECT id,name,region,location,enabled,public_host,public_ipv4,public_ipv6,subscription_address_mode,endpoints_json,applied_revision FROM nodes ORDER BY id"),
 					"group_nodes": d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
 					"routes":      d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
-					"probes":      d.Rows("SELECT key,value FROM meta WHERE key LIKE 'inbound-probe:%' ORDER BY key"),
-					"naming_mode": subscriptionNamingMode(d),
+					"probes":      d.Rows("SELECT key,value FROM meta WHERE key >= 'inbound-probe:' AND key < 'inbound-probe;' ORDER BY key"),
+					"naming_mode": sharedPubCtx.namingMode,
+					"rule_preset": sharedPubCtx.rulePreset,
 				})
 				for _, cr := range d.Rows("SELECT id,user_id,node_id,inbound_id,protocol,generation,verified_revision FROM credentials WHERE revoked=0 ORDER BY id") {
 					uid := str(cr["user_id"])
@@ -602,17 +633,32 @@ func (w *Worker) Reconcile() {
 					uid := str(dg["user_id"])
 					directGrantsByUser[uid] = append(directGrantsByUser[uid], str(dg["node_id"])+"/"+str(dg["inbound_id"]))
 				}
-				for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'subscription:%' AND state<>'resolved'") {
+				for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key >= 'subscription:' AND dedupe_key < 'subscription;' AND state<>'resolved'") {
 					openSubAlerts[str(a["dedupe_key"])] = true
 				}
 				for _, m := range d.Rows("SELECT user_id,expires_at,COALESCE(quota_limit_bytes,'0') AS quota_limit_bytes FROM user_management") {
 					mgmtByUser[str(m["user_id"])] = m
 				}
+				for _, r := range d.Rows("SELECT key,value FROM meta WHERE key >= 'userinfo_sync:' AND key < 'userinfo_sync;'") {
+					lastSyncByUser[strings.TrimPrefix(str(r["key"]), "userinfo_sync:")] = str(r["value"])
+				}
 			}
 		})
 		hub := c.hub()
-		type candidate struct{ uid, fingerprint string }
+		type candidate struct {
+			uid         string
+			fingerprint string
+			revision    int64
+			pubRev      int64
+			state       string
+		}
+		type userinfoCandidate struct {
+			uid       string
+			tokenHash string
+			userinfo  string
+		}
 		var pending []candidate
+		var userinfoOnly []userinfoCandidate
 		for i, u := range usersToPublish {
 			if i > 0 && i%50 == 0 {
 				hub.beatWorker()
@@ -622,49 +668,102 @@ func (w *Worker) Reconcile() {
 			if indexErr == nil {
 				tokenHash := str(u["token_hash"])
 				pubRev := integer(u["publish_revision"])
-				qSig := M{"available": false}
-				if quotaViews != nil {
-					if qv, ok := quotaViews[uid]; ok {
-						qSig = M{
-							"available": true,
-							"up":        nonNegativeBigInt(qv.Upload).String(),
-							"down":      nonNegativeBigInt(qv.Download).String(),
-							"limit":     nonNegativeBigInt(qv.Limit).String(),
-						}
-					}
-				}
 				liveEntry := batch.CurrentEntry(tokenHash)
+				liveRev := integer(liveEntry["revision"])
+				// Content fingerprint intentionally excludes live byte counters so minor
+				// traffic increments never defeat caching or trigger YAML re-renders.
 				fp = digest(M{
-					"global":       globalPubSig,
-					"display_name": u["display_name"],
-					"status":       u["status"],
-					"revision":     u["revision"],
-					"sub_state":    u["state"],
-					"generation":   u["generation"],
-					"token_hash":   tokenHash,
-					"pub_rev":      pubRev,
+					"global":        globalPubSig,
+					"display_name":  u["display_name"],
+					"status":        u["status"],
+					"revision":      u["revision"],
+					"sub_state":     u["state"],
+					"generation":    u["generation"],
+					"token_hash":    tokenHash,
+					"pub_rev":       pubRev,
 					"mgmt":          mgmtByUser[uid],
 					"grants":        grantsByUser[uid],
 					"direct_grants": directGrantsByUser[uid],
 					"creds":         credsByUser[uid],
-					"quota":        qSig,
-					"live":         liveEntry,
+					"live_rev":      liveRev,
+					"live_files":    liveEntry["files"],
 				})
-				if str(u["state"]) == "published" && !openSubAlerts["subscription:"+uid] && hub.shouldSkipPublish(uid, fp) {
-					liveRev := integer(liveEntry["revision"])
-					if liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", tokenHash, fmt.Sprint(liveRev))) {
-						continue
+				if str(u["state"]) == "published" && !openSubAlerts["subscription:"+uid] && hub.shouldSkipPublish(uid, fp) &&
+					liveRev > 0 && exists(filepath.Join(c.Public.Root, "data", tokenHash, fmt.Sprint(liveRev))) {
+					if quotaViews != nil {
+						if qv, ok := quotaViews[uid]; ok {
+							nextUI := buildSubscriptionUserinfo(qv, mgmtByUser[uid])
+							if shouldSyncUserinfoWithLast(lastSyncByUser[uid], str(liveEntry["userinfo"]), nextUI) {
+								userinfoOnly = append(userinfoOnly, userinfoCandidate{uid: uid, tokenHash: tokenHash, userinfo: nextUI})
+							}
+						}
 					}
+					continue
 				}
 			}
-			pending = append(pending, candidate{uid, fp})
+			pending = append(pending, candidate{
+				uid:         uid,
+				fingerprint: fp,
+				revision:    integer(u["revision"]),
+				pubRev:      integer(u["publish_revision"]),
+				state:       str(u["state"]),
+			})
 		}
-		// Keep writes bounded. If switching the public index fails, roll back
-		// the whole chunk, including its history, states and userinfo timestamps.
+		// Fast path: update Subscription-Userinfo headers without decrypting credentials or rendering YAML.
+		for len(userinfoOnly) > 0 {
+			hub.beatWorker()
+			chunk := userinfoOnly[:min(100, len(userinfoOnly))]
+			userinfoOnly = userinfoOnly[len(chunk):]
+			if err := Attempt(func() {
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					for _, item := range chunk {
+						row := d.One("SELECT u.status,s.token_hash FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", item.uid)
+						if row == nil || str(row["token_hash"]) != item.tokenHash {
+							continue
+						}
+						putMeta(d, "userinfo_sync:"+item.uid, now())
+						batch.StageUserinfo(item.tokenHash, item.userinfo)
+					}
+					batch.Commit()
+				})
+			}); err != nil {
+				hub.invalidatePublish("")
+				logInternalError("public_index_userinfo_commit", err)
+				break
+			}
+		}
+		// Keep writes bounded. Pre-render and fsync immutable revision files OUTSIDE
+		// the control.db write lock so admin/agent writes are never blocked by disk I/O.
 		for len(pending) > 0 || len(staleRevocations) > 0 {
 			hub.beatWorker()
 			chunk := pending[:min(50, len(pending))]
 			pending = pending[len(chunk):]
+			preRendered := map[string]*preRenderedPublication{}
+			if indexErr == nil && len(chunk) > 0 {
+				transaction(c.Settings.ControlDB, false, func(d *DB) {
+					for _, item := range chunk {
+						row := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", item.uid)
+						if row == nil {
+							continue
+						}
+						var pre *preRenderedPublication
+						if err := Attempt(func() {
+							pre = c.preparePublishUserOutsideTx(d, row, batch.CurrentEntry(str(row["token_hash"])), sharedPubCtx)
+						}); err == nil && pre != nil {
+							preRendered[item.uid] = pre
+						}
+					}
+				})
+				for uid, pre := range preRendered {
+					if pre.needsWrite {
+						if err := Attempt(func() {
+							c.Public.PreparePublishFiles(pre.tokenHash, pre.rev, pre.files)
+						}); err != nil {
+							delete(preRendered, uid)
+						}
+					}
+				}
+			}
 			if err := Attempt(func() {
 				transaction(c.Settings.ControlDB, true, func(d *DB) {
 					for _, item := range chunk {
@@ -673,11 +772,15 @@ func (w *Worker) Reconcile() {
 						if row == nil {
 							continue
 						}
+						pre := preRendered[uid]
+						if pre != nil && (integer(row["revision"]) != item.revision || integer(row["publish_revision"]) != item.pubRev || str(row["state"]) != item.state) {
+							pre = nil
+						}
 						d.Exec("SAVEPOINT publish_user")
 						var stage func()
 						if err := Attempt(func() {
 							check(indexErr)
-							stage = c.publishUserWithBatch(d, row, batch, quotaViews)
+							stage = c.publishUserWithBatchContext(d, row, batch, sharedPubCtx, pre, quotaViews)
 						}); err != nil {
 							d.Exec("ROLLBACK TO publish_user")
 							alert(d, "subscription:"+uid, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
@@ -686,9 +789,13 @@ func (w *Worker) Reconcile() {
 							if stage != nil {
 								stage()
 							}
-							qv, hasQuota := quotaViews[uid]
-							if row["state"] == "published" && (!hasQuota || str(batch.CurrentEntry(str(row["token_hash"]))["userinfo"]) == buildSubscriptionUserinfo(qv, mgmtByUser[uid])) {
-								hub.rememberPublish(uid, item.fingerprint)
+							if str(row["state"]) == "published" && item.fingerprint != "" {
+								liveEntry := batch.CurrentEntry(str(row["token_hash"]))
+								if integer(liveEntry["revision"]) == item.pubRev && item.state == "published" {
+									hub.rememberPublish(uid, item.fingerprint)
+								} else if integer(liveEntry["revision"]) > 0 {
+									hub.invalidatePublish(uid)
+								}
 							}
 						}
 						d.Exec("RELEASE publish_user")
@@ -712,7 +819,84 @@ func (w *Worker) Reconcile() {
 			}
 		}
 	}()
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
+	// Read-only pre-check: avoid opening a BEGIN IMMEDIATE write transaction every 5s when idle.
+	needsOpsOrAlertsWrite := false
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if d.One("SELECT 1 FROM operations WHERE state NOT IN ('completed','superseded') AND kind NOT IN ('retire_inbound','retire_node') LIMIT 1") != nil {
+			needsOpsOrAlertsWrite = true
+			return
+		}
+		openAlerts := map[string]string{}
+		for _, a := range d.Rows("SELECT dedupe_key,severity FROM alerts WHERE (dedupe_key >= 'telemetry:' AND dedupe_key < 'telemetry;' OR dedupe_key >= 'billing:' AND dedupe_key < 'billing;') AND state<>'resolved'") {
+			openAlerts[str(a["dedupe_key"])] = str(a["severity"])
+		}
+		billingBases := map[string]string{}
+		for _, m := range d.Rows("SELECT key,value FROM meta WHERE key >= 'billing-basis:' AND key < 'billing-basis;'") {
+			billingBases[strings.TrimPrefix(str(m["key"]), "billing-basis:")] = str(m["value"])
+		}
+		for _, n := range nodeViews {
+			id := str(n["id"])
+			b := mapping(n["billing"])
+			pct := integer(b["auto_drain_percent"])
+			quota := bytesInt(b["quota_bytes"])
+			used := bytesInt(b["used_bytes"])
+			belowDrain := belowDrainLimit(used, quota, pct)
+			if !boolean(n["enabled"]) {
+				if openAlerts["telemetry:"+id] != "" {
+					needsOpsOrAlertsWrite = true
+					return
+				}
+				if boolean(b["auto_drained"]) && belowDrain && canResumeBilling(b, str(d.Value("SELECT value FROM meta WHERE key=?", "auto-drain:"+id))) {
+					toResume = append(toResume, id)
+				}
+				continue
+			}
+			q := mapping(n["quality"])
+			if q["freshness"] != "current" || q["integrity_state"] != "ok" {
+				if str(mapping(telemetryNodes[id])["error_code"]) != "LEDGER_CHANGED" && openAlerts["telemetry:"+id] != "medium" {
+					needsOpsOrAlertsWrite = true
+					return
+				}
+			} else if openAlerts["telemetry:"+id] != "" {
+				needsOpsOrAlertsWrite = true
+				return
+			}
+			basis, _ := billingBasisHash(b)
+			if basis != "" && billingBases[id] != basis {
+				needsOpsOrAlertsWrite = true
+				return
+			}
+			curBillingSev := openAlerts["billing:"+id]
+			switch str(b["state"]) {
+			case "exceeded":
+				if curBillingSev != "high" {
+					needsOpsOrAlertsWrite = true
+					return
+				}
+			case "warning":
+				if curBillingSev == "" {
+					needsOpsOrAlertsWrite = true
+					return
+				}
+				if curBillingSev == "high" && b["completeness"] != "partial" {
+					needsOpsOrAlertsWrite = true
+					return
+				}
+			case "normal", "unconfigured":
+				if curBillingSev != "" {
+					needsOpsOrAlertsWrite = true
+					return
+				}
+			}
+			if pct >= 50 && !belowDrain {
+				toDrain = append(toDrain, M{"id": id, "percent": b["used_percent"], "threshold": pct})
+			}
+		}
+	})
+	if needsOpsOrAlertsWrite {
+		toDrain = nil
+		toResume = nil
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
 		for _, op := range d.Rows("SELECT o.*,COALESCE(s.state,'') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded') AND o.kind NOT IN ('retire_inbound','retire_node')") {
 			states := []string{}
 			for _, r := range d.Rows("SELECT state FROM operation_targets WHERE operation_id=?", op["id"]) {
@@ -813,7 +997,8 @@ func (w *Worker) Reconcile() {
 				toDrain = append(toDrain, M{"id": id, "percent": b["used_percent"], "threshold": pct})
 			}
 		}
-	})
+		})
+	}
 	for _, item := range toDrain {
 		autoDrainNode(c, str(item["id"]), fmt.Sprintf("本周期用量已达 %v%%（熔断阈值 %d%%），系统自动暂停并排空节点凭据", item["percent"], integer(item["threshold"])))
 	}
@@ -867,6 +1052,77 @@ func (w *Worker) runAutoTLSCheck(ctx context.Context) {
 			return
 		}
 	}
+}
+
+func (w *Worker) runAutoEndpointProbe(ctx context.Context) {
+	defer w.probeRunning.Store(false)
+	defer recoverRuntimePanic("worker_endpoint_probe")
+	var candidateIDs []string
+	cutoff := time.Now().Add(-5 * time.Minute)
+	if err := Attempt(func() {
+		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+			rows := d.Rows(`SELECT n.id,n.endpoints_json,a.last_seen FROM nodes n JOIN agents a ON a.node_id=n.id WHERE n.enabled=1 AND a.state='online'`)
+			for _, row := range rows {
+				seenRaw := str(row["last_seen"])
+				if seenRaw == "" {
+					continue
+				}
+				var seenAt time.Time
+				if err := Attempt(func() { seenAt = stamp(seenRaw) }); err != nil || seenAt.Before(cutoff) {
+					continue
+				}
+				if len(decodeEndpoints(row["endpoints_json"])) > 0 {
+					candidateIDs = append(candidateIDs, str(row["id"]))
+				}
+			}
+		})
+	}); err != nil {
+		logInternalError("auto_endpoint_probe_query", err)
+		return
+	}
+	for i, id := range candidateIDs {
+		if ctx.Err() != nil {
+			return
+		}
+		if err := Attempt(func() { _ = w.Control.autoProbeNodeEndpoints(id) }); err != nil {
+			logInternalError("auto_endpoint_probe", err, "node_id", id)
+		}
+		if i+1 < len(candidateIDs) && stopped(ctx, 250*time.Millisecond) {
+			return
+		}
+	}
+}
+
+func (w *Worker) checkSubscriptionLeaks() {
+	_ = Attempt(func() {
+		var rows []M
+		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+			rows = d.Rows("SELECT s.user_id,s.token_hash,u.display_name FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE s.state='published' AND u.status='active'")
+		})
+		if len(rows) == 0 {
+			return
+		}
+		flagged := map[string]M{}
+		for _, r := range rows {
+			uid := str(r["user_id"])
+			acc := w.Control.Public.ReadAccess(str(r["token_hash"]))
+			if boolean(acc["leak_warning"]) {
+				flagged[uid] = M{"display_name": str(r["display_name"]), "unique_ips_24h": integer(acc["unique_ips_24h"])}
+			}
+		}
+		transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+			for uid, info := range flagged {
+				alert(d, "subscription-leak:"+uid, "用户订阅疑似多端泄露", fmt.Sprintf("用户「%s」过去 24 小时出现 %d 个独立拉取 IP，请核对或重置订阅链接", info["display_name"], info["unique_ips_24h"]), "medium", nil)
+			}
+			for _, open := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'subscription-leak:%' AND state<>'resolved'") {
+				dk := str(open["dedupe_key"])
+				uid := strings.TrimPrefix(dk, "subscription-leak:")
+				if flagged[uid] == nil {
+					d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", dk)
+				}
+			}
+		})
+	})
 }
 
 func (w *Worker) pruneControlHistory() {

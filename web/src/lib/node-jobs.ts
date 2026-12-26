@@ -1,8 +1,48 @@
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { acceptedNodeJob } from './node-job-receipts'
+
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'))
+      return
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = () => {
+      clearTimeout(timer)
+      reject(new DOMException('Aborted', 'AbortError'))
+    }
+    signal?.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+export async function waitNodeJob(
+  jobId: string,
+  options?: { signal?: AbortSignal; maxPolls?: number; intervalMs?: number; throwOnFailed?: boolean },
+): Promise<Schema['NodeJob']> {
+  const maxPolls = options?.maxPolls ?? 240
+  const intervalMs = options?.intervalMs ?? 1000
+  const throwOnFailed = options?.throwOnFailed ?? true
+  for (let i = 0; i < maxPolls; i++) {
+    if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    const job = await api.nodeJob(jobId, options?.signal)
+    if (job.state === 'completed') return job
+    if (job.state === 'failed') {
+      if (throwOnFailed) {
+        throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败')
+      }
+      return job
+    }
+    await sleepAbortable(intervalMs, options?.signal)
+  }
+  throw new Error('等待节点回执超时')
+}
 
 const storagePrefix = 'sbctl-active-node-job:'
 const changeEvent = 'sbctl-node-job-changed'

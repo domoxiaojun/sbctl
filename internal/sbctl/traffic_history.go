@@ -93,7 +93,7 @@ func snapshotSeries(s Snapshot) M {
 	return groups
 }
 
-func recordTrafficDay(d *DB, node string, prev M, s Snapshot) {
+func recordTrafficDay(d *DB, node string, prev M, prevSnap *Snapshot, s Snapshot) {
 	if s.SampledAt == nil {
 		return
 	}
@@ -105,8 +105,10 @@ func recordTrafficDay(d *DB, node string, prev M, s Snapshot) {
 	end := stamp(*s.SampledAt)
 	from := end
 	var old Snapshot
-	if prev != nil {
-		decode([]byte(str(prev["document"])), &old)
+	if prevSnap != nil {
+		old = *prevSnap
+	} else if prev != nil {
+		decodeTrusted([]byte(str(prev["document"])), &old)
 	}
 	if started != nil && old.SampledAt != nil {
 		from = stamp(*old.SampledAt)

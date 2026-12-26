@@ -8,6 +8,7 @@ import (
 )
 
 func TestInventoryPublishReadsAfterTakingSharedLock(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	unlock := fileLock(c.Settings.InventoryFile+".lock", time.Second)
 	var once sync.Once
@@ -59,6 +60,7 @@ func (tr *maintenanceQueueTransport) Call(n NodeConnection, body M, stats bool) 
 }
 
 func TestQueuedMaintenanceWaitsForInFlightRevocation(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"restart", "protocol_change"} {
 		t.Run(kind, func(t *testing.T) {
 			c := testControl(t)
@@ -98,6 +100,7 @@ func TestQueuedMaintenanceWaitsForInFlightRevocation(t *testing.T) {
 }
 
 func TestMaintenanceWithoutReceiptStaysQueuedUntilAuthorizationCompletes(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := &maintenanceQueueTransport{newGatedTransport()}
 	w := NewWorker(c, tr)

@@ -10,6 +10,7 @@ import (
 )
 
 func TestOperationalQueueHealthTracksContinuousPendingWork(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	at := time.Now()
 	age := func(path string, expected, oldest int64, queue *queueHealth) {
@@ -72,6 +73,7 @@ func TestOperationalQueueHealthTracksContinuousPendingWork(t *testing.T) {
 }
 
 func TestOperationalHealthSamplingAndUnavailableMetrics(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Settings.BackupDir = filepath.Join(t.TempDir(), "backups")
 	// Test databases and publication store exist only in disposable directories.
@@ -133,6 +135,7 @@ func TestOperationalHealthSamplingAndUnavailableMetrics(t *testing.T) {
 }
 
 func TestOperationalAlertCategoriesAndMetricRoutes(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		for _, key := range []string{"config-sync:reference", "tls-expiry:reference", "subscription:reference", "other:reference"} {
@@ -176,6 +179,7 @@ func TestOperationalAlertCategoriesAndMetricRoutes(t *testing.T) {
 }
 
 func TestOperationalHealthReportsOnlyAvailableRestoreReceipt(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	parent := filepath.Join(t.TempDir(), "backups")

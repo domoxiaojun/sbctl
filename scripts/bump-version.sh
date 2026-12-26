@@ -73,7 +73,8 @@ replace_literal() {
       print out s
     }
   ' "$file" > "$tmp"
-  mv "$tmp" "$file"
+  cat "$tmp" > "$file"
+  rm -f "$tmp"
 }
 
 if [[ $# -ne 1 ]]; then

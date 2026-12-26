@@ -145,6 +145,7 @@ func (t Traffic) ingestSampleTx(d *DB, node string, s Snapshot, previousLedger s
 		d.Exec("INSERT INTO ledger_replacements(node_id,ledger_id,replaced_by,document,registered_at,source_checksum) VALUES (?,?,?,?,?,?)", node, old, s.LedgerID, prev["document"], now(), prev["checksum"])
 		replaced = true
 	}
+	var prevSnap *Snapshot
 	if prev != nil && !replaced {
 		if s.LedgerID != str(prev["ledger_id"]) {
 			fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认")
@@ -156,7 +157,8 @@ func (t Traffic) ingestSampleTx(d *DB, node string, s Snapshot, previousLedger s
 			fail("SNAPSHOT_CONFLICT", "同一快照序号的内容发生变化")
 		}
 		var old Snapshot
-		decode([]byte(str(prev["document"])), &old)
+		decodeTrusted([]byte(str(prev["document"])), &old)
+		prevSnap = &old
 		if s.SourceEpoch != nil && old.SourceEpoch != nil && *s.SourceEpoch == *old.SourceEpoch && s.ConnectionSeq < old.ConnectionSeq {
 			fail("CONNECTION_SEQUENCE_OLD", "连接生命周期序号回退")
 		}
@@ -214,9 +216,14 @@ func (t Traffic) ingestSampleTx(d *DB, node string, s Snapshot, previousLedger s
 			fail("SNAPSHOT_OLD", "节点采样时间退回")
 		}
 	}
+	if prev != nil && prevSnap == nil {
+		var old Snapshot
+		decodeTrusted([]byte(str(prev["document"])), &old)
+		prevSnap = &old
+	}
 	recordLiveMinute(d, node, sample, received)
-	recordTrafficDay(d, node, prev, s)
-	recordManagedTraffic(d, node, prev, s)
+	recordTrafficDay(d, node, prev, prevSnap, s)
+	recordManagedTraffic(d, node, prev, prevSnap, s)
 	if len(s.Connections) > 0 {
 		storeTrafficConnections(d, node, s.Connections)
 	}
@@ -423,6 +430,7 @@ func (t Traffic) PurgeNodeRuntime(nodeID string) {
 	if strings.TrimSpace(t.Path) == "" || !exists(t.Path) {
 		return
 	}
+	dropBufferedLiveMinutes(t.Path, nodeID)
 	if err := Attempt(func() {
 		transaction(t.Path, true, func(d *DB) {
 			d.Exec("DELETE FROM observations WHERE node_id=?", nodeID)

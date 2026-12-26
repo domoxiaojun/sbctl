@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Checkbox as AntCheckbox, Modal, Progress, Segmented, Select, Space, Tag } from 'antd'
 import { CheckCircle2, Download, Layers, LoaderCircle, XCircle } from 'lucide-react'
-import { api, ApiError } from '@/api/client'
+import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
 import { Textarea } from '@/components/ui/textarea'
+import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 
 type Section = Schema['ConfigChange']['section']
@@ -23,18 +24,6 @@ const SECTION_OPTIONS: { value: Section; label: string }[] = [
   { value: 'log', label: '日志 (log)' },
   { value: 'ntp', label: 'NTP (ntp)' },
 ]
-
-async function waitNodeJob(jobId: string): Promise<Schema['NodeJob']> {
-  for (let i = 0; i < 240; i++) {
-    const job = await api.nodeJob(jobId)
-    if (job.state === 'completed') return job
-    if (job.state === 'failed') {
-      throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败')
-    }
-    await new Promise(resolve => setTimeout(resolve, 1000))
-  }
-  throw new Error('等待节点回执超时')
-}
 
 function parseSectionJSON(text: string): { value?: Record<string, unknown>; error?: string } {
   try {
@@ -69,39 +58,51 @@ export function NodeBatchConfigModal({
   const [jsonText, setJsonText] = useState('{\n  "auto_detect_interface": true\n}')
   const [running, setRunning] = useState(false)
   const [rows, setRows] = useState<PushRow[]>([])
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => { abortRef.current?.abort() }, [])
 
   const parsed = useMemo(() => parseSectionJSON(jsonText), [jsonText])
   const targets = useMemo(() => nodes.filter(n => selectedIds.includes(n.id)), [nodes, selectedIds])
 
   const loadTemplate = async () => {
     if (!templateNodeId) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
     setLoadingTemplate(true)
     try {
-      const cfg = await api.nodeConfig(templateNodeId)
+      const cfg = await api.nodeConfig(templateNodeId, controller.signal)
       const { job_id } = await api.submitNodeJob(
         { kind: 'config', draft: cfg.draft, expected_version: cfg.version, inspection_id: '' },
         crypto.randomUUID(),
       )
-      const job = await waitNodeJob(job_id)
+      const job = await waitNodeJob(job_id, { signal: controller.signal })
+      if (controller.signal.aborted) return
       const view = job.result as View | null
       if (!view?.sections) throw new Error('未能读取节点配置片段')
       const content = view.sections[section] ?? {}
       setJsonText(JSON.stringify(content, null, 2))
       toast.success(`已从「${cfg.draft.name}」读取 ${section} 模板`)
     } catch (err) {
+      if (controller.signal.aborted) return
       toast.error(err instanceof Error ? err.message : '读取模板失败')
     } finally {
-      setLoadingTemplate(false)
+      if (!controller.signal.aborted) setLoadingTemplate(false)
     }
   }
 
   const runPush = async () => {
     if (!parsed.value || targets.length === 0 || running) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const { signal } = controller
     const payload = parsed.value
     setRunning(true)
     setRows(targets.map(n => ({ nodeId: n.id, nodeName: n.name, state: 'pending', message: '排队中…' })))
 
     const updateRow = (nodeId: string, patch: Partial<PushRow>) => {
+      if (signal.aborted) return
       setRows(prev => prev.map(r => r.nodeId === nodeId ? { ...r, ...patch } : r))
     }
 
@@ -109,16 +110,16 @@ export function NodeBatchConfigModal({
     let okCount = 0
     const concurrency = Math.min(3, targets.length)
     const worker = async () => {
-      while (cursor < targets.length) {
+      while (cursor < targets.length && !signal.aborted) {
         const node = targets[cursor++]
         try {
           updateRow(node.id, { state: 'reading', message: '读取最新配置基线…' })
-          const cfg = await api.nodeConfig(node.id)
+          const cfg = await api.nodeConfig(node.id, signal)
           const readAccepted = await api.submitNodeJob(
             { kind: 'config', draft: cfg.draft, expected_version: cfg.version, inspection_id: '' },
             crypto.randomUUID(),
           )
-          const readJob = await waitNodeJob(readAccepted.job_id)
+          const readJob = await waitNodeJob(readAccepted.job_id, { signal })
           const view = readJob.result as View | null
           if (!view?.hash) throw new Error('读取节点配置哈希失败')
 
@@ -133,10 +134,11 @@ export function NodeBatchConfigModal({
             },
             crypto.randomUUID(),
           )
-          await waitNodeJob(writeAccepted.job_id)
+          await waitNodeJob(writeAccepted.job_id, { signal })
           updateRow(node.id, { state: 'done', message: '已生效并通过健康检查' })
           okCount++
         } catch (err) {
+          if (signal.aborted) return
           updateRow(node.id, {
             state: 'failed',
             message: err instanceof Error ? err.message : '下发失败（原配置已保留）',
@@ -146,13 +148,14 @@ export function NodeBatchConfigModal({
     }
 
     await Promise.all(Array.from({ length: concurrency }, () => worker()))
+    if (signal.aborted) return
     await Promise.all([
-      client.invalidateQueries({ queryKey: ['nodes'] }),
+      client.invalidateQueries({ queryKey: ['nodes'], refetchType: 'active' }),
       ...targets.flatMap(n => [
-        client.invalidateQueries({ queryKey: ['node', n.id] }),
-        client.invalidateQueries({ queryKey: ['node-config', n.id] }),
-        client.invalidateQueries({ queryKey: ['node-config-history', n.id] }),
-        client.invalidateQueries({ queryKey: ['node-jobs', n.id] }),
+        client.invalidateQueries({ queryKey: ['node', n.id], refetchType: 'active' }),
+        client.invalidateQueries({ queryKey: ['node-config', n.id], refetchType: 'active' }),
+        client.invalidateQueries({ queryKey: ['node-config-history', n.id], refetchType: 'active' }),
+        client.invalidateQueries({ queryKey: ['node-jobs', n.id], refetchType: 'active' }),
       ]),
     ])
     setRunning(false)

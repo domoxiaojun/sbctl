@@ -36,7 +36,7 @@ export default function Overview() {
   })
   const health = useQuery({
     queryKey: ['system-health'], queryFn: ({ signal }) => api.systemHealth(signal),
-    enabled: !!data, refetchInterval: 60_000, staleTime: 30_000,
+    refetchInterval: 60_000, staleTime: 30_000,
   })
   const alerts = data?.alerts.filter(alert => alert.state === 'open') ?? []
   const recentAlerts = alerts.slice(0, 3)

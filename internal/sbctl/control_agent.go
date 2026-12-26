@@ -2,8 +2,6 @@ package sbctl
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -27,10 +25,7 @@ const (
 	liveFreshnessWindow        = 30 * time.Second
 )
 
-func hashToken(value string) string {
-	sum := sha256.Sum256([]byte(value))
-	return hex.EncodeToString(sum[:])
-}
+func hashToken(value string) string { return hash([]byte(value)) }
 
 func bearer(r *http.Request) string {
 	value := strings.TrimSpace(r.Header.Get("Authorization"))
@@ -120,10 +115,11 @@ type AgentHub struct {
 	authGen             uint64
 	liveSeq             uint64
 	liveFrames          map[string]cachedLiveFrame
-	startedAt           time.Time
-	workerRunning       atomic.Bool
-	workerStartedUnix   atomic.Int64
-	workerHeartbeatUnix atomic.Int64
+	startedAt             time.Time
+	workerRunning         atomic.Bool
+	liveMinuteFlushActive atomic.Bool
+	workerStartedUnix     atomic.Int64
+	workerHeartbeatUnix   atomic.Int64
 }
 
 func NewAgentHub() *AgentHub {
@@ -1288,12 +1284,16 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 
 	ifaceStatus := ""
 	var ledgerChangedErr error
-	// A report can wait behind another writer while the node is replaced.
-	// Recheck once we own the traffic writer, including between heartbeats.
+	// A report can wait behind another writer while the node is replaced
+	// (including by a separate controller process during handoff). Always verify
+	// against control.db's WAL read pool rather than only the local hub cache.
 	checkRegistration := func() {
 		transaction(c.Settings.ControlDB, false, func(d *DB) { requireCurrentAgent(d, nodeID, tokenHash) })
 	}
-	if hasSnap || valid || hasIface {
+	if !hasSnap && !hasIface && valid && c.hub().liveMinuteFlushActive.Load() {
+		checkRegistration()
+		bufferLiveMinute(t.Path, nodeID, measured, received)
+	} else if hasSnap || valid || hasIface {
 		ingestErr := Attempt(func() {
 			transaction(t.Path, true, func(d *DB) {
 				checkRegistration()
@@ -1452,7 +1452,6 @@ func (t AgentTransport) Call(link NodeConnection, body M, stats bool) M {
 
 	transaction(t.Control.Settings.ControlDB, true, func(d *DB) {
 		expireStaleAgentCommands(d, timestamp())
-		d.Exec("DELETE FROM agent_commands WHERE state IN ('done','failed') AND updated_at<?", nowMinus(86400))
 		d.Exec("INSERT INTO agent_commands(id,node_id,action,body_ciphertext,created_at,updated_at,expires_at) VALUES (?,?,?,?,?,?,?)", commandID, nodeID, action, cipher, now(), now(), expiresAt)
 	})
 	t.Control.hub().notifyCommand(nodeID)

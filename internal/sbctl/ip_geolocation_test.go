@@ -42,6 +42,7 @@ func writeTestCityIPDB(t *testing.T, version int, city string) string {
 }
 
 func TestOfflineConnectionGeoUsesActualDualStackReaders(t *testing.T) {
+	t.Parallel()
 	s := Settings{IPGeoWorldMMDB: testCityMMDB, IPGeoChinaIPv4: writeTestCityIPDB(t, 1, "广州"), IPGeoChinaIPv6: writeTestCityIPDB(t, 2, "深圳")}
 	g := loadConnectionGeo(s)
 	defer g.close()
@@ -90,6 +91,7 @@ func TestOfflineConnectionGeoUsesActualDualStackReaders(t *testing.T) {
 }
 
 func TestOfflineConnectionGeoFailSoftAndCombinedIPDB(t *testing.T) {
+	t.Parallel()
 	if loadConnectionGeo(Settings{}) != nil {
 		t.Fatal("must be opt-in")
 	}
@@ -111,6 +113,7 @@ func TestOfflineConnectionGeoFailSoftAndCombinedIPDB(t *testing.T) {
 }
 
 func TestOfflineConnectionGeoSkipsNonPublicAndRespectsConfirmedCountry(t *testing.T) {
+	t.Parallel()
 	for _, input := range []string{"127.0.0.1:81", "100.100.100.100", "10.20.30.40", "192.0.2.4", "198.51.100.1",
 		"203.0.113.1", "[fe80::1%eth0]:443", "fd7a:115c:a1e0::1", "2001:db8::1", "ff02::1", "3fff::1", "example.test", "::ffff:127.0.0.1"} {
 		got := chooseIPLocation(connectionIP(input), func(netip.Addr) ipLocation { t.Fatal("non-public global lookup:", input); return ipLocation{} },

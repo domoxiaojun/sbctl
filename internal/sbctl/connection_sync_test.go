@@ -17,6 +17,7 @@ func (f testConnectionFeed) Call(_ NodeConnection, body M, stats bool) M {
 }
 
 func TestConnectionFeedPagesAndResumes(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	root := t.TempDir()
 	ledger := Ledger{filepath.Join(root, "node.db"), filepath.Join(root, "snapshot.json"), "node_hk"}
@@ -51,6 +52,7 @@ func TestConnectionFeedPagesAndResumes(t *testing.T) {
 }
 
 func TestPushedConnectionAcknowledgementSurvivesAgentRewind(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

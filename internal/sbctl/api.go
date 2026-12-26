@@ -35,7 +35,7 @@ func shouldGzipRequest(r *http.Request) bool {
 	}
 	p := r.URL.Path
 	// Never compress SSE streams, auth/token endpoints (BREACH defense), agent polling, or already-compressed binaries.
-	if strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.Contains(p, "/subscription-link") {
+	if strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
 		return false
 	}
 	for _, ext := range []string{".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".gz", ".br", ".zip"} {
@@ -664,6 +664,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("POST /api/v1/nodes/{id}/probe", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.ProbeNodeEndpoints(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
 	})
+	auth("GET /api/v1/nodes/{id}/probe/history", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.NodeProbeHistory(r.PathValue("id")))
+	})
 	auth("GET /api/v1/nodes/{id}/config/history", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.NodeConfigHistory(r.PathValue("id")))
 	})
@@ -773,6 +776,13 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	})
 	auth("POST /api/v1/users/{id}/subscription-link", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.SubscriptionLink(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
+	})
+	auth("POST /api/v1/users/{id}/subscription-preview", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input SubscriptionPreviewInput
+		if r.ContentLength != 0 {
+			decode(requestBody(w, r), &input)
+		}
+		jsonResponse(w, 200, c.PreviewSubscription(r.PathValue("id"), input))
 	})
 	auth("GET /api/v1/requests/{key}", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.FindRequest(str(a["admin_id"]), r.PathValue("key")))
@@ -931,12 +941,16 @@ func negotiateSubscriptionFile(r *http.Request) string {
 	case "":
 	case "surge", "surge.conf":
 		return "surge.conf"
-	case "mihomo", "clash", "mihomo.yaml":
+	case "mihomo", "mihomo.yaml":
 		return "mihomo.yaml"
+	case "clash", "clash.yaml", "full":
+		return "clash.yaml"
 	case "proxies", "proxies.yaml", "substore":
 		return "proxies.yaml"
 	case "sing-box", "singbox", "sing-box.json":
 		return "sing-box.json"
+	case "singbox-profile", "sing-box-profile", "sing-box-profile.json":
+		return "sing-box-profile.json"
 	case "v2ray", "shadowrocket", "base64", "v2ray.txt":
 		return "v2ray.txt"
 	default:
@@ -1012,6 +1026,9 @@ func PublicAPIWithOptions(store PublicStore, trustedProxies []string) http.Handl
 			name = negotiateSubscriptionFile(r)
 		}
 		b, meta := store.ReadWithMeta(tok, name)
+		if filter := parseSubscriptionFilter(r.URL.Query()); filter.Active() {
+			b, _, _ = filterSubscriptionContent(name, b, store.ReadInternalMeta(tok), filter)
+		}
 		recordAccessSafe(tok, ip, ua, name, "delivered")
 		contentType := "text/plain; charset=utf-8"
 		switch {

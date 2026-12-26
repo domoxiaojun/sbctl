@@ -204,6 +204,7 @@ export const api = {
   replaceNodeLedger: (id: string, body: Schema['ReplaceNodeLedgerInput'], key: string) => request<Schema['ReplaceNodeLedgerResult']>(`/nodes/${encodeURIComponent(id)}/ledger/replace`, 'POST', body, key),
   checkNodeTls: (id: string, key: string) => request<Schema['NodeTLSCheck']>(`/nodes/${encodeURIComponent(id)}/tls-check`, 'POST', undefined, key),
   probeNodeEndpoints: (id: string, key: string) => request<Schema['NodeEndpointProbe']>(`/nodes/${encodeURIComponent(id)}/probe`, 'POST', undefined, key),
+  nodeProbeHistory: (id: string, signal?: AbortSignal) => request<Schema['NodeProbeHistory']>(`/nodes/${encodeURIComponent(id)}/probe/history`, 'GET', undefined, undefined, signal),
   nodeConfigHistory: (id: string, signal?: AbortSignal) => request<Schema['NodeConfigHistory']>(`/nodes/${encodeURIComponent(id)}/config/history`, 'GET', undefined, undefined, signal),
   updateInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpdateInboundUsersInput'], key: string) => request<Schema['UpdateInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/users`, 'POST', body, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
@@ -241,4 +242,5 @@ export const api = {
   subscription: (id: string, signal?: AbortSignal) => request<Schema['Subscription']>(`/users/${encodeURIComponent(id)}/subscription`, 'GET', undefined, undefined, signal),
   subscriptionPublications: (id: string, revision?: number, signal?: AbortSignal) => request<Schema['SubscriptionPublications']>(`/users/${encodeURIComponent(id)}/subscription/publications${query({ revision })}`, 'GET', undefined, undefined, signal),
   subscriptionLink: (id: string, key: string) => request<Schema['SubscriptionLink']>(`/users/${encodeURIComponent(id)}/subscription-link`, 'POST', undefined, key),
+  previewSubscription: (id: string, body: Schema['SubscriptionPreviewInput'], key: string) => request<Schema['SubscriptionPreview']>(`/users/${encodeURIComponent(id)}/subscription-preview`, 'POST', body, key),
 }

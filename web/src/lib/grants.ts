@@ -1,15 +1,18 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import type { Node, Schema } from '@/api/types'
+import type { Filters, Node, Schema } from '@/api/types'
 
 export type EndpointGrant = Schema['EndpointGrant']
 
-async function fetchAllNodes(signal?: AbortSignal): Promise<Node[]> {
-  const first = await api.nodes({ page: 1, page_size: 50 }, signal)
+export async function fetchAllNodes(signal?: AbortSignal, options?: { sort?: Filters['sort'] }): Promise<Node[]> {
+  const base = { page_size: 50, ...(options?.sort ? { sort: options.sort } : {}) }
+  const first = await api.nodes({ ...base, page: 1 }, signal)
   const items = [...first.items]
-  const totalPages = Math.min(10, Math.ceil(first.total / 50))
+  const pageSize = first.page_size || 50
+  const totalPages = Math.min(10, Math.ceil(first.total / pageSize))
   for (let p = 2; p <= totalPages; p++) {
-    const next = await api.nodes({ page: p, page_size: 50 }, signal)
+    const next = await api.nodes({ ...base, page: p }, signal)
+    if (!next.items.length) break
     items.push(...next.items)
   }
   const seen = new Set<string>()

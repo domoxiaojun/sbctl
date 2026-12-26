@@ -12,10 +12,11 @@ type DemoNotificationState = {
   chat_id: string
   secret: string
   subscription_naming: 'node_id' | 'node_name'
+  subscription_rule_preset: 'balanced' | 'global' | 'minimal'
   updated_at: string | null
 }
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -139,7 +140,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const n of state.nodes) {n.enabled??=true;n.managed_endpoints??=n.inbounds.filter(i=>i.active && ['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol)).map(i=>({inbound_id:i.inbound_id||`inb_${n.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,port:i.port,server:n.public_host,sni:n.public_host,retiring:false,users_count:0}));n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
   for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_reset_day??=0;u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1;u.direct_grants??=[];u.active_endpoints??=(u.status==='disabled'?[]:resolveDemoEndpoints(u.group_ids,u.direct_grants))}
   refreshDemoNodeCounts()
-  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', updated_at: null }
+  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', subscription_rule_preset: 'balanced', updated_at: null }
+  state.notifications.subscription_rule_preset ??= 'balanced'
   const maskDemoUrl = (raw: string) => {
     const trimmed = raw.trim()
     if (!trimmed) return ''
@@ -165,13 +167,14 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       chat_id: n.chat_id,
       has_secret: !!n.secret,
       subscription_naming: n.subscription_naming,
+      subscription_rule_preset: n.subscription_rule_preset,
       updated_at: n.updated_at,
     }
   }
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.18.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.19.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -329,7 +332,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
       const result: Schema['SystemHealth'] = {
-        version: '0.18.0',
+        version: '0.19.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -373,6 +376,9 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (body?.subscription_naming === 'node_id' || body?.subscription_naming === 'node_name') {
         next.subscription_naming = body.subscription_naming
       }
+      if (body?.subscription_rule_preset === 'balanced' || body?.subscription_rule_preset === 'global' || body?.subscription_rule_preset === 'minimal') {
+        next.subscription_rule_preset = body.subscription_rule_preset
+      }
       next.source = 'panel'
       next.updated_at = new Date(now()).toISOString()
       state.notifications = next
@@ -394,7 +400,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.18.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.19.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -501,6 +507,31 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         if (!state.nodes.some(n => n.id === id)) return fail('NOT_FOUND', '节点不存在', 404)
         save(); return json(getOrInitLedger(id))
       }
+      if (/^\/nodes\/[^/]+\/probe\/history$/.test(p)) {
+        const id = p.split('/')[2]
+        const node = state.nodes.find(n => n.id === id)
+        if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+        state.nodeProbeHistory ??= {}
+        if (!state.nodeProbeHistory[id]) {
+          const baseLatency = node.region === 'hk' ? 28 : node.region === 'jp' ? 52 : node.region === 'sg' ? 46 : 138
+          const tcpTotal = Math.max(1, (node.managed_endpoints ?? []).filter(e => e.protocol !== 'tuic' && e.protocol !== 'hysteria2').length)
+          state.nodeProbeHistory[id] = Array.from({ length: 12 }, (_, idx) => {
+            const offsetMs = (11 - idx) * 2 * 3600_000
+            const offline = node.status === 'offline' && idx >= 10
+            const jitter = ((idx * 7 + id.length * 3) % 19) - 8
+            const min = offline ? null : Math.max(8, baseLatency + jitter)
+            return {
+              id: idx + 1,
+              checked_at: new Date(now() - offsetMs).toISOString(),
+              status: offline ? 'error' : 'ok',
+              reachable_count: offline ? 0 : tcpTotal,
+              total_tcp_count: tcpTotal,
+              min_latency_ms: min,
+            }
+          })
+        }
+        return json({ node_id: id, items: state.nodeProbeHistory[id] } satisfies Schema['NodeProbeHistory'])
+      }
       if (/^\/nodes\/[^/]+\/config\/history$/.test(p)) {
         const id = p.split('/')[2]
         const node = state.nodes.find(n => n.id === id)
@@ -545,7 +576,27 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (/^\/users\/[^/]+\/subscription-access$/.test(p)) {
         const id = p.split('/')[2]
         if (!state.users.some(u => u.id === id)) return fail('NOT_FOUND', '用户不存在', 404)
-        return json({ user_id: id, unique_ips_24h: 2, blocked_count: 1, leak_warning: false, items: [{ at: new Date(now() - 120_000).toISOString(), ip: '198.51.100.18', user_agent: 'Mihomo/1.18.9', format: 'mihomo.yaml', status: 'delivered' }, { at: new Date(now() - 3600_000).toISOString(), ip: '203.0.113.42', user_agent: 'TelegramBot (like TwitterBot)', format: 'adaptive', status: 'blocked_bot' }] } satisfies Schema['SubscriptionAccessReport'])
+        const isRisk = id === state.users[0]?.id
+        const items: Schema['SubscriptionAccessItem'][] = isRisk
+          ? [
+            { at: new Date(now() - 120_000).toISOString(), ip: '198.51.100.18', ip_location: '香港 (HK)', user_agent: 'Clash-Verge/2.1.0', client_name: 'Clash Verge', format: 'clash.yaml', status: 'delivered' },
+            { at: new Date(now() - 900_000).toISOString(), ip: '192.0.2.77', ip_location: '日本 · 东京 (JP)', user_agent: 'Shadowrocket/2.2.58', client_name: 'Shadowrocket', format: 'v2ray.txt', status: 'delivered' },
+            { at: new Date(now() - 2400_000).toISOString(), ip: '203.0.113.88', ip_location: '新加坡 (SG)', user_agent: 'SFA/1.12.0 sing-box', client_name: 'sing-box', format: 'sing-box-profile.json', status: 'delivered' },
+            { at: new Date(now() - 3600_000).toISOString(), ip: '203.0.113.42', ip_location: '美国 (US)', user_agent: 'TelegramBot (like TwitterBot)', client_name: 'Telegram Bot', format: 'adaptive', status: 'blocked_bot' },
+          ]
+          : [
+            { at: new Date(now() - 120_000).toISOString(), ip: '198.51.100.18', ip_location: '香港 (HK)', user_agent: 'Mihomo/1.18.9', client_name: 'Mihomo', format: 'mihomo.yaml', status: 'delivered' },
+            { at: new Date(now() - 3600_000).toISOString(), ip: '203.0.113.42', ip_location: '美国 (US)', user_agent: 'TelegramBot (like TwitterBot)', client_name: 'Telegram Bot', format: 'adaptive', status: 'blocked_bot' },
+          ]
+        return json({
+          user_id: id,
+          unique_ips_24h: isRisk ? 3 : 2,
+          unique_locations_24h: isRisk ? 3 : 1,
+          blocked_count: 1,
+          leak_warning: isRisk,
+          anomaly_reasons: isRisk ? ['24 小时内从 3 个不同地区拉取订阅'] : [],
+          items,
+        } satisfies Schema['SubscriptionAccessReport'])
       }
       if (p === '/users') return json(paginate(state.users.filter(u=>f.archived==='all' || u.archived===(f.archived==='true')), f))
       if (/^\/users\/[^/]+\/audit$/.test(p)) return json(state.userAudits?.[p.split('/')[2]] ?? [])
@@ -671,6 +722,20 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         entries.length === 0 ? 'empty' : tcpEntries.length > 0 && tcpOk === 0 ? 'error' : tcpOk < tcpEntries.length ? 'degraded' : 'ok'
       const result: Schema['NodeEndpointProbe'] = { node_id: id, checked_at: checkedAt, status, entries }
       node.endpoint_probe = result
+      const latencies = tcpEntries.map(e => e.latency_ms).filter((v): v is number => typeof v === 'number')
+      state.nodeProbeHistory ??= {}
+      const prevHist = state.nodeProbeHistory[id] ?? []
+      state.nodeProbeHistory[id] = [
+        ...prevHist,
+        {
+          id: (prevHist.at(-1)?.id ?? 0) + 1,
+          checked_at: checkedAt,
+          status,
+          reachable_count: tcpOk,
+          total_tcp_count: tcpEntries.length,
+          min_latency_ms: latencies.length ? Math.min(...latencies) : null,
+        },
+      ].slice(-48)
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (method === 'POST' && p === '/users/batch') {
@@ -782,7 +847,89 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         const uri = `${scheme}://DEMO-NOT-A-SECRET-${idx + 1}@${entry.server}:${entry.port}?sni=${encodeURIComponent(entry.sni || entry.server)}#${encodeURIComponent(label)}`
         return { name: label, protocol: entry.protocol, uri }
       })
-      return json({ url: `${base}/surge.conf`, adaptive_url: base, mihomo_url: `${base}/mihomo.yaml`, proxies_url: `${base}/proxies.yaml`, singbox_url: `${base}/sing-box.json`, v2ray_url: `${base}/v2ray.txt`, nodes } satisfies Schema['SubscriptionLink'])
+      return json({
+        url: `${base}/surge.conf`,
+        adaptive_url: base,
+        mihomo_url: `${base}/mihomo.yaml`,
+        clash_url: `${base}/clash.yaml`,
+        proxies_url: `${base}/proxies.yaml`,
+        singbox_url: `${base}/sing-box.json`,
+        singbox_profile_url: `${base}/sing-box-profile.json`,
+        v2ray_url: `${base}/v2ray.txt`,
+        nodes,
+      } satisfies Schema['SubscriptionLink'])
+    }
+    if (method === 'POST' && /^\/users\/[^/]+\/subscription-preview$/.test(p)) {
+      const u = state.users.find(x => x.id === p.split('/')[2])
+      if (!u || u.subscription_state !== 'published') return fail('NOT_READY', '订阅尚未发布，当前不能预览。', 409)
+      const fmt = (['clash.yaml', 'mihomo.yaml', 'sing-box-profile.json', 'sing-box.json', 'surge.conf', 'v2ray.txt', 'proxies.yaml'].includes(body?.format) ? body.format : 'clash.yaml') as NonNullable<Schema['SubscriptionPreviewInput']['format']>
+      const rulePreset = state.notifications?.subscription_rule_preset ?? 'balanced'
+      const redact = body?.redact !== false
+      const pubEntries = state.publications?.[u.id]?.at(-1)?.entries ?? []
+      const regionFilter = String(body?.region ?? '').trim().toLowerCase().split(',').map(s => s.trim()).filter(Boolean)
+      const protoFilter = String(body?.protocol ?? '').trim().toLowerCase().split(',').map(s => s.trim()).filter(Boolean)
+      const stackFilter = String(body?.stack ?? '').trim().toLowerCase()
+      const qFilter = String(body?.q ?? '').trim().toLowerCase()
+      const naming = state.notifications?.subscription_naming ?? 'node_id'
+      const enriched = pubEntries.map((entry, idx) => {
+        const node = state.nodes.find(n => n.id === entry.node_id)
+        const name = naming === 'node_name' ? `${entry.node_name} · ${entry.protocol.toUpperCase()}` : `${entry.node_id}-${entry.protocol.toUpperCase()}`
+        const stack = entry.server.includes(':') ? 'ipv6' : 'ipv4'
+        return { ...entry, name, region: (node?.region ?? '').toLowerCase(), stack, idx }
+      })
+      const filtered = enriched.filter(e => {
+        if (regionFilter.length && !regionFilter.includes(e.region)) return false
+        if (protoFilter.length && !protoFilter.includes(e.protocol.toLowerCase())) return false
+        if (stackFilter && stackFilter !== 'dual' && e.stack !== stackFilter) return false
+        if (qFilter && !`${e.name} ${e.node_id} ${e.node_name} ${e.protocol} ${e.region}`.toLowerCase().includes(qFilter)) return false
+        return true
+      })
+      const secretVal = redact ? '••••••' : 'DEMO-NOT-A-SECRET'
+      const params = new URLSearchParams()
+      if (regionFilter.length) params.set('region', regionFilter.join(','))
+      if (protoFilter.length) params.set('protocol', protoFilter.join(','))
+      if (stackFilter) params.set('stack', stackFilter)
+      if (qFilter) params.set('q', qFilter)
+      const queryString = params.size ? `?${params.toString()}` : ''
+      const names = filtered.map(e => e.name)
+      let content: string
+      if (fmt === 'clash.yaml') {
+        const proxyLines = filtered.map(e => `  - name: "${e.name}"\n    type: ${e.protocol === 'shadowsocks' ? 'ss' : e.protocol}\n    server: ${e.server}\n    port: ${e.port}\n    password: "${secretVal}"\n    sni: ${e.sni || e.server}`).join('\n')
+        const ruleLines = rulePreset === 'global'
+          ? '  - MATCH,🚀 节点选择'
+          : rulePreset === 'minimal'
+            ? '  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - MATCH,🚀 节点选择'
+            : '  - DOMAIN-SUFFIX,local,DIRECT\n  - GEOIP,LAN,DIRECT,no-resolve\n  - GEOIP,CN,DIRECT,no-resolve\n  - MATCH,🚀 节点选择'
+        content = `mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies:\n${proxyLines || '  []'}\nproxy-groups:\n  - name: 🚀 节点选择\n    type: select\n    proxies:\n      - ♻️ 自动选择\n${names.map(n => `      - "${n}"`).join('\n')}\n  - name: ♻️ 自动选择\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n${names.map(n => `      - "${n}"`).join('\n')}\nrules:\n${ruleLines}\n`
+      } else if (fmt === 'sing-box-profile.json') {
+        const outbounds = [
+          { type: 'selector', tag: 'proxy', outbounds: ['auto', ...names, 'direct'] },
+          { type: 'urltest', tag: 'auto', outbounds: names, url: 'https://www.gstatic.com/generate_204', interval: '5m' },
+          ...filtered.map(e => ({ type: e.protocol, tag: e.name, server: e.server, server_port: e.port, password: secretVal })),
+          { type: 'direct', tag: 'direct' },
+        ]
+        content = JSON.stringify({ log: { level: 'info' }, dns: { servers: [{ type: 'https', tag: 'remote', server: '1.1.1.1' }] }, inbounds: [{ type: 'mixed', tag: 'mixed-in', listen: '127.0.0.1', listen_port: 7890 }], outbounds, route: { final: 'proxy', rules: rulePreset === 'global' ? [] : [{ ip_is_private: true, outbound: 'direct' }] } }, null, 2)
+      } else if (fmt === 'sing-box.json') {
+        content = JSON.stringify({ outbounds: filtered.map(e => ({ type: e.protocol, tag: e.name, server: e.server, server_port: e.port, password: secretVal })) }, null, 2)
+      } else if (fmt === 'mihomo.yaml' || fmt === 'proxies.yaml') {
+        content = `proxies:\n${filtered.map(e => `  - name: "${e.name}"\n    type: ${e.protocol === 'shadowsocks' ? 'ss' : e.protocol}\n    server: ${e.server}\n    port: ${e.port}\n    password: "${secretVal}"`).join('\n')}\n`
+      } else if (fmt === 'surge.conf') {
+        content = filtered.map(e => `${e.name} = ${e.protocol}, ${e.server}, ${e.port}, password=${secretVal}, sni=${e.sni || e.server}`).join('\n') + '\n'
+      } else {
+        content = filtered.map(e => `${e.protocol === 'shadowsocks' ? 'ss' : e.protocol}://${secretVal}@${e.server}:${e.port}#${encodeURIComponent(e.name)}`).join('\n') + '\n'
+      }
+      return json({
+        user_id: u.id,
+        format: fmt,
+        node_count: filtered.length,
+        total_node_count: enriched.length,
+        regions: [...new Set(enriched.map(e => e.region).filter(Boolean))].sort(),
+        protocols: [...new Set(enriched.map(e => e.protocol.toLowerCase()).filter(Boolean))].sort(),
+        query_string: queryString,
+        redacted: redact,
+        syntax_ok: filtered.length > 0,
+        content: filtered.length > 0 ? content : '# 当前筛选条件未匹配任何可用节点\n',
+      } satisfies Schema['SubscriptionPreview'])
     }
     if (method === 'POST' && /^\/nodes\/[^/]+\/inbounds\/[^/]+\/users$/.test(p)) {
       const parts = p.split('/')

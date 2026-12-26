@@ -8,6 +8,7 @@ import (
 )
 
 func TestTrafficCycleAttribution(t *testing.T) {
+	t.Parallel()
 	const mib = 1 << 20
 	for _, tc := range []struct {
 		name, from, end      string
@@ -45,6 +46,7 @@ func TestTrafficCycleAttribution(t *testing.T) {
 }
 
 func TestLegacyBillingBoundaryEvidence(t *testing.T) {
+	t.Parallel()
 	const mib = 1 << 20
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
@@ -96,6 +98,7 @@ func TestLegacyBillingBoundaryEvidence(t *testing.T) {
 }
 
 func TestBillingAlertUpgradeKeepsOnlySupportedSeverity(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                    string
 		confirmed, boundary     int

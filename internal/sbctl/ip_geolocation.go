@@ -312,6 +312,42 @@ func (g *connectionGeo) close() {
 	g.china4, g.china6 = nil, nil
 }
 
+func (g *connectionGeo) lookupLabel(raw string) string {
+	if g == nil {
+		return ""
+	}
+	addr := connectionIP(raw)
+	if !publicGeoIP(addr) {
+		return ""
+	}
+	g.mu.RLock()
+	loc := chooseIPLocation(addr, func(a netip.Addr) ipLocation {
+		return readMMDB(g.world, a)
+	}, func(a netip.Addr) ipLocation {
+		if a.Is4() {
+			return readIPDB(g.china4, a)
+		}
+		return readIPDB(g.china6, a)
+	})
+	g.mu.RUnlock()
+	if loc.countryCode == "" {
+		return ""
+	}
+	parts := []string{}
+	country := loc.country
+	if country == "" {
+		country = loc.countryCode
+	}
+	parts = append(parts, country)
+	if loc.subdivision != "" && loc.subdivision != country {
+		parts = append(parts, loc.subdivision)
+	}
+	if loc.city != "" && loc.city != loc.subdivision && loc.city != country {
+		parts = append(parts, loc.city)
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (g *connectionGeo) annotate(report M) {
 	if g == nil {
 		return

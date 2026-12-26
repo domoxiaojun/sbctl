@@ -25,7 +25,7 @@ import (
 type M = map[string]any
 
 const MaxDocument = 2 * 1024 * 1024
-const Version = "0.18.0"
+const Version = "0.19.0"
 
 type Fault struct {
 	Code    string `json:"code"`
@@ -88,6 +88,23 @@ func canonical(v any) []byte {
 func digest(v any) string { return hash(canonical(v)) }
 func decode(data []byte, target any) {
 	decodeLimited(data, target, MaxDocument)
+}
+
+func decodeTrusted(data []byte, target any) {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	if err := d.Decode(target); err != nil {
+		fail("INVALID_JSON", "JSON 格式无效")
+	}
+}
+
+func objectTrusted(data []byte) M {
+	var m M
+	decodeTrusted(data, &m)
+	if m == nil {
+		fail("INVALID_JSON", "需要 JSON 对象")
+	}
+	return m
 }
 
 func decodeLimited(data []byte, target any, limit int) {
@@ -171,7 +188,7 @@ func readLimited(path string, limit int) []byte {
 	}
 	return b
 }
-func atomicWrite(path string, data []byte, mode os.FileMode) {
+func atomicWriteNoDirSync(path string, data []byte, mode os.FileMode) {
 	dir := filepath.Dir(path)
 	check(os.MkdirAll(dir, 0755))
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".")
@@ -184,10 +201,16 @@ func atomicWrite(path string, data []byte, mode os.FileMode) {
 	check(f.Sync())
 	check(f.Close())
 	check(os.Rename(f.Name(), path))
+}
+func syncDir(dir string) {
 	d, err := os.Open(dir)
 	check(err)
 	defer d.Close()
 	check(d.Sync())
+}
+func atomicWrite(path string, data []byte, mode os.FileMode) {
+	atomicWriteNoDirSync(path, data, mode)
+	syncDir(filepath.Dir(path))
 }
 func fileLock(path string, timeout time.Duration) func() {
 	check(os.MkdirAll(filepath.Dir(path), 0755))
@@ -215,10 +238,24 @@ func exists(path string) bool {
 	return e == nil
 }
 func str(v any) string {
-	if v == nil {
+	switch s := v.(type) {
+	case nil:
 		return ""
+	case string:
+		return s
+	case []byte:
+		return string(s)
+	case int64:
+		return strconv.FormatInt(s, 10)
+	case int:
+		return strconv.Itoa(s)
+	case json.Number:
+		return s.String()
+	case bool:
+		return strconv.FormatBool(s)
+	default:
+		return fmt.Sprint(v)
 	}
-	return fmt.Sprint(v)
 }
 func integer(v any) int64 {
 	if v == nil {
@@ -254,7 +291,7 @@ func array(v any) []any {
 		return a
 	}
 	var a []any
-	decode(canonical(v), &a)
+	decodeTrusted(canonical(v), &a)
 	return a
 }
 func stringsOf(v any) []string {

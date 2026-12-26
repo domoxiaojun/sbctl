@@ -72,20 +72,33 @@ export function usageChartScale(items: { upload_bytes?: string | null; download_
   }
 }
 
-export function formatTime(value: string | null | undefined, full = false, timeZone?: string) {
-  if (!value) return '尚无记录'
-  const ms = Date.parse(value)
-  if (!Number.isFinite(ms)) return '—'
-  try {
-    return new Intl.DateTimeFormat('zh-CN', {
-      timeZone: timeZone ?? getActiveTimeZone(),
+const timeFmtCache = new Map<string, Intl.DateTimeFormat>()
+
+function getTimeFormatter(tz: string, full: boolean): Intl.DateTimeFormat {
+  const key = `${tz}|${full ? '1' : '0'}`
+  let fmt = timeFmtCache.get(key)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('zh-CN', {
+      timeZone: tz,
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       ...(full ? { year: 'numeric', second: '2-digit' } : {}),
       hour12: false,
-    }).format(new Date(ms))
+    })
+    if (timeFmtCache.size > 64) timeFmtCache.clear()
+    timeFmtCache.set(key, fmt)
+  }
+  return fmt
+}
+
+export function formatTime(value: string | null | undefined, full = false, timeZone?: string) {
+  if (!value) return '尚无记录'
+  const ms = Date.parse(value)
+  if (!Number.isFinite(ms)) return '—'
+  try {
+    return getTimeFormatter(timeZone ?? getActiveTimeZone(), full).format(ms)
   } catch {
     return '—'
   }

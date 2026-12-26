@@ -31,7 +31,7 @@ for (const width of [375, 1440]) test('用户工作台保留列表范围并清�
   await page.getByRole('button', { name: '下一页', exact: true }).click()
   await expect(names).toHaveCount(3)
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: testInfo.outputPath('users-list-' + width + '.png'), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath('users-list-' + width + '.png'), fullPage: true })
 
   await names.first().click()
   await expect(page.getByRole('heading', { name: '用户信息', exact: true })).toBeVisible()
@@ -47,7 +47,7 @@ for (const width of [375, 1440]) test('用户工作台保留列表范围并清�
   await expect(page.getByRole('heading', { name: '管理记录', exact: true })).toHaveCount(0)
   await expect(page.locator('.subscription-box')).toHaveCount(0)
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: testInfo.outputPath('user-access-' + width + '.png'), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath('user-access-' + width + '.png'), fullPage: true })
   await page.getByRole('button', { name: '获取订阅链接' }).click()
   await expect(page.getByRole('article', { name: 'Surge Proxy List 订阅' })).toBeVisible()
   const savedInBrowser = await page.evaluate(() => JSON.stringify({ ...sessionStorage, ...localStorage }))

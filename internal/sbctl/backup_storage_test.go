@@ -18,6 +18,7 @@ func useStorageConfig(t *testing.T, s Settings) {
 }
 
 func TestMissingTrafficDBStopsReceiptsAndBackup(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Settings.BackupDir = t.TempDir()
 	s := c.Settings

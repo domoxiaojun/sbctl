@@ -50,6 +50,7 @@ func TestPasswordFileFailureLeavesAdministratorUnchanged(t *testing.T) {
 }
 
 func TestPasswordOutputPrecedesCommitAndCleansOnlyOwnedFile(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	out := filepath.Join(dir, "password")
 	replacement := filepath.Join(dir, "replacement")
@@ -69,6 +70,7 @@ func TestPasswordOutputPrecedesCommitAndCleansOnlyOwnedFile(t *testing.T) {
 }
 
 func TestControllerWritersSyncBeforeAcknowledgement(t *testing.T) {
+	t.Parallel()
 	for _, kind := range []string{"control", "traffic"} {
 		t.Run(kind, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), kind+".db")
@@ -80,7 +82,7 @@ func TestControllerWritersSyncBeforeAcknowledgement(t *testing.T) {
 				}
 			}
 			db, conn := connectMode(path, "rw")
-			checkWriter(&DB{conn})
+			checkWriter(&DB{conn: conn})
 			check(conn.Close())
 			check(db.Close())
 			for range 2 {
@@ -92,6 +94,7 @@ func TestControllerWritersSyncBeforeAcknowledgement(t *testing.T) {
 }
 
 func TestLegacySubscriptionRouteMigration(t *testing.T) {
+	t.Parallel()
 	for _, marker := range []string{"migration:phase3-phase4-schema", "migration:phase3-phase4-routes-v2"} {
 		t.Run(marker, func(t *testing.T) {
 			c := testControl(t)
@@ -111,6 +114,7 @@ func TestLegacySubscriptionRouteMigration(t *testing.T) {
 }
 
 func TestUnknownPopulatedRouteLayoutRollsBackMigration(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	const marker = "migration:phase3-phase4-routes-v2"
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
@@ -129,6 +133,7 @@ func TestUnknownPopulatedRouteLayoutRollsBackMigration(t *testing.T) {
 }
 
 func TestBackupKeepsLastRecoveryPointWhenAccessDataIsUnreadable(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, damage string
 	}{

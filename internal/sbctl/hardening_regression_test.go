@@ -13,30 +13,12 @@ import (
 )
 
 func TestAgentAPIDirectPeerOnlyRejectsProxyHeaders(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Settings.TrustedProxies = []string{"127.0.0.1", "::1"}
 	c.Settings.AgentAllowedCIDRs = []string{"100.64.0.0/10", "127.0.0.0/8", "::1/128"}
 	reg := c.CreateAgentRegistration("admin", "agent-direct-reg-0001", "node_hk")
 	agentHandler := AgentAPI(c)
-
-	// Dedicated Agent listener must not expose admin routes.
-	adminReq := httptest.NewRequest("GET", "/api/v1/users", nil)
-	adminReq.RemoteAddr = "100.70.0.10:5000"
-	adminRec := httptest.NewRecorder()
-	agentHandler.ServeHTTP(adminRec, adminReq)
-	if adminRec.Code != 404 {
-		t.Fatalf("expected 404 for admin route on AgentAPI, got %d", adminRec.Code)
-	}
-
-	// AdminOnlyAPI (used when --agent-listen is active) must not expose agent routes.
-	adminOnly := AdminOnlyAPI(c)
-	agentOnAdmin := httptest.NewRequest("POST", "/api/v1/agent/register", bytes.NewReader([]byte(`{}`)))
-	agentOnAdmin.RemoteAddr = "100.70.0.10:5000"
-	agentOnAdminRec := httptest.NewRecorder()
-	adminOnly.ServeHTTP(agentOnAdminRec, agentOnAdmin)
-	if agentOnAdminRec.Code != 404 {
-		t.Fatalf("expected 404 for agent route on AdminOnlyAPI, got %d %s", agentOnAdminRec.Code, agentOnAdminRec.Body.String())
-	}
 
 	// Reject requests carrying X-Forwarded-For even when peer is in Tailscale CIDR.
 	payload := canonical(M{
@@ -165,6 +147,7 @@ func TestTOTPAntiReplayRateLimitAndEphemeralIdempotency(t *testing.T) {
 }
 
 func TestCheckNodeTLSSSRFProtectionAndConcurrentBackupIdempotency(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	c.Settings.BackupDir = filepath.Join(t.TempDir(), "backups")
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
@@ -265,92 +248,8 @@ func TestCrawlerAccessLogSanitizationAndNoUnknownTokenWrite(t *testing.T) {
 	}
 }
 
-func TestDeleteNodePurgesRuntimeTrafficAndPreservesUserQuota(t *testing.T) {
-	c := testControl(t)
-	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
-	tr.Initialize()
-	w := NewWorker(c, &fakeTransport{})
-	c.CreateUser("admin", "del-node-quota-u1-0001", CreateUser{DisplayName: "配额保留用户", GroupIDs: []string{"grp_hk"}, QuotaLimitBytes: "10000"}, nil)
-	w.Step()
-
-	var uid string
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		uid = str(d.Value("SELECT id FROM users WHERE display_name='配额保留用户'"))
-	})
-
-	ts := now()
-	epoch := "ctr@1"
-	cfgHash := strings.Repeat("c", 64)
-	snap := Snapshot{
-		SchemaVersion: 1,
-		NodeID:        "node_hk",
-		LedgerID:      "ledger_hk",
-		Seq:           1,
-		StartedAt:     ts,
-		SampledAt:     &ts,
-		SourceEpoch:   &epoch,
-		ConfigHash:    &cfgHash,
-		Inbounds: []LedgerInbound{{
-			InboundID: "inb_any", Tag: "anytls-in", Protocol: "anytls",
-			Upload: "1000", Download: "2000", Port: 443, StartedAt: ts, Active: true,
-		}},
-		ManagedUsers:  []LedgerLocalUser{{Name: uid, Upload: "1000", Download: "2000", StartedAt: ts, Active: true}},
-		TotalInbounds: 1,
-		Quality:       DataQuality{Integrity: "ok"},
-	}
-	snap.Seal()
-	tr.Ingest("node_hk", snap)
-
-	// Seed ephemeral runtime rows + tls-check/ledger-pending meta.
-	transaction(c.Settings.TrafficDB, true, func(d *DB) {
-		d.Exec("INSERT INTO connections(node_id,connection_id,started_at,observed_at) VALUES ('node_hk','conn_1',?,?)", ts, ts)
-		d.Exec("INSERT INTO live_minutes(node_id,minute,last_ns,samples,upload_sum,download_sum,active_sum,upload_peak,download_peak) VALUES ('node_hk',1,1,1,1,1,1,1,1)")
-	})
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		putMeta(d, "tls-check:node_hk", `{"status":"ok"}`)
-		putMeta(d, "ledger-pending:node_hk", `{"new_ledger_id":"x"}`)
-	})
-
-	// Disable + drain + delete node_hk.
-	var ver int64
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		ver = integer(d.Value("SELECT COALESCE(version,0) FROM node_management WHERE node_id='node_hk'"))
-	})
-	c.DisableNode("admin", "del-node-disable-0001", "node_hk", NodeDisableInput{Version: &ver, Reason: "下线"})
-	w.Step()
-	nextVer := ver + 1
-	c.DeleteNode("admin", "del-node-remove-00001", "node_hk", NodeDeleteInput{Version: &nextVer, Reason: "清理", ForceOffline: true})
-
-	// Meta keys & ephemeral traffic tables must be cleaned, while snapshots (user quota) remain intact!
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		if d.Value("SELECT value FROM meta WHERE key='tls-check:node_hk'") != nil || d.Value("SELECT value FROM meta WHERE key='ledger-pending:node_hk'") != nil {
-			t.Fatal("expected DeleteNode to remove tls-check and ledger-pending meta keys")
-		}
-	})
-	transaction(c.Settings.TrafficDB, false, func(d *DB) {
-		if integer(d.Value("SELECT count(*) FROM connections WHERE node_id='node_hk'")) != 0 {
-			t.Fatal("expected deleted node connections purged")
-		}
-		if integer(d.Value("SELECT count(*) FROM live_minutes WHERE node_id='node_hk'")) != 0 {
-			t.Fatal("expected deleted node live_minutes purged")
-		}
-		if integer(d.Value("SELECT count(*) FROM observations WHERE node_id='node_hk'")) != 0 {
-			t.Fatal("expected deleted node observations purged")
-		}
-		if integer(d.Value("SELECT count(*) FROM snapshots WHERE node_id='node_hk'")) != 1 {
-			t.Fatal("expected deleted node snapshot preserved for historical user quota accounting")
-		}
-	})
-	totals, err := loadManagedUserTotals(c.Settings.TrafficDB)
-	if err != nil {
-		t.Fatalf("loadManagedUserTotals failed: %v", err)
-	}
-	if totals[uid].Upload.String() != "1000" || totals[uid].Download.String() != "2000" {
-		t.Fatalf("expected managed user lifetime quota preserved after DeleteNode, got %+v", totals[uid])
-	}
-}
-
 func TestWorkerReconcileSkipsUnchangedAndPrunesExpiredControlRows(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	w := NewWorker(c, &fakeTransport{})

@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useCallback, useId, useMemo, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Button as AntButton, Descriptions, Empty, Popconfirm, Popover, Progress, Space, Tag } from 'antd'
@@ -20,7 +20,9 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ArchiveUsersButton, DeleteUsersButton, EditUserButton, ResetUserQuotaButton, RotateCredentialsButton, UserAudit, UserGroupNames } from '@/components/business/user-management'
 import { UserQuickDrawerButton } from '@/components/business/user-quick-drawer'
-import { copyText, formatBytes, formatTime } from '@/lib/format'
+import { useCompactContainer } from '@/hooks/use-mobile'
+import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { formatBytes, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 const userViews = [
@@ -78,32 +80,42 @@ function AccessLink({ user, search }: { user: User; search: Filters }) {
     aria-label={'访问与交付：' + user.display_name}>访问与交付 <ChevronRight size={14} aria-hidden="true" /></Link>
 }
 
-function UserRecords({ items, search, stale }: { items: User[]; search: Filters; stale: boolean }) {
-  const [selected, setSelected] = useState<string[]>([])
+function UserRecords({ items, search, stale, filterKey }: { items: User[]; search: Filters; stale: boolean; filterKey: string }) {
+  const [selectionState, setSelectionState] = useState<{ scope: string; ids: string[] }>({ scope: filterKey, ids: [] })
+  const selected = useMemo(() => selectionState.scope === filterKey ? selectionState.ids : [], [selectionState, filterKey])
+  const setSelected = useCallback((next: string[] | ((prev: string[]) => string[])) => {
+    setSelectionState(prev => {
+      const base = prev.scope === filterKey ? prev.ids : []
+      return { scope: filterKey, ids: typeof next === 'function' ? next(base) : next }
+    })
+  }, [filterKey])
   const [evaluatedAt] = useState(Date.now)
+  const compact = useCompactContainer()
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
+  const groupMap = useMemo(() => new Map((groupsQuery.data ?? []).map(g => [g.id, g.name])), [groupsQuery.data])
   const selectedUsers = items.filter(user => selected.includes(user.id))
   const toArchive = items.filter(user => canArchive(user) && user.archived === (search.archived === 'true'))
   const allSelected = items.length > 0 && selectedUsers.length === items.length
   const restore = selectedUsers.length > 0 && selectedUsers.every(user => canArchive(user) && user.archived)
   const archive = selectedUsers.length > 0 && selectedUsers.every(user => canArchive(user) && !user.archived)
   const canDeleteSelected = selectedUsers.length > 0 && selectedUsers.every(canArchive)
-  const selection = (user: User) => <Checkbox
+  const selection = useCallback((user: User) => <Checkbox
     aria-label={'选择 ' + user.display_name + ' ' + user.id}
     checked={selected.includes(user.id)}
     disabled={stale}
     onCheckedChange={value => setSelected(checked => value
       ? checked.includes(user.id) ? checked : [...checked, user.id]
       : checked.filter(id => id !== user.id))}
-  />
-  const columns: DisplayColumn<User>[] = [
+  />, [selected, setSelected, stale])
+  const columns = useMemo<DisplayColumn<User>[]>(() => [
     { id: 'select', label: '选择', render: selection },
     { id: 'identity', label: '用户', defaultSortDir: 'asc', sortValue: user => user.display_name, render: user => <UserIdentity user={user} search={search} /> },
     { id: 'state', label: '状态', defaultSortDir: 'asc', sortValue: user => user.status, render: user => <UserStatus user={user} /> },
-    { id: 'grants', label: '可用节点', sortValue: user => user.node_count, render: user => <div className="text-sm"><strong className="font-medium tabular-nums">{user.node_count} 个节点</strong><div className="max-w-36 text-xs text-muted-foreground break-words"><UserGroupNames user={user} /></div></div> },
+    { id: 'grants', label: '可用节点', sortValue: user => user.node_count, render: user => <div className="text-sm"><strong className="font-medium tabular-nums">{user.node_count} 个节点</strong><div className="max-w-36 text-xs text-muted-foreground break-words"><UserGroupNames user={user} groupMap={groupMap} /></div></div> },
     { id: 'limit', label: '用量 / 有效期', sortValue: user => BigInt(user.quota_used_bytes || '0'), render: user => <UserLimit user={user} evaluatedAt={evaluatedAt} /> },
     { id: 'subscription', label: '订阅', defaultSortDir: 'asc', sortValue: user => user.subscription_state, render: user => <StatusBadge status={user.subscription_state} /> },
     { id: 'actions', label: '操作', render: user => <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div> },
-  ]
+  ], [selection, search, groupMap, evaluatedAt, stale])
   const clear = () => setSelected([])
   if (!items.length) return <DataState />
   return <>
@@ -120,27 +132,31 @@ function UserRecords({ items, search, stale }: { items: User[]; search: Filters;
       {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
       {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
     </div>
-    <div className="desktop-table"><DataTable data={items} columns={columns} rowId={user => user.id} /></div>
-    <div className="mobile-cards" aria-label="用户列表">{items.map(user => <article className="mobile-record" key={user.id}>
-      <div className="flex min-w-0 items-start justify-between gap-3">
-        <UserIdentity user={user} search={search} />
-        {selection(user)}
-      </div>
-      <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-        <div className="flex flex-wrap items-center gap-1.5"><UserStatus user={user} /><StatusBadge status={user.subscription_state} /></div>
-        <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div>
-      </div>
-      <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 text-xs text-muted-foreground"><strong className="text-foreground tabular-nums">{user.node_count} 个节点</strong><div className="break-words"><UserGroupNames user={user} /></div></div>
-        <UserLimit user={user} evaluatedAt={evaluatedAt} />
-      </div>
-    </article>)}</div>
+    {!compact ? (
+      <div className="desktop-table"><DataTable data={items} columns={columns} rowId={user => user.id} /></div>
+    ) : (
+      <div className="mobile-cards" aria-label="用户列表">{items.map(user => <article className="mobile-record" key={user.id}>
+        <div className="flex min-w-0 items-start justify-between gap-3">
+          <UserIdentity user={user} search={search} />
+          {selection(user)}
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+          <div className="flex flex-wrap items-center gap-1.5"><UserStatus user={user} /><StatusBadge status={user.subscription_state} /></div>
+          <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div>
+        </div>
+        <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 text-xs text-muted-foreground"><strong className="text-foreground tabular-nums">{user.node_count} 个节点</strong><div className="break-words"><UserGroupNames user={user} groupMap={groupMap} /></div></div>
+          <UserLimit user={user} evaluatedAt={evaluatedAt} />
+        </div>
+      </article>)}</div>
+    )}
   </>
 }
 
 export function UsersPage() {
   const { filters: raw, update } = useFilters()
   const filters = listSearch(raw)
+  const filterKey = JSON.stringify(filters)
   const query = useQuery({
     queryKey: ['users', filters],
     queryFn: ({ signal }) => api.users(filters, signal),
@@ -157,7 +173,7 @@ export function UsersPage() {
       {!query.data ? (
         <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
       ) : <>
-        <UserRecords key={JSON.stringify(filters)} items={query.data.items} search={filters} stale={!!query.error} />
+        <UserRecords filterKey={filterKey} items={query.data.items} search={filters} stale={!!query.error} />
         <Pagination data={query.data} onChange={update} showPageSize />
       </>}
     </section>
@@ -171,7 +187,7 @@ function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
   protocols: string[]
 }) {
   const [open, setOpen] = useState(false)
-  const [copiedUri, setCopiedUri] = useState<string | null>(null)
+  const { copiedKey: copiedUri, copy } = useCopyFeedback()
   const [activeUri, setActiveUri] = useState<string | null>(null)
   const fetchLinks = useMutation({
     gcTime: 0,
@@ -232,15 +248,7 @@ function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
                     <AntButton
                       size="small"
                       icon={copiedUri === item.uri ? <Check size={12} /> : <Copy size={12} />}
-                      onClick={() => {
-                        void copyText(item.uri).then(ok => {
-                          if (ok) {
-                            setCopiedUri(item.uri)
-                            toast.success(`已复制节点分享链接：${item.name}`)
-                            setTimeout(() => setCopiedUri(prev => prev === item.uri ? null : prev), 1800)
-                          }
-                        })
-                      }}
+                      onClick={() => copy(item.uri, `已复制节点分享链接：${item.name}`, item.uri)}
                     >
                       {copiedUri === item.uri ? '已复制' : '复制'}
                     </AntButton>

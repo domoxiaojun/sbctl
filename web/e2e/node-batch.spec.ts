@@ -118,7 +118,7 @@ test('手机视口勾选并批量检查 375px', async ({ page }, testInfo) => {
   for (const region of [bar(page), progress(page)]) { const box = await region.boundingBox(); expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(375) }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: testInfo.outputPath('node-batch-375.png'), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath('node-batch-375.png'), fullPage: true })
 })
 
 test('全选本页，翻页或筛选变化后清空选择', async ({ page }) => {
@@ -253,7 +253,7 @@ for (const width of [375, 1440]) test(`轮询到全部结束，单台失败不�
   for (const times of Object.values(polls)) { expect(times.length).toBeGreaterThanOrEqual(3); for (let i = 1; i < times.length; i++) expect(times[i] - times[i - 1]).toBeGreaterThan(700) }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await page.evaluate(() => window.scrollTo(0, 0))
-  await page.screenshot({ path: testInfo.outputPath(`node-batch-failures-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath(`node-batch-failures-${width}.png`), fullPage: true })
   await clear.click()
   await expect(progress(page)).toHaveCount(0)
   for (const button of [check, restart]) await expect(button).toBeEnabled()

@@ -13,8 +13,20 @@ func (h *AgentHub) startTelemetryExport(parent context.Context, traffic Traffic,
 	signal := make(chan struct{}, 1)
 	h.mu.Lock()
 	h.exportSignal = signal
+	h.liveMinuteFlushActive.Store(true)
 	h.mu.Unlock()
 	signal <- struct{}{}
+	liveDone := make(chan struct{})
+	go func() {
+		defer close(liveDone)
+		defer recoverRuntimePanic("live_minutes_flush")
+		for {
+			if stopped(ctx, 15*time.Second) {
+				return
+			}
+			flushPendingLiveMinutes(traffic.Path)
+		}
+	}()
 	go func() {
 		defer close(done)
 		defer recoverRuntimePanic("telemetry_export")
@@ -44,9 +56,12 @@ func (h *AgentHub) startTelemetryExport(parent context.Context, traffic Traffic,
 	return func() {
 		h.mu.Lock()
 		h.exportSignal = nil
+		h.liveMinuteFlushActive.Store(false)
 		h.mu.Unlock()
 		cancel()
 		<-done
+		<-liveDone
+		flushPendingLiveMinutes(traffic.Path)
 		traffic.WriteExport()
 	}
 }

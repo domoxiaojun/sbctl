@@ -9,8 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { FilterSelect } from './common'
 import { useNodeCommand } from '@/lib/node-jobs'
-import { copyText } from '@/lib/format'
-import { toast } from '@/lib/toast'
+import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 import {
   buildScratchInboundSnippet,
   SCRATCH_PROTOCOL_OPTIONS,
@@ -35,7 +34,7 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
   const [upMbps, setUpMbps] = useState(100)
   const [downMbps, setDownMbps] = useState(100)
   const [nonce, setNonce] = useState(0)
-  const [copied, setCopied] = useState(false)
+  const { copied, copy } = useCopyFeedback()
 
   const option = SCRATCH_PROTOCOL_OPTIONS.find(o => o.value === kind) ?? SCRATCH_PROTOCOL_OPTIONS[0]
 
@@ -68,15 +67,7 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
     }
   }
 
-  const handleCopy = () => {
-    void copyText(snippet.json).then(ok => {
-      if (ok) {
-        setCopied(true)
-        toast.success('已复制 sing-box 入站 JSON 片段')
-        setTimeout(() => setCopied(false), 1800)
-      }
-    })
-  }
+  const handleCopy = () => copy(snippet.json, '已复制 sing-box 入站 JSON 片段')
 
   return (
     <div className="space-y-4">

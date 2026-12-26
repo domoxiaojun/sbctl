@@ -3,6 +3,7 @@ package sbctl
 import "testing"
 
 func TestOverviewRegionCountersUseAllRegisteredNodesAndDefensibleSamples(t *testing.T) {
+	t.Parallel()
 	nodes := []M{
 		{"region": "us", "location": "Virginia", "status": "online", "live_fresh": true, "live_rate_valid": true, "upload_bps": 20, "download_bps": 80, "active_connections": 3},
 		{"region": "us", "location": "Oregon", "status": "degraded", "live_fresh": true, "live_rate_valid": false, "upload_bps": 300, "download_bps": 600, "active_connections": 2},
@@ -40,6 +41,7 @@ func TestOverviewRegionCountersUseAllRegisteredNodesAndDefensibleSamples(t *test
 }
 
 func TestOverviewRegionReportsAValidZeroRate(t *testing.T) {
+	t.Parallel()
 	_, regions := summarizeOverviewNodes([]M{
 		{"region": "us", "status": "online", "live_fresh": true, "live_rate_valid": true, "upload_bps": 0, "download_bps": 0, "active_connections": 0},
 	})

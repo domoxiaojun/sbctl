@@ -6,15 +6,14 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"strings"
-	"syscall"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,25 +29,72 @@ type alertWebhookConfig struct {
 }
 
 type NotificationSettingsInput struct {
-	Enabled            *bool   `json:"enabled,omitempty"`
-	Format             string  `json:"format,omitempty"`
-	URL                string  `json:"url,omitempty"`
-	ClearURL           bool    `json:"clear_url,omitempty"`
-	ChatID             *string `json:"chat_id,omitempty"`
-	Secret             string  `json:"secret,omitempty"`
-	ClearSecret        bool    `json:"clear_secret,omitempty"`
-	SubscriptionNaming string  `json:"subscription_naming,omitempty"`
+	Enabled                *bool   `json:"enabled,omitempty"`
+	Format                 string  `json:"format,omitempty"`
+	URL                    string  `json:"url,omitempty"`
+	ClearURL               bool    `json:"clear_url,omitempty"`
+	ChatID                 *string `json:"chat_id,omitempty"`
+	Secret                 string  `json:"secret,omitempty"`
+	ClearSecret            bool    `json:"clear_secret,omitempty"`
+	SubscriptionNaming     string  `json:"subscription_naming,omitempty"`
+	SubscriptionRulePreset string  `json:"subscription_rule_preset,omitempty"`
 }
 
 type alertWebhook struct {
-	ctrl   *Control
-	dbPath string
-	url    string
-	format string
-	chatID string
-	secret string
-	route  string
-	client http.Client
+	ctrl       *Control
+	dbPath     string
+	url        string
+	format     string
+	chatID     string
+	secret     string
+	route      string
+	client     http.Client
+	cfgVersion uint64
+	wakeCh     chan struct{}
+}
+
+var alertWebhookRegistry = struct {
+	sync.Mutex
+	configGen map[string]*atomic.Uint64
+	wakers    map[string][]chan struct{}
+}{
+	configGen: map[string]*atomic.Uint64{},
+	wakers:    map[string][]chan struct{}{},
+}
+
+func notifyAlertWebhook(dbPath string, configChanged bool) {
+	if dbPath == "" {
+		return
+	}
+	alertWebhookRegistry.Lock()
+	if configChanged {
+		gen := alertWebhookRegistry.configGen[dbPath]
+		if gen == nil {
+			gen = &atomic.Uint64{}
+			alertWebhookRegistry.configGen[dbPath] = gen
+		}
+		gen.Add(1)
+	}
+	wakers := append([]chan struct{}{}, alertWebhookRegistry.wakers[dbPath]...)
+	alertWebhookRegistry.Unlock()
+	for _, ch := range wakers {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func currentAlertWebhookConfigGen(dbPath string) uint64 {
+	alertWebhookRegistry.Lock()
+	gen := alertWebhookRegistry.configGen[dbPath]
+	if gen == nil {
+		gen = &atomic.Uint64{}
+		gen.Store(1)
+		alertWebhookRegistry.configGen[dbPath] = gen
+	}
+	alertWebhookRegistry.Unlock()
+	return gen.Load()
 }
 
 func alertWebhookRouteHash(urlStr, format, chatID string) string {
@@ -66,18 +112,7 @@ func alertWebhookRouteHash(urlStr, format, chatID string) string {
 func newAlertWebhookClient(customTransport http.RoundTripper) http.Client {
 	transport := customTransport
 	if transport == nil {
-		dialer := &net.Dialer{Timeout: 5 * time.Second}
-		dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return errors.New("目标 Webhook 地址无效")
-			}
-			addr, err := netip.ParseAddr(host)
-			if err != nil || isBlockedTLSProbeIP(addr) {
-				return errors.New("禁止向本机或内网保留地址投递告警 Webhook")
-			}
-			return nil
-		}
+		dialer := newPublicOnlyDialer(5*time.Second, "禁止向本机或内网保留地址投递告警 Webhook")
 		transport = &http.Transport{
 			DialContext:           dialer.DialContext,
 			TLSHandshakeTimeout:   5 * time.Second,
@@ -100,6 +135,7 @@ func newAlertWebhook(s Settings) *alertWebhook {
 		secret: s.AlertWebhookSecret,
 		route:  alertWebhookRouteHash(s.AlertWebhookURL, s.AlertWebhookFormat, s.AlertWebhookChatID),
 		client: newAlertWebhookClient(nil),
+		wakeCh: make(chan struct{}, 1),
 	}
 	return hook
 }
@@ -118,10 +154,15 @@ func (h *alertWebhook) reloadConfig() {
 	if h.ctrl == nil {
 		return
 	}
+	gen := currentAlertWebhookConfigGen(h.dbPath)
+	if h.cfgVersion == gen && gen != 0 {
+		return
+	}
 	var cfg alertWebhookConfig
 	transaction(h.dbPath, false, func(d *DB) {
 		cfg, _ = h.ctrl.effectiveAlertWebhookConfig(d)
 	})
+	h.cfgVersion = gen
 	if !cfg.Enabled || strings.TrimSpace(cfg.URL) == "" {
 		h.url, h.format, h.chatID, h.secret, h.route = "", "", "", "", ""
 		return
@@ -189,9 +230,12 @@ func (c *Control) effectiveAlertWebhookConfig(d *DB) (alertWebhookConfig, string
 	return alertWebhookConfig{Enabled: false, Format: "json"}, "none"
 }
 
-func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming string) M {
+func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rulePreset string) M {
 	if naming != "node_name" {
 		naming = "node_id"
+	}
+	if !contains([]string{"balanced", "global", "minimal"}, rulePreset) {
+		rulePreset = "balanced"
 	}
 	fmtName := cfg.Format
 	if !contains([]string{"json", "slack", "telegram", "bark"}, fmtName) {
@@ -202,15 +246,16 @@ func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming strin
 		updatedAt = cfg.UpdatedAt
 	}
 	return M{
-		"enabled":             cfg.Enabled && strings.TrimSpace(cfg.URL) != "",
-		"source":              source,
-		"format":              fmtName,
-		"url_masked":          maskWebhookURL(cfg.URL),
-		"has_url":             strings.TrimSpace(cfg.URL) != "",
-		"chat_id":             cfg.ChatID,
-		"has_secret":          cfg.Secret != "",
-		"subscription_naming": naming,
-		"updated_at":          updatedAt,
+		"enabled":                  cfg.Enabled && strings.TrimSpace(cfg.URL) != "",
+		"source":                   source,
+		"format":                   fmtName,
+		"url_masked":               maskWebhookURL(cfg.URL),
+		"has_url":                  strings.TrimSpace(cfg.URL) != "",
+		"chat_id":                  cfg.ChatID,
+		"has_secret":               cfg.Secret != "",
+		"subscription_naming":      naming,
+		"subscription_rule_preset": rulePreset,
+		"updated_at":               updatedAt,
 	}
 }
 
@@ -233,7 +278,7 @@ func (c *Control) NotificationSettings() M {
 	var out M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		cfg, source := c.effectiveAlertWebhookConfig(d)
-		out = formatNotificationSettingsView(cfg, source, subscriptionNamingMode(d))
+		out = formatNotificationSettingsView(cfg, source, subscriptionNamingMode(d), subscriptionRulePreset(d))
 	})
 	return out
 }
@@ -251,6 +296,9 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 	}
 	if req.SubscriptionNaming != "" && !contains([]string{"node_id", "node_name"}, req.SubscriptionNaming) {
 		fail("INVALID_REQUEST", "订阅节点命名方式必须为 node_id 或 node_name", 400)
+	}
+	if req.SubscriptionRulePreset != "" && !contains([]string{"balanced", "global", "minimal"}, req.SubscriptionRulePreset) {
+		fail("INVALID_REQUEST", "完整订阅分流策略必须为 balanced、global 或 minimal", 400)
 	}
 	trimmedURL := strings.TrimSpace(req.URL)
 	if trimmedURL != "" {
@@ -278,6 +326,7 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 		}
 		curCfg, _ := c.effectiveAlertWebhookConfig(d)
 		prevNaming := subscriptionNamingMode(d)
+		prevRulePreset := subscriptionRulePreset(d)
 		nextCfg := curCfg
 
 		if req.Format != "" {
@@ -326,16 +375,21 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 		if req.SubscriptionNaming != "" {
 			nextNaming = req.SubscriptionNaming
 			putMeta(d, subscriptionNamingMetaKey, nextNaming)
-			if nextNaming != prevNaming {
-				for _, r := range d.Rows("SELECT id FROM users WHERE status<>'disabled'") {
-					affectedUsers = append(affectedUsers, str(r["id"]))
-				}
+		}
+		nextRulePreset := prevRulePreset
+		if req.SubscriptionRulePreset != "" {
+			nextRulePreset = req.SubscriptionRulePreset
+			putMeta(d, subscriptionRulePresetMetaKey, nextRulePreset)
+		}
+		if nextNaming != prevNaming || nextRulePreset != prevRulePreset {
+			for _, r := range d.Rows("SELECT id FROM users WHERE status<>'disabled'") {
+				affectedUsers = append(affectedUsers, str(r["id"]))
 			}
 		}
 
-		out = formatNotificationSettingsView(nextCfg, "panel", nextNaming)
+		out = formatNotificationSettingsView(nextCfg, "panel", nextNaming, nextRulePreset)
 		c.remember(d, actor, key, path, req, out, 200, false)
-		audit(d, actor, "update_notification_settings", "controller", fmt.Sprintf("更新告警通知与订阅命名配置（通知=%v，格式=%s，命名=%s）", nextCfg.Enabled, nextCfg.Format, nextNaming))
+		audit(d, actor, "update_notification_settings", "controller", fmt.Sprintf("更新告警通知与订阅配置（通知=%v，格式=%s，命名=%s，策略=%s）", nextCfg.Enabled, nextCfg.Format, nextNaming, nextRulePreset))
 	})
 	if !replayed {
 		if len(affectedUsers) > 0 {
@@ -343,6 +397,7 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 		} else {
 			c.hub().NotifyWork()
 		}
+		notifyAlertWebhook(c.Settings.ControlDB, true)
 	}
 	return out
 }
@@ -560,13 +615,39 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 }
 
 func (h *alertWebhook) run(ctx context.Context) {
+	if h.wakeCh == nil {
+		h.wakeCh = make(chan struct{}, 1)
+	}
+	alertWebhookRegistry.Lock()
+	alertWebhookRegistry.wakers[h.dbPath] = append(alertWebhookRegistry.wakers[h.dbPath], h.wakeCh)
+	alertWebhookRegistry.Unlock()
+	defer func() {
+		alertWebhookRegistry.Lock()
+		list := alertWebhookRegistry.wakers[h.dbPath]
+		for i, ch := range list {
+			if ch == h.wakeCh {
+				alertWebhookRegistry.wakers[h.dbPath] = append(list[:i], list[i+1:]...)
+				break
+			}
+		}
+		alertWebhookRegistry.Unlock()
+	}()
 	for ctx.Err() == nil {
 		worked := false
 		if err := Attempt(func() { worked = h.step(ctx) }); err != nil {
 			logInternalError("alert_webhook", err)
 		}
-		if !worked && stopped(ctx, time.Second) {
+		if worked {
+			continue
+		}
+		timer := time.NewTimer(15 * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
 			return
+		case <-h.wakeCh:
+			timer.Stop()
+		case <-timer.C:
 		}
 	}
 }

@@ -1,12 +1,10 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Input } from 'antd'
+import { Alert, Button, Drawer, Input, Tooltip } from 'antd'
 import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Server, Settings2, Sun, Users } from 'lucide-react'
 import { api, ApiError, isDemo } from '@/api/client'
 import type { Node, Operation, User } from '@/api/types'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { CommandPalette } from '@/components/business/command-palette'
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
 import { useTheme } from '@/lib/theme'
@@ -16,7 +14,7 @@ import { clearAllNodeJobs } from '@/lib/node-jobs'
 import { useTimezone } from '@/lib/timezone'
 import { useIsMobile } from '@/hooks/use-mobile'
 
-const NavigationDrawer = lazy(() => import('antd/es/drawer'))
+const CommandPalette = lazy(() => import('@/components/business/command-palette'))
 
 function clearSessionWorkspaceState() {
   clearPendingRequest()
@@ -141,7 +139,7 @@ function ConsoleNavigation({ pathname, compact, mobile, onNavigate, account }: {
             <item.icon size={17} strokeWidth={1.8} aria-hidden="true" /><span>{item.label}</span>
           </Link>
           return <li key={item.to}>{compact
-            ? <Tooltip><TooltipTrigger render={link} /><TooltipContent side="right">{item.label}</TooltipContent></Tooltip>
+            ? <Tooltip title={item.label} placement="right">{link}</Tooltip>
             : link}</li>
         })}</ul>
       </div>)}
@@ -181,18 +179,26 @@ function ConsoleLayout(account: AccountProps) {
   useEffect(() => {
     const onOffline = () => setOffline(true)
     const onOnline = () => setOffline(false)
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen(prev => !prev)
+      }
+    }
     window.addEventListener('offline', onOffline)
     window.addEventListener('online', onOnline)
+    window.addEventListener('keydown', onKeyDown)
     return () => {
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('online', onOnline)
+      window.removeEventListener('keydown', onKeyDown)
     }
   }, [])
 
   return <div className="console-shell" data-compact={compact || undefined}>
     <a className="skip-link" href="#main-content">跳到主要内容</a>
     {!isMobile && <aside className="console-sidebar"><ConsoleNavigation pathname={pathname} compact={compact} account={account} /></aside>}
-    {isMobile && <Suspense fallback={null}><NavigationDrawer rootClassName="console-drawer" open={menuOpen} placement="left" size={280}
+    {isMobile && <Drawer rootClassName="console-drawer" open={menuOpen} placement="left" size={280}
       title={<Brand />} focusable={{ trap: true, focusTriggerAfterClose: false }} closable={{ 'aria-label': '关闭导航' }}
       onClose={() => { navigateFromMenu.current = false; setMenuOpen(false) }}
       afterOpenChange={open => {
@@ -204,7 +210,7 @@ function ConsoleLayout(account: AccountProps) {
         navigateFromMenu.current = true
         setMenuOpen(false)
       }} />
-    </NavigationDrawer></Suspense>}
+    </Drawer>}
     <div className="console-body">
       <header className="topbar">
         <div className="topbar-location">
@@ -236,7 +242,7 @@ function ConsoleLayout(account: AccountProps) {
             icon={resolvedTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />} />
         </div>
       </header>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
+      {paletteOpen && <Suspense fallback={null}><CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /></Suspense>}
       {offline && <Alert type="warning" title="浏览器已离线。恢复联网后将自动同步。" showIcon className="mx-5 mt-4" />}
 
       <main id="main-content" tabIndex={-1} className="main-content"><PendingRequestNotice /><Outlet /></main>

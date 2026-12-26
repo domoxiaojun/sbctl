@@ -10,7 +10,7 @@ import { TrafficDatePicker } from './traffic-date-picker'
 import { TrafficNodeSelector } from './traffic-context'
 import { TrafficRankings } from './traffic-rankings'
 import { exactBytes, formatBytes, formatTime, totalBytes } from '@/lib/format'
-import { dateError, hourlyAllowed, knownTrafficNodes, downloadTrafficCsv, trafficCsv, trafficProtocolLabel, trafficTotals, type TrafficFilters } from '@/lib/traffic'
+import { calendarDate, dateError, hourlyAllowed, knownTrafficNodes, downloadTrafficCsv, trafficCsv, trafficProtocolLabel, trafficTotals, type TrafficFilters } from '@/lib/traffic'
 
 const TrafficTrend = lazy(() => import('./traffic-trend'))
 const ledgerScopes = [['inbounds', '协议入口'], ['outbounds', '出站分流'], ['local', '节点本地用户']] as const
@@ -64,7 +64,8 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
   }
   const error = dateError(dates.from, dates.to)
   const hasFilters = !!(filters.q || filters.node || filters.protocol || filters.outbound || filters.activity || filters.local_user || dates.from || dates.to)
-  const query = useQuery({ queryKey: ['traffic', filters], queryFn: ({ signal }) => api.traffic(filters, signal), enabled: !error, refetchInterval: 10_000 })
+  const isClosedHistory = Boolean(dates.to && dates.to < calendarDate())
+  const query = useQuery({ queryKey: ['traffic', filters], queryFn: ({ signal }) => api.traffic(filters, signal), enabled: !error, refetchInterval: isClosedHistory ? false : 10_000 })
   const needsCatalog = !!(filters.q || filters.node || filters.protocol || filters.outbound || filters.activity || filters.local_user || scope !== 'inbounds')
   const catalog = useQuery({
     queryKey: ['traffic-catalog', dates.from, dates.to],
@@ -84,7 +85,6 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
   const sum = trafficTotals(rows)
   const period = !!(dates.from && dates.to)
   const sampled = nodes.map(node => node.quality.sampled_at).filter((stamp): stamp is string => !!stamp).sort()[0]
-  const filterKey = JSON.stringify([filters, search.sort])
   const change = (next: TrafficFilters) => { setRefreshMessage(''); update(next) }
   const refresh = async () => {
     const before = JSON.stringify([query.data?.nodes, query.data?.trend])
@@ -176,7 +176,7 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
       <TrafficRankings report={report} scope={scope} onSelect={change} />
       <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="用量明细">
         <div className="border-b px-3 py-3 sm:px-4"><h2>用量明细</h2><p className="mt-1 text-xs text-muted-foreground">{scopeHints[scope]}</p></div>
-        <TrafficLedgerTable key={filterKey} nodes={nodes} scope={scope} sort={search.sort} from={dates.from} to={dates.to} />
+        <TrafficLedgerTable key={scope} nodes={nodes} scope={scope} sort={search.sort} from={dates.from} to={dates.to} />
       </section>
     </> : <DataState loading={query.isPending} error={query.error} retry={() => { void refresh() }} />)}
   </div>

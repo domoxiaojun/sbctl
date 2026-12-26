@@ -22,6 +22,7 @@ func (t *countingConfigTransport) Call(_ NodeConnection, body M, _ bool) M {
 }
 
 func TestConfigSyncSkipsUnchangedPendingRestartAndConflict(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	epoch := "2026-12-24T00:00:00Z"
 	cfg := M{"inbounds": []any{}}
@@ -67,6 +68,7 @@ ON CONFLICT(node_id) DO UPDATE SET event_seq=excluded.event_seq,semantic_hash=ex
 }
 
 func TestAgentTransportClearsConsumedResponseCiphertext(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tok := token(32)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
@@ -116,6 +118,7 @@ func TestAgentTransportClearsConsumedResponseCiphertext(t *testing.T) {
 }
 
 func TestDatabaseCompactIncrementalVacuumAndPruneLimits(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -142,7 +145,7 @@ func TestDatabaseCompactIncrementalVacuumAndPruneLimits(t *testing.T) {
 	// Simulate a legacy DB stuck on auto_vacuum=0 with a large freelist, then verify compactDB reclaims it.
 	invalidatePooledDB(c.Settings.TrafficDB)
 	rawDB, rawConn := connectMode(c.Settings.TrafficDB, "rw")
-	rawD := &DB{rawConn}
+	rawD := &DB{conn: rawConn}
 	rawD.Exec("PRAGMA auto_vacuum=NONE")
 	rawD.Exec("VACUUM")
 	rawConn.Close()
@@ -229,6 +232,7 @@ func TestDatabaseCompactIncrementalVacuumAndPruneLimits(t *testing.T) {
 }
 
 func TestNodeConfigProtocolCatalogIncludesLocalAndManagedUsers(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	var inboundID string
 	transaction(c.Settings.ControlDB, true, func(d *DB) {

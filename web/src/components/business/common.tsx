@@ -1,7 +1,7 @@
 import { Alert, Button as AntButton } from 'antd'
-import { ArrowLeft, ArrowUpDown, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
+import { ArrowUpDown, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
 import { useQuery } from '@tanstack/react-query'
-import { Link, useNavigate, useSearch } from '@tanstack/react-router'
+import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '@/api/client'
 import type { Filters } from '@/api/types'
@@ -237,5 +237,4 @@ export function Pagination({ data, onChange, showPageSize = false }: { data: { p
   </div></nav>
 }
 
-export function BackLink({ to, label }: { to: '/nodes' | '/users' | '/operations'; label: string }) { return <Link to={to} search={{}} className="back-link"><ArrowLeft size={16} />{label}</Link> }
 export function KeyValue({ label, children }: { label: string; children: ReactNode }) { return <div className="key-value"><dt>{label}</dt><dd>{children}</dd></div> }

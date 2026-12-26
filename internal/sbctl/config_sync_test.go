@@ -133,6 +133,7 @@ func credentialRows(c *Control, user string) []M {
 }
 
 func TestConfigSyncWaitsForRestartAndIgnoresFormatting(t *testing.T) {
+	t.Parallel()
 	c, w, b, _ := syncFixture(t)
 	first := snapshotConfig(b.a.Settings, b.e)
 	raw := read(filepath.Join(b.a.Settings.ConfigDir, "config.json"))
@@ -158,6 +159,7 @@ func TestConfigSyncWaitsForRestartAndIgnoresFormatting(t *testing.T) {
 	}
 }
 func TestConfigSyncUpdatesCredentialsEndpointsSubscriptionsAndTemplate(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	old := credentialRows(c, user)
 	writeManual(b, func(config M) {
@@ -227,6 +229,7 @@ func TestConfigSyncUpdatesCredentialsEndpointsSubscriptionsAndTemplate(t *testin
 	}
 }
 func TestConfigSyncRecoversLostAdoptionReply(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	writeManual(b, func(config M) {
 		for _, raw := range array(findInbound(config, "anytls-in")["users"]) {
@@ -250,6 +253,7 @@ func TestConfigSyncRecoversLostAdoptionReply(t *testing.T) {
 	}
 }
 func TestConfigSyncRecoversLostAdoptionAcrossRestart(t *testing.T) {
+	t.Parallel()
 	for _, interrupted := range []bool{false, true} {
 		name := "restarted"
 		if interrupted {
@@ -300,6 +304,7 @@ func TestConfigSyncRecoversLostAdoptionAcrossRestart(t *testing.T) {
 }
 
 func TestConfigSyncRejectsMismatchedRuntimeReceipt(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	before := digest(credentialRows(c, user))
 	writeManual(b, func(config M) {
@@ -317,6 +322,7 @@ func TestConfigSyncRejectsMismatchedRuntimeReceipt(t *testing.T) {
 }
 
 func TestConfigSyncUnknownIdentityIsAtomic(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	before := digest(credentialRows(c, user))
 	writeManual(b, func(config M) {
@@ -333,6 +339,7 @@ func TestConfigSyncUnknownIdentityIsAtomic(t *testing.T) {
 	}
 }
 func TestConfigSyncDeletionAndReappearancePreserveRevocations(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	config, _ := currentConfig(b.a.Settings)
 	saved := object(canonical(config))
@@ -376,6 +383,7 @@ func TestConfigSyncDeletionAndReappearancePreserveRevocations(t *testing.T) {
 	}
 }
 func TestConfigSyncMissingEntranceStopsAllocation(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	writeManual(b, func(config M) { removeInbound(config, "anytls-in") }, true)
 	w.SyncConfigSnapshots()
@@ -388,6 +396,7 @@ func TestConfigSyncMissingEntranceStopsAllocation(t *testing.T) {
 	})
 }
 func TestConfigSyncKeepsNewCenterIntentDuringRPC(t *testing.T) {
+	t.Parallel()
 	c, w, b, user := syncFixture(t)
 	writeManual(b, func(config M) { config["log"] = M{"level": "error"} }, true)
 	b.beforeAdopt = func() {
@@ -405,6 +414,7 @@ func TestConfigSyncKeepsNewCenterIntentDuringRPC(t *testing.T) {
 	}
 }
 func TestConfigSyncSerializesPublishAndAdoption(t *testing.T) {
+	t.Parallel()
 	c, w, b, _ := syncFixture(t)
 	unlock := w.nodeLock("node_hk")
 	before := b.adopts
@@ -419,6 +429,7 @@ func TestConfigSyncSerializesPublishAndAdoption(t *testing.T) {
 }
 
 func TestConfigSyncRejectsSequenceRollbackAndIdentityConflicts(t *testing.T) {
+	t.Parallel()
 	c, w, b, _ := syncFixture(t)
 	snap := object(canonical(snapshotConfig(b.a.Settings, b.e)))
 	snap["semantic_hash"] = strings.Repeat("a", 64)
@@ -429,6 +440,7 @@ func TestConfigSyncRejectsSequenceRollbackAndIdentityConflicts(t *testing.T) {
 	expectFault(t, "CONFIG_SEQUENCE_OLD", func() { w.syncNodeConfig("node_hk", parseConnection(M{"address": "100.70.0.10"})) })
 }
 func TestConfigAdoptionChecksObservedVersionBeforeWriting(t *testing.T) {
+	t.Parallel()
 	c, _, b, _ := syncFixture(t)
 	writeManual(b, func(config M) { config["route"] = M{"final": "direct"} }, true)
 	snap := snapshotConfig(b.a.Settings, b.e)
@@ -442,6 +454,7 @@ func TestConfigAdoptionChecksObservedVersionBeforeWriting(t *testing.T) {
 	}
 }
 func TestAuthorizationStopsBeforeOverwritingAnExternalEdit(t *testing.T) {
+	t.Parallel()
 	_, _, b, _ := syncFixture(t)
 	next := agentRequest(b.a, 2, nil, nil)
 	b.a.Accept(next)
@@ -457,6 +470,7 @@ func TestAuthorizationStopsBeforeOverwritingAnExternalEdit(t *testing.T) {
 }
 
 func TestConfigAdoptionResumesAfterPartialFileWrite(t *testing.T) {
+	t.Parallel()
 	c, _, b, _ := syncFixture(t)
 	writeManual(b, func(config M) { config["route"] = M{"final": "kept-after-interruption"} }, true)
 	snap := snapshotConfig(b.a.Settings, b.e)

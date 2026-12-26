@@ -17,6 +17,7 @@ func sectionChange(m NodeMaintenance, section string, content M) ConfigChange {
 }
 
 func TestConfigSectionChangeRestartsAndKeepsCredentials(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	before, _ := configFiles(m)
 	users := canonical(findInbound(before, "anytls-in")["users"])
@@ -67,6 +68,7 @@ func TestConfigSectionChangeRestartsAndKeepsCredentials(t *testing.T) {
 }
 
 func TestConfigSectionChangeIsValidated(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	valid := sectionChange(m, "dns", M{"servers": []M{{"type": "local", "tag": "local"}}})
 	for name, change := range map[string]ConfigChange{
@@ -91,6 +93,7 @@ func TestConfigSectionChangeIsValidated(t *testing.T) {
 }
 
 func TestConfigSectionChangeRollsBackWhenTheProxyFailsToStart(t *testing.T) {
+	t.Parallel()
 	m, e := maintenanceFixture(t)
 	original := read(filepath.Join(m.Settings.ConfigDir, "config.json"))
 	template := read(m.Settings.TemplateFile)
@@ -137,6 +140,7 @@ func (c *configTransport) Call(_ NodeConnection, body M, _ bool) M {
 }
 
 func TestConfigJobsReadAndChangeThroughTheController(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	view := configView("node_hk", M{"route": M{"final": "direct"}, "inbounds": []M{{"tag": "anytls-in"}}, "outbounds": []M{{"tag": "direct", "type": "direct", "password": "must-not-appear"}}})
 	if bytes.Contains(canonical(view), []byte("must-not-appear")) {
@@ -192,6 +196,7 @@ func TestConfigJobsReadAndChangeThroughTheController(t *testing.T) {
 }
 
 func TestNodeJobRequestsMayCarryALargeSection(t *testing.T) {
+	t.Parallel()
 	body := strings.Repeat("a", 100*1024)
 	read := func(limit ...int64) (out []byte, err error) {
 		r := httptest.NewRequest("POST", "/api/v1/node-jobs", strings.NewReader(body))
@@ -215,6 +220,7 @@ func (outdatedNode) Call(_ NodeConnection, body M, _ bool) M {
 }
 
 func TestConfigJobsExplainThatTheNodeToolIsOutdated(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, outdatedNode{})
 	change := ConfigChange{BaseHash: strings.Repeat("a", 64), Section: "log", Content: M{"level": "warn"}}

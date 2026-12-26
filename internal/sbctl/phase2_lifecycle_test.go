@@ -35,6 +35,7 @@ func registerSecondHKNode(c *Control, id, addr string) {
 }
 
 func TestNodePauseResumeAndGroupReconcileLifecycle(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	f := &fakeTransport{}
 	w := NewWorker(c, f)
@@ -129,6 +130,7 @@ func TestNodePauseResumeAndGroupReconcileLifecycle(t *testing.T) {
 }
 
 func TestNodeDeleteCascadeForeignKeysAndPreserveTrafficHistory(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -211,6 +213,7 @@ func TestNodeDeleteCascadeForeignKeysAndPreserveTrafficHistory(t *testing.T) {
 }
 
 func TestWorkerCoalescesBatchGroupReconcileToSingleRPC(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	f := &fakeTransport{}
 	w := NewWorker(c, f)
@@ -266,6 +269,7 @@ func TestWorkerCoalescesBatchGroupReconcileToSingleRPC(t *testing.T) {
 }
 
 func TestUserRotateCredentialsWithAndWithoutSubscriptionReset(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	f := &fakeTransport{}
 	w := NewWorker(c, f)

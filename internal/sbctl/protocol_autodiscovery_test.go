@@ -6,6 +6,7 @@ import (
 )
 
 func TestConfigSyncAutoPopulatesAndRefreshesProtocolCatalog(t *testing.T) {
+	t.Parallel()
 	c, w, b, _ := syncFixture(t)
 	w.SyncProtocolCatalogs()
 
@@ -70,6 +71,7 @@ func TestConfigSyncAutoPopulatesAndRefreshesProtocolCatalog(t *testing.T) {
 }
 
 func TestProtocolJoinSubscriptionAutoReconcilesGroupUsers(t *testing.T) {
+	t.Parallel()
 	c, w, b, userID := syncFixture(t)
 
 	// Add an unmanaged VMess inbound directly to node config + template, then sync catalog.

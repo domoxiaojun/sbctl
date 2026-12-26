@@ -75,7 +75,7 @@ func rotationTransaction(path string, fn func(*DB)) {
 	db, conn := connectMode(path, "rw")
 	defer db.Close()
 	defer conn.Close()
-	d := &DB{conn}
+	d := &DB{conn: conn}
 	d.Exec("PRAGMA synchronous=FULL")
 	d.Exec("BEGIN IMMEDIATE")
 	defer func() {
@@ -260,6 +260,26 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 			n++
 		}
 		counts["node_management"] = n
+
+		n = 0
+		for _, row := range d.Rows("SELECT key,value FROM meta WHERE value LIKE 'enc:%'") {
+			if next, ok := reencryptEncPrefix(str(row["value"])); ok {
+				d.Exec("UPDATE meta SET value=? WHERE key=?", next, row["key"])
+				n++
+			}
+		}
+		counts["meta"] = n
+
+		n = 0
+		if d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='node_config_history'") != nil {
+			for _, row := range d.Rows("SELECT id,config_json FROM node_config_history WHERE config_json LIKE 'enc:%'") {
+				if next, ok := reencryptEncPrefix(str(row["config_json"])); ok {
+					d.Exec("UPDATE node_config_history SET config_json=? WHERE id=?", next, row["id"])
+					n++
+				}
+			}
+		}
+		counts["node_config_history"] = n
 
 		putMeta(d, masterKeyFingerprint, hash(newVault.key))
 		d.Exec("DELETE FROM sessions")

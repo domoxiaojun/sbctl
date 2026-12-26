@@ -35,56 +35,6 @@ function Dialog({
   return <DialogContext.Provider value={ctx}>{children}</DialogContext.Provider>
 }
 
-function DialogTrigger({
-  children,
-  onClick,
-  ...props
-}: React.ComponentProps<"button">) {
-  const { onOpenChange } = React.useContext(DialogContext)
-  return (
-    <button
-      type="button"
-      data-slot="dialog-trigger"
-      onClick={e => {
-        onClick?.(e)
-        if (!e.defaultPrevented) onOpenChange?.(true)
-      }}
-      {...props}
-    >
-      {children}
-    </button>
-  )
-}
-
-function DialogPortal({ children }: { children?: React.ReactNode }) {
-  return <>{children}</>
-}
-
-function DialogClose({
-  children,
-  onClick,
-  ...props
-}: React.ComponentProps<"button">) {
-  const { onOpenChange } = React.useContext(DialogContext)
-  return (
-    <button
-      type="button"
-      data-slot="dialog-close"
-      onClick={e => {
-        onClick?.(e)
-        if (!e.defaultPrevented) onOpenChange?.(false)
-      }}
-      {...props}
-    >
-      {children}
-    </button>
-  )
-}
-
-function DialogOverlay({ className, ...props }: React.ComponentProps<"div">) {
-  return <div data-slot="dialog-overlay" className={className} {...props} />
-}
-
 function DialogContent({
   className,
   children,
@@ -212,13 +162,9 @@ function DialogDescription({ className, id: propId, ...props }: React.ComponentP
 
 export {
   Dialog,
-  DialogClose,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
-  DialogOverlay,
-  DialogPortal,
   DialogTitle,
-  DialogTrigger,
 }

@@ -11,6 +11,7 @@ import (
 )
 
 func TestConnectionReportExactFiltersTrendAndLateReplay(t *testing.T) {
+	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
 	tr.Initialize()
 	view := Views{Settings{TrafficDB: tr.Path}}
@@ -78,6 +79,7 @@ func TestConnectionReportExactFiltersTrendAndLateReplay(t *testing.T) {
 }
 
 func TestConnectionReportMigrationAndLargeCounterOrder(t *testing.T) {
+	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
 	tr.Initialize()
 	now := time.Now().UTC()
@@ -107,6 +109,7 @@ func TestConnectionReportMigrationAndLargeCounterOrder(t *testing.T) {
 }
 
 func TestConnectionRetentionCoversInactiveNodesCachedResultsAndReplay(t *testing.T) {
+	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
 	tr.Initialize()
 	now := time.Now().UTC()
@@ -149,6 +152,7 @@ func TestConnectionRetentionCoversInactiveNodesCachedResultsAndReplay(t *testing
 }
 
 func TestConnectionProjectionKeepsReplayDigestWithoutArchivedDetail(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	tr := Traffic{Path: filepath.Join(dir, "traffic.db"), Export: filepath.Join(dir, "traffic.json")}
 	tr.Initialize()
@@ -186,6 +190,7 @@ func TestConnectionProjectionKeepsReplayDigestWithoutArchivedDetail(t *testing.T
 }
 
 func TestConnectionReportHistoryGapNodes(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

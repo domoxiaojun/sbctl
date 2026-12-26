@@ -14,6 +14,7 @@ import (
 )
 
 func TestAcceptanceRequiresActualInboundTraffic(t *testing.T) {
+	t.Parallel()
 	baseline := M{"nodes": []M{{"id": "node_hk", "quality": M{"freshness": "current", "integrity_state": "ok", "sampled_at": "2026-01-01T00:00:00Z"}, "inbounds": []M{{"tag": "anytls-in", "protocol": "anytls", "active": true, "upload_bytes": "100", "download_bytes": "200"}}}}}
 	targets := []any{M{"node_id": "node_hk"}}
 	if acceptanceTrafficReady(baseline, baseline, targets) {
@@ -139,6 +140,7 @@ func acceptanceAPI(t *testing.T, wrap func(http.Handler) http.Handler) (*Control
 }
 
 func TestAcceptanceLifecycleAgainstActualAPI(t *testing.T) {
+	t.Parallel()
 	c, args, report := acceptanceAPI(t, nil)
 	if err := Attempt(func() { Acceptance(append(args, "--lifecycle")) }); err != nil {
 		t.Fatal(PublicFault(err))
@@ -167,6 +169,7 @@ func TestAcceptanceLifecycleAgainstActualAPI(t *testing.T) {
 }
 
 func TestAcceptanceCleanupAfterCreateAckOrOperationReadLost(t *testing.T) {
+	t.Parallel()
 	for _, scenario := range []string{"create_ack", "operation_read"} {
 		t.Run(scenario, func(t *testing.T) {
 			c, args, _ := acceptanceAPI(t, func(next http.Handler) http.Handler {
@@ -233,6 +236,7 @@ func TestAcceptanceCleanupAfterCreateAckOrOperationReadLost(t *testing.T) {
 }
 
 func TestAcceptanceCleanupDoesNotAcceptPartialRevocation(t *testing.T) {
+	t.Parallel()
 	const opID = "op_11111111111111111111111111111111"
 	state := acceptanceMutations{userID: "usr_acceptance", revokeKey: "only-the-revoke-key"}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -259,6 +263,7 @@ func TestAcceptanceCleanupDoesNotAcceptPartialRevocation(t *testing.T) {
 }
 
 func TestAcceptanceBuildEvidenceIsBoundAndAllowlisted(t *testing.T) {
+	t.Parallel()
 	const version = "1.2.3"
 	revision := strings.Repeat("a", 40)
 	image := "sha256:" + strings.Repeat("b", 64)
@@ -308,6 +313,7 @@ func (acceptanceBrokenTransport) RoundTrip(*http.Request) (*http.Response, error
 }
 
 func TestAcceptanceSubscriptionErrorsDoNotExposeCredentialPath(t *testing.T) {
+	t.Parallel()
 	client := &http.Client{Transport: acceptanceBrokenTransport{}}
 	for _, raw := range []string{"/s/private-token/surge.conf", "/s/private-token/%zz"} {
 		err := Attempt(func() {

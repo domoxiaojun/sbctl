@@ -21,6 +21,7 @@ func TestLoginRateLimitCoversChangingUnknownNames(t *testing.T) {
 }
 
 func TestLoginConcurrentReservationsStayWithinSourceBudget(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	var wg sync.WaitGroup
 	for i := 0; i < 40; i++ {
@@ -39,6 +40,7 @@ func TestLoginConcurrentReservationsStayWithinSourceBudget(t *testing.T) {
 }
 
 func TestLoginAccountCeilingBoundsGuessingAcrossSources(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	for i := 0; i < loginAccountLimit; i++ {
 		if err := Attempt(func() { reserveLoginAttempt(c.Settings, "admin", fmt.Sprintf("client_%d", i)) }); err != nil {
@@ -65,6 +67,7 @@ func TestLoginGuessesFromOneSourceDoNotLockOutOthers(t *testing.T) {
 }
 
 func TestLoginSourceGroupsOneIPv6Subscriber(t *testing.T) {
+	t.Parallel()
 	if loginSource("2001:db8:1:2::1") != loginSource("2001:db8:1:2:ffff::9") {
 		t.Fatal("addresses in one /64 must share a budget")
 	}
@@ -107,6 +110,7 @@ func TestClientAddressHonoursOnlyTrustedProxies(t *testing.T) {
 }
 
 func TestTrustedProxySettingRejectsInvalidEntries(t *testing.T) {
+	t.Parallel()
 	for value, valid := range map[string]bool{"172.18.0.1": true, "10.0.0.0/8": true, "fd00::/8": true, "proxy.internal": false, "10.0.0.0/33": false, "": false} {
 		if _, ok := proxyPrefix(value); ok != valid {
 			t.Errorf("%q: valid=%v, want %v", value, ok, valid)

@@ -18,24 +18,50 @@ export const TIMEZONE_OPTIONS = [
 ] as const
 
 const validValues = new Set<string>(TIMEZONE_OPTIONS.map(o => o.value))
+const tzValidCache = new Map<string, boolean>()
+const wallFmtCache = new Map<string, Intl.DateTimeFormat>()
+let cachedPref: string | null = null
+let cachedActiveTZ: string | null = null
+let cachedLocalTZ: string | null = null
+
+function invalidateTimeZoneCache() {
+  cachedPref = null
+  cachedActiveTZ = null
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener(changeEvent, invalidateTimeZoneCache)
+  window.addEventListener('storage', (e: StorageEvent) => {
+    if (e.key === storageKey || e.key === null) invalidateTimeZoneCache()
+  })
+}
 
 export function isValidTimeZone(tz: string): boolean {
   if (!tz) return false
-  if (tz === 'local') return true
+  if (tz === 'local' || validValues.has(tz)) return true
+  const cached = tzValidCache.get(tz)
+  if (cached !== undefined) return cached
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: tz }).format(new Date(0))
+    tzValidCache.set(tz, true)
     return true
   } catch {
+    tzValidCache.set(tz, false)
     return false
   }
 }
 
 export function getTimeZonePreference(): string {
+  if (cachedPref !== null) return cachedPref
   try {
     if (typeof localStorage === 'undefined') return DEFAULT_TIMEZONE
     const saved = localStorage.getItem(storageKey)
-    if (saved && (validValues.has(saved) || isValidTimeZone(saved))) return saved
+    if (saved && (validValues.has(saved) || isValidTimeZone(saved))) {
+      cachedPref = saved
+      return saved
+    }
   } catch { /* ignore storage restrictions */ }
+  cachedPref = DEFAULT_TIMEZONE
   return DEFAULT_TIMEZONE
 }
 
@@ -43,17 +69,25 @@ export function resolveTimeZone(pref?: string): string {
   const candidate = pref && pref !== 'local' ? pref : undefined
   if (candidate && isValidTimeZone(candidate)) return candidate
   if (pref === 'local') {
+    if (cachedLocalTZ !== null) return cachedLocalTZ
     try {
       const local = Intl.DateTimeFormat().resolvedOptions().timeZone
-      if (local && isValidTimeZone(local)) return local
+      if (local && isValidTimeZone(local)) {
+        cachedLocalTZ = local
+        return local
+      }
     } catch { /* fallback */ }
+    cachedLocalTZ = 'UTC'
     return 'UTC'
   }
   return DEFAULT_TIMEZONE
 }
 
 export function getActiveTimeZone(): string {
-  return resolveTimeZone(getTimeZonePreference())
+  if (cachedActiveTZ !== null) return cachedActiveTZ
+  const resolved = resolveTimeZone(getTimeZonePreference())
+  cachedActiveTZ = resolved
+  return resolved
 }
 
 export function getTimeZoneLabel(pref?: string): string {
@@ -62,15 +96,13 @@ export function getTimeZoneLabel(pref?: string): string {
     const resolved = resolveTimeZone('local')
     return `本地时区 (${resolved})`
   }
-  return resolvedLabel(chosen)
-}
-
-function resolvedLabel(tz: string): string {
-  return tz
+  return chosen
 }
 
 export function setTimeZonePreference(tz: string): void {
   const next = (tz === 'local' || isValidTimeZone(tz)) ? tz : DEFAULT_TIMEZONE
+  cachedPref = next
+  cachedActiveTZ = resolveTimeZone(next)
   try {
     if (typeof localStorage !== 'undefined') localStorage.setItem(storageKey, next)
   } catch { /* ignore storage restrictions */ }
@@ -101,16 +133,21 @@ export function useTimezone() {
 }
 
 function wallParts(ms: number, timeZone: string) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(new Date(ms))
+  let fmt = wallFmtCache.get(timeZone)
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    })
+    wallFmtCache.set(timeZone, fmt)
+  }
+  const parts = fmt.formatToParts(new Date(ms))
   const get = (type: string) => Number(parts.find(p => p.type === type)?.value ?? 0)
   return {
     year: get('year'),

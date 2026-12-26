@@ -33,6 +33,7 @@ func trendPoint(report M, date string) M {
 }
 
 func TestTrafficHourlyTrendKeepsBoundaryTrafficInWiderTotals(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -79,6 +80,7 @@ func TestTrafficHourlyTrendKeepsBoundaryTrafficInWiderTotals(t *testing.T) {
 }
 
 func TestTrafficHourlyValidationAndDefaultRange(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -103,6 +105,7 @@ func TestTrafficHourlyValidationAndDefaultRange(t *testing.T) {
 }
 
 func TestTrafficHourlyRetentionFollowsTheData(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -138,6 +141,7 @@ func TestTrafficHourlyRetentionFollowsTheData(t *testing.T) {
 }
 
 func TestHistoryDocumentReusesUnchangedFiles(t *testing.T) {
+	t.Parallel()
 	path := filepath.Join(t.TempDir(), "2026-01-01.json")
 	if historyDocument(path) != nil {
 		t.Fatal("a missing export must read as nil")
@@ -159,6 +163,7 @@ func TestHistoryDocumentReusesUnchangedFiles(t *testing.T) {
 }
 
 func TestTrafficMonthlyTrendFoldsDays(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

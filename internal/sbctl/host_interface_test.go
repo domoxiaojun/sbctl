@@ -10,6 +10,7 @@ import (
 const ifaceTestBoot = "2101175f-7a05-4a53-8f59-d832389b81bb"
 
 func TestHostInterfaceAccountContinuityAndCycle(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	traffic := Traffic{Path: c.Settings.TrafficDB}
 	traffic.Initialize()
@@ -112,6 +113,7 @@ func TestHostInterfaceAccountContinuityAndCycle(t *testing.T) {
 }
 
 func TestHostInterfaceTelemetryFailureDoesNotDiscardProxyReceipt(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -151,6 +153,7 @@ func TestHostInterfaceTelemetryFailureDoesNotDiscardProxyReceipt(t *testing.T) {
 }
 
 func TestHostInterfaceDayBoundaryInsideCycleAndPersistedBaseline(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{Path: c.Settings.TrafficDB}
 	tr.Initialize()

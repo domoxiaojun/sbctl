@@ -43,7 +43,7 @@ for (const width of [375, 1440]) test(`板块职责、协议清单和双向跳�
   await inventory.getByRole('button', { name: '清除筛选' }).click()
   await page.evaluate(() => window.scrollTo(0, 0))
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath(`node-workspace-${width}.png`), fullPage: true })
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: testInfo.outputPath(`node-workspace-${width}.png`), fullPage: true })
   await page.getByRole('button', { name: '更新绑定', exact: true }).click()
   await page.getByRole('link', { name: '返回节点管理', exact: true }).click()
   await expect(page).toHaveURL(new RegExp(`/nodes/${n.id}(?:\\?|$)`))

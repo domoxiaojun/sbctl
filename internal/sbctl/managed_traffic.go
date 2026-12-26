@@ -16,15 +16,17 @@ func isManagedUsageID(id string) bool {
 	return strings.HasPrefix(id, "usr_") && identityRE.MatchString(id)
 }
 
-func recordManagedTraffic(d *DB, node string, prev M, s Snapshot) {
+func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snapshot) {
 	if s.SampledAt == nil || (prev != nil && str(prev["ledger_id"]) == s.LedgerID && s.Seq <= integer(prev["seq"])) {
 		return
 	}
 	end := stamp(*s.SampledAt).In(trafficZone)
 	from := end
 	var old Snapshot
-	if prev != nil {
-		decode([]byte(str(prev["document"])), &old)
+	if prevSnap != nil {
+		old = *prevSnap
+	} else if prev != nil {
+		decodeTrusted([]byte(str(prev["document"])), &old)
 	}
 	same := old.SampledAt != nil && old.LedgerID == s.LedgerID
 	if old.SampledAt != nil {
@@ -166,7 +168,7 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 				id := str(row["node_id"])
 				selected[id] = true
 				var s Snapshot
-				decode([]byte(str(row["document"])), &s)
+				decodeTrusted([]byte(str(row["document"])), &s)
 				if s.SampledAt == nil {
 					continue
 				}
@@ -176,7 +178,30 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 				if s.Quality.Integrity != "ok" || s.Quality.HasGap || s.Quality.Gaps > 0 {
 					incomplete = true
 				}
-				mergeManagedUserTotals(totals, parseManagedUsersDoc(str(row["document"])))
+				docTotals := make(map[string]rawManagedTraffic, len(s.ManagedUsers))
+				for _, u := range s.ManagedUsers {
+					if !isManagedUsageID(u.Name) {
+						continue
+					}
+					up, down := new(big.Int), new(big.Int)
+					if _, ok := up.SetString(strings.TrimSpace(u.Upload), 10); !ok || up.Sign() < 0 {
+						up.SetInt64(0)
+					}
+					if _, ok := down.SetString(strings.TrimSpace(u.Download), 10); !ok || down.Sign() < 0 {
+						down.SetInt64(0)
+					}
+					cur := docTotals[u.Name]
+					if cur.Upload == nil {
+						cur.Upload = new(big.Int)
+					}
+					if cur.Download == nil {
+						cur.Download = new(big.Int)
+					}
+					cur.Upload.Add(cur.Upload, up)
+					cur.Download.Add(cur.Download, down)
+					docTotals[u.Name] = cur
+				}
+				mergeManagedUserTotals(totals, docTotals)
 			}
 			return
 		}

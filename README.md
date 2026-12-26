@@ -19,7 +19,7 @@
 
 ## 核心架构
 
-- **主控端（Go + React）**：单二进制 `cmd/sbctl` 内嵌前端静态资源与 OpenAPI 契约，使用纯 Go SQLite（WAL 模式，无 CGO/外部数据库依赖）。默认以两个隔离 Docker Compose 服务运行：`api`（`sbctl serve`，合并控制台 API、后台 Worker、AgentHub 与 SSE 实时流）与 `subscriptions`（`sbctl subscriptions`，只读订阅分发，不接触主密钥与控制库）。外部 HTTPS 由 1Panel/OpenResty 等反向代理提供。
+- **主控端（Go + React）**：单二进制 `cmd/sbctl` 内嵌 OpenAPI 契约并由容器打包前端静态资源，使用纯 Go SQLite（WAL 模式，无 CGO/外部数据库依赖）。默认以两个隔离 Docker Compose 服务运行：`api`（`sbctl serve`，合并控制台 API、后台 Worker、AgentHub 与 SSE 实时流）与 `subscriptions`（`sbctl subscriptions`，只读订阅分发，不接触主密钥与控制库）。外部 HTTPS 由 1Panel/OpenResty 等反向代理提供。
 - **节点端（零 SSH 单容器）**：受管 VPS 仅需运行单个带内嵌监管器的定制 `sing-box` 容器（`ghcr.io/domoxiaojun/sing-box`，见[单容器示例](ops/controller/sing-box.compose.example.yaml)）。Agent 经公网 HTTPS（`agent_allowed_cidrs` 白名单 + 节点登记 IP 双重校验，亦兼容可选私网/Tailscale）主动长连接主控，实现零轮询指令下发、内存增量热同步用户凭据与实时遥测上报。
 
 ## 核心能力

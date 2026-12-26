@@ -7,6 +7,7 @@ import (
 )
 
 func TestPreflightAgentHandoffRejectsCachedSession(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	old := registerFleetAgent(c, "node_hk", "100.70.0.10", "handoff-registration-old")
@@ -45,6 +46,7 @@ func TestPreflightAgentHandoffRejectsCachedSession(t *testing.T) {
 }
 
 func TestPreflightAgentAcknowledgesReplayedPageWithoutRewinding(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.Initialize()
 	token := registerFleetAgent(c, "node_hk", "100.70.0.10", "page-ack-registration")
@@ -82,6 +84,7 @@ func (s preflightSnapshot) Call(_ NodeConnection, body M, _ bool) M {
 }
 
 func TestPreflightConfigRejectsUnappliedAndRollbackUntilVerified(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, state, code string
 		change            func(M)

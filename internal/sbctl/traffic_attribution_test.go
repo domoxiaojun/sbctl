@@ -13,6 +13,7 @@ import (
 )
 
 func TestSourceAttributionMigratesAndCombinesNormalizedPeers(t *testing.T) {
+	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
 	tr.Initialize()
 	recent := time.Now().Add(-time.Minute)
@@ -55,6 +56,7 @@ func TestSourceAttributionMigratesAndCombinesNormalizedPeers(t *testing.T) {
 }
 
 func TestManagedTrafficPrivateDateLedgerAndCumulative(t *testing.T) {
+	t.Parallel()
 	c := testControl(t)
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()

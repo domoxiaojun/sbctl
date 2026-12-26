@@ -1,7 +1,6 @@
 package sbctl
 
 import (
-	"crypto/rand"
 	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
@@ -115,21 +114,14 @@ func (b *BootstrapAnyTLS) mounts() string {
 	return mounts.String()
 }
 
-func randomBytes(n int) []byte {
-	b := make([]byte, n)
-	_, err := rand.Read(b)
-	check(err)
-	return b
-}
-
 func generateRealityKeypair() (privEncoded, shortID string) {
-	priv := randomBytes(32)
+	priv := random(32)
 	priv[0] &= 248
 	priv[31] &= 127
 	priv[31] |= 64
 	_, err := curve25519.X25519(priv, curve25519.Basepoint)
 	check(err)
-	return base64.RawURLEncoding.EncodeToString(priv), hex.EncodeToString(randomBytes(8))
+	return base64.RawURLEncoding.EncodeToString(priv), hex.EncodeToString(random(8))
 }
 
 func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) NodeBootstrapOptions {
@@ -200,7 +192,7 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 				fail("INVALID_REQUEST", "Shadowsocks 2022 加密方式仅支持 2022-blake3-aes-128-gcm 或 2022-blake3-aes-256-gcm", 422)
 			}
 			if p.ServerPassword == "" {
-				p.ServerPassword = base64.StdEncoding.EncodeToString(randomBytes(keyLen))
+				p.ServerPassword = base64.StdEncoding.EncodeToString(random(keyLen))
 			}
 		case "tuic":
 			defaultTag = "tuic-in"
