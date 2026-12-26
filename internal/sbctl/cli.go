@@ -491,7 +491,7 @@ func ControllerMain(args []string) int {
 				if err != nil || rev < 0 {
 					fail("CLI_USAGE", "用户版本必须为非负整数")
 				}
-				selection := GrantSelection{&rev, parseGrantGroups(rest[2])}
+				selection := GrantSelection{Revision: &rev, GroupIDs: parseGrantGroups(rest[2])}
 				if cmd == "preview-grants" {
 					emit(c.PreviewGrants(rest[0], selection))
 				} else {

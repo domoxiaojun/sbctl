@@ -180,8 +180,22 @@ func (w *Worker) Deliver(task M) {
 						goal = disabled && !present
 					}
 					if op["kind"] == "update_grants" || op["kind"] == "rotate_credentials" {
-						wanted := integer(d.Value("SELECT count(*) FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", op["user_id"], req.NodeID)) > 0
-						goal = !disabled && present == wanted
+						reqCreds := map[string]bool{}
+						for _, cr := range req.Users {
+							if cr.UserID == str(op["user_id"]) {
+								reqCreds[cr.CredentialID] = true
+							}
+						}
+						dbRows := d.Rows("SELECT id FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", op["user_id"], req.NodeID)
+						goal = !disabled && len(reqCreds) == len(dbRows)
+						if goal {
+							for _, row := range dbRows {
+								if !reqCreds[str(row["id"])] {
+									goal = false
+									break
+								}
+							}
+						}
 					}
 					if op["kind"] == "retire_inbound" {
 						goal = req.Retirement != ""
@@ -549,6 +563,7 @@ func (w *Worker) Reconcile() {
 		var globalPubSig string
 		credsByUser := map[string][]M{}
 		grantsByUser := map[string][]string{}
+		directGrantsByUser := map[string][]string{}
 		openSubAlerts := map[string]bool{}
 		mgmtByUser := map[string]M{}
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
@@ -579,6 +594,10 @@ func (w *Worker) Reconcile() {
 				for _, gr := range d.Rows("SELECT user_id,group_id FROM grants ORDER BY user_id,group_id") {
 					uid := str(gr["user_id"])
 					grantsByUser[uid] = append(grantsByUser[uid], str(gr["group_id"]))
+				}
+				for _, dg := range d.Rows("SELECT user_id,node_id,inbound_id FROM user_inbound_grants ORDER BY user_id,node_id,inbound_id") {
+					uid := str(dg["user_id"])
+					directGrantsByUser[uid] = append(directGrantsByUser[uid], str(dg["node_id"])+"/"+str(dg["inbound_id"]))
 				}
 				for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key LIKE 'subscription:%' AND state<>'resolved'") {
 					openSubAlerts[str(a["dedupe_key"])] = true
@@ -621,9 +640,10 @@ func (w *Worker) Reconcile() {
 					"generation":   u["generation"],
 					"token_hash":   tokenHash,
 					"pub_rev":      pubRev,
-					"mgmt":         mgmtByUser[uid],
-					"grants":       grantsByUser[uid],
-					"creds":        credsByUser[uid],
+					"mgmt":          mgmtByUser[uid],
+					"grants":        grantsByUser[uid],
+					"direct_grants": directGrantsByUser[uid],
+					"creds":         credsByUser[uid],
 					"quota":        qSig,
 					"live":         liveEntry,
 				})

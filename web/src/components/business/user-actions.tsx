@@ -15,6 +15,8 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState } from './common'
+import { NodeEndpointPicker } from './user-grants'
+import { useAllNodesForGrants } from '@/lib/grants'
 import { StatusBadge } from './status'
 import { SubscriptionExtras } from './subscription-delivery'
 import { SubscriptionLinkCard } from './subscription-link-card'
@@ -29,10 +31,14 @@ function localInputToRFC3339(raw: string): string | null {
 const createSchema = z.object({
   display_name: z.string().trim().min(1, '请输入显示名称').max(40, '名称最多 40 个字符').refine(value => [...value].every(char => char.charCodeAt(0) >= 32), '名称不能包含控制字符'),
   note: z.string().max(160, '备注最多 160 个字符'),
-  group_ids: z.array(z.string()).min(1, '至少选择一个节点组'),
+  group_ids: z.array(z.string()),
+  endpoints: z.array(z.object({ node_id: z.string(), inbound_id: z.string() })),
   expires_local: z.string().optional(),
   quota_gib: z.string().optional(),
   quota_reset_day: z.number().int().min(0).max(31).optional(),
+}).refine(data => data.group_ids.length > 0 || data.endpoints.length > 0, {
+  message: '至少选择一个节点组或具体节点/协议',
+  path: ['group_ids'],
 })
 export function CreateUserButton() {
   const [open, setOpen] = useState(false)
@@ -41,8 +47,9 @@ export function CreateUserButton() {
   const fetchedForRef = useRef('')
   const client = useQueryClient()
   const pending = usePendingRequest()
-  const form = useForm<z.infer<typeof createSchema>>({ resolver: zodResolver(createSchema), defaultValues: { display_name: '', note: '', group_ids: [], expires_local: '', quota_gib: '0', quota_reset_day: 0 } })
+  const form = useForm<z.infer<typeof createSchema>>({ resolver: zodResolver(createSchema), defaultValues: { display_name: '', note: '', group_ids: [], endpoints: [], expires_local: '', quota_gib: '0', quota_reset_day: 0 } })
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open && !createdOpId })
+  const nodesQuery = useAllNodesForGrants(open && !createdOpId)
   const opQuery = useQuery({
     queryKey: ['operation', createdOpId],
     queryFn: ({ signal }) => api.operation(createdOpId, signal),
@@ -81,6 +88,7 @@ export function CreateUserButton() {
       display_name: data.display_name,
       note: data.note,
       group_ids: data.group_ids,
+      ...(data.endpoints.length > 0 ? { endpoints: data.endpoints } : {}),
       ...(expires_at ? { expires_at } : {}),
       ...(quota_limit_bytes !== '0' ? { quota_limit_bytes } : {}),
       ...(quota_reset_day > 0 ? { quota_reset_day } : {}),
@@ -93,11 +101,12 @@ export function CreateUserButton() {
       client.invalidateQueries({ queryKey: ['users'] }),
       client.invalidateQueries({ queryKey: ['overview'] }),
       client.invalidateQueries({ queryKey: ['operations'] }),
+      client.invalidateQueries({ queryKey: ['nodes'] }),
     ])
   } })
   const totalTargets = op?.targets.length ?? 0
   const verifiedTargets = op?.targets.filter(t => t.state === 'verified').length ?? 0
-  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className={createdOpId ? 'sm:max-w-2xl' : 'sm:max-w-lg'} showCloseButton={!mutation.isPending}>
+  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className={createdOpId ? 'sm:max-w-2xl' : 'sm:max-w-2xl max-h-[90vh] overflow-y-auto'} showCloseButton={!mutation.isPending}>
     {createdOpId ? <>
       <DialogHeader>
         <div className="flex flex-wrap items-center gap-2">
@@ -140,7 +149,35 @@ export function CreateUserButton() {
       <DialogHeader><DialogTitle>添加用户</DialogTitle><DialogDescription>创建新用户并分配可用节点，完成后直接生成订阅链接。{isDemo ? '（演示数据）' : ''}</DialogDescription></DialogHeader>
       <form onSubmit={form.handleSubmit(data => mutation.mutate(data))} className="space-y-5">
         <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!form.formState.errors.display_name} aria-describedby="name-error" {...form.register('display_name')} /><p id="name-error" className="field-error" role="alert">{form.formState.errors.display_name?.message}</p></div>
-        <fieldset><legend className="mb-2 text-sm font-medium">授权节点组</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <Controller name="group_ids" control={form.control} render={({ field }) => <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={field.value.includes(group.id)} onCheckedChange={checked => field.onChange(checked ? [...field.value, group.id] : field.value.filter(id => id !== group.id))} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>} />}<p className="field-error" role="alert">{form.formState.errors.group_ids?.message}</p></fieldset>
+        <fieldset><legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <Controller name="group_ids" control={form.control} render={({ field }) => <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={field.value.includes(group.id)} onCheckedChange={checked => field.onChange(checked ? [...field.value, group.id] : field.value.filter(id => id !== group.id))} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>} />}<p className="field-error" role="alert">{form.formState.errors.group_ids?.message}</p></fieldset>
+        {nodesQuery.data && nodesQuery.data.length > 0 && (
+          <Controller
+            name="endpoints"
+            control={form.control}
+            render={({ field: epField }) => (
+              <Controller
+                name="group_ids"
+                control={form.control}
+                render={({ field: grpField }) => (
+                  <div className="rounded-lg border p-3.5">
+                    <NodeEndpointPicker
+                      nodes={nodesQuery.data}
+                      groups={groups.data ?? []}
+                      selectedGroups={grpField.value}
+                      selectedEndpoints={epField.value}
+                      disabled={mutation.isPending}
+                      onChange={(nextGroups, nextEndpoints) => {
+                        grpField.onChange(nextGroups)
+                        epField.onChange(nextEndpoints)
+                      }}
+                      onNavigateAway={closeDialog}
+                    />
+                  </div>
+                )}
+              />
+            )}
+          />
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Controller name="expires_local" control={form.control} render={({ field }) => (
             <div className="field">
@@ -163,7 +200,7 @@ export function CreateUserButton() {
         <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" {...form.register('note')} /><p className="field-error" role="alert">{form.formState.errors.note?.message}</p></div>
         {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
         {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
-        <DialogFooter><Button variant="outline" type="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="submit" disabled={mutation.isPending || !!pending || !groups.data?.length}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}提交配置</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" type="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}提交配置</Button></DialogFooter>
       </form>
     </>}
   </DialogContent></Dialog></>
@@ -181,7 +218,9 @@ export function EnableUserButton({ user }: { user: User }) {
   const pending = usePendingRequest()
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
   const selectedGroups = groups.data?.filter(group => user.group_ids.includes(group.id)) ?? []
-  const nodeCount = new Set(selectedGroups.flatMap(group => group.node_ids)).size
+  const directGrants = user.direct_grants ?? []
+  const directNodeIds = directGrants.map(d => d.node_id)
+  const nodeCount = new Set([...selectedGroups.flatMap(group => group.node_ids), ...directNodeIds]).size
   const mutation = useMutation({
     mutationFn: () => submitUserRequest('enable_user', key => api.enableUser(user.id, { revision: user.revision, reason: reason.trim() || '管理员重新启用' }, key), user.id),
     onSuccess: async result => {
@@ -194,7 +233,7 @@ export function EnableUserButton({ user }: { user: User }) {
     },
   })
   return <><Button disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader>
-    {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权组恢复：{selectedGroups.map(group => group.name).join('、') || '无可用授权组'}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
+    {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权范围恢复：{selectedGroups.length > 0 ? `分组「${selectedGroups.map(group => group.name).join('、')}」` : ''}{selectedGroups.length > 0 && directGrants.length > 0 ? ' + ' : ''}{directGrants.length > 0 ? `直选 ${directGrants.length} 项` : ''}{selectedGroups.length === 0 && directGrants.length === 0 ? '无可用授权' : ''}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
     <div className="field"><Label htmlFor="enable-reason">启用原因 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="enable-reason" placeholder="默认：管理员重新启用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>
     {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
     {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}

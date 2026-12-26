@@ -30,7 +30,7 @@ func grantControl(t *testing.T) (*Control, *Worker, *fakeTransport, string) {
 func grantChange(t *testing.T, c *Control, id string, groups ...string) (UpdateGrants, M) {
 	t.Helper()
 	rev := integer(one(Views{c.Settings}.Users(), id)["revision"])
-	selection := GrantSelection{&rev, groups}
+	selection := GrantSelection{Revision: &rev, GroupIDs: groups}
 	preview := c.PreviewGrants(id, selection)
 	return UpdateGrants{selection, "调整使用区域", str(preview["preview_hash"])}, preview
 }

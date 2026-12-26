@@ -35,6 +35,13 @@ CREATE TABLE IF NOT EXISTS grants (
  user_id TEXT NOT NULL REFERENCES users(id), group_id TEXT NOT NULL REFERENCES groups(id),
  PRIMARY KEY(user_id,group_id)
 );
+CREATE TABLE IF NOT EXISTS user_inbound_grants (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ inbound_id TEXT NOT NULL DEFAULT '*',
+ PRIMARY KEY(user_id,node_id,inbound_id)
+);
+CREATE INDEX IF NOT EXISTS user_inbound_grants_node ON user_inbound_grants(node_id,inbound_id);
 CREATE TABLE IF NOT EXISTS credentials (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), node_id TEXT NOT NULL REFERENCES nodes(id),
  inbound_id TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL, generation INTEGER NOT NULL, secret_ciphertext TEXT NOT NULL,

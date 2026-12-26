@@ -265,9 +265,17 @@ func (v Views) nodesFrom(t M) []M {
 func (v Views) nodesWhere(t M, filterID string) []M {
 	var rows []M
 	var billingMap map[string]NodeBilling
+	retiringMap := map[string]bool{}
+	inboundUserCounts := map[string]int{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		rows = d.Rows("SELECT n.*,(SELECT count(DISTINCT user_id) FROM credentials WHERE node_id=n.id AND revoked=0) AS users_count,COALESCE(cs.event_seq,0) AS config_event_seq,COALESCE(cs.semantic_hash,'') AS config_semantic_hash,COALESCE(cs.state,'unknown') AS config_sync_state,cs.updated_at AS config_sync_at,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,COALESCE(a.version,'') AS agent_version,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE (?='' OR n.id=?) ORDER BY n.id LIMIT 1001", filterID, filterID)
 		billingMap = loadNodeBillingMap(d)
+		for _, rr := range d.Rows("SELECT j.node_id,r.inbound_id FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.state<>'completed' AND (?='' OR j.node_id=?)", filterID, filterID) {
+			retiringMap[str(rr["node_id"])+"\x00"+str(rr["inbound_id"])] = true
+		}
+		for _, cr := range d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 AND (?='' OR node_id=?) GROUP BY node_id,inbound_id", filterID, filterID) {
+			inboundUserCounts[str(cr["node_id"])+"\x00"+str(cr["inbound_id"])] = int(integer(cr["total"]))
+		}
 	})
 	hub := hubFor(v.Settings.ControlDB)
 	liveByNode := map[string]M{}
@@ -302,12 +310,22 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 			}
 		}
 		protocols := []string{}
-		var eps []M
-		decode([]byte(str(r["endpoints_json"])), &eps)
-		for _, e := range eps {
-			protocols = append(protocols, protocolDisplayName(str(e["protocol"])))
+		managedEndpoints := []M{}
+		for _, e := range decodeEndpoints(r["endpoints_json"]) {
+			protocols = append(protocols, protocolDisplayName(e.Protocol))
+			managedEndpoints = append(managedEndpoints, M{
+				"inbound_id":  e.InboundID,
+				"tag":         e.Tag,
+				"protocol":    e.Protocol,
+				"port":        e.Port,
+				"server":      e.Server,
+				"sni":         e.SNI,
+				"retiring":    retiringMap[id+"\x00"+e.InboundID],
+				"users_count": inboundUserCounts[id+"\x00"+e.InboundID],
+			})
 		}
 		row := pick(r, "id", "name", "region", "location", "management_address", "public_host", "public_ipv4", "public_ipv6", "revision", "users_count", "config_event_seq", "config_semantic_hash", "config_sync_state", "config_sync_at", "config_sync_error")
+		row["managed_endpoints"] = managedEndpoints
 		subMode := str(r["subscription_address_mode"])
 		if subMode == "" {
 			subMode = "dual_stack"
@@ -395,6 +413,8 @@ func (v Views) usersWhere(filterID string) []M {
 	var users []M
 	var baselines map[string]userQuotaBaseline
 	grants, nodes, regions := map[string][]string{}, map[string][]string{}, map[string][]string{}
+	directGrants := map[string][]EndpointGrant{}
+	activeEndpoints := map[string][]M{}
 	authorized := map[string]int{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
@@ -403,10 +423,39 @@ func (v Views) usersWhere(filterID string) []M {
 			id := str(r["user_id"])
 			grants[id] = append(grants[id], str(r["group_id"]))
 		}
-		for _, r := range d.Rows("SELECT DISTINCT c.user_id,c.node_id,n.region FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 AND (?='' OR c.user_id=?)", filterID, filterID) {
+		for _, r := range d.Rows("SELECT user_id,node_id,inbound_id FROM user_inbound_grants WHERE (?='' OR user_id=?) ORDER BY node_id,inbound_id", filterID, filterID) {
 			id := str(r["user_id"])
-			nodes[id] = append(nodes[id], str(r["node_id"]))
+			directGrants[id] = append(directGrants[id], EndpointGrant{NodeID: str(r["node_id"]), InboundID: str(r["inbound_id"])})
+		}
+		nodeEndpointMap := map[string]map[string]Endpoint{}
+		for _, r := range d.Rows("SELECT c.user_id,c.node_id,c.inbound_id,c.protocol,c.verified_revision,n.name AS node_name,n.region,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 AND (?='' OR c.user_id=?) ORDER BY c.node_id,c.inbound_id", filterID, filterID) {
+			id := str(r["user_id"])
+			nid := str(r["node_id"])
+			iid := str(r["inbound_id"])
+			nodes[id] = append(nodes[id], nid)
 			regions[id] = append(regions[id], str(r["region"]))
+			epMap, ok := nodeEndpointMap[nid]
+			if !ok {
+				epMap = map[string]Endpoint{}
+				for _, ep := range decodeEndpoints(r["endpoints_json"]) {
+					epMap[ep.InboundID] = ep
+				}
+				nodeEndpointMap[nid] = epMap
+			}
+			ep := epMap[iid]
+			tag := ep.Tag
+			if tag == "" {
+				tag = iid
+			}
+			activeEndpoints[id] = append(activeEndpoints[id], M{
+				"node_id":    nid,
+				"node_name":  str(r["node_name"]),
+				"inbound_id": iid,
+				"tag":        tag,
+				"protocol":   str(r["protocol"]),
+				"port":       ep.Port,
+				"verified":   r["verified_revision"] != nil,
+			})
 		}
 		for _, r := range d.Rows("SELECT user_id,count(DISTINCT node_id) AS total FROM credentials WHERE (?='' OR user_id=?) AND revoked=0 GROUP BY user_id", filterID, filterID) {
 			authorized[str(r["user_id"])] = int(integer(r["total"]))
@@ -421,8 +470,18 @@ func (v Views) usersWhere(filterID string) []M {
 			// Keep the wire shape stable, but do not present missing counters as measured zero.
 			q.State = "unknown"
 		}
+		dg := directGrants[id]
+		if dg == nil {
+			dg = []EndpointGrant{}
+		}
+		ae := activeEndpoints[id]
+		if ae == nil {
+			ae = []M{}
+		}
 		merge(u, M{
 			"group_ids":            unique(grants[id]),
+			"direct_grants":        dg,
+			"active_endpoints":     ae,
 			"node_count":           len(ns),
 			"quality":              v.Quality(ns, str(u["created_at"]), t),
 			"_regions":             unique(regions[id]),

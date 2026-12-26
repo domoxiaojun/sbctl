@@ -1,7 +1,8 @@
 import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, Users } from 'lucide-react'
+import { Alert, Popconfirm } from 'antd'
+import { CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, UserMinus, UserPlus, Users } from 'lucide-react'
 import type { Node, Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
@@ -10,16 +11,39 @@ import { DataTable, type DisplayColumn } from './data-table'
 import { FilterSelect, Pagination } from './common'
 import { formatTime } from '@/lib/format'
 import { useNodeCommand } from '@/lib/node-jobs'
+import { toast } from '@/lib/toast'
+import { InboundUsersModal } from './inbound-users-modal'
 import { ProtocolEditor } from './protocol-editor'
 
 type Item = Schema['ProtocolItem']
 const itemKey = (i: Item) => i.inbound_id ?? i.tag
 
 export function NodeProtocols({ node }: { node: Node }) {
+  const client = useQueryClient()
   const [q, setQ] = useState(''), [protocol, setProtocol] = useState('all'), [selectedPage, setPage] = useState(1), [key, setKey] = useState(() => crypto.randomUUID())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item; initialJoinSubscription?: boolean } | null>(null)
+  const [usersModalItem, setUsersModalItem] = useState<Item | null>(null)
   const config = useQuery({ queryKey: ['node-config', node.id], queryFn: ({ signal }) => api.nodeConfig(node.id, signal) }), { submit, job, busy, unreadId } = useNodeCommand(node.id)
+  const quickRemoveUser = useMutation({
+    mutationFn: ({ inboundId, userId, tag }: { inboundId: string; userId: string; tag: string }) =>
+      api.updateInboundUsers(node.id, inboundId, { remove_user_ids: [userId], reason: `从协议 ${tag} 移除授权用户` }, crypto.randomUUID()),
+    onSuccess: async (_, vars) => {
+      toast.success(`已从协议「${vars.tag}」移除该用户`)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node-config', node.id] }),
+        client.invalidateQueries({ queryKey: ['node', node.id] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['users'] }),
+        client.invalidateQueries({ queryKey: ['user'] }),
+        client.invalidateQueries({ queryKey: ['operations'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+    },
+    onError: error => {
+      toast.error(error.message)
+    },
+  })
   const catalog = config.data?.protocol_catalog
   const items: Item[] = catalog?.items ?? node.inbounds.filter(i => i.active).map(i => ({ tag: i.tag, protocol: i.protocol, port: i.port, listen: '', enabled: true, managed: false, user_count: 0, tls: false, method: '', target_host: '', target_port: 0 }))
   const current = items.filter(i => i.enabled), protocols = [...new Set(items.map(i => i.protocol))].sort()
@@ -34,6 +58,8 @@ export function NodeProtocols({ node }: { node: Node }) {
   }
   const canJoinSubscription = (i: Item) => i.enabled && !i.managed && !i.retirement &&
     (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(i.protocol) ? i.tls : ['vmess', 'shadowsocks'].includes(i.protocol))
+  const canManageUsers = (i: Item) => !!catalog && i.enabled && i.managed && !!i.inbound_id && !i.retirement
+  const joinableCount = catalog ? items.filter(canJoinSubscription).length : 0
   const stale = !!editor && (!!config.error || editor.config.version !== config.data?.version ||
     editor.config.protocol_catalog?.hash !== catalog?.hash)
   const loadProtocols = () => submit.mutate(
@@ -47,9 +73,10 @@ export function NodeProtocols({ node }: { node: Node }) {
     if (managedCount === 0 && localCount === 0 && i.user_count === 0) return <span className="text-xs text-muted-foreground">0</span>
     return <span className="text-xs numeric">{managedCount > 0 ? `订阅 ${managedCount}` : ''}{managedCount > 0 && localCount > 0 ? ' · ' : ''}{localCount > 0 ? `本地 ${localCount}` : ''}{managedCount === 0 && localCount === 0 ? `${i.user_count} 位` : ''}</span>
   }
-  const actions = (i: Item) => <div className="flex flex-wrap gap-2">
-    <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '用户/详情'}</Button>
+  const actions = (i: Item) => <div className="flex flex-wrap gap-2" onClick={e => e.stopPropagation()}>
+    {canManageUsers(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}><UserPlus size={14} />管理用户{(i.managed_users?.length ?? 0) > 0 ? ` (${i.managed_users!.length})` : ''}</Button>}
     {catalog && canJoinSubscription(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy} onClick={() => begin('edit', i, true)}>加入订阅</Button>}
+    <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
     <Button variant="ghost" size="sm" className="text-destructive" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin('delete', i)}>删除</Button>
@@ -79,7 +106,15 @@ export function NodeProtocols({ node }: { node: Node }) {
       {!catalog && <div className="notice flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm">在线节点会自动同步协议清单；如当前尚未同步，可点击「读取协议配置」立即拉取。</p>
       </div>}
-      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)} · 点击任意一行查看关联用户与详细参数。</p>}
+      {catalog && joinableCount > 0 && (
+        <Alert
+          type="info"
+          showIcon
+          title={`检测到 ${joinableCount} 个本地代理协议尚未加入订阅托管`}
+          description="点击对应行的「加入订阅」开启托管后，即可直接在此为该协议添加或移除用户并生成独立订阅密码。"
+        />
+      )}
+      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)} · 已托管入口可直接点「管理用户」增删授权用户，点击任意行展开详情。</p>}
       {(submit.error || config.error) && <p role="alert" className="field-error">{submit.error?.message ?? config.error?.message}</p>}
       {protocolJob && <div role={protocolJob.state === 'failed' ? 'alert' : 'status'} className={`notice flex items-center gap-2 text-sm ${protocolJob.state === 'failed' ? 'notice-warning text-destructive' : ''}`}>
         {['queued', 'running'].includes(protocolJob.state) ? <LoaderCircle size={15} className="animate-spin shrink-0" /> : protocolJob.state === 'completed' ? <CheckCircle2 size={15} className="text-success shrink-0" /> : null}
@@ -111,6 +146,7 @@ export function NodeProtocols({ node }: { node: Node }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
+            {canManageUsers(selected) && <Button size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}><UserPlus size={14} />添加 / 管理用户</Button>}
             {catalog && canJoinSubscription(selected) && <Button variant="secondary" size="sm" disabled={!!config.error || busy} onClick={() => begin('edit', selected, true)}>加入用户订阅</Button>}
             <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!selected.retirement} onClick={() => begin('edit', selected)}>编辑此入口</Button>
             <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!selected.retirement || selected.referenced} onClick={() => begin(selected.enabled ? 'disable' : 'enable', selected)}>{selected.enabled ? '停用' : '启用'}</Button>
@@ -119,16 +155,43 @@ export function NodeProtocols({ node }: { node: Node }) {
         </div>
         <div className="grid gap-4 md:grid-cols-2">
           <div className="rounded-lg border bg-background p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />订阅授权用户 ({selected.managed_users?.length ?? 0})</div>
-              <Link to="/users" search={{}} className="text-xs text-primary underline underline-offset-4">管理用户</Link>
+              {canManageUsers(selected) ? (
+                <Button size="sm" variant="outline" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}>
+                  <UserPlus size={13} />管理用户
+                </Button>
+              ) : catalog && canJoinSubscription(selected) ? (
+                <Button size="sm" variant="secondary" disabled={!!config.error || busy} onClick={() => begin('edit', selected, true)}>
+                  开启托管并分配用户
+                </Button>
+              ) : (
+                <Link to="/users" search={{}} className="text-xs text-primary underline underline-offset-4">管理用户</Link>
+              )}
             </div>
             {selected.managed_users && selected.managed_users.length > 0 ? <ul className="space-y-1.5 text-xs">
               {selected.managed_users.map(u => <li key={u.id} className="flex items-center justify-between gap-2 rounded border px-2.5 py-1.5">
-                <span className="font-medium break-all">{u.display_name} <code className="text-muted-foreground font-normal">{u.id}</code></span>
-                <span className="protocol-tag shrink-0">{u.status === 'active' ? '正常' : u.status === 'disabled' ? '已禁用' : u.status}</span>
+                <Link to="/users/$userId" params={{ userId: u.id }} search={{}} className="font-medium break-all text-foreground hover:text-primary hover:underline">
+                  {u.display_name} <code className="text-muted-foreground font-normal">{u.id}</code>
+                </Link>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="protocol-tag">{u.status === 'active' ? '正常' : u.status === 'disabled' ? '已禁用' : u.status}</span>
+                  {canManageUsers(selected) && (
+                    <Popconfirm
+                      title={`确认从「${selected.tag}」移除「${u.display_name}」？`}
+                      description="仅撤销此协议入口的访问密码，不影响该用户的其他节点和协议。"
+                      okText="确认移除"
+                      cancelText="取消"
+                      onConfirm={() => quickRemoveUser.mutate({ inboundId: selected.inbound_id!, userId: u.id, tag: selected.tag })}
+                    >
+                      <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive" disabled={quickRemoveUser.isPending || node.enabled === false} aria-label={`移除用户 ${u.display_name}`}>
+                        <UserMinus size={13} />移除
+                      </Button>
+                    </Popconfirm>
+                  )}
+                </div>
               </li>)}
-            </ul> : <p className="text-xs text-muted-foreground">{selected.managed ? '暂无用户授权到此入口，可在「用户与授权」中分配所属节点组。' : '尚未加入用户订阅；点击「编辑此入口」并勾选“加入用户订阅”即可自动分配给用户。'}</p>}
+            </ul> : <p className="text-xs text-muted-foreground">{selected.managed ? '暂无用户授权到此入口，点击右上角「管理用户」可直接勾选分配用户。' : '尚未加入用户订阅；点击「开启托管并分配用户」后即可直接向用户分发独立密码。'}</p>}
           </div>
           <div className="rounded-lg border bg-background p-4 space-y-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -147,5 +210,14 @@ export function NodeProtocols({ node }: { node: Node }) {
       支持基于现有模板新增 AnyTLS、TUIC、VLESS、VMess、Trojan、Hysteria2、Shadowsocks 与转发入口；停用保留配置，删除保留历史流量。已加入订阅的协议：{node.protocols.join('、') || '暂无'}。
     </div>
     {editor && <ProtocolEditor {...editor} stale={stale} onClose={() => setEditor(null)} />}
+    {usersModalItem && (
+      <InboundUsersModal
+        key={`${node.id}:${usersModalItem.inbound_id ?? usersModalItem.tag}`}
+        node={node}
+        item={usersModalItem}
+        open={!!usersModalItem}
+        onClose={() => setUsersModalItem(null)}
+      />
+    )}
   </section>
 }

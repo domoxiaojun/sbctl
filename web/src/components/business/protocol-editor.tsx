@@ -13,8 +13,9 @@ export function ProtocolEditor({ config, item, action, stale, initialJoinSubscri
   const id = useId(), catalog = config.protocol_catalog!, sources = catalog.items.filter(i => i.enabled && ['anytls', 'tuic', 'vless', 'vmess', 'trojan', 'hysteria2', 'shadowsocks', 'direct'].includes(i.protocol))
   const [sourceTag, setSourceTag] = useState(item?.tag ?? sources[0]?.tag ?? ''), [tag, setTag] = useState(action === 'create' ? '' : item!.tag), [listen, setListen] = useState(item?.listen || '::'), [port, setPort] = useState(item?.port ?? 0)
   const [targetHost, setTargetHost] = useState(item?.target_host ?? ''), [targetPort, setTargetPort] = useState(item?.target_port ?? 443), [username, setUsername] = useState('local_user'), [password, setPassword] = useState(''), [uuid, setUUID] = useState<string>(() => crypto.randomUUID()), [show, setShow] = useState(false), [submitted, setSubmitted] = useState(false)
+  const defaultSubHost = config.draft.public_host || config.draft.public_ipv4 || config.draft.connection.address || ''
   const [joinSubscription, setJoinSubscription] = useState(!!item?.managed || initialJoinSubscription)
-  const [subscriptionHost, setSubscriptionHost] = useState(() => (initialJoinSubscription && !item?.managed ? config.draft.public_host : ''))
+  const [subscriptionHost, setSubscriptionHost] = useState(() => (initialJoinSubscription && !item?.managed ? defaultSubHost : ''))
   const [serverName, setServerName] = useState('')
   const [key] = useState(() => crypto.randomUUID()), { submit, busy } = useNodeCommand(config.draft.id)
   const source = sources.find(i => i.tag === sourceTag), protocol = action === 'create' ? source?.protocol : item?.protocol
@@ -55,7 +56,7 @@ export function ProtocolEditor({ config, item, action, stale, initialJoinSubscri
           <Checkbox id={`${id}-join-sub`} checked={joinSubscription} disabled={submitted || submit.isPending || !!item?.managed} onCheckedChange={v => {
             const next = v === true
             setJoinSubscription(next)
-            if (next && !subscriptionHost.trim() && config.draft.public_host) setSubscriptionHost(config.draft.public_host)
+            if (next && !subscriptionHost.trim() && defaultSubHost) setSubscriptionHost(defaultSubHost)
           }} className="mt-0.5" />
           <span>{item?.managed ? '已加入用户订阅（由 sbctl 自动分配用户密码与订阅）' : '加入用户订阅（生效后自动为同分组活跃用户下发密码并更新订阅）'}</span>
         </label>

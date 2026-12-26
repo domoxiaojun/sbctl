@@ -7,6 +7,24 @@ const key = (e: Entry) => `${e.node_id}/${e.inbound_id}`
 
 function intended(state: State, user: User): Entry[] {
   if (user.status === 'disabled') return []
+  if (user.active_endpoints && user.active_endpoints.length > 0) {
+    return user.active_endpoints.map(ep => {
+      const node = state.nodes.find(n => n.id === ep.node_id)
+      return {
+        node_id: ep.node_id,
+        node_name: ep.node_name || node?.name || ep.node_id,
+        inbound_id: ep.inbound_id,
+        tag: ep.tag,
+        protocol: ep.protocol,
+        client_name: `${ep.node_id}-${ep.protocol.toUpperCase()}`,
+        server: node?.public_host ?? `${ep.node_id}.example.invalid`,
+        port: ep.port,
+        sni: node?.public_host ?? `${ep.node_id}.example.invalid`,
+        alpn: ['anytls', 'tuic'].includes(ep.protocol) ? 'h3' : '',
+        credential_generation: 1,
+      }
+    })
+  }
   const nodes = new Set(state.authorizedNodes?.[user.id] ?? state.groups.filter(g => user.group_ids.includes(g.id)).flatMap(g => g.node_ids))
   const managed = new Set(['anytls', 'tuic', 'vless', 'vmess', 'trojan', 'hysteria2', 'shadowsocks'])
   return state.nodes.filter(n => nodes.has(n.id)).flatMap(n => n.inbounds.filter(i => i.active && managed.has(i.protocol)).map(i => ({

@@ -77,8 +77,12 @@ export function fixtures(now: number) {
       agent_version: agent_state === 'unregistered' ? '' : '1.14.4-sbctl.3',
       agent_last_seen: agent_state === 'unregistered' ? null : time(status === 'offline' ? 600 : 5),
       inbounds: [
-        { tag: 'anytls-in', protocol: 'anytls', port: 5443, active: true, started_at: new Date(now).toISOString(), upload_bytes: '0', download_bytes: '0' },
-        { tag: 'tuic-in', protocol: 'tuic', port: 4443, active: true, started_at: new Date(now).toISOString(), upload_bytes: '0', download_bytes: '0' },
+        { inbound_id: `inb_${id.replaceAll('-', '_')}_anytls`, tag: 'anytls-in', protocol: 'anytls', port: 5443, active: true, started_at: new Date(now).toISOString(), upload_bytes: '0', download_bytes: '0' },
+        { inbound_id: `inb_${id.replaceAll('-', '_')}_tuic`, tag: 'tuic-in', protocol: 'tuic', port: 4443, active: true, started_at: new Date(now).toISOString(), upload_bytes: '0', download_bytes: '0' },
+      ],
+      managed_endpoints: [
+        { inbound_id: `inb_${id.replaceAll('-', '_')}_anytls`, tag: 'anytls-in', protocol: 'anytls', port: 5443, server: `${id}.example.invalid`, sni: `${id}.example.invalid`, retiring: false, users_count: 0 },
+        { inbound_id: `inb_${id.replaceAll('-', '_')}_tuic`, tag: 'tuic-in', protocol: 'tuic', port: 4443, server: `${id}.example.invalid`, sni: `${id}.example.invalid`, retiring: false, users_count: 0 },
       ],
       quality: quality(status !== 'online', id === 'jp-05'),
     }
@@ -88,6 +92,20 @@ export function fixtures(now: number) {
   const users: Schema['User'][] = names.map((display_name, i) => {
     const group = groups[i % groups.length]
     const targetNodes = nodes.filter(n => group.node_ids.includes(n.id))
+    const activeEndpoints: Schema['UserActiveEndpoint'][] = i === 11 ? [] : targetNodes.flatMap(node =>
+      (node.managed_endpoints ?? []).map(ep => {
+        ep.users_count += 1
+        return {
+          node_id: node.id,
+          node_name: node.name,
+          inbound_id: ep.inbound_id,
+          tag: ep.tag,
+          protocol: ep.protocol,
+          port: ep.port,
+          verified: node.status !== 'offline',
+        }
+      }),
+    )
     targetNodes.forEach(node => {
       node.users_count += i === 11 ? 0 : 1
     })
@@ -97,7 +115,7 @@ export function fixtures(now: number) {
     const quotaUsed = (BigInt(quotaUpload) + BigInt(quotaDownload)).toString()
     const quotaUsedPercent = quotaLimit !== '0' ? Math.round(Number(BigInt(quotaUsed) * 10000n / BigInt(quotaLimit))) / 100 : 0
     const quotaState: Schema['User']['quota_state'] = quotaLimit === '0' ? 'unconfigured' : BigInt(quotaUsed) >= BigInt(quotaLimit) ? 'exceeded' : BigInt(quotaUsed) * 100n >= BigInt(quotaLimit) * 80n ? 'warning' : 'normal'
-    return { metadata_version: 0, archived: false, archived_at: null, expires_at: i === 4 ? new Date(now + 14 * 86400_000).toISOString() : null, quota_limit_bytes: quotaLimit, quota_upload_bytes: quotaUpload, quota_download_bytes: quotaDownload, quota_used_bytes: quotaUsed, quota_used_percent: quotaUsedPercent, quota_state: quotaState, subscription_generation: 1, id: `usr-${i + 1}`, display_name, note: ['个人使用', '团队成员', '测试设备'][i % 3], status: i === 11 ? 'disabled' : 'active', revision: 1, group_ids: [group.id], node_count: i === 11 ? 0 : targetNodes.length, subscription_state: i === 11 ? 'revoked' : 'published', created_at: time(86400 * (20 - i)), quality: quality(i === 7, i === 3) }
+    return { metadata_version: 0, archived: false, archived_at: null, expires_at: i === 4 ? new Date(now + 14 * 86400_000).toISOString() : null, quota_limit_bytes: quotaLimit, quota_upload_bytes: quotaUpload, quota_download_bytes: quotaDownload, quota_used_bytes: quotaUsed, quota_used_percent: quotaUsedPercent, quota_state: quotaState, subscription_generation: 1, id: `usr-${i + 1}`, display_name, note: ['个人使用', '团队成员', '测试设备'][i % 3], status: i === 11 ? 'disabled' : 'active', revision: 1, group_ids: [group.id], direct_grants: [], active_endpoints: activeEndpoints, node_count: i === 11 ? 0 : targetNodes.length, subscription_state: i === 11 ? 'revoked' : 'published', created_at: time(86400 * (20 - i)), quality: quality(i === 7, i === 3) }
   })
   const operations: Schema['Operation'][] = [{ id: 'op-demo-001', kind: 'disable_user', subject: '远山', user_id: 'usr-12', state: 'partial', created_at: time(300), targets: nodes.slice(0, 5).map((n, i) => ({ node_id: i === 4 ? 'hk-04' : n.id, name: i === 4 ? '中国香港 04' : n.name, state: i === 4 ? 'unreachable' : 'verified', message: i === 4 ? '等待管理链路恢复' : '旧凭证已撤销' })), subscription_state: 'revoked' }, { id: 'op-demo-002', kind: 'rotate_credentials', subject: 'Mia', user_id: 'usr-3', state: 'completed', created_at: time(2200), targets: nodes.slice(0, 6).map(n => ({ node_id: n.id, name: n.name, state: 'verified', message: '新凭证已验证' })), subscription_state: 'published' }, { id: 'op-demo-003', kind: 'create_user', subject: '周同学', user_id: 'usr-11', state: 'completed', created_at: time(3600), targets: nodes.slice(0, 6).map(n => ({ node_id: n.id, name: n.name, state: 'verified', message: '配置已应用并验证' })), subscription_state: 'published' }]
   const alerts: Schema['Alert'][] = [{ id: 'al-1', title: '远山仍有节点待撤销', description: '中国香港 04 的管理链路不可达，恢复后将优先执行撤销。', severity: 'high', state: 'open', node_id: 'hk-04', created_at: time(300) }, { id: 'al-2', title: '美国 03 管理链路失联', description: '保留最后已记录累计，当前节点状态需要确认。', severity: 'medium', state: 'open', node_id: 'us-03', created_at: time(1800) }, { id: 'al-3', title: '日本 05 存在历史统计缺口', description: '一次重启前的尾部流量无法量化，恢复采样不会清除此标记。', severity: 'info', state: 'open', node_id: 'jp-05', created_at: time(7200) }]

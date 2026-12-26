@@ -303,7 +303,16 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		if integer(d.Value("SELECT count(*) FROM users WHERE status<>'disabled'")) >= int64(c.Settings.MaxUsers) {
 			fail("USER_LIMIT", "已达到当前用户容量上限", 409)
 		}
-		nodes := targets(d, req.GroupIDs)
+		nodeRows, wantedByNode, orderedNodeIDs := resolveSelectionTargets(d, req.GroupIDs, req.Endpoints, true)
+		nodes := []M{}
+		for _, nid := range orderedNodeIDs {
+			if len(wantedByNode[nid]) > 0 {
+				nodes = append(nodes, nodeRows[nid])
+			}
+		}
+		if len(nodes) == 0 {
+			fail("GRANT_EMPTY", "所选节点或分组没有通过当前配置验证的授权入口")
+		}
 		for _, n := range nodes {
 			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", n["id"])) > 0 {
 				fail("NODE_BUSY", "所选节点正在更新管理配置，请稍后添加用户", 409)
@@ -322,14 +331,18 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		for _, g := range unique(req.GroupIDs) {
 			d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)
 		}
+		for _, ep := range req.Endpoints {
+			d.Exec("INSERT INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", uid, ep.NodeID, ep.InboundID)
+		}
 		nodeIDs := []string{}
 		for _, n := range nodes {
-			nodeIDs = append(nodeIDs, str(n["id"]))
-			endpoints := grantableEndpoints(d, n)
+			nid := str(n["id"])
+			nodeIDs = append(nodeIDs, nid)
+			endpoints := sortedEndpointSlice(wantedByNode[nid])
 			for _, ep := range endpoints {
 				var old M
 				if imported != nil {
-					v := mapping(imported[str(n["id"])])[ep.InboundID]
+					v := mapping(imported[nid])[ep.InboundID]
 					protocolCount := 0
 					for _, candidate := range endpoints {
 						if candidate.Protocol == ep.Protocol {
@@ -337,7 +350,7 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 						}
 					}
 					if v == nil && protocolCount == 1 {
-						v = mapping(imported[str(n["id"])])[ep.Protocol]
+						v = mapping(imported[nid])[ep.Protocol]
 					}
 					if v == nil {
 						fail("IMPORT_INCOMPLETE", "导入缺少节点协议凭据")
@@ -524,13 +537,9 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		if integer(d.Value("SELECT count(*) FROM users WHERE status<>'disabled'")) >= int64(c.Settings.MaxUsers) {
 			fail("USER_LIMIT", "已达到当前用户容量上限", 409)
 		}
-		groups := []string{}
-		for _, g := range d.Rows("SELECT group_id FROM grants WHERE user_id=?", user) {
-			groups = append(groups, str(g["group_id"]))
-		}
-		nodes := targets(d, groups)
-		for _, n := range nodes {
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", n["id"])) > 0 {
+		nodeRows, wantedByNode, orderedNodeIDs := resolveUserSavedTargets(d, user, false)
+		for _, nid := range orderedNodeIDs {
+			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", nid)) > 0 {
 				fail("NODE_BUSY", "所选节点正在更新管理配置，请稍后重新启用", 409)
 			}
 		}
@@ -541,10 +550,10 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		}
 		d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=?", user)
 		nodeIDs := []string{}
-		for _, n := range nodes {
-			nodeIDs = append(nodeIDs, str(n["id"]))
-			endpoints := grantableEndpoints(d, n)
-			for _, ep := range endpoints {
+		for _, nid := range orderedNodeIDs {
+			n := nodeRows[nid]
+			nodeIDs = append(nodeIDs, nid)
+			for _, ep := range sortedEndpointSlice(wantedByNode[nid]) {
 				c.credential(d, user, n, ep, nil)
 			}
 		}

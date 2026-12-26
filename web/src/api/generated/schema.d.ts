@@ -1133,6 +1133,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/{id}/inbounds/{inboundId}/users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Authorized Users For Node Inbound */
+        post: operations["post__nodes__id__inbounds__inboundId__users"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/{id}/tls-check": {
         parameters: {
             query?: never;
@@ -1259,7 +1276,9 @@ export interface components {
              */
             note: string;
             /** Group Ids */
-            group_ids: string[];
+            group_ids?: string[];
+            /** Direct Endpoints */
+            endpoints?: components["schemas"]["EndpointGrant"][];
             /** Expires At */
             expires_at?: string | null;
             /** Quota Limit Bytes */
@@ -1334,6 +1353,7 @@ export interface components {
             users_count: number;
             quality: components["schemas"]["Quality"];
             inbounds: components["schemas"]["NodeInbound"][];
+            managed_endpoints?: components["schemas"]["NodeManagedEndpoint"][];
             inbound_upload_bytes: string;
             inbound_download_bytes: string;
             outbounds: components["schemas"]["NodeOutbound"][];
@@ -1594,6 +1614,10 @@ export interface components {
             revision: number;
             /** Group Ids */
             group_ids: string[];
+            /** Direct Grants */
+            direct_grants?: components["schemas"]["EndpointGrant"][];
+            /** Active Endpoints */
+            active_endpoints?: components["schemas"]["UserActiveEndpoint"][];
             /** Node Count */
             node_count: number;
             /**
@@ -1774,13 +1798,58 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        EndpointGrant: {
+            node_id: string;
+            inbound_id: string;
+        };
+        NodeManagedEndpoint: {
+            inbound_id: string;
+            tag: string;
+            protocol: string;
+            port: number;
+            server: string;
+            sni: string;
+            retiring: boolean;
+            users_count: number;
+        };
+        UserActiveEndpoint: {
+            node_id: string;
+            node_name: string;
+            inbound_id: string;
+            tag: string;
+            protocol: string;
+            port: number;
+            verified: boolean;
+        };
+        GrantEndpointSummary: {
+            node_id: string;
+            node_name: string;
+            inbound_id: string;
+            tag: string;
+            protocol: string;
+            port: number;
+        };
+        UpdateInboundUsersInput: {
+            add_user_ids?: string[];
+            remove_user_ids?: string[];
+            reason?: string;
+        };
+        UpdateInboundUsersResult: {
+            node_id: string;
+            inbound_id: string;
+            added_users: number;
+            removed_users: number;
+            operation_ids: string[];
+        };
         GrantSelection: {
             revision: number;
-            group_ids: string[];
+            group_ids?: string[];
+            endpoints?: components["schemas"]["EndpointGrant"][];
         };
         UpdateGrants: {
             revision: number;
-            group_ids: string[];
+            group_ids?: string[];
+            endpoints?: components["schemas"]["EndpointGrant"][];
             reason: string;
             preview_hash: string;
         };
@@ -1791,9 +1860,13 @@ export interface components {
         GrantPreview: {
             revision: number;
             group_ids: string[];
+            endpoints?: components["schemas"]["EndpointGrant"][];
             added: components["schemas"]["GrantNode"][];
             retained: components["schemas"]["GrantNode"][];
             removed: components["schemas"]["GrantNode"][];
+            added_endpoints?: components["schemas"]["GrantEndpointSummary"][];
+            retained_endpoints?: components["schemas"]["GrantEndpointSummary"][];
+            removed_endpoints?: components["schemas"]["GrantEndpointSummary"][];
             changed: boolean;
             preview_hash: string;
         };
@@ -2706,7 +2779,8 @@ export interface components {
         };
         BatchCreateUsersInput: {
             users: components["schemas"]["BatchUserItem"][];
-            group_ids: string[];
+            group_ids?: string[];
+            endpoints?: components["schemas"]["EndpointGrant"][];
             expires_at?: string | null;
             quota_limit_bytes?: string;
             quota_reset_day?: number;
@@ -7086,6 +7160,71 @@ export interface operations {
                 };
             };
             /** @description Unprocessable Content */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__inbounds__inboundId__users: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                inboundId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateInboundUsersInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateInboundUsersResult"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Validation Error */
             422: {
                 headers: {
                     [name: string]: unknown;

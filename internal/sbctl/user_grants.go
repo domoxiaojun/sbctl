@@ -3,28 +3,193 @@ package sbctl
 import (
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
 type GrantSelection struct {
-	Revision *int64   `json:"revision"`
-	GroupIDs []string `json:"group_ids"`
+	Revision  *int64          `json:"revision"`
+	GroupIDs  []string        `json:"group_ids,omitempty"`
+	Endpoints []EndpointGrant `json:"endpoints,omitempty"`
+}
+
+func normalizeEndpointGrants(in []EndpointGrant) []EndpointGrant {
+	if len(in) == 0 {
+		return []EndpointGrant{}
+	}
+	wildcards := map[string]bool{}
+	cleaned := make([]EndpointGrant, 0, len(in))
+	for _, item := range in {
+		nid := strings.TrimSpace(item.NodeID)
+		iid := strings.TrimSpace(item.InboundID)
+		if iid == "" {
+			iid = "*"
+		}
+		validIdentity(nid)
+		if iid != "*" {
+			validIdentity(iid)
+		} else {
+			wildcards[nid] = true
+		}
+		cleaned = append(cleaned, EndpointGrant{NodeID: nid, InboundID: iid})
+	}
+	seen := map[string]bool{}
+	out := make([]EndpointGrant, 0, len(cleaned))
+	for _, item := range cleaned {
+		if wildcards[item.NodeID] && item.InboundID != "*" {
+			continue
+		}
+		k := item.NodeID + "\x00" + item.InboundID
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].NodeID != out[j].NodeID {
+			return out[i].NodeID < out[j].NodeID
+		}
+		return out[i].InboundID < out[j].InboundID
+	})
+	return out
 }
 
 func (g *GrantSelection) Validate() {
-	if g.Revision == nil || *g.Revision < 0 || len(g.GroupIDs) < 1 || len(g.GroupIDs) > 100 {
-		fail("INVALID_REQUEST", "请选择节点组并提供当前用户版本；停止全部访问请使用禁用用户", 422)
+	if g.Revision == nil || *g.Revision < 0 || len(g.GroupIDs)+len(g.Endpoints) < 1 || len(g.GroupIDs) > 100 || len(g.Endpoints) > 2000 {
+		fail("INVALID_REQUEST", "请选择节点组或节点协议并提供当前用户版本；停止全部访问请使用禁用用户", 422)
 	}
 	for _, id := range g.GroupIDs {
 		validIdentity(id)
 	}
 	g.GroupIDs = unique(g.GroupIDs)
+	g.Endpoints = normalizeEndpointGrants(g.Endpoints)
 }
 
 type UpdateGrants struct {
 	GrantSelection
 	Reason      string `json:"reason"`
 	PreviewHash string `json:"preview_hash"`
+}
+
+func loadUserDirectGrants(d *DB, user string) []EndpointGrant {
+	rows := d.Rows("SELECT node_id,inbound_id FROM user_inbound_grants WHERE user_id=? ORDER BY node_id,inbound_id", user)
+	out := make([]EndpointGrant, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, EndpointGrant{NodeID: str(r["node_id"]), InboundID: str(r["inbound_id"])})
+	}
+	return out
+}
+
+func resolveSelectionTargets(d *DB, groupIDs []string, direct []EndpointGrant, strict bool) (map[string]M, map[string]map[string]Endpoint, []string) {
+	nodeRows := map[string]M{}
+	wantedByNode := map[string]map[string]Endpoint{}
+	if len(groupIDs) > 0 {
+		for _, n := range groupNodes(d, groupIDs) {
+			id := str(n["id"])
+			nodeRows[id] = n
+			if wantedByNode[id] == nil {
+				wantedByNode[id] = map[string]Endpoint{}
+			}
+			for _, ep := range grantableEndpoints(d, n) {
+				wantedByNode[id][ep.InboundID] = ep
+			}
+		}
+	}
+	for _, g := range direct {
+		n := nodeRows[g.NodeID]
+		if n == nil {
+			n = d.One("SELECT * FROM nodes WHERE id=?", g.NodeID)
+			if n == nil {
+				if strict {
+					fail("NODE_UNKNOWN", "所选节点不存在: "+g.NodeID, 404)
+				}
+				continue
+			}
+			if integer(n["enabled"]) == 0 {
+				if strict {
+					fail("NODE_DISABLED", "所选节点已暂停，无法授权: "+str(n["name"]), 409)
+				}
+				continue
+			}
+			nodeRows[g.NodeID] = n
+		}
+		if wantedByNode[g.NodeID] == nil {
+			wantedByNode[g.NodeID] = map[string]Endpoint{}
+		}
+		eligible := grantableEndpoints(d, n)
+		if g.InboundID == "*" {
+			if strict && len(eligible) == 0 {
+				fail("GRANT_EMPTY", "所选节点暂无已加入订阅的可授权协议入口: "+str(n["name"]), 409)
+			}
+			for _, ep := range eligible {
+				wantedByNode[g.NodeID][ep.InboundID] = ep
+			}
+			continue
+		}
+		found := false
+		for _, ep := range eligible {
+			if ep.InboundID == g.InboundID {
+				wantedByNode[g.NodeID][ep.InboundID] = ep
+				found = true
+				break
+			}
+		}
+		if !found && strict {
+			fail("INBOUND_UNKNOWN", "所选协议入口不存在、未加入订阅或正在退役: "+g.InboundID, 409)
+		}
+	}
+	ordered := make([]string, 0, len(nodeRows))
+	for id := range nodeRows {
+		ordered = append(ordered, id)
+	}
+	sort.Strings(ordered)
+	return nodeRows, wantedByNode, ordered
+}
+
+func resolveUserSavedTargets(d *DB, user string, strict bool) (map[string]M, map[string]map[string]Endpoint, []string) {
+	groups := []string{}
+	for _, g := range d.Rows("SELECT group_id FROM grants WHERE user_id=? ORDER BY group_id", user) {
+		groups = append(groups, str(g["group_id"]))
+	}
+	direct := loadUserDirectGrants(d, user)
+	if len(groups) == 0 && len(direct) == 0 {
+		fail("GRANT_EMPTY", "用户暂无可用节点组或直授节点")
+	}
+	nodeRows, wantedByNode, ordered := resolveSelectionTargets(d, groups, direct, strict)
+	filtered := make([]string, 0, len(ordered))
+	for _, id := range ordered {
+		if len(wantedByNode[id]) > 0 {
+			filtered = append(filtered, id)
+		} else {
+			delete(nodeRows, id)
+			delete(wantedByNode, id)
+		}
+	}
+	if len(filtered) == 0 {
+		fail("GRANT_EMPTY", "所选节点或分组没有通过当前配置验证的授权入口")
+	}
+	return nodeRows, wantedByNode, filtered
+}
+
+func endpointSummary(nodeID, nodeName string, ep Endpoint) M {
+	return M{
+		"node_id":    nodeID,
+		"node_name":  nodeName,
+		"inbound_id": ep.InboundID,
+		"tag":        ep.Tag,
+		"protocol":   ep.Protocol,
+		"port":       ep.Port,
+	}
+}
+
+func sortedEndpointSlice(eps map[string]Endpoint) []Endpoint {
+	out := make([]Endpoint, 0, len(eps))
+	for _, ep := range eps {
+		out = append(out, ep)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].InboundID < out[j].InboundID })
+	return out
 }
 
 // The preview is derived from actual credentials, not the previous group union:
@@ -40,49 +205,100 @@ func grantPreview(d *DB, user string, selection GrantSelection) M {
 	if u["status"] == "disabled" {
 		fail("USER_DISABLED", "请先重新启用用户，再调整授权", 409)
 	}
-	nodes := groupNodes(d, selection.GroupIDs)
-	wanted, active, pending := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	nodeRows, wantedByNode, orderedNodeIDs := resolveSelectionTargets(d, selection.GroupIDs, selection.Endpoints, true)
+	activeNodes, pending := map[string]bool{}, map[string]bool{}
 	assigned := map[string]bool{}
 	credentials := d.Rows("SELECT id,node_id,inbound_id,protocol,generation FROM credentials WHERE user_id=? AND revoked=0 ORDER BY id", user)
 	for _, r := range credentials {
-		active[str(r["node_id"])] = true
-		assigned[str(r["node_id"])+"/"+str(r["inbound_id"])] = true
+		nid := str(r["node_id"])
+		activeNodes[nid] = true
+		assigned[nid+"/"+str(r["inbound_id"])] = true
 	}
 	for _, r := range d.Rows("SELECT DISTINCT b.node_id FROM outbox b JOIN operations o ON o.id=b.operation_id WHERE o.user_id=? AND b.state<>'done'", user) {
 		pending[str(r["node_id"])] = true
 	}
-	added, retained, removed := []M{}, []M{}, []M{}
-	bindings := []M{}
-	for _, n := range nodes {
+
+	allNodes := map[string]M{}
+	allEndpointsByNode := map[string]map[string]Endpoint{}
+	orderedAllNodes := []string{}
+	for _, n := range d.Rows("SELECT id,name,endpoints_json FROM nodes ORDER BY id") {
 		id := str(n["id"])
-		wanted[id] = true
-		item := pick(n, "id", "name")
-		missing := false
-		eligible := grantableEndpoints(d, n)
-		for _, endpoint := range eligible {
-			missing = missing || !assigned[id+"/"+endpoint.InboundID]
+		allNodes[id] = n
+		orderedAllNodes = append(orderedAllNodes, id)
+		epMap := map[string]Endpoint{}
+		for _, ep := range decodeEndpoints(n["endpoints_json"]) {
+			epMap[ep.InboundID] = ep
 		}
-		if missing {
+		allEndpointsByNode[id] = epMap
+	}
+
+	added, retained, removed := []M{}, []M{}, []M{}
+	addedEndpoints, retainedEndpoints, removedEndpoints := []M{}, []M{}, []M{}
+	bindings := []M{}
+	for _, id := range orderedNodeIDs {
+		n := nodeRows[id]
+		nodeName := str(n["name"])
+		item := pick(n, "id", "name")
+		wantedEps := sortedEndpointSlice(wantedByNode[id])
+		hasAdded := false
+		hasRetained := false
+		for _, ep := range wantedEps {
+			if !assigned[id+"/"+ep.InboundID] {
+				hasAdded = true
+				addedEndpoints = append(addedEndpoints, endpointSummary(id, nodeName, ep))
+			} else {
+				hasRetained = true
+				retainedEndpoints = append(retainedEndpoints, endpointSummary(id, nodeName, ep))
+			}
+		}
+		if hasAdded {
 			added = append(added, item)
-		} else if active[id] {
+		} else if hasRetained {
 			retained = append(retained, item)
 		}
 		binding := pick(n, "id", "endpoints_json", "template_hash", "image_digest")
-		binding["eligible"] = eligible
+		binding["eligible"] = wantedEps
 		bindings = append(bindings, binding)
 	}
-	for _, n := range d.Rows("SELECT id,name FROM nodes ORDER BY id") {
-		id := str(n["id"])
-		if !wanted[id] && (active[id] || pending[id]) {
-			removed = append(removed, n)
+
+	removedNodeSet := map[string]bool{}
+	for _, r := range credentials {
+		nid := str(r["node_id"])
+		iid := str(r["inbound_id"])
+		if _, ok := wantedByNode[nid][iid]; !ok {
+			removedNodeSet[nid] = true
+			nodeName := str(allNodes[nid]["name"])
+			ep, ok := allEndpointsByNode[nid][iid]
+			if !ok {
+				ep = Endpoint{InboundID: iid, Protocol: str(r["protocol"]), Tag: iid}
+			}
+			removedEndpoints = append(removedEndpoints, endpointSummary(nid, nodeName, ep))
 		}
 	}
+	for _, id := range orderedAllNodes {
+		hasWanted := len(wantedByNode[id]) > 0
+		if removedNodeSet[id] || (!hasWanted && (activeNodes[id] || pending[id])) {
+			removed = append(removed, pick(allNodes[id], "id", "name"))
+		}
+	}
+
 	groups := []string{}
 	for _, r := range d.Rows("SELECT group_id FROM grants WHERE user_id=? ORDER BY group_id", user) {
 		groups = append(groups, str(r["group_id"]))
 	}
-	out := M{"revision": u["revision"], "group_ids": selection.GroupIDs, "added": added, "retained": retained, "removed": removed,
-		"changed": digest(groups) != digest(selection.GroupIDs) || len(added) > 0 || len(removed) > 0}
+	oldDirect := loadUserDirectGrants(d, user)
+	out := M{
+		"revision":           u["revision"],
+		"group_ids":          selection.GroupIDs,
+		"endpoints":          selection.Endpoints,
+		"added":              added,
+		"retained":           retained,
+		"removed":            removed,
+		"added_endpoints":    addedEndpoints,
+		"retained_endpoints": retainedEndpoints,
+		"removed_endpoints":  removedEndpoints,
+		"changed":            digest(groups) != digest(selection.GroupIDs) || digest(oldDirect) != digest(selection.Endpoints) || len(added) > 0 || len(removed) > 0 || len(addedEndpoints) > 0 || len(removedEndpoints) > 0,
+	}
 	out["preview_hash"] = digest(M{"user_id": user, "preview": out, "credentials": credentials, "bindings": bindings})
 	return out
 }
@@ -124,17 +340,27 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 				}
 			}
 		}
-		for _, n := range preview["removed"].([]M) {
-			for _, r := range d.Rows("SELECT id,fingerprint FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", user, n["id"]) {
-				d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", n["id"], r["fingerprint"], r["id"], now())
+		nodeRows, wantedByNode, orderedNodeIDs := resolveSelectionTargets(d, req.GroupIDs, req.Endpoints, true)
+		revokedNodes := map[string]bool{}
+		for _, r := range d.Rows("SELECT id,node_id,inbound_id,fingerprint FROM credentials WHERE user_id=? AND revoked=0", user) {
+			nid := str(r["node_id"])
+			iid := str(r["inbound_id"])
+			if _, keep := wantedByNode[nid][iid]; !keep {
+				d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", nid, r["fingerprint"], r["id"], now())
+				d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE id=?", r["id"])
+				revokedNodes[nid] = true
+				nodeIDs = append(nodeIDs, nid)
 			}
-			d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=? AND node_id=?", user, n["id"])
 		}
-		for _, n := range preview["added"].([]M) {
-			endpoints := grantableEndpoints(d, d.One("SELECT * FROM nodes WHERE id=?", n["id"]))
-			for _, e := range endpoints {
-				if d.One("SELECT 1 FROM credentials WHERE user_id=? AND node_id=? AND inbound_id=? AND revoked=0", user, n["id"], e.InboundID) == nil {
-					c.credential(d, user, n, e, nil)
+		for _, n := range preview["removed"].([]M) {
+			revokedNodes[str(n["id"])] = true
+		}
+		for _, nid := range orderedNodeIDs {
+			node := nodeRows[nid]
+			for _, ep := range sortedEndpointSlice(wantedByNode[nid]) {
+				if d.One("SELECT 1 FROM credentials WHERE user_id=? AND node_id=? AND inbound_id=? AND revoked=0", user, nid, ep.InboundID) == nil {
+					c.credential(d, user, node, ep, nil)
+					nodeIDs = append(nodeIDs, nid)
 				}
 			}
 		}
@@ -142,13 +368,21 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 		for _, g := range req.GroupIDs {
 			d.Exec("INSERT INTO grants VALUES (?,?)", user, g)
 		}
+		d.Exec("DELETE FROM user_inbound_grants WHERE user_id=?", user)
+		for _, ep := range req.Endpoints {
+			d.Exec("INSERT INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", user, ep.NodeID, ep.InboundID)
+		}
 		d.Exec("UPDATE users SET revision=revision+1,status='provisioning' WHERE id=?", user)
 		d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", user)
-		id := operation(d, "update_grants", user, str(d.Value("SELECT display_name FROM users WHERE id=?", user)), nodeIDs, 10)
+		id := operation(d, "update_grants", user, str(d.Value("SELECT display_name FROM users WHERE id=?", user)), unique(nodeIDs), 10)
 		// Removals are scheduled ahead of additions, including across operations.
-		for _, n := range preview["removed"].([]M) {
-			d.Exec("UPDATE outbox SET priority=100 WHERE operation_id=? AND node_id=?", id, n["id"])
-			d.Exec("UPDATE operation_targets SET message='等待撤销访问权限' WHERE operation_id=? AND node_id=?", id, n["id"])
+		for nid := range revokedNodes {
+			d.Exec("UPDATE outbox SET priority=100 WHERE operation_id=? AND node_id=?", id, nid)
+			msg := "等待撤销访问权限"
+			if len(wantedByNode[nid]) > 0 {
+				msg = "等待更新节点入口权限"
+			}
+			d.Exec("UPDATE operation_targets SET message=? WHERE operation_id=? AND node_id=?", msg, id, nid)
 		}
 		result = M{"operation_id": id}
 		c.remember(d, actor, key, path, req, result, 202, false)
@@ -159,6 +393,176 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 	c.RefreshSubscription(user)
 	c.hub().NotifyWork()
 	return result
+}
+
+type UpdateInboundUsersInput struct {
+	AddUserIDs    []string `json:"add_user_ids,omitempty"`
+	RemoveUserIDs []string `json:"remove_user_ids,omitempty"`
+	Reason        string   `json:"reason,omitempty"`
+}
+
+func (u *UpdateInboundUsersInput) Validate() {
+	if len(u.AddUserIDs)+len(u.RemoveUserIDs) < 1 || len(u.AddUserIDs) > 200 || len(u.RemoveUserIDs) > 200 {
+		fail("INVALID_REQUEST", "请至少选择一位需要添加或移除的用户（单次最多 200 位）", 422)
+	}
+	for _, id := range u.AddUserIDs {
+		validIdentity(id)
+	}
+	for _, id := range u.RemoveUserIDs {
+		validIdentity(id)
+	}
+	u.AddUserIDs = unique(u.AddUserIDs)
+	u.RemoveUserIDs = unique(u.RemoveUserIDs)
+	addSet := map[string]bool{}
+	for _, id := range u.AddUserIDs {
+		addSet[id] = true
+	}
+	for _, id := range u.RemoveUserIDs {
+		if addSet[id] {
+			fail("INVALID_REQUEST", "同一用户不能同时出现在添加和移除列表中", 422)
+		}
+	}
+	u.Reason = validateLifecycleReason(u.Reason, "在协议入口调整授权用户")
+}
+
+// UpdateInboundUsers directly adds or removes users on a specific managed
+// inbound of a node. When removing a user whose access to the inbound came from
+// a group or whole-node grant, the user's remaining access from that group or
+// node is materialized into explicit per-inbound grants so unrelated protocols
+// and nodes remain undisturbed.
+func (c *Control) UpdateInboundUsers(actor, key, nodeID, inboundID string, req UpdateInboundUsersInput) M {
+	validIdentity(nodeID)
+	validIdentity(inboundID)
+	req.Validate()
+	path := "/nodes/" + nodeID + "/inbounds/" + inboundID + "/users"
+	var out M
+	var affected []string
+	replayed := false
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if out = c.replay(d, actor, key, path, req); out != nil {
+			replayed = true
+			return
+		}
+		node := d.One("SELECT * FROM nodes WHERE id=?", nodeID)
+		if node == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		if integer(node["enabled"]) == 0 {
+			fail("NODE_DISABLED", "节点已暂停，请先恢复启用再管理协议用户", 409)
+		}
+		if hasMutatingNodeJob(d, nodeID) {
+			fail("NODE_BUSY", "目标节点正在更新管理配置，请稍后再试", 409)
+		}
+		var targetEndpoint *Endpoint
+		for _, ep := range grantableEndpoints(d, node) {
+			if ep.InboundID == inboundID {
+				copyEp := ep
+				targetEndpoint = &copyEp
+				break
+			}
+		}
+		if targetEndpoint == nil {
+			fail("INBOUND_NOT_GRANTABLE", "该协议入口尚未加入订阅托管、不存在或正在退役", 409)
+		}
+
+		opIDs := []string{}
+		addedCount := 0
+		removedCount := 0
+
+		for _, uid := range req.AddUserIDs {
+			u := d.One("SELECT u.*,m.archived_at FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", uid)
+			if u == nil {
+				fail("NOT_FOUND", "用户不存在: "+uid, 404)
+			}
+			if u["archived_at"] != nil {
+				fail("USER_ARCHIVED", "用户已归档，无法授权: "+str(u["display_name"]), 409)
+			}
+			if str(u["status"]) == "disabled" {
+				fail("USER_DISABLED", "用户已禁用，请先重新启用后再授权: "+str(u["display_name"]), 409)
+			}
+			// Record direct grant unless already covered by a whole-node wildcard.
+			if d.One("SELECT 1 FROM user_inbound_grants WHERE user_id=? AND node_id=? AND inbound_id='*'", uid, nodeID) == nil {
+				d.Exec("INSERT OR IGNORE INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", uid, nodeID, inboundID)
+			}
+			if d.One("SELECT 1 FROM credentials WHERE user_id=? AND node_id=? AND inbound_id=? AND revoked=0", uid, nodeID, inboundID) == nil {
+				c.credential(d, uid, node, *targetEndpoint, nil)
+				d.Exec("UPDATE users SET revision=revision+1,status='provisioning' WHERE id=?", uid)
+				d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", uid)
+				opID := operation(d, "update_grants", uid, str(u["display_name"]), []string{nodeID}, 10)
+				opIDs = append(opIDs, opID)
+				affected = append(affected, uid)
+				addedCount++
+				audit(d, actor, "update_grants", uid, fmt.Sprintf("%s（新增 %s / %s）", req.Reason, str(node["name"]), targetEndpoint.Tag))
+			}
+		}
+
+		for _, uid := range req.RemoveUserIDs {
+			u := d.One("SELECT * FROM users WHERE id=?", uid)
+			if u == nil {
+				fail("NOT_FOUND", "用户不存在: "+uid, 404)
+			}
+			coveringGroups := d.Rows("SELECT g.group_id FROM grants g JOIN group_nodes gn ON gn.group_id=g.group_id WHERE g.user_id=? AND gn.node_id=?", uid, nodeID)
+			hasWildcard := d.One("SELECT 1 FROM user_inbound_grants WHERE user_id=? AND node_id=? AND inbound_id='*'", uid, nodeID) != nil
+			if len(coveringGroups) > 0 || hasWildcard {
+				groupIDsToExpand := make([]string, 0, len(coveringGroups))
+				for _, cg := range coveringGroups {
+					groupIDsToExpand = append(groupIDsToExpand, str(cg["group_id"]))
+				}
+				directToExpand := []EndpointGrant{}
+				if hasWildcard {
+					directToExpand = append(directToExpand, EndpointGrant{NodeID: nodeID, InboundID: "*"})
+				}
+				_, expandedWanted, _ := resolveSelectionTargets(d, groupIDsToExpand, directToExpand, false)
+				for nid, eps := range expandedWanted {
+					for iid := range eps {
+						if nid == nodeID && iid == inboundID {
+							continue
+						}
+						d.Exec("INSERT OR IGNORE INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", uid, nid, iid)
+					}
+				}
+				for _, gid := range groupIDsToExpand {
+					d.Exec("DELETE FROM grants WHERE user_id=? AND group_id=?", uid, gid)
+				}
+				if hasWildcard {
+					d.Exec("DELETE FROM user_inbound_grants WHERE user_id=? AND node_id=? AND inbound_id='*'", uid, nodeID)
+				}
+			}
+			d.Exec("DELETE FROM user_inbound_grants WHERE user_id=? AND node_id=? AND inbound_id=?", uid, nodeID, inboundID)
+
+			creds := d.Rows("SELECT id,fingerprint FROM credentials WHERE user_id=? AND node_id=? AND inbound_id=? AND revoked=0", uid, nodeID, inboundID)
+			if len(creds) > 0 {
+				for _, cr := range creds {
+					d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", nodeID, cr["fingerprint"], cr["id"], now())
+					d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE id=?", cr["id"])
+				}
+				if str(u["status"]) != "disabled" {
+					d.Exec("UPDATE users SET revision=revision+1,status='provisioning' WHERE id=?", uid)
+					d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", uid)
+				}
+				opID := operation(d, "update_grants", uid, str(u["display_name"]), []string{nodeID}, 100)
+				d.Exec("UPDATE operation_targets SET message='等待撤销该协议入口权限' WHERE operation_id=? AND node_id=?", opID, nodeID)
+				opIDs = append(opIDs, opID)
+				affected = append(affected, uid)
+				removedCount++
+				audit(d, actor, "update_grants", uid, fmt.Sprintf("%s（移除 %s / %s）", req.Reason, str(node["name"]), targetEndpoint.Tag))
+			}
+		}
+
+		out = M{
+			"node_id":       nodeID,
+			"inbound_id":    inboundID,
+			"added_users":   addedCount,
+			"removed_users": removedCount,
+			"operation_ids": opIDs,
+		}
+		c.remember(d, actor, key, path, req, out, 200, false)
+		audit(d, actor, "update_inbound_users", nodeID, fmt.Sprintf("入口 %s 新增 %d 位、移除 %d 位用户", targetEndpoint.Tag, addedCount, removedCount))
+	})
+	if !replayed {
+		c.refreshAffectedUsers(unique(affected))
+	}
+	return out
 }
 
 // Stage index mutations only after the user's SQL changes have succeeded.

@@ -584,19 +584,14 @@ func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int) {
 			if integer(d.Value("SELECT count(*) FROM users WHERE status<>'disabled'")) >= int64(c.Settings.MaxUsers) {
 				return
 			}
-			groups := []string{}
-			for _, g := range d.Rows("SELECT group_id FROM grants WHERE user_id=?", user) {
-				groups = append(groups, str(g["group_id"]))
-			}
-			if len(groups) == 0 {
+			var nodeRows map[string]M
+			var wantedByNode map[string]map[string]Endpoint
+			var orderedNodeIDs []string
+			if err := Attempt(func() { nodeRows, wantedByNode, orderedNodeIDs = resolveUserSavedTargets(d, user, false) }); err != nil || len(orderedNodeIDs) == 0 {
 				return
 			}
-			var nodes []M
-			if err := Attempt(func() { nodes = targets(d, groups) }); err != nil || len(nodes) == 0 {
-				return
-			}
-			for _, n := range nodes {
-				if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", n["id"])) > 0 {
+			for _, nid := range orderedNodeIDs {
+				if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", nid)) > 0 {
 					return
 				}
 			}
@@ -605,9 +600,10 @@ func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int) {
 			}
 			d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=?", user)
 			nodeIDs := []string{}
-			for _, n := range nodes {
-				nodeIDs = append(nodeIDs, str(n["id"]))
-				for _, ep := range grantableEndpoints(d, n) {
+			for _, nid := range orderedNodeIDs {
+				n := nodeRows[nid]
+				nodeIDs = append(nodeIDs, nid)
+				for _, ep := range sortedEndpointSlice(wantedByNode[nid]) {
 					c.credential(d, user, n, ep, nil)
 				}
 			}

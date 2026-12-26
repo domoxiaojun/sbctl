@@ -1,8 +1,8 @@
 import { useId, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { Descriptions, Progress, Tag } from 'antd'
-import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react'
+import { Descriptions, Empty, Progress, Tag } from 'antd'
+import { ArrowLeft, ArrowRight, ArrowUpRight, ChevronRight, Server } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, User } from '@/api/types'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
@@ -11,6 +11,7 @@ import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { CreateUserButton, DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { BatchCreateUsersButton, BatchEditUsersButton } from '@/components/business/user-batch'
 import { UserGrantsButton } from '@/components/business/user-grants'
+import { grantableNodeEndpoints, unmanagedProxyInboundsCount, useAllNodesForGrants } from '@/lib/grants'
 import { UserSubscriptionAccess } from '@/components/business/user-subscription-access'
 import { QuickSubscriptionButton, SubscriptionDelivery } from '@/components/business/subscription-delivery'
 import { StatusBadge } from '@/components/business/status'
@@ -161,51 +162,173 @@ export function UsersPage() {
   </>
 }
 
+function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean }) {
+  const titleId = useId()
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
+  const nodesQuery = useAllNodesForGrants(!user.archived)
+  const activeEndpoints = user.active_endpoints ?? []
+
+  const groupedActive = new Map<string, { node_id: string; node_name: string; items: typeof activeEndpoints }>()
+  for (const ep of activeEndpoints) {
+    const bucket = groupedActive.get(ep.node_id) ?? { node_id: ep.node_id, node_name: ep.node_name, items: [] }
+    bucket.items.push(ep)
+    groupedActive.set(ep.node_id, bucket)
+  }
+
+  // Surface nodes that belong to the user's granted groups yet currently have 0 managed protocols.
+  const groupNodeIds = new Set(
+    (groupsQuery.data ?? [])
+      .filter(g => user.group_ids.includes(g.id))
+      .flatMap(g => g.node_ids),
+  )
+  const emptyGroupNodes = (nodesQuery.data ?? []).filter(n =>
+    groupNodeIds.has(n.id) &&
+    n.enabled !== false &&
+    !groupedActive.has(n.id) &&
+    grantableNodeEndpoints(n).length === 0,
+  )
+
+  return (
+    <section className="panel p-4 sm:p-5 space-y-4" aria-labelledby={titleId}>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 id={titleId}>已授权节点与协议</h2>
+          <p className="mt-1 text-xs text-muted-foreground">
+            当前生效 {groupedActive.size} 台节点 · {activeEndpoints.length} 个协议入口（支持按单节点或单个协议精细增删）。
+          </p>
+        </div>
+        {!stale && !user.archived && (
+          user.status === 'disabled'
+            ? <EnableUserButton user={user} />
+            : <UserGrantsButton user={user} label="编辑节点与协议" variant="default" size="sm" />
+        )}
+      </div>
+
+      {groupedActive.size > 0 || emptyGroupNodes.length > 0 ? (
+        <div className="grid gap-3 md:grid-cols-2">
+          {[...groupedActive.values()].map(group => {
+            const nodeObj = nodesQuery.data?.find(n => n.id === group.node_id)
+            const unmanaged = nodeObj ? unmanagedProxyInboundsCount(nodeObj) : 0
+            return (
+              <div key={group.node_id} className="rounded-lg border bg-muted/15 p-3.5 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <Link
+                    to="/nodes/$nodeId"
+                    params={{ nodeId: group.node_id }}
+                    search={{ node_view: 'config' }}
+                    className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground hover:text-primary hover:underline"
+                  >
+                    <Server size={14} className="text-primary" />
+                    <span>{group.node_name}</span>
+                    <code className="text-xs font-normal text-muted-foreground">{group.node_id}</code>
+                  </Link>
+                  <Tag className="!m-0">{group.items.length} 个入口</Tag>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {group.items.map(ep => (
+                    <Tag key={ep.inbound_id} color={ep.verified ? 'blue' : 'processing'} className="!m-0">
+                      {ep.protocol.toUpperCase()} · {ep.tag}{ep.port > 0 ? `:${ep.port}` : ''}
+                      {!ep.verified && ' (同步中)'}
+                    </Tag>
+                  ))}
+                </div>
+                {unmanaged > 0 && (
+                  <div className="text-[11px] text-muted-foreground">
+                    该节点另有 {unmanaged} 个本地协议未加入订阅 ·{' '}
+                    <Link to="/nodes/$nodeId" params={{ nodeId: group.node_id }} search={{ node_view: 'config' }} className="text-primary hover:underline">
+                      去节点开启 <ArrowUpRight size={11} className="inline" />
+                    </Link>
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          {emptyGroupNodes.map(node => {
+            const unmanaged = unmanagedProxyInboundsCount(node)
+            return (
+              <div key={node.id} className="rounded-lg border border-dashed border-warning/60 bg-warning/5 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-sm font-medium">
+                    <Server size={14} className="text-warning" />
+                    <span>{node.name}</span>
+                    <code className="text-xs text-muted-foreground">{node.id}</code>
+                  </span>
+                  <Tag color="warning" className="!m-0">暂无已托管协议</Tag>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  该节点已在授权组内，但当前没有已加入订阅的协议{unmanaged > 0 ? `（检测到 ${unmanaged} 个本地协议尚未开启托管）` : ''}。
+                </p>
+                <Link
+                  to="/nodes/$nodeId"
+                  params={{ nodeId: node.id }}
+                  search={{ node_view: 'config' }}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
+                >
+                  前往节点开启协议托管 <ArrowUpRight size={12} />
+                </Link>
+              </div>
+            )
+          })}
+        </div>
+      ) : (
+        <Empty
+          image={Empty.PRESENTED_IMAGE_SIMPLE}
+          description={user.status === 'disabled' ? '用户当前已禁用，重新启用后将恢复授权节点与协议。' : '暂未分配可用协议入口，请点击右上角「编辑节点与协议」进行分配。'}
+          className="!my-4"
+        />
+      )}
+    </section>
+  )
+}
+
 function UserOverview({ user, stale, search }: { user: User; stale: boolean; search: Filters }) {
   const infoTitle = useId(), usageTitle = useId()
   const hasQuota = user.quota_limit_bytes !== '0'
   const quota = user.quota_used_percent
   const usageKnown = user.quota_state !== 'unknown'
-  return <div className="grid items-start gap-4 lg:grid-cols-2">
-    <section className="panel p-4 sm:p-5" aria-labelledby={infoTitle}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={infoTitle}>用户信息</h2>
-        {!stale && <EditUserButton user={user} />}
-      </div>
-      <Descriptions className="mt-5" layout="vertical" size="small" column={{ xs: 1, sm: 2 }}
-        items={[
-          { key: 'id', label: '用户 ID', children: <code className="break-all">{user.id}</code> },
-          { key: 'created', label: '创建时间', children: formatTime(user.created_at) },
-          { key: 'groups', label: '授权组', children: <span className="break-words"><UserGroupNames user={user} /></span> },
-          { key: 'revision', label: '配置版本', children: 'v' + user.revision },
-          { key: 'nodes', label: '可用节点', children: user.node_count + ' 个' },
-          { key: 'subscription', label: '订阅状态', children: <StatusBadge status={user.subscription_state} /> },
-        ]} />
-      <div className="mt-4 border-t pt-3"><AccessLink user={user} search={search} /></div>
-    </section>
-    <section className="panel p-4 sm:p-5" aria-labelledby={usageTitle}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={usageTitle}>有效期与配额</h2>
-        {usageKnown && !stale && !user.archived && <ResetUserQuotaButton user={user} />}
-      </div>
-      <dl className="mt-2">
-        <KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue>
-        <KeyValue label="流量配额">{hasQuota ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue>
-        <KeyValue label="自动重置">{(user.quota_reset_day ?? 0) > 0
-          ? <Tag color="blue" className="!m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag>
-          : <span className="text-muted-foreground">未开启</span>}</KeyValue>
-        <KeyValue label="已用流量">{usageKnown ? <>
-          <span className="tabular-nums">{formatBytes(user.quota_used_bytes)}</span>
-          <span className="block text-xs text-muted-foreground">上传 {formatBytes(user.quota_upload_bytes)} · 下载 {formatBytes(user.quota_download_bytes)}</span>
-        </> : <span className="text-warning" role="status">流量库暂不可用，用量未知，暂不能重置。</span>}</KeyValue>
-      </dl>
-      {usageKnown && hasQuota && <div className="mt-3">
-        <p className="text-sm tabular-nums">已用 {quota.toFixed(1)}%
-          {user.quota_state === 'exceeded' ? <span className="ml-2 text-destructive">配额已用完</span>
-            : user.quota_state === 'warning' ? <span className="ml-2 text-warning">接近配额上限</span> : null}</p>
-        <Progress percent={Math.max(0, Math.min(quota, 100))} showInfo={false} status={user.quota_state === 'exceeded' ? 'exception' : 'normal'} aria-label="配额用量" />
-      </div>}
-    </section>
+  return <div className="space-y-4">
+    <div className="grid items-start gap-4 lg:grid-cols-2">
+      <section className="panel p-4 sm:p-5" aria-labelledby={infoTitle}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id={infoTitle}>用户信息</h2>
+          {!stale && <EditUserButton user={user} />}
+        </div>
+        <Descriptions className="mt-5" layout="vertical" size="small" column={{ xs: 1, sm: 2 }}
+          items={[
+            { key: 'id', label: '用户 ID', children: <code className="break-all">{user.id}</code> },
+            { key: 'created', label: '创建时间', children: formatTime(user.created_at) },
+            { key: 'groups', label: '授权来源', children: <span className="break-words"><UserGroupNames user={user} /></span> },
+            { key: 'revision', label: '配置版本', children: 'v' + user.revision },
+            { key: 'nodes', label: '可用节点', children: user.node_count + ' 个' },
+            { key: 'subscription', label: '订阅状态', children: <StatusBadge status={user.subscription_state} /> },
+          ]} />
+        <div className="mt-4 border-t pt-3"><AccessLink user={user} search={search} /></div>
+      </section>
+      <section className="panel p-4 sm:p-5" aria-labelledby={usageTitle}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id={usageTitle}>有效期与配额</h2>
+          {usageKnown && !stale && !user.archived && <ResetUserQuotaButton user={user} />}
+        </div>
+        <dl className="mt-2">
+          <KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue>
+          <KeyValue label="流量配额">{hasQuota ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue>
+          <KeyValue label="自动重置">{(user.quota_reset_day ?? 0) > 0
+            ? <Tag color="blue" className="!m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag>
+            : <span className="text-muted-foreground">未开启</span>}</KeyValue>
+          <KeyValue label="已用流量">{usageKnown ? <>
+            <span className="tabular-nums">{formatBytes(user.quota_used_bytes)}</span>
+            <span className="block text-xs text-muted-foreground">上传 {formatBytes(user.quota_upload_bytes)} · 下载 {formatBytes(user.quota_download_bytes)}</span>
+          </> : <span className="text-warning" role="status">流量库暂不可用，用量未知，暂不能重置。</span>}</KeyValue>
+        </dl>
+        {usageKnown && hasQuota && <div className="mt-3">
+          <p className="text-sm tabular-nums">已用 {quota.toFixed(1)}%
+            {user.quota_state === 'exceeded' ? <span className="ml-2 text-destructive">配额已用完</span>
+              : user.quota_state === 'warning' ? <span className="ml-2 text-warning">接近配额上限</span> : null}</p>
+          <Progress percent={Math.max(0, Math.min(quota, 100))} showInfo={false} status={user.quota_state === 'exceeded' ? 'exception' : 'normal'} aria-label="配额用量" />
+        </div>}
+      </section>
+    </div>
+    <UserEndpointsPanel user={user} stale={stale} />
   </div>
 }
 

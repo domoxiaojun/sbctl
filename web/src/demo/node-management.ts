@@ -34,8 +34,27 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       state: quota === 0n ? 'unconfigured' : pct >= 100 ? 'exceeded' : pct >= b.warn_percent ? 'warning' : n.billing.completeness === 'complete' ? 'normal' : 'unknown',
     }
   }
+  const hydrateCatalogUsers = (nodeId: string, cat: Schema['ProtocolCatalog'] | null): Schema['ProtocolCatalog'] | null => {
+    if (!cat) return null
+    const allUsers = state().users ?? []
+    return {
+      ...cat,
+      items: cat.items.map(item => {
+        const iid = item.inbound_id
+        const managed_users = iid
+          ? allUsers
+            .filter(u => u.status !== 'disabled' && (u.active_endpoints ?? []).some(ep => ep.node_id === nodeId && ep.inbound_id === iid))
+            .map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
+          : []
+        return { ...item, managed_users }
+      }),
+    }
+  }
   const config = (id: string): Schema['NodeConfiguration'] | null => {
-    if (configurations.has(id)) return configurations.get(id)!
+    if (configurations.has(id)) {
+      const saved = configurations.get(id)!
+      return { ...saved, protocol_catalog: hydrateCatalogUsers(id, saved.protocol_catalog) }
+    }
     const n = state().nodes.find(n => n.id === id); if (!n) return null
     const group = state().groups.find(g => g.node_ids.includes(id)) ?? state().groups[0]
     const billing: Schema['NodeBilling'] = { quota_bytes: n.billing.quota_bytes, reset_day: n.billing.reset_day, accounting_mode: n.billing.accounting_mode, warn_percent: n.billing.warn_percent, source: n.billing.source, cycle_timezone: n.billing.cycle_timezone, auto_drain_percent: n.billing.auto_drain_percent }
@@ -244,7 +263,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       if (['protocols','protocol_change','config_change','restart'].includes(submission.kind)) {
         const saved=config(d.id), n=state().nodes.find(n=>n.id===d.id)
         if(!saved || !n)return failure('节点不存在')
-        const catalog: Schema['ProtocolCatalog']=saved.protocol_catalog ?? {node_id:d.id,hash:'b'.repeat(64),checked_at:stamp,items:n.inbounds.filter(i=>i.active).map(i=>({tag:i.tag,protocol:i.protocol,listen:'::',port:i.port,enabled:true,managed:['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol),user_count:1,tls:i.protocol!=='direct',method:i.protocol==='shadowsocks'?'aes-128-gcm':'',target_host:i.protocol==='direct'?'example.test':'',target_port:i.protocol==='direct'?443:0,local_users:i.protocol==='direct'?[]:['local_user'],managed_users:[]}))}
+        const catalog: Schema['ProtocolCatalog']=saved.protocol_catalog ?? {node_id:d.id,hash:'b'.repeat(64),checked_at:stamp,items:n.inbounds.filter(i=>i.active).map(i=>({inbound_id:i.inbound_id||`inb_${d.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,listen:'::',port:i.port,enabled:true,managed:['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol),user_count:1,tls:i.protocol!=='direct',method:i.protocol==='shadowsocks'?'aes-128-gcm':'',target_host:i.protocol==='direct'?'example.test':'',target_port:i.protocol==='direct'?443:0,local_users:i.protocol==='direct'?[]:['local_user'],managed_users:[]}))}
         if(submission.kind==='protocol_change') {
           const change=submission.protocol_change!, existing=catalog.items.find(i=>i.tag===change.tag)
           if(catalog.hash!==change.base_hash || saved.version!==submission.expected_version)return failure('协议配置已变化，请重新读取')

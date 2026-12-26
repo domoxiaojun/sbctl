@@ -221,7 +221,7 @@ func Acceptance(args []string) {
 			}
 		}
 		grantRevision := integer(active["revision"])
-		_, preview := call("POST", "/users/"+userID+"/grants/preview", GrantSelection{&grantRevision, []string{*group}}, "")
+		_, preview := call("POST", "/users/"+userID+"/grants/preview", GrantSelection{Revision: &grantRevision, GroupIDs: []string{*group}}, "")
 		if boolean(preview["changed"]) || len(array(preview["added"])) != 0 || len(array(preview["removed"])) != 0 || len(array(preview["retained"])) != len(array(enabled["targets"])) {
 			fail("ACCEPTANCE_GRANTS", "当前节点组预览与已验证授权不一致")
 		}

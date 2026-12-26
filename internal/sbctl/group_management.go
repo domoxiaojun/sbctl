@@ -151,17 +151,39 @@ func (c *Control) SaveGroup(actor, key string, req SaveGroupInput) M {
 			changed := false
 
 			for _, nid := range unique(userRemovals[uid]) {
-				creds := d.Rows("SELECT id,fingerprint FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", uid, nid)
+				creds := d.Rows("SELECT id,inbound_id,fingerprint FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", uid, nid)
 				if len(creds) == 0 {
+					continue
+				}
+				directRows := d.Rows("SELECT inbound_id FROM user_inbound_grants WHERE user_id=? AND node_id=?", uid, nid)
+				keepAll := false
+				keepInbounds := map[string]bool{}
+				for _, dr := range directRows {
+					iid := str(dr["inbound_id"])
+					if iid == "*" {
+						keepAll = true
+						break
+					}
+					keepInbounds[iid] = true
+				}
+				if keepAll {
+					continue
+				}
+				revokedAny := false
+				for _, cr := range creds {
+					if keepInbounds[str(cr["inbound_id"])] {
+						continue
+					}
+					revokedAny = true
+					d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", nid, cr["fingerprint"], cr["id"], now())
+					d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE id=?", cr["id"])
+				}
+				if !revokedAny {
 					continue
 				}
 				changed = true
 				removedTargets[nid] = true
 				targetNodes = append(targetNodes, nid)
-				for _, cr := range creds {
-					d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", nid, cr["fingerprint"], cr["id"], now())
-				}
-				d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=? AND node_id=? AND revoked=0", uid, nid)
 			}
 
 			for _, nid := range unique(userAdditions[uid]) {

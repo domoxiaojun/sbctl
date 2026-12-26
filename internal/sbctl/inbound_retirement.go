@@ -36,6 +36,7 @@ func beginInboundRetirement(d *DB, jobID, nodeID string, change ProtocolChange) 
 		affected = append(affected, str(row["user_id"]))
 	}
 	d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE node_id=? AND inbound_id=?", nodeID, endpoint.InboundID)
+	d.Exec("DELETE FROM user_inbound_grants WHERE node_id=? AND inbound_id=?", nodeID, endpoint.InboundID)
 	return unique(affected)
 }
 

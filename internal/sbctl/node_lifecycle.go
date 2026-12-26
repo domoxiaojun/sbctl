@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math/big"
 	"os"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,7 +59,7 @@ func hasMutatingNodeJob(d *DB, nodeID string) bool {
 }
 
 // reconcileNodeUsers issues missing active credentials on an enabled node for all
-// non-disabled users whose granted groups cover this node.
+// non-disabled users whose granted groups or direct node/inbound grants cover this node.
 func reconcileNodeUsers(d *DB, c *Control, actor, nodeID, reason string) ([]string, []string) {
 	node := d.One("SELECT * FROM nodes WHERE id=? AND enabled=1", nodeID)
 	if node == nil {
@@ -68,22 +69,63 @@ func reconcileNodeUsers(d *DB, c *Control, actor, nodeID, reason string) ([]stri
 	if len(endpoints) == 0 {
 		return nil, []string{}
 	}
-	users := d.Rows(`SELECT DISTINCT u.id,u.display_name
+	byInbound := map[string]Endpoint{}
+	for _, ep := range endpoints {
+		byInbound[ep.InboundID] = ep
+	}
+	userNames := map[string]string{}
+	userWanted := map[string]map[string]Endpoint{}
+	addAll := func(uid, name string) {
+		userNames[uid] = name
+		if userWanted[uid] == nil {
+			userWanted[uid] = map[string]Endpoint{}
+		}
+		for _, ep := range endpoints {
+			userWanted[uid][ep.InboundID] = ep
+		}
+	}
+	for _, u := range d.Rows(`SELECT DISTINCT u.id,u.display_name
 		FROM users u
 		JOIN grants g ON g.user_id=u.id
 		JOIN group_nodes gn ON gn.group_id=g.group_id
 		WHERE gn.node_id=? AND u.status<>'disabled'
-		ORDER BY u.id`, nodeID)
-	affected := make([]string, 0, len(users))
-	opIDs := make([]string, 0, len(users))
-	for _, u := range users {
-		uid := str(u["id"])
+		ORDER BY u.id`, nodeID) {
+		addAll(str(u["id"]), str(u["display_name"]))
+	}
+	for _, r := range d.Rows(`SELECT u.id,u.display_name,ug.inbound_id
+		FROM user_inbound_grants ug
+		JOIN users u ON u.id=ug.user_id
+		WHERE ug.node_id=? AND u.status<>'disabled'
+		ORDER BY u.id,ug.inbound_id`, nodeID) {
+		uid := str(r["id"])
+		iid := str(r["inbound_id"])
+		if iid == "*" {
+			addAll(uid, str(r["display_name"]))
+			continue
+		}
+		if ep, ok := byInbound[iid]; ok {
+			userNames[uid] = str(r["display_name"])
+			if userWanted[uid] == nil {
+				userWanted[uid] = map[string]Endpoint{}
+			}
+			userWanted[uid][iid] = ep
+		}
+	}
+	orderedUIDs := make([]string, 0, len(userWanted))
+	for uid := range userWanted {
+		orderedUIDs = append(orderedUIDs, uid)
+	}
+	sort.Strings(orderedUIDs)
+
+	affected := make([]string, 0, len(orderedUIDs))
+	opIDs := make([]string, 0, len(orderedUIDs))
+	for _, uid := range orderedUIDs {
 		assigned := map[string]bool{}
 		for _, row := range d.Rows("SELECT inbound_id FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", uid, nodeID) {
 			assigned[str(row["inbound_id"])] = true
 		}
 		var missing []Endpoint
-		for _, ep := range endpoints {
+		for _, ep := range sortedEndpointSlice(userWanted[uid]) {
 			if !assigned[ep.InboundID] {
 				missing = append(missing, ep)
 			}
@@ -96,7 +138,7 @@ func reconcileNodeUsers(d *DB, c *Control, actor, nodeID, reason string) ([]stri
 		}
 		d.Exec("UPDATE users SET revision=revision+1,status='provisioning' WHERE id=?", uid)
 		d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", uid)
-		opID := operation(d, "update_grants", uid, str(u["display_name"]), []string{nodeID}, 10)
+		opID := operation(d, "update_grants", uid, userNames[uid], []string{nodeID}, 10)
 		audit(d, actor, "reconcile_grants", uid, reason)
 		affected = append(affected, uid)
 		opIDs = append(opIDs, opID)
@@ -297,6 +339,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM operations WHERE kind IN ('retire_inbound','retire_node') AND NOT EXISTS (SELECT 1 FROM operation_targets t WHERE t.operation_id=operations.id)")
 		d.Exec("DELETE FROM revocations WHERE node_id=?", id)
 		d.Exec("DELETE FROM credentials WHERE node_id=?", id)
+		d.Exec("DELETE FROM user_inbound_grants WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_requests WHERE node_id=?", id)
 		d.Exec("DELETE FROM group_nodes WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_catalog WHERE node_id=?", id)

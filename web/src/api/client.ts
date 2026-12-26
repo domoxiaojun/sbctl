@@ -202,6 +202,7 @@ export const api = {
   nodeLedger: (id: string, signal?: AbortSignal) => request<Schema['NodeLedgerStatus']>(`/nodes/${encodeURIComponent(id)}/ledger`, 'GET', undefined, undefined, signal),
   replaceNodeLedger: (id: string, body: Schema['ReplaceNodeLedgerInput'], key: string) => request<Schema['ReplaceNodeLedgerResult']>(`/nodes/${encodeURIComponent(id)}/ledger/replace`, 'POST', body, key),
   checkNodeTls: (id: string, key: string) => request<Schema['NodeTLSCheck']>(`/nodes/${encodeURIComponent(id)}/tls-check`, 'POST', undefined, key),
+  updateInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpdateInboundUsersInput'], key: string) => request<Schema['UpdateInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/users`, 'POST', body, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['NodeSaved']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),

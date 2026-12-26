@@ -474,7 +474,7 @@ func TestAPIContractFlow(t *testing.T) {
 		d.Exec("INSERT INTO group_nodes VALUES ('grp_overlap','node_hk')")
 	})
 	grantPath := "/api/v1/users/" + uid + "/grants"
-	selection := GrantSelection{&revision, []string{"grp_hk", "grp_overlap"}}
+	selection := GrantSelection{Revision: &revision, GroupIDs: []string{"grp_hk", "grp_overlap"}}
 	for _, path := range []string{grantPath, grantPath + "/preview"} {
 		w = request("POST", path, selection, "https://admin.test", "wrong", "api-grants-request")
 		if w.Code != 403 {

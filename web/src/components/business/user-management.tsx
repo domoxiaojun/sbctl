@@ -165,7 +165,18 @@ export function RotateCredentialsButton({ user }: { user: User }) {
 }
 export function UserGroupNames({ user }: { user: User }) {
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
-  return <span>{user.group_ids.map(id => groups.data?.find(g => g.id === id)?.name ?? id).join('、') || '无授权组'}</span>
+  const groupNames = user.group_ids.map(id => groups.data?.find(g => g.id === id)?.name ?? id)
+  const directCount = user.direct_grants?.length ?? 0
+  if (groupNames.length > 0 && directCount > 0) {
+    return <span>{groupNames.join('、')} + 直选 {directCount} 项</span>
+  }
+  if (groupNames.length > 0) {
+    return <span>{groupNames.join('、')}</span>
+  }
+  if (directCount > 0) {
+    return <span>自定义直选（{directCount} 项）</span>
+  }
+  return <span>无授权组</span>
 }
 export function UserAudit({ user }: { user: User }) {
   const query = useQuery({ queryKey: ['user-audit', user.id], queryFn: ({ signal }) => api.userAudit(user.id, signal) })

@@ -370,20 +370,26 @@ func nullable(s string) *string {
 	return &s
 }
 
+type EndpointGrant struct {
+	NodeID    string `json:"node_id"`
+	InboundID string `json:"inbound_id"`
+}
+
 type CreateUser struct {
-	DisplayName     string   `json:"display_name"`
-	Note            string   `json:"note"`
-	GroupIDs        []string `json:"group_ids"`
-	ExpiresAt       *string  `json:"expires_at,omitempty"`
-	QuotaLimitBytes string   `json:"quota_limit_bytes,omitempty"`
-	QuotaResetDay   int      `json:"quota_reset_day,omitempty"`
+	DisplayName     string          `json:"display_name"`
+	Note            string          `json:"note"`
+	GroupIDs        []string        `json:"group_ids,omitempty"`
+	Endpoints       []EndpointGrant `json:"endpoints,omitempty"`
+	ExpiresAt       *string         `json:"expires_at,omitempty"`
+	QuotaLimitBytes string          `json:"quota_limit_bytes,omitempty"`
+	QuotaResetDay   int             `json:"quota_reset_day,omitempty"`
 }
 
 func (c *CreateUser) Validate() {
 	c.DisplayName = strings.TrimSpace(c.DisplayName)
 	c.Note = strings.TrimSpace(c.Note)
-	if utf8.RuneCountInString(c.DisplayName) < 1 || utf8.RuneCountInString(c.DisplayName) > 40 || utf8.RuneCountInString(c.Note) > 160 || len(c.GroupIDs) < 1 || len(c.GroupIDs) > 100 {
-		fail("INVALID_REQUEST", "用户名称、备注或授权组无效", 422)
+	if utf8.RuneCountInString(c.DisplayName) < 1 || utf8.RuneCountInString(c.DisplayName) > 40 || utf8.RuneCountInString(c.Note) > 160 || len(c.GroupIDs)+len(c.Endpoints) < 1 || len(c.GroupIDs) > 100 || len(c.Endpoints) > 2000 {
+		fail("INVALID_REQUEST", "用户名称、备注或授权节点/分组无效", 422)
 	}
 	for _, s := range []string{c.DisplayName, c.Note} {
 		for _, r := range s {
@@ -395,6 +401,8 @@ func (c *CreateUser) Validate() {
 	for _, g := range c.GroupIDs {
 		validIdentity(g)
 	}
+	c.GroupIDs = unique(c.GroupIDs)
+	c.Endpoints = normalizeEndpointGrants(c.Endpoints)
 	expStr, quota := validateUserMetaFields(c.ExpiresAt, c.QuotaLimitBytes)
 	c.ExpiresAt = expStr
 	c.QuotaLimitBytes = quota

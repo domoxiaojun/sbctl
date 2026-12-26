@@ -455,6 +455,18 @@ var schemaMigrations = map[string][]schemaMigration{
 				}
 			},
 		},
+		{
+			metaKey: "migration:user-inbound-grants",
+			apply: func(d *DB) {
+				d.Exec(`CREATE TABLE IF NOT EXISTS user_inbound_grants (
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ inbound_id TEXT NOT NULL DEFAULT '*',
+ PRIMARY KEY(user_id,node_id,inbound_id)
+)`)
+				d.Exec("CREATE INDEX IF NOT EXISTS user_inbound_grants_node ON user_inbound_grants(node_id,inbound_id)")
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {

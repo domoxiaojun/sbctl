@@ -56,7 +56,89 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     user.quota_used_percent = Math.round(Number(used * 10000n / limit)) / 100
     user.quota_state = used >= limit ? 'exceeded' : used * 100n >= limit * 80n ? 'warning' : 'normal'
   }
-  for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_reset_day??=0;u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1}
+  const normalizeDemoEndpoints = (raw: unknown): Schema['EndpointGrant'][] => {
+    if (!Array.isArray(raw)) return []
+    const wildcards = new Set<string>()
+    const cleaned: Schema['EndpointGrant'][] = []
+    for (const item of raw as Partial<Schema['EndpointGrant']>[]) {
+      const nid = String(item?.node_id ?? '').trim()
+      const iid = String(item?.inbound_id ?? '*').trim() || '*'
+      if (!nid) continue
+      if (iid === '*') wildcards.add(nid)
+      cleaned.push({ node_id: nid, inbound_id: iid })
+    }
+    const seen = new Set<string>()
+    return cleaned
+      .filter(it => !(wildcards.has(it.node_id) && it.inbound_id !== '*'))
+      .filter(it => { const k = `${it.node_id}/${it.inbound_id}`; if (seen.has(k)) return false; seen.add(k); return true })
+      .sort((a, b) => a.node_id.localeCompare(b.node_id) || a.inbound_id.localeCompare(b.inbound_id))
+  }
+  const resolveDemoEndpoints = (groupIDs: string[], direct: Schema['EndpointGrant'][]): Schema['UserActiveEndpoint'][] => {
+    const picked = new Map<string, Schema['UserActiveEndpoint']>()
+    const addNodeEps = (n: Schema['Node'], filterInbound?: string) => {
+      if (n.enabled === false) return
+      const eps = n.managed_endpoints?.length
+        ? n.managed_endpoints.filter(ep => !ep.retiring)
+        : n.inbounds.filter(i => i.active && ['anytls', 'tuic', 'vless', 'vmess', 'trojan', 'hysteria2', 'shadowsocks'].includes(i.protocol)).map(i => ({
+          inbound_id: i.inbound_id || `inb_${n.id.replaceAll('-', '_')}_${i.protocol}`,
+          tag: i.tag,
+          protocol: i.protocol,
+          port: i.port,
+          server: n.public_host,
+          sni: n.public_host,
+          retiring: false,
+          users_count: 0,
+        }))
+      for (const ep of eps) {
+        if (filterInbound && filterInbound !== '*' && ep.inbound_id !== filterInbound) continue
+        picked.set(`${n.id}/${ep.inbound_id}`, {
+          node_id: n.id,
+          node_name: n.name,
+          inbound_id: ep.inbound_id,
+          tag: ep.tag,
+          protocol: ep.protocol,
+          port: ep.port,
+          verified: n.status !== 'offline',
+        })
+      }
+    }
+    for (const gid of groupIDs) {
+      const g = state.groups.find(x => x.id === gid)
+      if (!g) continue
+      for (const nid of g.node_ids) {
+        const n = state.nodes.find(x => x.id === nid)
+        if (n) addNodeEps(n)
+      }
+    }
+    for (const d of direct) {
+      const n = state.nodes.find(x => x.id === d.node_id)
+      if (n) addNodeEps(n, d.inbound_id)
+    }
+    return [...picked.values()].sort((a, b) => a.node_id.localeCompare(b.node_id) || a.inbound_id.localeCompare(b.inbound_id))
+  }
+  const refreshDemoNodeCounts = () => {
+    for (const n of state.nodes) {
+      const nodeUsers = new Set<string>()
+      const byInbound = new Map<string, Set<string>>()
+      for (const u of state.users) {
+        if (u.status === 'disabled') continue
+        for (const ep of u.active_endpoints ?? []) {
+          if (ep.node_id !== n.id) continue
+          nodeUsers.add(u.id)
+          const set = byInbound.get(ep.inbound_id) ?? new Set<string>()
+          set.add(u.id)
+          byInbound.set(ep.inbound_id, set)
+        }
+      }
+      n.users_count = nodeUsers.size
+      for (const ep of n.managed_endpoints ?? []) {
+        ep.users_count = byInbound.get(ep.inbound_id)?.size ?? 0
+      }
+    }
+  }
+  for (const n of state.nodes) {n.enabled??=true;n.managed_endpoints??=n.inbounds.filter(i=>i.active && ['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol)).map(i=>({inbound_id:i.inbound_id||`inb_${n.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,port:i.port,server:n.public_host,sni:n.public_host,retiring:false,users_count:0}));n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
+  for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_reset_day??=0;u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1;u.direct_grants??=[];u.active_endpoints??=(u.status==='disabled'?[]:resolveDemoEndpoints(u.group_ids,u.direct_grants))}
+  refreshDemoNodeCounts()
   state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', updated_at: null }
   const maskDemoUrl = (raw: string) => {
     const trimmed = raw.trim()
@@ -86,11 +168,10 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       updated_at: n.updated_at,
     }
   }
-  for (const n of state.nodes) {n.enabled??=true;n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.16.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.17.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -248,7 +329,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
       const result: Schema['SystemHealth'] = {
-        version: '0.16.0',
+        version: '0.17.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -313,7 +394,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.16.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.17.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -619,22 +700,111 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       })
       return json({ url: `${base}/surge.conf`, adaptive_url: base, mihomo_url: `${base}/mihomo.yaml`, proxies_url: `${base}/proxies.yaml`, singbox_url: `${base}/sing-box.json`, v2ray_url: `${base}/v2ray.txt`, nodes } satisfies Schema['SubscriptionLink'])
     }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/inbounds\/[^/]+\/users$/.test(p)) {
+      const parts = p.split('/')
+      const nodeId = parts[2], inboundId = parts[4]
+      const node = state.nodes.find(n => n.id === nodeId)
+      if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+      if (node.enabled === false) return fail('NODE_DISABLED', '节点已暂停，请先恢复启用再管理协议用户', 409)
+      const targetEp = (node.managed_endpoints ?? []).find(ep => ep.inbound_id === inboundId && !ep.retiring)
+      if (!targetEp) return fail('INBOUND_NOT_GRANTABLE', '该协议入口尚未加入订阅托管、不存在或正在退役', 409)
+      const addIDs = [...new Set<string>(Array.isArray(body?.add_user_ids) ? body.add_user_ids : [])]
+      const removeIDs = [...new Set<string>(Array.isArray(body?.remove_user_ids) ? body.remove_user_ids : [])]
+      if (addIDs.length + removeIDs.length < 1) return fail('INVALID_REQUEST', '请至少选择一位需要添加或移除的用户', 422)
+      const opIDs: string[] = []
+      let addedUsers = 0, removedUsers = 0
+      for (const uid of addIDs) {
+        const u = state.users.find(x => x.id === uid)
+        if (!u) return fail('NOT_FOUND', `用户不存在: ${uid}`, 404)
+        if (u.archived) return fail('USER_ARCHIVED', `用户已归档: ${u.display_name}`, 409)
+        if (u.status === 'disabled') return fail('USER_DISABLED', `用户已禁用: ${u.display_name}`, 409)
+        const dg = normalizeDemoEndpoints([...(u.direct_grants ?? []), { node_id: nodeId, inbound_id: inboundId }])
+        u.direct_grants = dg
+        const had = (u.active_endpoints ?? []).some(ep => ep.node_id === nodeId && ep.inbound_id === inboundId)
+        if (!had) {
+          u.active_endpoints = resolveDemoEndpoints(u.group_ids, u.direct_grants)
+          const uniqueNodes = [...new Set(u.active_endpoints.map(e => e.node_id))]
+          state.authorizedNodes ??= {}; state.authorizedNodes[u.id] = uniqueNodes
+          u.node_count = uniqueNodes.length
+          u.revision++
+          u.status = 'provisioning'
+          u.subscription_state = 'pending'
+          const opId = `op-${crypto.randomUUID()}`
+          opIDs.push(opId)
+          state.operations.unshift({ id: opId, kind: 'update_grants', subject: u.display_name, user_id: u.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: [{ node_id: node.id, name: node.name, state: 'queued', message: '等待应用授权' }], subscription_state: 'pending' })
+          state.operationRevisions ??= {}; state.operationRevisions[opId] = u.revision
+          recordPublication(u)
+          addedUsers++
+        }
+      }
+      for (const uid of removeIDs) {
+        const u = state.users.find(x => x.id === uid)
+        if (!u) return fail('NOT_FOUND', `用户不存在: ${uid}`, 404)
+        const coveringGroups = state.groups.filter(g => u.group_ids.includes(g.id) && g.node_ids.includes(nodeId))
+        const hasWildcard = (u.direct_grants ?? []).some(d => d.node_id === nodeId && d.inbound_id === '*')
+        if (coveringGroups.length > 0 || hasWildcard) {
+          const expanded = resolveDemoEndpoints(coveringGroups.map(g => g.id), hasWildcard ? [{ node_id: nodeId, inbound_id: '*' }] : [])
+            .filter(ep => !(ep.node_id === nodeId && ep.inbound_id === inboundId))
+            .map(ep => ({ node_id: ep.node_id, inbound_id: ep.inbound_id }))
+          u.group_ids = u.group_ids.filter(gid => !coveringGroups.some(cg => cg.id === gid))
+          u.direct_grants = normalizeDemoEndpoints([
+            ...(u.direct_grants ?? []).filter(d => !(d.node_id === nodeId && d.inbound_id === '*')),
+            ...expanded,
+          ])
+        }
+        u.direct_grants = (u.direct_grants ?? []).filter(d => !(d.node_id === nodeId && d.inbound_id === inboundId))
+        const had = (u.active_endpoints ?? []).some(ep => ep.node_id === nodeId && ep.inbound_id === inboundId)
+        if (had) {
+          u.active_endpoints = resolveDemoEndpoints(u.group_ids, u.direct_grants)
+          const uniqueNodes = [...new Set(u.active_endpoints.map(e => e.node_id))]
+          state.authorizedNodes ??= {}; state.authorizedNodes[u.id] = uniqueNodes
+          u.node_count = uniqueNodes.length
+          u.revision++
+          if (u.status !== 'disabled') {
+            u.status = 'provisioning'
+            u.subscription_state = uniqueNodes.length ? 'pending' : 'revoked'
+          }
+          const opId = `op-${crypto.randomUUID()}`
+          opIDs.push(opId)
+          state.operations.unshift({ id: opId, kind: 'update_grants', subject: u.display_name, user_id: u.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: [{ node_id: node.id, name: node.name, state: 'queued', message: '等待撤销该协议入口权限' }], subscription_state: u.subscription_state })
+          state.operationRevisions ??= {}; state.operationRevisions[opId] = u.revision
+          recordPublication(u)
+          removedUsers++
+        }
+      }
+      refreshDemoNodeCounts()
+      const result: Schema['UpdateInboundUsersResult'] = { node_id: nodeId, inbound_id: inboundId, added_users: addedUsers, removed_users: removedUsers, operation_ids: opIDs }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
     if (method === 'POST' && /^\/users\/[^/]+\/grants(?:\/preview)?$/.test(p)) {
       const user = state.users.find(u => u.id === p.split('/')[2])
       if (!user) return fail('NOT_FOUND', '用户不存在。', 404)
       if (user.revision !== body?.revision) return fail('STALE_REVISION', '用户状态已变化，请刷新后重试。', 409)
       if (user.status === 'disabled') return fail('USER_DISABLED', '请先重新启用用户，再调整授权。', 409)
-      if (!Array.isArray(body.group_ids) || !body.group_ids.length || !body.group_ids.every((id: string) => state.groups.some(g => g.id === id))) return fail('INVALID_REQUEST', '请选择有效节点组。', 422)
-      const groupIDs = [...new Set<string>(body.group_ids)].sort()
-      const selected = new Set(state.groups.filter(g => groupIDs.includes(g.id)).flatMap(g => g.node_ids))
-      if (!selected.size) return fail('GRANT_EMPTY', '所选节点组没有可管理节点。')
-      const current = new Set(state.authorizedNodes?.[user.id] ?? state.groups.filter(g => user.group_ids.includes(g.id)).flatMap(g => g.node_ids))
+      const groupIDs = Array.isArray(body?.group_ids) ? [...new Set<string>(body.group_ids)].sort() : []
+      const directGrants = normalizeDemoEndpoints(body?.endpoints)
+      if (groupIDs.length + directGrants.length < 1 || !groupIDs.every((id: string) => state.groups.some(g => g.id === id))) return fail('INVALID_REQUEST', '请选择有效节点组或节点协议。', 422)
+      const wantedEps = resolveDemoEndpoints(groupIDs, directGrants)
+      if (!wantedEps.length) return fail('GRANT_EMPTY', '所选节点组或协议没有可管理入口。')
+      const wantedKeySet = new Set(wantedEps.map(ep => `${ep.node_id}/${ep.inbound_id}`))
+      const currentEps = user.active_endpoints ?? resolveDemoEndpoints(user.group_ids, user.direct_grants ?? [])
+      const currentKeySet = new Set(currentEps.map(ep => `${ep.node_id}/${ep.inbound_id}`))
+      const currentNodeSet = new Set(state.authorizedNodes?.[user.id] ?? currentEps.map(ep => ep.node_id))
+      const wantedNodeSet = new Set(wantedEps.map(ep => ep.node_id))
       const pendingNodes = new Set(state.operations.filter(op => op.user_id === user.id && !['completed', 'superseded'].includes(op.state)).flatMap(op => op.targets.filter(t => t.state !== 'verified').map(t => t.node_id)))
+      const toSummary = (ep: Schema['UserActiveEndpoint']): Schema['GrantEndpointSummary'] => ({ node_id: ep.node_id, node_name: ep.node_name, inbound_id: ep.inbound_id, tag: ep.tag, protocol: ep.protocol, port: ep.port })
+      const added_endpoints = wantedEps.filter(ep => !currentKeySet.has(`${ep.node_id}/${ep.inbound_id}`)).map(toSummary)
+      const retained_endpoints = wantedEps.filter(ep => currentKeySet.has(`${ep.node_id}/${ep.inbound_id}`)).map(toSummary)
+      const removed_endpoints = currentEps.filter(ep => !wantedKeySet.has(`${ep.node_id}/${ep.inbound_id}`)).map(toSummary)
+      const addedNodeSet = new Set(added_endpoints.map(e => e.node_id))
+      const retainedNodeSet = new Set(retained_endpoints.map(e => e.node_id))
+      const removedNodeSet = new Set(removed_endpoints.map(e => e.node_id))
       const nodes = state.nodes.map(n => ({ id: n.id, name: n.name })).sort((a, b) => a.id.localeCompare(b.id))
-      const added = nodes.filter(n => selected.has(n.id) && !current.has(n.id)), retained = nodes.filter(n => selected.has(n.id) && current.has(n.id))
-      const removed = nodes.filter(n => !selected.has(n.id) && (current.has(n.id) || pendingNodes.has(n.id)))
-      const changed = JSON.stringify([...user.group_ids].sort()) !== JSON.stringify(groupIDs) || added.length + removed.length > 0
-      const unsigned = { revision: user.revision, group_ids: groupIDs, added, retained, removed, changed }
+      const added = nodes.filter(n => addedNodeSet.has(n.id))
+      const retained = nodes.filter(n => !addedNodeSet.has(n.id) && retainedNodeSet.has(n.id))
+      const removed = nodes.filter(n => removedNodeSet.has(n.id) || (!wantedNodeSet.has(n.id) && (currentNodeSet.has(n.id) || pendingNodes.has(n.id))))
+      const changed = JSON.stringify([...user.group_ids].sort()) !== JSON.stringify(groupIDs) || JSON.stringify(user.direct_grants ?? []) !== JSON.stringify(directGrants) || added.length + removed.length + added_endpoints.length + removed_endpoints.length > 0
+      const unsigned = { revision: user.revision, group_ids: groupIDs, endpoints: directGrants, added, retained, removed, added_endpoints, retained_endpoints, removed_endpoints, changed }
       const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({ user_id: user.id, ...unsigned })))
       const preview = { ...unsigned, preview_hash: [...new Uint8Array(hash)].map(v => v.toString(16).padStart(2, '0')).join('') } satisfies Schema['GrantPreview']
       if (p.endsWith('/preview')) return json(preview)
@@ -642,9 +812,12 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (body.preview_hash !== preview.preview_hash) return fail('GRANT_PREVIEW_CHANGED', '节点组或授权状态已变化，请重新预览并确认。', 409)
       if (!changed) return fail('GRANT_UNCHANGED', '授权范围没有变化。', 409)
       state.linkRevisions ??= {}; state.linkRevisions[user.id] ??= user.revision
-      user.group_ids = groupIDs; user.node_count = selected.size; user.revision++; user.status = 'provisioning'; user.subscription_state = 'pending'
-      state.authorizedNodes ??= {}; state.authorizedNodes[user.id] = [...selected]
-      const op: Schema['Operation'] = { id: `op-${crypto.randomUUID()}`, kind: 'update_grants', subject: user.display_name, user_id: user.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: [...removed, ...added, ...retained].map(n => ({ node_id: n.id, name: n.name, state: 'queued', message: removed.some(r => r.id === n.id) ? '等待撤销访问权限' : '等待应用授权' })), subscription_state: 'pending' }
+      user.group_ids = groupIDs; user.direct_grants = directGrants; user.active_endpoints = wantedEps; user.node_count = wantedNodeSet.size; user.revision++; user.status = 'provisioning'; user.subscription_state = 'pending'
+      state.authorizedNodes ??= {}; state.authorizedNodes[user.id] = [...wantedNodeSet]
+      refreshDemoNodeCounts()
+      const seenTargets = new Set<string>()
+      const opTargets = [...removed, ...added, ...retained].filter(n => { if (seenTargets.has(n.id)) return false; seenTargets.add(n.id); return true }).map(n => ({ node_id: n.id, name: n.name, state: 'queued' as const, message: removed.some(r => r.id === n.id) ? '等待撤销访问权限' : '等待应用授权' }))
+      const op: Schema['Operation'] = { id: `op-${crypto.randomUUID()}`, kind: 'update_grants', subject: user.display_name, user_id: user.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: opTargets, subscription_state: 'pending' }
       state.operationRevisions ??= {}; state.operationRevisions[op.id] = user.revision
       state.operations.unshift(op); recordPublication(user); state.requests[key!] = { signature, operation_id: op.id }; save()
       return json({ operation_id: op.id }, 202)
@@ -677,11 +850,17 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     let user: Schema['User'] | undefined
     const isCreate = p === '/users' && method === 'POST', isDisable = /^\/users\/[^/]+\/disable$/.test(p) && method === 'POST', isEnable = /^\/users\/[^/]+\/enable$/.test(p) && method === 'POST'
     if (isCreate) {
-      if (!body?.display_name?.trim() || !Array.isArray(body.group_ids) || !body.group_ids.length || !body.group_ids.every((id: string) => state.groups.some(g => g.id === id))) return fail('VALIDATION_ERROR', '请填写名称并选择有效节点组。')
-      const targets = new Set(state.groups.filter(g => body.group_ids.includes(g.id)).flatMap(g => g.node_ids))
-      user = { ...state.users[0], metadata_version:0,archived:false,archived_at:null,expires_at:body.expires_at||null,quota_limit_bytes:body.quota_limit_bytes||'0',quota_reset_day:typeof body.quota_reset_day==='number'?body.quota_reset_day:0,quota_upload_bytes:'0',quota_download_bytes:'0',quota_used_bytes:'0',quota_used_percent:0,quota_state:'unconfigured',subscription_generation:1,id: `usr-${crypto.randomUUID()}`, display_name: body.display_name.trim(), note: body.note ?? '', status: 'provisioning', revision: 1, group_ids: body.group_ids, node_count: targets.size, subscription_state: 'pending', created_at: new Date(now()).toISOString(), quality: { ...state.users[0].quality, started_at: new Date(now()).toISOString(), has_historical_gap: false, gap_count: 0 } }
+      const groupIDs = Array.isArray(body?.group_ids) ? [...new Set<string>(body.group_ids)] : []
+      const directGrants = normalizeDemoEndpoints(body?.endpoints)
+      if (!body?.display_name?.trim() || groupIDs.length + directGrants.length < 1 || !groupIDs.every((id: string) => state.groups.some(g => g.id === id))) return fail('VALIDATION_ERROR', '请填写名称并选择有效节点组或节点协议。')
+      const resolved = resolveDemoEndpoints(groupIDs, directGrants)
+      if (!resolved.length) return fail('GRANT_EMPTY', '所选节点组或协议没有可用入口。', 409)
+      const targets = new Set(resolved.map(ep => ep.node_id))
+      user = { ...state.users[0], metadata_version:0,archived:false,archived_at:null,expires_at:body.expires_at||null,quota_limit_bytes:body.quota_limit_bytes||'0',quota_reset_day:typeof body.quota_reset_day==='number'?body.quota_reset_day:0,quota_upload_bytes:'0',quota_download_bytes:'0',quota_used_bytes:'0',quota_used_percent:0,quota_state:'unconfigured',subscription_generation:1,id: `usr-${crypto.randomUUID()}`, display_name: body.display_name.trim(), note: body.note ?? '', status: 'provisioning', revision: 1, group_ids: groupIDs, direct_grants: directGrants, active_endpoints: resolved, node_count: targets.size, subscription_state: 'pending', created_at: new Date(now()).toISOString(), quality: { ...state.users[0].quality, started_at: new Date(now()).toISOString(), has_historical_gap: false, gap_count: 0 } }
       recomputeUserQuota(user)
       state.users.unshift(user)
+      state.authorizedNodes ??= {}; state.authorizedNodes[user.id] = [...targets]
+      refreshDemoNodeCounts()
     } else if (isDisable || isEnable) {
       user = state.users.find(u => u.id === p.split('/')[2]); if (!user) return fail('NOT_FOUND', '用户不存在。', 404)
       if (user.revision !== body?.revision) return fail('STALE_REVISION', '用户状态已变化，请刷新后重试。', 409)
@@ -692,10 +871,13 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (isEnable && user.status !== 'disabled') return fail('NOT_DISABLED', '只能重新启用已禁用的用户。', 409)
       if (isDisable && user.status === 'disabled') return fail('ALREADY_DISABLED', '用户已经禁用。', 409)
       user.status = isEnable ? 'provisioning' : 'disabled'; user.revision++; user.subscription_state = isEnable ? 'pending' : 'revoke_pending'
-      if (isEnable) { user.subscription_generation++;delete state.linkRevisions?.[user.id]; delete state.authorizedNodes?.[user.id] }
+      if (isDisable) { user.active_endpoints = [] }
+      if (isEnable) { user.subscription_generation++; delete state.linkRevisions?.[user.id]; delete state.authorizedNodes?.[user.id]; user.active_endpoints = resolveDemoEndpoints(user.group_ids, user.direct_grants ?? []) }
+      refreshDemoNodeCounts()
     }
     if (user && key) {
-      const targets = new Set(state.groups.filter(g => user!.group_ids.includes(g.id)).flatMap(g => g.node_ids))
+      const resolved = isDisable ? resolveDemoEndpoints(user.group_ids, user.direct_grants ?? []) : (user.active_endpoints ?? resolveDemoEndpoints(user.group_ids, user.direct_grants ?? []))
+      const targets = new Set(resolved.map(ep => ep.node_id))
       const op: Schema['Operation'] = { id: `op-${crypto.randomUUID()}`, kind: isCreate ? 'create_user' : isEnable ? 'enable_user' : 'disable_user', subject: user.display_name, user_id: user.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: state.nodes.filter(n => targets.has(n.id)).map(n => ({ node_id: n.id, name: n.name, state: 'queued', message: '已接收，等待执行' })), subscription_state: user.subscription_state }
       user.node_count = isDisable ? 0 : targets.size
       state.operationRevisions ??= {}
