@@ -191,7 +191,7 @@
   .entity-link small { display: block; color: var(--muted-foreground); margin-top: 4px; font-size: 12px; }
   .entity-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--border); background: var(--accent); border-radius: var(--radius); color: var(--accent-foreground); flex-shrink: 0; }
   .avatar { display: grid; place-items: center; width: 35px; height: 35px; border-radius: 50%; background: var(--accent); color: var(--primary); font-size: 13px; font-weight: 500; flex-shrink: 0; }
-  .protocol-tag { font-size: 12px; border: 1px solid var(--border); background: var(--background); color: var(--muted-foreground); border-radius: 5px; padding: 2px 6px; }
+  .protocol-tag { display: inline-flex; align-items: center; height: 24px; line-height: 1; font-size: 12px; font-weight: 500; white-space: nowrap; border: 1px solid var(--border); background: var(--background); color: var(--muted-foreground); border-radius: 6px; padding: 0 7px; }
   .page-note { color: var(--muted-foreground); font-size: 13px; line-height: 1.8; margin-top: 20px; }
   .detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
   .key-value { display: flex; justify-content: space-between; gap: 20px; padding: 15px 0; border-bottom: 1px solid var(--border); font-size: 13px; }

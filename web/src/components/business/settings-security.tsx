@@ -106,8 +106,8 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
 
   return <>
     {sec && security.error && <StaleErrorBanner error={security.error} onRetry={refresh} />}
-    {!sec ? <section className="panel"><DataState loading={security.isPending} error={security.error} retry={refresh} /></section> : <div className="grid items-start gap-4 xl:grid-cols-2">
-      <section className="panel" aria-label="管理员密码与会话">
+    {!sec ? <section className="panel"><DataState loading={security.isPending} error={security.error} retry={refresh} /></section> : <div className="grid items-stretch gap-4 xl:grid-cols-2">
+      <section className="panel flex flex-col" aria-label="管理员密码与会话">
         <SettingsHeader title="管理员密码与会话" description="修改密码将自动注销其余浏览器与设备。" action={<KeyRound size={17} className="text-muted-foreground" />} />
         <div className="space-y-4 p-4 sm:p-5">
           <dl>
@@ -133,7 +133,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
         </div>
       </section>
 
-      <section className="panel" aria-label="两步验证">
+      <section className="panel flex flex-col" aria-label="两步验证">
         <SettingsHeader title="两步验证 (TOTP)" description="使用支持 RFC 6238 的验证器，例如 1Password 或 Google Authenticator。"
           action={<StatusBadge status={sec.totp_enabled ? 'active' : 'disabled'} />} />
         <div className="space-y-4 p-4 sm:p-5">

@@ -71,7 +71,7 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
     ...((links.proxies_url || links.singbox_url || links.v2ray_url) ? [{
       key: 'more-formats',
       label: '更多客户端格式（Sub-Store / sing-box / V2Ray）',
-      children: <div className={`grid gap-3 ${compact ? 'sm:grid-cols-2' : 'xl:grid-cols-2'}`}>
+      children: <div className={`grid items-stretch gap-3 ${compact ? 'sm:grid-cols-2' : 'xl:grid-cols-2'}`}>
         {links.proxies_url && <SubscriptionLinkCard format="Sub-Store Proxies" url={links.proxies_url} />}
         {links.singbox_url && <SubscriptionLinkCard format="sing-box Outbounds JSON" url={links.singbox_url} />}
         {links.v2ray_url && <SubscriptionLinkCard format="V2Ray URI List (Base64)" url={links.v2ray_url} />}
@@ -79,13 +79,13 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
     }] : []),
   ]
   return <div className="space-y-3">
-    <div className="rounded-lg border bg-muted/20 px-3 py-2.5">
-      <p className="mb-2 text-xs font-medium text-muted-foreground">客户端一键唤起导入（默认使用含分流规则的完整配置，本机已安装对应客户端时直接拉起）</p>
-      <Space size={[8, 8]} wrap>
+    <div className="rounded-lg border bg-muted/20 px-3.5 py-3">
+      <p className="mb-2.5 text-xs font-medium text-muted-foreground">客户端一键唤起导入（默认使用含分流规则的完整配置，本机已安装对应客户端时直接拉起）</p>
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {importItems.map(item => (
-          <AntButton key={item.label} size="small" href={item.href} icon={<ExternalLink size={12} />}>{item.label}</AntButton>
+          <AntButton key={item.label} size="small" className="!w-full" href={item.href} icon={<ExternalLink size={12} />}>{item.label}</AntButton>
         ))}
-      </Space>
+      </div>
     </div>
     {collapseItems.length > 0 && <Collapse size="small" items={collapseItems} />}
   </div>
@@ -118,7 +118,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
         {reveal.isPending && <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
         {reveal.error && <p role="alert" className="field-error">{reveal.error.message}</p>}
         {links && <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid items-stretch gap-3 sm:grid-cols-2">
             {links.clash_url && <SubscriptionLinkCard format="Clash / Mihomo 完整配置" url={links.clash_url} />}
             {links.singbox_profile_url && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url} />}
             {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
@@ -165,12 +165,12 @@ function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => v
     </div>
     {reveal.error && <p className="field-error" role="alert">{reveal.error.message}</p>}
     {links && <>
-      <div className="grid gap-3 xl:grid-cols-2">
+      <div className="grid items-stretch gap-3 xl:grid-cols-2">
         {links.clash_url && <SubscriptionLinkCard format="Clash / Mihomo 完整配置" url={links.clash_url} />}
         {links.singbox_profile_url && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url} />}
-        {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
         <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
         {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
+        {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} className={links.mihomo_url ? 'xl:col-span-2' : ''} />}
       </div>
       <SubscriptionExtras links={links} userName={user.display_name} />
     </>}

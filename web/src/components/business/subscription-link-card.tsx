@@ -5,7 +5,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { copyText } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
-export function SubscriptionLinkCard({ format, url }: { format: string; url: string }) {
+export function SubscriptionLinkCard({ format, url, className = '' }: { format: string; url: string; className?: string }) {
   const [showQR, setShowQR] = useState(false)
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle')
   const qrId = useId()
@@ -19,10 +19,12 @@ export function SubscriptionLinkCard({ format, url }: { format: string; url: str
   }
 
   return (
-    <article className="subscription-box min-w-0" aria-label={`${format} 订阅`}>
-      <h3 className="text-sm font-semibold">{format}</h3>
-      <p className="mt-2 select-all break-all font-mono text-xs">{url}</p>
-      <Space size={8} wrap className="mt-3">
+    <article className={`subscription-box flex h-full min-w-0 flex-col ${className}`.trim()} aria-label={`${format} 订阅`}>
+      <div className="flex-1">
+        <h3 className="text-sm font-semibold">{format}</h3>
+        <p className="mt-2 select-all break-all font-mono text-xs">{url}</p>
+      </div>
+      <Space size={8} wrap className="mt-3 pt-1">
         <AntButton size="small" icon={copyState === 'copied' ? <Check size={13} /> : <Copy size={13} />} onClick={() => { void copyLink() }} aria-label={`${copyState === 'copied' ? '已复制' : '复制'} ${format} 链接`}>
           {copyState === 'copied' ? '已复制' : '复制链接'}
         </AntButton>

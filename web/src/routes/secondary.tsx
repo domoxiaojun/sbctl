@@ -41,10 +41,10 @@ function ThemeSample({ mode }: { mode: 'light' | 'dark' | 'system' }) {
 function PreferencesSettings() {
   const { theme, setTheme } = useTheme()
   const { preference, label, setPreference } = useTimezone()
-  return <div className="grid items-start gap-4 xl:grid-cols-2">
-    <section className="panel" aria-label="界面外观与时区">
+  return <div className="grid items-stretch gap-4 xl:grid-cols-2">
+    <section className="panel flex flex-col" aria-label="界面外观与时区">
       <SettingsHeader title="界面外观与时区" description="偏好只存于当前浏览器，不影响节点月账期。" />
-      <div className="p-4 sm:p-5">
+      <div className="flex-1 p-4 sm:p-5">
         <div className="theme-options" role="group" aria-label="主题偏好">
           {([{ id: 'light', name: '浅色', icon: Sun }, { id: 'dark', name: '深色', icon: Moon }, { id: 'system', name: '跟随系统', icon: Monitor }] as const).map(({ id, name, icon: Icon }) =>
             <button key={id} type="button" aria-pressed={theme === id} onClick={() => setTheme(id)}>
@@ -58,15 +58,15 @@ function PreferencesSettings() {
         </dl>
       </div>
     </section>
-    <section className="panel" aria-label="当前环境">
+    <section className="panel flex flex-col" aria-label="当前环境">
       <SettingsHeader title="当前环境" description="这里仅调整显示方式，运行配置在对应业务页面管理。" />
-      <div className="p-4 sm:p-5">
+      <div className="flex flex-1 flex-col p-4 sm:p-5">
         <dl>
           <KeyValue label="数据来源">{isDemo ? '本地演示数据' : '管理 API'}</KeyValue>
           <KeyValue label="统计更新">实时流 SSE 推送 · 健康状态每 15 秒刷新</KeyValue>
           <KeyValue label="时间显示">{label}</KeyValue>
         </dl>
-        <div className="flex flex-wrap gap-x-4 gap-y-2 border-t pt-3 text-xs text-primary">
+        <div className="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t pt-3.5 text-xs text-primary">
           <Link to="/nodes" search={{}} className="inline-flex items-center gap-1 hover:underline">节点配置与检查<ArrowUpRight size={13} /></Link>
           <Link to="/usage" search={{}} className="inline-flex items-center gap-1 hover:underline">流量与采样质量<ArrowUpRight size={13} /></Link>
           <Link to="/operations" search={{}} className="inline-flex items-center gap-1 hover:underline">授权执行进度<ArrowUpRight size={13} /></Link>

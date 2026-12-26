@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
+import { Empty } from 'antd'
 import { Archive, LoaderCircle, Pencil, RefreshCw, RotateCcw, KeyRound, Trash2 } from 'lucide-react'
 import type { User } from '@/api/types'
 import { api } from '@/api/client'
@@ -181,5 +182,5 @@ export function UserGroupNames({ user, groupMap }: { user: User; groupMap?: Map<
 export function UserAudit({ user }: { user: User }) {
   const query = useQuery({ queryKey: ['user-audit', user.id], queryFn: ({ signal }) => api.userAudit(user.id, signal) })
   const labels: Record<string, string> = { create_user: '创建用户', edit_user: '编辑资料', archive_user: '归档用户', restore_user: '恢复归档', reset_subscription: '重置订阅链接', reset_user_quota: '重置已用流量', auto_reset_user_quota: '月度自动重置流量', auto_enable_quota_user: '配额重置自动恢复', quota_exceeded_user: '配额耗尽自动禁用', subscription_link: '获取订阅链接', disable_user: '禁用用户', enable_user: '重新启用', expire_user: '到期自动禁用', update_grants: '调整授权', rotate_credentials: '轮换凭证', reconcile_grants: '同步节点授权' }
-  return <section className="panel p-4 sm:p-5" aria-label="用户管理记录"><h2>管理记录</h2>{query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : query.data.length ? <ul className="divide-y mt-3">{query.data.map((row, i) => <li className="py-3 text-sm" key={i}><div className="flex flex-wrap justify-between gap-2"><strong>{labels[row.action] ?? '管理操作'}</strong><time className="text-xs text-muted-foreground">{formatTime(row.created_at)}</time></div><p className="text-muted-foreground mt-1">{row.summary}</p></li>)}</ul> : <p className="text-sm text-muted-foreground mt-3">暂无管理记录。</p>}</section>
+  return <section className="panel flex flex-col p-4 sm:p-5" aria-label="用户管理记录"><h2>管理记录</h2>{query.isPending || query.error ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : query.data.length ? <ul className="divide-y mt-3">{query.data.map((row, i) => <li className="py-3 text-sm" key={i}><div className="flex flex-wrap justify-between gap-2"><strong>{labels[row.action] ?? '管理操作'}</strong><time className="text-xs text-muted-foreground">{formatTime(row.created_at)}</time></div><p className="text-muted-foreground mt-1">{row.summary}</p></li>)}</ul> : <div className="flex flex-1 items-center justify-center py-8"><Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无管理记录" /></div>}</section>
 }

@@ -34,8 +34,8 @@ function LedgerSearch({ q, scope, update }: { q?: string; scope: NonNullable<Tra
     return () => window.clearTimeout(timer)
   }, [composing, draft, q, update])
   return <div className="relative min-w-0 grow basis-56">
-    <Search className="pointer-events-none absolute left-3 top-3.5 text-muted-foreground" size={15} aria-hidden />
-    <Input className="min-h-11 pl-9" aria-label="搜索流量记录" maxLength={100}
+    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={15} aria-hidden />
+    <Input className="h-10 pl-9" aria-label="搜索流量记录" maxLength={100}
       placeholder={scope === 'inbounds' ? '入口、协议或端口' : scope === 'outbounds' ? '出站标签，如 direct / warp' : '用户名称'}
       value={draft} onChange={event => setDraft(event.target.value)}
       onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />

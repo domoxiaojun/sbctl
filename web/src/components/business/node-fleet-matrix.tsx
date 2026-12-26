@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Card, Empty, Progress, Segmented, Space, Tag } from 'antd'
+import { Empty, Progress, Segmented, Space, Tag } from 'antd'
 import { AlertTriangle, CheckCircle2, Cpu, Gauge, GitBranch, Layers, Server } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, Node } from '@/api/types'
@@ -151,53 +151,53 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
 
   return (
     <section className="space-y-4" aria-label="多节点舰队健康矩阵">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Card size="small">
+      <div className="grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>在线健康率</span>
             <CheckCircle2 size={15} className="text-success" />
           </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
+          <div className="mt-2 flex flex-wrap items-baseline gap-2">
             <strong className="text-2xl tabular-nums">{kpi.onlineRate}%</strong>
             <span className="text-xs text-muted-foreground tabular-nums">{kpi.online} / {kpi.total} 节点在线 · Agent {kpi.agentOnline}</span>
           </div>
-        </Card>
-        <Card size="small">
+        </div>
+        <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>全网平均入口延迟</span>
             <Gauge size={15} className="text-primary" />
           </div>
-          <div className="mt-1.5 flex items-baseline gap-2">
+          <div className="mt-2 flex flex-wrap items-baseline gap-2">
             <strong className="text-2xl tabular-nums">{kpi.fleetAvgMs !== null ? `${kpi.fleetAvgMs} ms` : '—'}</strong>
             <span className="text-xs text-muted-foreground">高延迟 / 异常 {kpi.highLatency} 台</span>
           </div>
-        </Card>
-        <Card size="small">
+        </div>
+        <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>版本一致性与灰度</span>
             <Cpu size={15} className="text-primary" />
           </div>
-          <div className="mt-1.5 space-y-0.5 text-xs">
+          <div className="mt-2 space-y-1 text-xs">
             <div className="truncate">最新内核：<code>{latestEngine || '—'}</code></div>
             <div className="text-muted-foreground">
               {kpi.versionSkew > 0 ? <span className="text-warning">{kpi.versionSkew} 台版本落后于最新基准</span> : '全舰队版本已对齐'}
             </div>
           </div>
-        </Card>
-        <Card size="small">
+        </div>
+        <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>配额与配置风险</span>
             <AlertTriangle size={15} className={kpi.quotaWarn + kpi.drift > 0 ? 'text-warning' : 'text-muted-foreground'} />
           </div>
-          <div className="mt-1.5 flex flex-wrap gap-2 text-xs">
+          <div className="mt-2 flex flex-wrap gap-2 text-xs">
             <Tag color={kpi.quotaWarn > 0 ? 'warning' : 'default'} className="!m-0">配额预警 {kpi.quotaWarn}</Tag>
             <Tag color={kpi.drift > 0 ? 'error' : 'default'} className="!m-0">配置漂移 {kpi.drift}</Tag>
           </div>
-        </Card>
+        </div>
       </div>
 
-      <section className="panel p-4 space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+      <section className="panel p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-medium text-muted-foreground">分组维度：</span>
             <Segmented
@@ -210,7 +210,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
               ]}
             />
           </div>
-          <Space size={6} wrap>
+          <div className="flex flex-wrap items-center gap-1.5">
             {([
               ['all', `全部 (${kpi.total})`],
               ['offline', `离线/异常 (${allNodes.filter(n => !n.enabled || n.status !== 'online' || n.agent_state !== 'online').length})`],
@@ -224,12 +224,12 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                 type="button"
                 aria-pressed={issueFilter === key}
                 onClick={() => setIssueFilter(key)}
-                className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${issueFilter === key ? 'border-primary bg-primary/10 font-medium text-primary' : 'border-border bg-card text-muted-foreground hover:bg-muted/60'}`}
+                className={`inline-flex h-8 items-center rounded-full border px-3 text-xs transition-colors ${issueFilter === key ? 'border-primary bg-primary/10 font-medium text-primary' : 'border-border bg-card text-muted-foreground hover:bg-muted/60'}`}
               >
                 {label}
               </button>
             ))}
-          </Space>
+          </div>
         </div>
 
         {buckets.length === 0 ? (
@@ -260,7 +260,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                     </Space>
                   </div>
 
-                  <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid items-stretch gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {bucket.nodes.map(node => {
                       const hasDrift = node.config_external_drift || node.config_sync_state === 'conflict' || node.config_sync_state === 'pending_restart'
                       const versionBehind = (!!latestEngine && !!node.version && node.version !== latestEngine) || (!!latestAgent && !!node.agent_version && node.agent_version !== latestAgent)
@@ -271,7 +271,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                           to="/nodes/$nodeId"
                           params={{ nodeId: node.id }}
                           search={listSearch}
-                          className="block rounded-lg border bg-card p-3 transition-colors hover:border-primary/60 hover:bg-muted/25"
+                          className="flex h-full flex-col rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/60 hover:bg-muted/25"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -283,7 +283,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                             <StatusBadge status={!node.enabled ? 'paused' : node.status} />
                           </div>
 
-                          <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                          <div className="mt-2.5 flex min-h-6 flex-wrap items-center gap-1.5">
                             <NodeLatencySummaryBadge probe={node.endpoint_probe} />
                             {hasDrift && (
                               <Tag color="error" className="!m-0 inline-flex items-center gap-1 text-[11px]">
@@ -294,7 +294,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                             {node.agent_state !== 'online' && <Tag color="default" className="!m-0 text-[11px]">Agent {node.agent_state === 'offline' ? '失联' : '未登记'}</Tag>}
                           </div>
 
-                          <div className="mt-2.5 space-y-1.5 text-[11px] text-muted-foreground">
+                          <div className="mt-auto space-y-1.5 pt-3 text-[11px] text-muted-foreground">
                             <div className="flex items-center justify-between tabular-nums">
                               <span>{node.live_fresh && node.live_rate_valid !== false ? `↓ ${formatRate(node.download_bps)} / ↑ ${formatRate(node.upload_bps)}` : '暂无实时速率'}</span>
                               <span>{node.active_connections} 连接</span>

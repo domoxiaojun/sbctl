@@ -100,7 +100,6 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
-          size="small"
           value={panelTab}
           onChange={v => setPanelTab(v as 'edit' | 'history')}
           options={[
@@ -121,10 +120,10 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
         {stale && !open && !error && <p role="alert" className="field-error">节点配置已变化，请重新读取。</p>}
         {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
         {!view ? <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前 JSON（只读操作，不会重启节点）。</p> : <>
-          <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} className="min-h-11" variant={section === id ? 'secondary' : 'ghost'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
+          <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} variant={section === id ? 'secondary' : 'ghost'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
           <Textarea aria-label={`${label}配置 JSON`} aria-invalid={!!parsed.problem} className="font-mono text-xs min-h-72" spellCheck={false} value={text} onChange={e => { setSaved(''); setDrafts(old => ({ ...old, [section]: e.target.value })) }} />
           {parsed.problem && <p role="alert" className="field-error">{parsed.problem}</p>}
-          <div className="flex flex-wrap gap-2"><Button className="min-h-11" disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(crypto.randomUUID()); setOpen(true) }}>保存并重启</Button><Button className="min-h-11" variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button className="min-h-11" variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
+          <div className="flex flex-wrap gap-2"><Button disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(crypto.randomUUID()); setOpen(true) }}>保存并重启</Button><Button variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
           <p className="text-xs text-muted-foreground break-all">读取于 {formatTime(view.checked_at, true)} · 可引用入口：{view.inbound_tags.join('、') || '无'} · 出站：{view.outbounds.map(o => `${o.tag || '未命名'}（${o.type}）`).join('、') || '无'}。每次仅保存当前标签页。</p>
         </>}
       </>

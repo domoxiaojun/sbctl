@@ -29,7 +29,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
     <Drawer
       open={open}
       onClose={() => setOpen(false)}
-      width={560}
+      size={560}
       destroyOnHidden
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{node.name}</span>

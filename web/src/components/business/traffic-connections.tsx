@@ -210,14 +210,14 @@ function ConnectionFilterBar({
           options={Object.entries(filterDimensions).map(([value, d]) => ({ value, label: d.label }))}
         />
         <Input
-          className="min-h-10 min-w-0 basis-36 grow sm:max-w-72"
+          className="h-10 min-w-0 basis-36 grow sm:max-w-72"
           aria-label="精确筛选值"
           placeholder={`输入${filterDimensions[addDimension].label}精确值`}
           value={input}
           maxLength={512}
           onChange={e => setInput(e.target.value)}
         />
-        <Button type="submit" className="min-h-10" variant="outline" disabled={!input.trim()}>添加条件</Button>
+        <Button type="submit" variant="outline" disabled={!input.trim()}>添加条件</Button>
       </form>
       {inputError && <p role="alert" className="text-sm text-destructive">{inputError}</p>}
       {activeFilters.length > 0 && <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="当前连接条件">
@@ -385,6 +385,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                   value={dimension}
                   onChange={v => change({ conn_dimension: v as Dimension })}
                   options={Object.entries(dimensions).map(([value, d]) => ({ value, label: d.label }))}
+                  triggerClassName="!h-8 !min-h-8 text-xs"
                 />
               </div>
               <div className="flex items-center gap-1.5">
@@ -394,6 +395,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                   value={metric}
                   onChange={v => change({ conn_metric: v as Metric })}
                   options={Object.entries(metrics).map(([value, label]) => ({ value, label }))}
+                  triggerClassName="!h-8 !min-h-8 text-xs"
                 />
               </div>
               <div className="flex items-center gap-1.5">
@@ -403,6 +405,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                   value={interval}
                   onChange={v => change({ conn_trend: v as 'hour' | 'day' })}
                   options={[{ value: 'hour', label: '每小时' }, { value: 'day', label: '每日' }]}
+                  triggerClassName="!h-8 !min-h-8 text-xs"
                 />
               </div>
             </div>
@@ -492,7 +495,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
             <h3 className="text-sm font-medium">连接明细</h3>
             <div className="flex flex-wrap items-center gap-2">
               <FilterSelect label="连接明细排序" value={params.sort} onChange={v => change({ conn_sort: v as TrafficFilters['conn_sort'] })} options={sortOptions} />
-              <Button size="sm" variant="outline" onClick={() => change({ conn_order: params.order === 'asc' ? 'desc' : 'asc' })}>{params.order === 'asc' ? '升序' : '降序'}</Button>
+              <Button variant="outline" onClick={() => change({ conn_order: params.order === 'asc' ? 'desc' : 'asc' })}>{params.order === 'asc' ? '升序' : '降序'}</Button>
             </div>
           </div>
 
@@ -524,19 +527,21 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                         align="right"
                         onClick={() => change({ conn_sort: 'bytes', conn_order: params.sort === 'bytes' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
                       />
-                      <span className="hidden items-center gap-1 text-[11px] xl:inline-flex">
-                        <SortButton
-                          label="↑"
-                          active={params.sort === 'upload'}
-                          dir={params.order}
+                      <span className="hidden items-center gap-1 border-l pl-2 text-[11px] font-normal xl:inline-flex">
+                        <button
+                          type="button"
                           onClick={() => change({ conn_sort: 'upload', conn_order: params.sort === 'upload' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
-                        />
-                        <SortButton
-                          label="↓"
-                          active={params.sort === 'download'}
-                          dir={params.order}
+                          className={`rounded px-1.5 py-0.5 transition-colors hover:text-foreground ${params.sort === 'upload' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground'}`}
+                        >
+                          上传{params.sort === 'upload' ? (params.order === 'asc' ? ' ↑' : ' ↓') : ''}
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => change({ conn_sort: 'download', conn_order: params.sort === 'download' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
-                        />
+                          className={`rounded px-1.5 py-0.5 transition-colors hover:text-foreground ${params.sort === 'download' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground'}`}
+                        >
+                          下载{params.sort === 'download' ? (params.order === 'asc' ? ' ↑' : ' ↓') : ''}
+                        </button>
                       </span>
                     </div>
                   </th>

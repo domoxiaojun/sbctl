@@ -596,7 +596,7 @@ export function UserDetail() {
         {view === 'overview' && <UserOverview key={user.id} user={user} stale={!!query.error} search={back} />}
         {view === 'access' && <UserAccessArea key={user.id} user={user} stale={!!query.error} onDelete={() =>
           navigate({ to: '/users', search: { ...back, archived: back.archived ?? 'true' } })} />}
-        {view === 'audit' && <div className="grid items-start gap-4 lg:grid-cols-2"><UserAudit user={user} /><UserSubscriptionAccess userId={user.id} /></div>}
+        {view === 'audit' && <div className="grid items-stretch gap-4 lg:grid-cols-2"><UserAudit user={user} /><UserSubscriptionAccess userId={user.id} /></div>}
       </div>
     </>}
   </>

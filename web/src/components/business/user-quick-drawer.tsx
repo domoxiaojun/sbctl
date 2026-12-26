@@ -23,7 +23,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
     <Drawer
       open={open}
       onClose={() => setOpen(false)}
-      width={540}
+      size={540}
       destroyOnHidden
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{user.display_name}</span>

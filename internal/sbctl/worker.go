@@ -1014,7 +1014,7 @@ func (w *Worker) runAutoTLSCheck(ctx context.Context) {
 	cutoff := time.Now().Add(-5 * time.Minute)
 	if err := Attempt(func() {
 		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-			rows := d.Rows(`SELECT n.id,n.endpoints_json,a.last_seen FROM nodes n JOIN agents a ON a.node_id=n.id WHERE n.enabled=1`)
+			rows := d.Rows(`SELECT n.id,n.endpoints_json,n.public_host,n.public_ipv4,n.public_ipv6,n.management_address,a.last_seen,COALESCE(nc.catalog_json,'') AS catalog_json FROM nodes n JOIN agents a ON a.node_id=n.id LEFT JOIN node_catalog nc ON nc.node_id=n.id WHERE n.enabled=1`)
 			for _, row := range rows {
 				seenRaw := str(row["last_seen"])
 				if seenRaw == "" {
@@ -1024,10 +1024,16 @@ func (w *Worker) runAutoTLSCheck(ctx context.Context) {
 				if err := Attempt(func() { seenAt = stamp(seenRaw) }); err != nil || seenAt.Before(cutoff) {
 					continue
 				}
+				fallbackHost := nodeFallbackHost(row)
+				targets := mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), str(row["catalog_json"]), fallbackHost)
 				hasTLS := false
-				for _, ep := range decodeEndpoints(row["endpoints_json"]) {
+				for _, ep := range targets {
 					tlsActive := ep.Protocol == "anytls" || ep.Protocol == "tuic" || ep.Protocol == "hysteria2" || (ep.TLS != nil && *ep.TLS)
-					if tlsActive && ep.RealityPublicKey == "" {
+					dialHost := ep.Server
+					if dialHost == "" {
+						dialHost = fallbackHost
+					}
+					if tlsActive && ep.RealityPublicKey == "" && dialHost != "" && ep.Port >= 1 && ep.Port <= 65535 {
 						hasTLS = true
 						break
 					}
@@ -1061,7 +1067,7 @@ func (w *Worker) runAutoEndpointProbe(ctx context.Context) {
 	cutoff := time.Now().Add(-5 * time.Minute)
 	if err := Attempt(func() {
 		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-			rows := d.Rows(`SELECT n.id,n.endpoints_json,a.last_seen FROM nodes n JOIN agents a ON a.node_id=n.id WHERE n.enabled=1 AND a.state='online'`)
+			rows := d.Rows(`SELECT n.id,n.endpoints_json,n.public_host,n.public_ipv4,n.public_ipv6,n.management_address,a.last_seen,COALESCE(nc.catalog_json,'') AS catalog_json FROM nodes n JOIN agents a ON a.node_id=n.id LEFT JOIN node_catalog nc ON nc.node_id=n.id WHERE n.enabled=1 AND a.state='online'`)
 			for _, row := range rows {
 				seenRaw := str(row["last_seen"])
 				if seenRaw == "" {
@@ -1071,7 +1077,8 @@ func (w *Worker) runAutoEndpointProbe(ctx context.Context) {
 				if err := Attempt(func() { seenAt = stamp(seenRaw) }); err != nil || seenAt.Before(cutoff) {
 					continue
 				}
-				if len(decodeEndpoints(row["endpoints_json"])) > 0 {
+				targets := mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), str(row["catalog_json"]), nodeFallbackHost(row))
+				if len(targets) > 0 {
 					candidateIDs = append(candidateIDs, str(row["id"]))
 				}
 			}

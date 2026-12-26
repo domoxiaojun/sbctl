@@ -138,17 +138,83 @@ func (c *Control) CheckNodeTLS(actor, key, id string) M {
 	return out
 }
 
+func nodeFallbackHost(row M) string {
+	for _, key := range []string{"public_host", "public_ipv4", "public_ipv6", "management_address"} {
+		if v := str(row[key]); v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func mergeCatalogProbeTargets(endpoints []Endpoint, catalogRaw, fallbackHost string) []Endpoint {
+	if catalogRaw == "" {
+		return endpoints
+	}
+	var cat ProtocolCatalog
+	if Attempt(func() { decode([]byte(catalogRaw), &cat) }) != nil {
+		return endpoints
+	}
+	seenTag := map[string]bool{}
+	seenID := map[string]bool{}
+	for _, ep := range endpoints {
+		if ep.Tag != "" {
+			seenTag[ep.Tag] = true
+		}
+		if ep.InboundID != "" {
+			seenID[ep.InboundID] = true
+		}
+	}
+	for _, item := range cat.Items {
+		if !item.Enabled || item.Port < 1 || item.Port > 65535 {
+			continue
+		}
+		if !contains([]string{"anytls", "tuic", "vless", "vmess", "trojan", "hysteria2", "shadowsocks"}, item.Protocol) {
+			continue
+		}
+		if (item.InboundID != "" && seenID[item.InboundID]) || (item.Tag != "" && seenTag[item.Tag]) {
+			continue
+		}
+		// Avoid false TLS SNI failures on unmanaged VLESS Reality inbounds whose
+		// handshake server_name is not stored in ProtocolCatalog; plain TCP dial
+		// accurately verifies port reachability and RTT.
+		tlsCopy := item.TLS && item.Protocol != "vless"
+		ep := Endpoint{
+			InboundID: item.InboundID,
+			Tag:       item.Tag,
+			Protocol:  item.Protocol,
+			Server:    fallbackHost,
+			Port:      item.Port,
+			SNI:       fallbackHost,
+			TLS:       &tlsCopy,
+		}
+		endpoints = append(endpoints, ep)
+		if item.Tag != "" {
+			seenTag[item.Tag] = true
+		}
+		if item.InboundID != "" {
+			seenID[item.InboundID] = true
+		}
+	}
+	return endpoints
+}
+
+func resolveNodeProbeTargets(d *DB, id string) ([]Endpoint, string) {
+	row := d.One("SELECT endpoints_json,public_host,public_ipv4,public_ipv6,management_address FROM nodes WHERE id=?", id)
+	if row == nil {
+		fail("NOT_FOUND", "节点不存在", 404)
+	}
+	fallbackHost := nodeFallbackHost(row)
+	catalogRaw := str(d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id))
+	return mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), catalogRaw, fallbackHost), fallbackHost
+}
+
 func (c *Control) probeNodeTLS(id string) M {
 	validIdentity(id)
 	var endpoints []Endpoint
-	var publicHost string
+	var fallbackHost string
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row := d.One("SELECT endpoints_json,public_host FROM nodes WHERE id=?", id)
-		if row == nil {
-			fail("NOT_FOUND", "节点不存在", 404)
-		}
-		endpoints = decodeEndpoints(row["endpoints_json"])
-		publicHost = str(row["public_host"])
+		endpoints, fallbackHost = resolveNodeProbeTargets(d, id)
 	})
 
 	nowTime := time.Now().UTC()
@@ -168,7 +234,10 @@ func (c *Control) probeNodeTLS(id string) M {
 		}
 		dialHost := ep.Server
 		if dialHost == "" {
-			dialHost = publicHost
+			dialHost = fallbackHost
+		}
+		if dialHost == "" || ep.Port < 1 || ep.Port > 65535 {
+			continue
 		}
 		sni := ep.SNI
 		if sni == "" {
@@ -494,82 +563,10 @@ func (c *Control) NodeProbeHistory(id string) M {
 
 func (c *Control) probeEndpoints(id string) M {
 	var endpoints []Endpoint
-	var publicHost, publicIPv4, publicIPv6, mgmtAddr string
-	var catalogRaw string
+	var fallbackHost string
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row := d.One("SELECT endpoints_json,public_host,public_ipv4,public_ipv6,management_address FROM nodes WHERE id=?", id)
-		if row == nil {
-			fail("NOT_FOUND", "节点不存在", 404)
-		}
-		endpoints = decodeEndpoints(row["endpoints_json"])
-		publicHost = str(row["public_host"])
-		publicIPv4 = str(row["public_ipv4"])
-		publicIPv6 = str(row["public_ipv6"])
-		mgmtAddr = str(row["management_address"])
-		catalogRaw = str(d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id))
+		endpoints, fallbackHost = resolveNodeProbeTargets(d, id)
 	})
-
-	// Resolve best public dial host when an inbound has no explicit server override.
-	fallbackHost := publicHost
-	if fallbackHost == "" {
-		fallbackHost = publicIPv4
-	}
-	if fallbackHost == "" {
-		fallbackHost = publicIPv6
-	}
-	if fallbackHost == "" {
-		fallbackHost = mgmtAddr
-	}
-
-	// Merge any active proxy inbounds discovered in node_catalog that are not yet
-	// registered in managed endpoints_json so unmanaged nodes (e.g. newly onboarded
-	// or locally configured nodes) still get real TCP/TLS port reachability checks.
-	if catalogRaw != "" {
-		var cat ProtocolCatalog
-		if Attempt(func() { decode([]byte(catalogRaw), &cat) }) == nil {
-			seenTag := map[string]bool{}
-			seenID := map[string]bool{}
-			for _, ep := range endpoints {
-				if ep.Tag != "" {
-					seenTag[ep.Tag] = true
-				}
-				if ep.InboundID != "" {
-					seenID[ep.InboundID] = true
-				}
-			}
-			for _, item := range cat.Items {
-				if !item.Enabled || item.Port < 1 || item.Port > 65535 {
-					continue
-				}
-				if !contains([]string{"anytls", "tuic", "vless", "vmess", "trojan", "hysteria2", "shadowsocks"}, item.Protocol) {
-					continue
-				}
-				if (item.InboundID != "" && seenID[item.InboundID]) || (item.Tag != "" && seenTag[item.Tag]) {
-					continue
-				}
-				// Avoid false TLS SNI failures on unmanaged VLESS Reality inbounds whose
-				// handshake server_name is not stored in ProtocolCatalog; plain TCP dial
-				// accurately verifies port reachability and RTT.
-				tlsCopy := item.TLS && item.Protocol != "vless"
-				ep := Endpoint{
-					InboundID: item.InboundID,
-					Tag:       item.Tag,
-					Protocol:  item.Protocol,
-					Server:    fallbackHost,
-					Port:      item.Port,
-					SNI:       fallbackHost,
-					TLS:       &tlsCopy,
-				}
-				endpoints = append(endpoints, ep)
-				if item.Tag != "" {
-					seenTag[item.Tag] = true
-				}
-				if item.InboundID != "" {
-					seenID[item.InboundID] = true
-				}
-			}
-		}
-	}
 
 	nowTime := time.Now().UTC()
 	nowISO := nowTime.Format(time.RFC3339)
