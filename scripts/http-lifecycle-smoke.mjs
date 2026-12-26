@@ -116,12 +116,11 @@ function syntheticAgent(agentBase, id, token, endpoints) {
             inbound_id: ep.inbound_id,
             tag: ep.tag,
             protocol: ep.protocol,
+            listen: '::',
             port: ep.port,
             managed: true,
             enabled: true,
-            public_host: ep.server ?? '',
-            sni: ep.sni ?? '',
-            alpn: ep.alpn ?? [],
+            tls: true,
           })),
         }
       } else if (command.action === 'submit') {

@@ -425,6 +425,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 		case <-syncDone:
 			timer.Stop()
 			syncing = false
+			lastConfigSync = time.Now()
 		case <-timer.C:
 		}
 		for more := true; more; {
@@ -433,6 +434,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				settle(job)
 			case <-syncDone:
 				syncing = false
+				lastConfigSync = time.Now()
 			default:
 				more = false
 			}

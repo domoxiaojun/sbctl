@@ -207,7 +207,10 @@ func (w *Worker) SyncConfigSnapshots() {
 func (w *Worker) syncConfigSnapshots() map[string]bool {
 	var nodes []M
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-		nodes = d.Rows("SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.runtime_epoch,cs.checked_at,cs.state,cs.error_code,a.state AS agent_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id")
+		nodes = d.Rows(`SELECT n.id,n.connection_json,cs.event_seq,cs.semantic_hash,cs.runtime_epoch,cs.checked_at,cs.state,cs.error_code,a.state AS agent_state,a.last_seen AS agent_last_seen,
+EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=n.id AND o.state<>'done') AS has_pending_outbox,
+EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=n.id AND j.state IN ('queued','running')) AS has_active_job
+FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id`)
 	})
 	_, isAgent := w.Transport.(AgentTransport)
 	// Older agents omit runtime_epoch. Bound reuse of their last verified
@@ -222,12 +225,18 @@ func (w *Worker) syncConfigSnapshots() map[string]bool {
 		if isAgent && !agentOnline(str(n["agent_state"]), str(n["agent_last_seen"])) {
 			continue
 		}
+		state := str(n["state"])
+		// Do not contend for nodeLock with active node jobs or live credential
+		// deliveries unless a prior config conflict/pending state actually needs
+		// a fresh snapshot to unblock authorization.
+		if isAgent && (integer(n["has_active_job"]) > 0 || (integer(n["has_pending_outbox"]) > 0 && state != "conflict" && state != "pending_restart" && state != "pending_sync")) {
+			continue
+		}
 		obsSeq, obsHash, epoch, obsExt := w.Control.hub().ObservedConfigEvent(id)
 		sameRuntime := epoch != "" && epoch == str(n["runtime_epoch"])
 		if epoch == "" {
 			sameRuntime = str(n["checked_at"]) >= legacyCutoff
 		}
-		state := str(n["state"])
 		sameObserved := sameRuntime && obsSeq > 0 && integer(n["event_seq"]) == obsSeq && str(n["semantic_hash"]) == obsHash
 		if sameObserved && !obsExt && state == "synced" && str(n["error_code"]) == "" {
 			continue
