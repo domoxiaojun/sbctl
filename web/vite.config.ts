@@ -41,7 +41,7 @@ export default defineConfig({
             { name: 'vendor-antd-icons', test: /node_modules[\\/]@ant-design[\\/]/, priority: 25 },
             { name: 'vendor-antd-rc', test: /node_modules[\\/](?:rc-[^\\/]+|@rc-component)[\\/]/, priority: 22 },
             { name: 'vendor-antd', test: /node_modules[\\/]antd[\\/]/, priority: 20 },
-            { name: 'vendor-ui', test: /node_modules[\\/](?:@base-ui|lucide-react)[\\/]/, priority: 15 },
+            { name: 'vendor-ui', test: /node_modules[\\/]lucide-react[\\/]/, priority: 15 },
           ],
         },
       },

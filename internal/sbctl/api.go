@@ -661,6 +661,12 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("POST /api/v1/nodes/{id}/tls-check", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.CheckNodeTLS(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
 	})
+	auth("POST /api/v1/nodes/{id}/probe", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.ProbeNodeEndpoints(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
+	})
+	auth("GET /api/v1/nodes/{id}/config/history", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.NodeConfigHistory(r.PathValue("id")))
+	})
 	auth("POST /api/v1/nodes/{id}/inbounds/{inboundId}/users", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input UpdateInboundUsersInput
 		decode(requestBody(w, r), &input)

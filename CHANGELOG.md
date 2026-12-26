@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-26
+
+### Added
+- **批量协议纳管与从零生成新协议配置向导**：
+  - 节点「协议入口」支持对未加入订阅的本地代理协议一键打开「批量加入订阅托管」弹窗，按序执行远端托管并可选立即分配给指定活跃用户，全程展示逐入口执行进度。
+  - 「新增协议入口」弹窗新增「从零生成新协议配置」标签页，内置 VLESS + Reality（自动生成符合 X25519 规范的私钥、ShortID 与 UUID）、Shadowsocks 2022、AnyTLS、TUIC v5、Hysteria2、Trojan、VMess + WS/TLS 的标准 `sing-box` 入站 JSON 生成器，支持一键重新生成密钥与复制配置。
+- **用户详情单节点分享扫码与单协议快捷移除**：
+  - 用户详情「已授权节点与协议」卡片新增每节点「分享 / 扫码」气泡面板（直接展示该节点的单条分享 URI 复制与二维码），并在每个协议标签旁提供一键「移除」二次确认，仅撤销目标协议凭据。
+- **节点配置历史版本对比（Diff）**：
+  - `control.db` 新增 `node_config_history` 表及自动无损迁移，在每次同步新配置快照时按语义哈希去重归档最近 20 份已脱敏配置（服务端递归隐藏密码、UUID、私钥等敏感字段）。
+  - 新增 `GET /api/v1/nodes/{id}/config/history` 接口与节点配置页「历史对比 (Diff)」可视化对比视图，支持任意两版本比对、按 `全部 / inbounds / route / dns / log / ntp` 片段过滤、变更上下文折叠与一键复制 Diff。
+- **多节点批量配置片段下发**：
+  - 节点列表页顶栏与批量操作条新增「批量配置下发」弹窗，支持从任意现有节点导入 `route` / `dns` / `log` / `ntp` JSON 模板，并向多台节点并发独立执行「读取基线 → 预检校验 → 生效重启」，单台失败自动回滚、互不影响。
+- **节点入口可达性与延迟巡检**：
+  - 新增 `POST /api/v1/nodes/{id}/probe` 接口与持久化 `Node.endpoint_probe` 字段，对已托管 TCP/TLS 入口执行受 SSRF 防护的直连耗时检测（UDP 协议自动标记 `UDP` 跳过）。
+  - 在节点列表、节点运行状态卡片与协议入口表格展示分色延迟徽章（`<150ms` 绿 / `150–350ms` 橙 / `>350ms` 或不可达红），并提供单节点与多节点批量「测延迟 / 延迟巡检」操作。
+
+### Changed
+- **彻底移除 `@base-ui/react` 依赖并收敛至 Ant Design 6 与原生轻组件**：
+  - 重写 `web/src/components/ui/` 下全部 7 个基础交互组件（`dialog`、`select`、`checkbox`、`tooltip`、`button`、`input`、`badge`），生产包实现零 `@base-ui/react` 代码，前端 `vendor-ui` chunk 体积由约 181 KB 骤降至 24 KB（降幅约 87%）。
+  - 将节点配置、部署向导、网卡明细与流量记录范围中的原生 `<details>` 折叠面板统一升级为 Ant Design `Collapse`。
+  - 拆分 71 KB 的 `node-management.tsx` 为 `node-billing-editor.tsx`、`node-setup.tsx`、`node-management.tsx` 与 `lib/node-draft.ts` 四个职责清晰的模块。
+- 修复 `contracts/openapi.json` 中 `Node.protocols` 过窄的旧版二元枚举限制，允许返回全部受支持协议显示名称。
+
 ## [0.17.0] - 2026-12-26
 
 ### Added

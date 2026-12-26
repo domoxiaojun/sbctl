@@ -1,40 +1,88 @@
 import * as React from "react"
-import { Dialog as DialogPrimitive } from "@base-ui/react/dialog"
-import { cn } from "@/lib/utils"
-
-import { Button } from "@/components/ui/button"
+import { Modal } from "antd"
 import { XIcon } from "lucide-react"
+import { cn } from "@/lib/utils"
+import { Button } from "@/components/ui/button"
 
-function Dialog({ ...props }: DialogPrimitive.Root.Props) {
-  return <DialogPrimitive.Root data-slot="dialog" {...props} />
+type DialogContextValue = {
+  open: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
-function DialogTrigger({ ...props }: DialogPrimitive.Trigger.Props) {
-  return <DialogPrimitive.Trigger data-slot="dialog-trigger" {...props} />
+const DialogContext = React.createContext<DialogContextValue>({ open: false })
+
+function resolveModalWidth(className?: string): number {
+  if (!className) return 440
+  if (className.includes("max-w-4xl")) return 896
+  if (className.includes("max-w-3xl")) return 768
+  if (className.includes("max-w-2xl")) return 672
+  if (className.includes("max-w-xl")) return 576
+  if (className.includes("max-w-lg")) return 512
+  if (className.includes("max-w-md")) return 448
+  return 440
 }
 
-function DialogPortal({ ...props }: DialogPrimitive.Portal.Props) {
-  return <DialogPrimitive.Portal data-slot="dialog-portal" {...props} />
+function Dialog({
+  open = false,
+  onOpenChange,
+  children,
+}: {
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+  children?: React.ReactNode
+}) {
+  const ctx = React.useMemo(() => ({ open, onOpenChange }), [open, onOpenChange])
+  return <DialogContext.Provider value={ctx}>{children}</DialogContext.Provider>
 }
 
-function DialogClose({ ...props }: DialogPrimitive.Close.Props) {
-  return <DialogPrimitive.Close data-slot="dialog-close" {...props} />
-}
-
-function DialogOverlay({
-  className,
+function DialogTrigger({
+  children,
+  onClick,
   ...props
-}: DialogPrimitive.Backdrop.Props) {
+}: React.ComponentProps<"button">) {
+  const { onOpenChange } = React.useContext(DialogContext)
   return (
-    <DialogPrimitive.Backdrop
-      data-slot="dialog-overlay"
-      className={cn(
-        "fixed inset-0 isolate z-50 bg-black/35 duration-100 supports-backdrop-filter:backdrop-blur-xs data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0",
-        className
-      )}
+    <button
+      type="button"
+      data-slot="dialog-trigger"
+      onClick={e => {
+        onClick?.(e)
+        if (!e.defaultPrevented) onOpenChange?.(true)
+      }}
       {...props}
-    />
+    >
+      {children}
+    </button>
   )
+}
+
+function DialogPortal({ children }: { children?: React.ReactNode }) {
+  return <>{children}</>
+}
+
+function DialogClose({
+  children,
+  onClick,
+  ...props
+}: React.ComponentProps<"button">) {
+  const { onOpenChange } = React.useContext(DialogContext)
+  return (
+    <button
+      type="button"
+      data-slot="dialog-close"
+      onClick={e => {
+        onClick?.(e)
+        if (!e.defaultPrevented) onOpenChange?.(false)
+      }}
+      {...props}
+    >
+      {children}
+    </button>
+  )
+}
+
+function DialogOverlay({ className, ...props }: React.ComponentProps<"div">) {
+  return <div data-slot="dialog-overlay" className={className} {...props} />
 }
 
 function DialogContent({
@@ -42,39 +90,40 @@ function DialogContent({
   children,
   showCloseButton = true,
   ...props
-}: DialogPrimitive.Popup.Props & {
+}: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
 }) {
+  const { open, onOpenChange } = React.useContext(DialogContext)
+  const width = resolveModalWidth(className)
+
   return (
-    <DialogPortal>
-      <DialogOverlay />
-      <DialogPrimitive.Popup
+    <Modal
+      open={open}
+      onCancel={() => onOpenChange?.(false)}
+      footer={null}
+      centered
+      destroyOnHidden
+      width={width}
+      closable={showCloseButton ? { "aria-label": "关闭" } : false}
+      closeIcon={<XIcon className="size-4" />}
+      style={{ maxWidth: "calc(100vw - 2rem)" }}
+      styles={{
+        container: { padding: 0, overflow: "hidden" },
+        body: { padding: 0 },
+      }}
+      classNames={{ container: "rounded-xl" }}
+    >
+      <div
         data-slot="dialog-content"
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] max-h-[calc(100%-2rem)] overflow-y-auto -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-sm data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
-          className
+          "grid max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto p-6 text-sm text-popover-foreground outline-none",
+          className,
         )}
         {...props}
       >
         {children}
-        {showCloseButton && (
-          <DialogPrimitive.Close
-            data-slot="dialog-close"
-            render={
-              <Button
-                variant="ghost"
-                className="absolute top-2 right-2"
-                size="icon-sm"
-              />
-            }
-          >
-            <XIcon
-            />
-            <span className="sr-only">关闭</span>
-          </DialogPrimitive.Close>
-        )}
-      </DialogPrimitive.Popup>
-    </DialogPortal>
+      </div>
+    </Modal>
   )
 }
 
@@ -82,7 +131,7 @@ function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-header"
-      className={cn("flex flex-col gap-2", className)}
+      className={cn("flex flex-col gap-2 pr-7", className)}
       {...props}
     />
   )
@@ -96,48 +145,65 @@ function DialogFooter({
 }: React.ComponentProps<"div"> & {
   showCloseButton?: boolean
 }) {
+  const { onOpenChange } = React.useContext(DialogContext)
   return (
     <div
       data-slot="dialog-footer"
       className={cn(
         "-mx-6 -mb-6 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
-        className
+        className,
       )}
       {...props}
     >
       {children}
       {showCloseButton && (
-        <DialogPrimitive.Close render={<Button variant="outline" />}>
+        <Button variant="outline" onClick={() => onOpenChange?.(false)}>
           关闭
-        </DialogPrimitive.Close>
+        </Button>
       )}
     </div>
   )
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
+function DialogTitle({ className, id: propId, ...props }: React.ComponentProps<"h2">) {
+  const autoId = React.useId()
+  const id = propId ?? autoId
+  const ref = React.useRef<HTMLHeadingElement>(null)
+
+  React.useLayoutEffect(() => {
+    const dialog = ref.current?.closest('[role="dialog"]')
+    if (dialog) dialog.setAttribute("aria-labelledby", id)
+  }, [id])
+
   return (
-    <DialogPrimitive.Title
+    <h2
+      ref={ref}
+      id={id}
       data-slot="dialog-title"
-      className={cn(
-        "font-heading text-base leading-none font-medium",
-        className
-      )}
+      className={cn("font-heading text-base leading-snug font-medium", className)}
       {...props}
     />
   )
 }
 
-function DialogDescription({
-  className,
-  ...props
-}: DialogPrimitive.Description.Props) {
+function DialogDescription({ className, id: propId, ...props }: React.ComponentProps<"p">) {
+  const autoId = React.useId()
+  const id = propId ?? autoId
+  const ref = React.useRef<HTMLParagraphElement>(null)
+
+  React.useLayoutEffect(() => {
+    const dialog = ref.current?.closest('[role="dialog"]')
+    if (dialog) dialog.setAttribute("aria-describedby", id)
+  }, [id])
+
   return (
-    <DialogPrimitive.Description
+    <p
+      ref={ref}
+      id={id}
       data-slot="dialog-description"
       className={cn(
         "text-sm text-muted-foreground *:[a]:underline *:[a]:underline-offset-3 *:[a]:hover:text-foreground",
-        className
+        className,
       )}
       {...props}
     />

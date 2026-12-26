@@ -467,6 +467,23 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("CREATE INDEX IF NOT EXISTS user_inbound_grants_node ON user_inbound_grants(node_id,inbound_id)")
 			},
 		},
+		{
+			metaKey: "migration:node-config-history",
+			apply: func(d *DB) {
+				d.Exec(`CREATE TABLE IF NOT EXISTS node_config_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ event_seq INTEGER NOT NULL,
+ semantic_hash TEXT NOT NULL,
+ source TEXT NOT NULL,
+ state TEXT NOT NULL,
+ summary TEXT NOT NULL,
+ config_json TEXT NOT NULL,
+ created_at TEXT NOT NULL
+)`)
+				d.Exec("CREATE INDEX IF NOT EXISTS node_config_history_node ON node_config_history(node_id,id DESC)")
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {

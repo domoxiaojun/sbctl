@@ -1,0 +1,179 @@
+package sbctl
+
+import (
+	"bytes"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"sbctl/contracts"
+)
+
+func TestNodeConfigHistoryRedactsSecretsAndRetainsCap(t *testing.T) {
+	c := testControl(t)
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		for seq := int64(1); seq <= 24; seq++ {
+			cfg := M{
+				"log": M{"level": "info"},
+				"inbounds": []any{
+					M{
+						"tag":  "vless-in",
+						"type": "vless",
+						"users": []any{
+							M{"name": "alice", "uuid": "11111111-2222-3333-4444-555555555555", "password": "super-secret-password"},
+						},
+						"tls": M{
+							"enabled": true,
+							"reality": M{
+								"enabled":     true,
+								"private_key": "raw-private-key-material",
+								"short_id":    []any{"deadbeef"},
+							},
+						},
+					},
+				},
+				"route": M{"final": "direct", "seq_marker": seq},
+			}
+			recordNodeConfigHistory(d, "node_hk", seq, digest(cfg), "external", "synced", "外部修改", cfg)
+		}
+	})
+
+	hist := c.NodeConfigHistory("node_hk")
+	items := hist["items"].([]M)
+	if len(items) != maxNodeConfigHistory {
+		t.Fatalf("expected retention cap %d, got %d", maxNodeConfigHistory, len(items))
+	}
+	if integer(items[0]["event_seq"]) != 24 || integer(items[len(items)-1]["event_seq"]) != 5 {
+		t.Fatalf("unexpected history ordering: newest=%v oldest=%v", items[0]["event_seq"], items[len(items)-1]["event_seq"])
+	}
+	raw := string(canonical(items[0]["config"]))
+	for _, secret := range []string{"super-secret-password", "11111111-2222-3333-4444-555555555555", "raw-private-key-material", "deadbeef"} {
+		if strings.Contains(raw, secret) {
+			t.Fatalf("config history leaked secret %q in sanitized config: %s", secret, raw)
+		}
+	}
+	if !strings.Contains(raw, "••••••") {
+		t.Fatalf("expected redacted placeholder in sanitized config: %s", raw)
+	}
+}
+
+func TestNodeEndpointProbeAndOpenAPIContracts(t *testing.T) {
+	c := testControl(t)
+	c.allowPrivateTLSDial = true
+	CreateAdmin(c.Settings, "admin", "管理员", "only-a-test-password")
+
+	// Start a real local TCP listener to verify actual latency measurement.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen tcp: %v", err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	tcpPort := ln.Addr().(*net.TCPAddr).Port
+
+	// Register endpoints: 1 reachable TCP (shadowsocks), 1 unreachable TCP (shadowsocks), 1 UDP (tuic).
+	closedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen temp tcp: %v", err)
+	}
+	closedPort := closedLn.Addr().(*net.TCPAddr).Port
+	_ = closedLn.Close()
+
+	eps := []Endpoint{
+		{InboundID: "inb_tcp_ok", Tag: "ss-ok", Protocol: "shadowsocks", Server: "127.0.0.1", Port: tcpPort},
+		{InboundID: "inb_tcp_fail", Tag: "ss-down", Protocol: "shadowsocks", Server: "127.0.0.1", Port: closedPort},
+		{InboundID: "inb_udp", Tag: "tuic-in", Protocol: "tuic", Server: "127.0.0.1", Port: 4443, SNI: "hk.test"},
+	}
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE nodes SET endpoints_json=?,public_host='127.0.0.1' WHERE id='node_hk'", string(canonical(eps)))
+		recordNodeConfigHistory(d, "node_hk", 1, strings.Repeat("a", 64), "controller", "synced", "初始快照", M{"log": M{"level": "info"}})
+	})
+
+	h := API(c)
+	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/session", bytes.NewReader(canonical(M{"login_name": "admin", "password": "only-a-test-password"})))
+	loginReq.Header.Set("Content-Type", "application/json")
+	loginReq.Header.Set("Origin", "https://admin.test")
+	loginW := httptest.NewRecorder()
+	h.ServeHTTP(loginW, loginReq)
+	csrf := str(object(loginW.Body.Bytes())["csrf_token"])
+	cookie := loginW.Result().Cookies()[0]
+
+	schemaDoc := object(contracts.OpenAPI)
+	compiler := jsonschema.NewCompiler()
+	check(compiler.AddResource("https://schema.sbctl.test/openapi.json", schemaDoc))
+	validate := func(openapiPath, method string, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		if rec.Code != 200 {
+			t.Fatalf("%s %s returned %d: %s", method, openapiPath, rec.Code, rec.Body.String())
+		}
+		ptr := "https://schema.sbctl.test/openapi.json#/paths/" + strings.ReplaceAll(openapiPath, "/", "~1") + "/" + method + "/responses/200/content/application~1json/schema"
+		s, err := compiler.Compile(ptr)
+		check(err)
+		var v any
+		check(json.Unmarshal(rec.Body.Bytes(), &v))
+		if err := s.Validate(v); err != nil {
+			t.Fatalf("schema mismatch for %s %s: %v", method, openapiPath, err)
+		}
+	}
+
+	call := func(method, path, key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(method, path, nil)
+		req.AddCookie(cookie)
+		req.Header.Set("Origin", "https://admin.test")
+		if method != http.MethodGet {
+			req.Header.Set("X-CSRF-Token", csrf)
+		}
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		return rec
+	}
+
+	probeW := call(http.MethodPost, "/api/v1/nodes/node_hk/probe", "probe-contract-test-001")
+	validate("/api/v1/nodes/{id}/probe", "post", probeW)
+	probeObj := object(probeW.Body.Bytes())
+	if str(probeObj["status"]) != "degraded" {
+		t.Fatalf("expected degraded probe status (1 ok, 1 down, 1 udp), got %s", probeW.Body.String())
+	}
+	entries := array(probeObj["entries"])
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 probe entries, got %d", len(entries))
+	}
+	if !boolean(mapping(entries[0])["reachable"]) || integer(mapping(entries[0])["latency_ms"]) < 1 {
+		t.Fatalf("expected first TCP entry reachable with latency >= 1ms, got %+v", entries[0])
+	}
+	if boolean(mapping(entries[1])["reachable"]) || str(mapping(entries[1])["status"]) != "error" {
+		t.Fatalf("expected second TCP entry error, got %+v", entries[1])
+	}
+	if str(mapping(entries[2])["status"]) != "udp_skipped" {
+		t.Fatalf("expected third UDP entry udp_skipped, got %+v", entries[2])
+	}
+
+	// GET /api/v1/nodes/{id} must include persisted endpoint_probe and pass schema.
+	nodeW := call(http.MethodGet, "/api/v1/nodes/node_hk", "")
+	validate("/api/v1/nodes/{node_id}", "get", nodeW)
+	if mapping(object(nodeW.Body.Bytes())["endpoint_probe"]) == nil {
+		t.Fatalf("expected persisted endpoint_probe on node view: %s", nodeW.Body.String())
+	}
+
+	// GET /api/v1/nodes/{id}/config/history must pass schema.
+	histW := call(http.MethodGet, "/api/v1/nodes/node_hk/config/history", "")
+	validate("/api/v1/nodes/{id}/config/history", "get", histW)
+	if len(array(object(histW.Body.Bytes())["items"])) != 1 {
+		t.Fatalf("expected 1 history item, got %s", histW.Body.String())
+	}
+}

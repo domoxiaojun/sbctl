@@ -1,25 +1,70 @@
-import { Checkbox as CheckboxPrimitive } from "@base-ui/react/checkbox"
+import * as React from "react"
+import { CheckIcon, MinusIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import { CheckIcon } from "lucide-react"
 
-function Checkbox({ className, ...props }: CheckboxPrimitive.Root.Props) {
+type CheckboxProps = Omit<React.ComponentProps<"input">, "type" | "onChange"> & {
+  indeterminate?: boolean
+  onCheckedChange?: (checked: boolean) => void
+}
+
+function Checkbox({
+  className,
+  checked,
+  defaultChecked,
+  indeterminate,
+  disabled,
+  onCheckedChange,
+  ...props
+}: CheckboxProps) {
+  const inputRef = React.useRef<HTMLInputElement>(null)
+  const [uncontrolled, setUncontrolled] = React.useState(Boolean(defaultChecked))
+  const isControlled = checked !== undefined
+  const isChecked = isControlled ? Boolean(checked) : uncontrolled
+
+  React.useEffect(() => {
+    if (inputRef.current) {
+      inputRef.current.indeterminate = Boolean(indeterminate)
+    }
+  }, [indeterminate])
+
+  const active = isChecked || Boolean(indeterminate)
+
   return (
-    <CheckboxPrimitive.Root
+    <span
       data-slot="checkbox"
-      className={cn(
-        "peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] border border-input transition-colors outline-none group-has-disabled/field:opacity-50 group-has-[:focus-visible]/field-label:ring-0 group-has-[:focus-visible]/field-label:not-data-checked:border-input after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-3 aria-invalid:ring-destructive/20 aria-invalid:aria-checked:border-primary dark:bg-input/30 dark:aria-invalid:border-destructive/50 dark:aria-invalid:ring-destructive/40 data-checked:border-primary data-checked:bg-primary data-checked:text-primary-foreground group-has-[:focus-visible]/field-label:data-checked:border-primary dark:data-checked:bg-primary",
-        className
-      )}
-      {...props}
+      data-checked={active ? "" : undefined}
+      className={cn("relative inline-flex size-4 shrink-0 items-center justify-center align-middle", className)}
     >
-      <CheckboxPrimitive.Indicator
+      <input
+        ref={inputRef}
+        type="checkbox"
+        checked={isControlled ? isChecked : undefined}
+        defaultChecked={isControlled ? undefined : defaultChecked}
+        disabled={disabled}
+        aria-checked={indeterminate ? "mixed" : isChecked}
+        onChange={event => {
+          const next = event.target.checked
+          if (!isControlled) setUncontrolled(next)
+          onCheckedChange?.(next)
+        }}
+        className="peer absolute inset-0 z-10 m-0 size-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+        {...props}
+      />
+      <span
+        aria-hidden="true"
         data-slot="checkbox-indicator"
-        className="grid place-content-center text-current transition-none [&>svg]:size-3.5"
+        className={cn(
+          "pointer-events-none flex size-4 items-center justify-center rounded-[4px] border border-input bg-card transition-colors peer-focus-visible:border-ring peer-focus-visible:ring-3 peer-focus-visible:ring-ring/50 peer-disabled:opacity-50 peer-aria-invalid:border-destructive peer-aria-invalid:ring-3 peer-aria-invalid:ring-destructive/20 dark:bg-input/30",
+          active && "border-primary bg-primary text-primary-foreground dark:bg-primary",
+        )}
       >
-        <CheckIcon
-        />
-      </CheckboxPrimitive.Indicator>
-    </CheckboxPrimitive.Root>
+        {indeterminate ? (
+          <MinusIcon className="size-3.5" />
+        ) : isChecked ? (
+          <CheckIcon className="size-3.5" />
+        ) : null}
+      </span>
+    </span>
   )
 }
 

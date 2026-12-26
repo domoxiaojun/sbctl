@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Alert, Popconfirm } from 'antd'
-import { CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, UserMinus, UserPlus, Users } from 'lucide-react'
+import { Alert, Button as AntButton, Popconfirm } from 'antd'
+import { Activity, CheckCircle2, ChevronDown, ChevronRight, Layers, LoaderCircle, Plus, RefreshCw, Search, UserMinus, UserPlus, Users } from 'lucide-react'
 import type { Node, Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
@@ -14,6 +14,8 @@ import { useNodeCommand } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 import { InboundUsersModal } from './inbound-users-modal'
 import { ProtocolEditor } from './protocol-editor'
+import { BatchJoinProtocolsModal } from './batch-join-protocols-modal'
+import { EndpointLatencyBadge } from './latency-badge'
 
 type Item = Schema['ProtocolItem']
 const itemKey = (i: Item) => i.inbound_id ?? i.tag
@@ -24,7 +26,24 @@ export function NodeProtocols({ node }: { node: Node }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item; initialJoinSubscription?: boolean } | null>(null)
   const [usersModalItem, setUsersModalItem] = useState<Item | null>(null)
+  const [batchJoinOpen, setBatchJoinOpen] = useState(false)
   const config = useQuery({ queryKey: ['node-config', node.id], queryFn: ({ signal }) => api.nodeConfig(node.id, signal) }), { submit, job, busy, unreadId } = useNodeCommand(node.id)
+  const probeMutation = useMutation({
+    mutationFn: () => api.probeNodeEndpoints(node.id, crypto.randomUUID()),
+    onSuccess: async res => {
+      const reachable = res.entries.filter(e => e.status === 'ok' && e.reachable).length
+      const tcpTotal = res.entries.filter(e => e.status !== 'udp_skipped').length
+      toast.success(tcpTotal > 0 ? `入口延迟巡检完成：${reachable}/${tcpTotal} 个 TCP 入口可达` : `入口延迟巡检完成（共 ${res.entries.length} 个入口）`)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node', node.id] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['node-config', node.id] }),
+      ])
+    },
+    onError: error => {
+      toast.error(error.message)
+    },
+  })
   const quickRemoveUser = useMutation({
     mutationFn: ({ inboundId, userId, tag }: { inboundId: string; userId: string; tag: string }) =>
       api.updateInboundUsers(node.id, inboundId, { remove_user_ids: [userId], reason: `从协议 ${tag} 移除授权用户` }, crypto.randomUUID()),
@@ -59,13 +78,16 @@ export function NodeProtocols({ node }: { node: Node }) {
   const canJoinSubscription = (i: Item) => i.enabled && !i.managed && !i.retirement &&
     (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(i.protocol) ? i.tls : ['vmess', 'shadowsocks'].includes(i.protocol))
   const canManageUsers = (i: Item) => !!catalog && i.enabled && i.managed && !!i.inbound_id && !i.retirement
-  const joinableCount = catalog ? items.filter(canJoinSubscription).length : 0
+  const joinableItems = catalog ? items.filter(canJoinSubscription) : []
+  const joinableCount = joinableItems.length
   const stale = !!editor && (!!config.error || editor.config.version !== config.data?.version ||
     editor.config.protocol_catalog?.hash !== catalog?.hash)
   const loadProtocols = () => submit.mutate(
     { key, input: { kind: 'protocols', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } },
     { onSuccess: () => setKey(crypto.randomUUID()) },
   )
+  const probeEntries = node.endpoint_probe?.entries ?? []
+  const matchProbe = (i: Item) => probeEntries.find(e => (i.inbound_id && e.inbound_id === i.inbound_id) || e.tag === i.tag)
   const userSummary = (i: Item) => {
     const managedCount = i.managed_users?.length ?? 0
     const localCount = i.local_users?.length ?? 0
@@ -86,7 +108,7 @@ export function NodeProtocols({ node }: { node: Node }) {
     { id: 'protocol', label: '协议', defaultSortDir: 'asc', sortValue: i => i.protocol, render: i => <span className="protocol-tag">{i.protocol.toUpperCase()}</span> },
     { id: 'port', label: '监听', defaultSortDir: 'asc', sortValue: i => i.port, render: i => <span className="numeric break-all">{i.listen && `${i.listen} : `}{i.port || '—'}</span> },
     { id: 'users', label: '关联用户', sortValue: i => (i.managed_users?.length ?? 0) + (i.local_users?.length ?? 0) || i.user_count, render: userSummary },
-    { id: 'status', label: '状态', defaultSortDir: 'asc', sortValue: i => status(i), render: i => <div><span className="protocol-tag">{status(i)}</span>{i.retirement && <p className="text-xs text-muted-foreground">{formatTime(i.retirement.created_at)} · {i.retirement.message}</p>}{i.managed && !i.retirement && <p className="text-xs text-muted-foreground">{i.probe_state === 'passed' ? '连通性检测通过' : '未检测连通性'}</p>}</div> },
+    { id: 'status', label: '状态 / 延迟', defaultSortDir: 'asc', sortValue: i => status(i), render: i => <div className="space-y-1"><div className="flex flex-wrap items-center gap-1.5"><span className="protocol-tag">{status(i)}</span><EndpointLatencyBadge entry={matchProbe(i)} checkedAt={node.endpoint_probe?.checked_at} /></div>{i.retirement && <p className="text-xs text-muted-foreground">{formatTime(i.retirement.created_at)} · {i.retirement.message}</p>}{i.managed && !i.retirement && <p className="text-xs text-muted-foreground">{i.probe_state === 'passed' ? '连通性检测通过' : '未检测连通性'}</p>}</div> },
     { id: 'actions', label: '管理操作', render: actions },
   ]
   const protocolJob = !unreadId && job.data && ['protocols', 'protocol_change', 'verify_inbounds'].includes(job.data.kind) ? job.data : null
@@ -99,7 +121,13 @@ export function NodeProtocols({ node }: { node: Node }) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant={catalog ? 'outline' : 'default'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={16} className={busy ? 'animate-spin' : ''} />{unreadId ? '回执待核对' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
+          <Button variant="outline" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={15} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
           <Button variant="outline" disabled={!config.data || busy || !current.some(i => i.managed)} onClick={() => submit.mutate({ key, input: { kind: 'verify_inbounds', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } }, { onSuccess: () => setKey(crypto.randomUUID()) })}>连通性检测</Button>
+          {catalog && joinableCount > 0 && (
+            <Button variant="secondary" disabled={!!config.error || busy} onClick={() => setBatchJoinOpen(true)}>
+              <Layers size={15} />批量加入订阅 ({joinableCount})
+            </Button>
+          )}
           <Button variant={catalog ? 'default' : 'outline'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={16} />新增协议入口</Button>
         </div>
       </div>
@@ -111,10 +139,15 @@ export function NodeProtocols({ node }: { node: Node }) {
           type="info"
           showIcon
           title={`检测到 ${joinableCount} 个本地代理协议尚未加入订阅托管`}
-          description="点击对应行的「加入订阅」开启托管后，即可直接在此为该协议添加或移除用户并生成独立订阅密码。"
+          description="点击对应行的「加入订阅」或右侧「批量加入订阅」开启托管后，即可直接在此为该协议添加或移除用户并生成独立订阅密码。"
+          action={
+            <AntButton size="small" type="primary" disabled={!!config.error || busy} onClick={() => setBatchJoinOpen(true)}>
+              批量加入订阅 ({joinableCount})
+            </AntButton>
+          }
         />
       )}
-      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)} · 已托管入口可直接点「管理用户」增删授权用户，点击任意行展开详情。</p>}
+      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 最近延迟巡检 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 已托管入口可直接点「管理用户」增删授权用户，点击任意行展开详情。</p>}
       {(submit.error || config.error) && <p role="alert" className="field-error">{submit.error?.message ?? config.error?.message}</p>}
       {protocolJob && <div role={protocolJob.state === 'failed' ? 'alert' : 'status'} className={`notice flex items-center gap-2 text-sm ${protocolJob.state === 'failed' ? 'notice-warning text-destructive' : ''}`}>
         {['queued', 'running'].includes(protocolJob.state) ? <LoaderCircle size={15} className="animate-spin shrink-0" /> : protocolJob.state === 'completed' ? <CheckCircle2 size={15} className="text-success shrink-0" /> : null}
@@ -128,7 +161,7 @@ export function NodeProtocols({ node }: { node: Node }) {
     </div>
     {rows.length ? <>
       <div className="desktop-table"><DataTable data={visible} columns={columns} rowId={itemKey} selectedRowId={selectedId} onRowClick={toggleSelected} /></div>
-      <div className="mobile-cards">{visible.map(i => <article className={`mobile-record ${selectedId === itemKey(i) ? 'ring-1 ring-primary' : ''}`} key={itemKey(i)}><div className="flex flex-wrap justify-between gap-2"><code className="break-all font-medium">{i.tag}</code><span className="protocol-tag">{status(i)}</span></div><div className="record-metrics"><span className="protocol-tag">{i.protocol.toUpperCase()}</span><span>监听端口 <strong>{i.port || '—'}</strong></span><span>用户 {userSummary(i)}</span></div>{actions(i)}</article>)}</div>
+      <div className="mobile-cards">{visible.map(i => <article className={`mobile-record ${selectedId === itemKey(i) ? 'ring-1 ring-primary' : ''}`} key={itemKey(i)}><div className="flex flex-wrap justify-between gap-2"><code className="break-all font-medium">{i.tag}</code><div className="flex items-center gap-1.5"><EndpointLatencyBadge entry={matchProbe(i)} checkedAt={node.endpoint_probe?.checked_at} /><span className="protocol-tag">{status(i)}</span></div></div><div className="record-metrics"><span className="protocol-tag">{i.protocol.toUpperCase()}</span><span>监听端口 <strong>{i.port || '—'}</strong></span><span>用户 {userSummary(i)}</span></div>{actions(i)}</article>)}</div>
       {selected && <div className="border-t bg-muted/25 p-5 space-y-4" aria-label="选中协议入口详情">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
@@ -138,6 +171,7 @@ export function NodeProtocols({ node }: { node: Node }) {
               <span className="protocol-tag">{selected.managed ? '已加入订阅' : '仅本地配置'}</span>
               {selected.tls && <span className="protocol-tag">TLS</span>}
               {selected.method && <span className="protocol-tag">{selected.method}</span>}
+              <EndpointLatencyBadge entry={matchProbe(selected)} checkedAt={node.endpoint_probe?.checked_at} />
             </div>
             <p className="text-xs text-muted-foreground">
               监听 <code>{selected.listen || '—'}:{selected.port || '—'}</code>
@@ -207,9 +241,18 @@ export function NodeProtocols({ node }: { node: Node }) {
       <Pagination data={{ page, page_size: 10, total: rows.length }} onChange={next => setPage(next.page ?? 1)} />
     </> : <p role="status" className="p-5 text-sm text-muted-foreground">{!known ? '等待节点同步后显示入口。' : !items.length ? '节点当前没有协议入口。' : '没有匹配的协议入口，请调整筛选条件。'}</p>}
     <div className="border-t px-5 py-3.5 text-xs text-muted-foreground">
-      支持基于现有模板新增 AnyTLS、TUIC、VLESS、VMess、Trojan、Hysteria2、Shadowsocks 与转发入口；停用保留配置，删除保留历史流量。已加入订阅的协议：{node.protocols.join('、') || '暂无'}。
+      支持基于现有模板新增或从零生成 AnyTLS、TUIC、VLESS、VMess、Trojan、Hysteria2、Shadowsocks 与转发入口；停用保留配置，删除保留历史流量。已加入订阅的协议：{node.protocols.join('、') || '暂无'}。
     </div>
     {editor && <ProtocolEditor {...editor} stale={stale} onClose={() => setEditor(null)} />}
+    {batchJoinOpen && config.data && (
+      <BatchJoinProtocolsModal
+        node={node}
+        config={config.data}
+        items={joinableItems}
+        open={batchJoinOpen}
+        onClose={() => setBatchJoinOpen(false)}
+      />
+    )}
     {usersModalItem && (
       <InboundUsersModal
         key={`${node.id}:${usersModalItem.inbound_id ?? usersModalItem.tag}`}

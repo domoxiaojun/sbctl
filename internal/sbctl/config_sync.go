@@ -347,6 +347,13 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 			projection["plan"] = plan
 		}
 		d.Exec("INSERT INTO node_config_snapshots(node_id,event_seq,semantic_hash,runtime_epoch,config_ciphertext,projection_ciphertext,state,error_code,checked_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET event_seq=excluded.event_seq,semantic_hash=excluded.semantic_hash,runtime_epoch=excluded.runtime_epoch,config_ciphertext=excluded.config_ciphertext,projection_ciphertext=excluded.projection_ciphertext,state=excluded.state,error_code=excluded.error_code,checked_at=excluded.checked_at,updated_at=excluded.updated_at", id, snap.EventSeq, snap.SemanticHash, snap.RuntimeEpoch, c.Vault.Encrypt(snap.Config), c.Vault.Encrypt(projection), state, code, now(), now())
+		histSource := "controller"
+		histSummary := "主控下发配置快照（事件 #" + str(snap.EventSeq) + "）"
+		if snap.External {
+			histSource = "external"
+			histSummary = "检测到节点外部修改（事件 #" + str(snap.EventSeq) + "）"
+		}
+		recordNodeConfigHistory(d, id, snap.EventSeq, snap.SemanticHash, histSource, state, histSummary, snap.Config)
 		audit(d, "worker", "config_observed", id, "配置事件 "+str(snap.EventSeq)+"，状态 "+state)
 	})
 	if sequenceFault != nil {

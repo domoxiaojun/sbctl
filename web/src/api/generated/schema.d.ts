@@ -1150,6 +1150,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/{id}/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Probe Node Managed Endpoints Reachability And Latency */
+        post: operations["post__nodes__id__probe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/config/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Sanitized Node Configuration History Snapshots */
+        get: operations["get__nodes__id__config__history"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/{id}/tls-check": {
         parameters: {
             query?: never;
@@ -1338,7 +1372,7 @@ export interface components {
              */
             enabled: boolean;
             /** Protocols */
-            protocols: ("AnyTLS" | "TUIC v5")[];
+            protocols: string[];
             /**
              * Status
              * @description 综合健康状态。已登记 Agent 的节点按管理心跳判断失联，心跳有效时统计或配置异常显示为需关注。未登记 Agent 的旧节点兼容仍在更新的统计快照。
@@ -1354,6 +1388,7 @@ export interface components {
             quality: components["schemas"]["Quality"];
             inbounds: components["schemas"]["NodeInbound"][];
             managed_endpoints?: components["schemas"]["NodeManagedEndpoint"][];
+            endpoint_probe?: components["schemas"]["NodeEndpointProbe"] | null;
             inbound_upload_bytes: string;
             inbound_download_bytes: string;
             outbounds: components["schemas"]["NodeOutbound"][];
@@ -1797,6 +1832,45 @@ export interface components {
             revision: number;
             /** Reason */
             reason: string;
+        };
+        NodeEndpointProbeEntry: {
+            inbound_id: string;
+            tag: string;
+            protocol: string;
+            server: string;
+            port: number;
+            /** @enum {string} */
+            transport: "tcp" | "udp";
+            /** @enum {string} */
+            status: "ok" | "error" | "udp_skipped";
+            reachable: boolean;
+            latency_ms: number | null;
+            tls_days_remaining?: number;
+            error?: string;
+        };
+        NodeEndpointProbe: {
+            node_id: string;
+            /** Format: date-time */
+            checked_at: string;
+            /** @enum {string} */
+            status: "ok" | "degraded" | "error" | "empty";
+            entries: components["schemas"]["NodeEndpointProbeEntry"][];
+        };
+        NodeConfigHistoryItem: {
+            id: number;
+            event_seq: number;
+            semantic_hash: string;
+            source: string;
+            state: string;
+            summary: string;
+            created_at: string;
+            config: {
+                [key: string]: unknown;
+            };
+        };
+        NodeConfigHistory: {
+            node_id: string;
+            items: components["schemas"]["NodeConfigHistoryItem"][];
         };
         EndpointGrant: {
             node_id: string;
@@ -7226,6 +7300,88 @@ export interface operations {
             };
             /** @description Validation Error */
             422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__nodes__id__probe: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeEndpointProbe"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__nodes__id__config__history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeConfigHistory"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not Found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

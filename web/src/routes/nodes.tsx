@@ -9,6 +9,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
+import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
+import { NodeLatencySummaryBadge } from '@/components/business/latency-badge'
 import { NodeManagementPanel } from '@/components/business/node-management'
 import { NodeInterfaceTraffic } from '@/components/business/node-interface'
 import { NodeTasks } from '@/components/business/node-tasks'
@@ -55,7 +57,14 @@ function LiveRateSummary({ node }: { node: Node }) {
 }
 
 function NodeStatusSummary({ node }: { node: Node }) {
-  return <div className="space-y-1.5"><NodeStatusBadge node={node} /><p className="text-xs text-muted-foreground">{controlState(node)}</p><DataFreshness quality={node.quality} compact /></div>
+  return <div className="space-y-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
+      <NodeStatusBadge node={node} />
+      <NodeLatencySummaryBadge probe={node.endpoint_probe} />
+    </div>
+    <p className="text-xs text-muted-foreground">{controlState(node)}</p>
+    <DataFreshness quality={node.quality} compact />
+  </div>
 }
 
 function controlState(node: Node) {
@@ -207,6 +216,7 @@ export function NodesPage() {
   const search = useSearch({ strict: false })
   const listSearch = useMemo(() => nodeListSearch(search), [search])
   const { filters, update } = useFilters()
+  const [batchConfigOpen, setBatchConfigOpen] = useState(false)
   const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: 5_000 })
   const nodes = query.data?.items ?? []
   const regionOptions = Array.from(new Map(nodes.map(n => [n.region, { value: n.region, label: n.location || n.region }])).values())
@@ -222,9 +232,17 @@ export function NodesPage() {
   ], [listSearch])
   return <div className="node-workspace">
     <PageHeader title="节点与协议" description="查看连接状态与配额，进入单个节点管理协议和任务。" action={<div className="flex flex-wrap items-center gap-2">
+      {nodes.length > 0 && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />批量配置下发</Button>}
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />添加节点</Link>
     </div>} />
+    {batchConfigOpen && (
+      <NodeBatchConfigModal
+        nodes={nodes}
+        open={batchConfigOpen}
+        onClose={() => setBatchConfigOpen(false)}
+      />
+    )}
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     <section className="panel node-directory overflow-hidden" aria-label="节点目录">
       <header className="directory-head">
@@ -242,7 +260,7 @@ export function NodesPage() {
                 <NodeQuickDrawerButton node={n} listSearch={listSearch} />
                 <NodeStatusBadge node={n} />
               </div>
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span><DataFreshness quality={n.quality} compact /></div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span><NodeLatencySummaryBadge probe={n.endpoint_probe} /><DataFreshness quality={n.quality} compact /></div>
               <dl className="grid grid-cols-2 gap-3 border-t pt-3">
                 <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
                 <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>
@@ -405,11 +423,35 @@ const subAddressModes: Record<NonNullable<Node['subscription_address_mode']>, st
 function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConfigure }: {
   node: Node; ledger?: LedgerStatus; ledgerError: Error | null; retryLedger: () => void; active: boolean; onConfigure: () => void
 }) {
+  const client = useQueryClient()
+  const probe = useMutation({
+    mutationFn: () => api.probeNodeEndpoints(n.id, crypto.randomUUID()),
+    onSuccess: async res => {
+      const reachable = res.entries.filter(e => e.status === 'ok' && e.reachable).length
+      const tcpTotal = res.entries.filter(e => e.status !== 'udp_skipped').length
+      toast.success(tcpTotal > 0 ? `入口延迟巡检完成：${reachable}/${tcpTotal} 可达` : '入口延迟巡检完成')
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node', n.id] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+      ])
+    },
+    onError: error => {
+      toast.error(error.message)
+    },
+  })
   const b = n.billing
   return <div className="grid min-w-0 gap-4">
     <div className="grid gap-3 sm:grid-cols-3">
       <HealthCard title="节点连接" icon={Radio}>
-        <strong className="text-sm">{controlState(n)}</strong>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <strong className="text-sm">{controlState(n)}</strong>
+            <NodeLatencySummaryBadge probe={n.endpoint_probe} />
+          </div>
+          <AntButton size="small" loading={probe.isPending} onClick={() => probe.mutate()}>
+            测延迟
+          </AntButton>
+        </div>
         <p className="mt-1 text-xs text-muted-foreground">最近心跳：{n.agent_last_seen ? formatTime(n.agent_last_seen, true) : '尚无回执'}</p>
       </HealthCard>
       <HealthCard title="实时吞吐" icon={Activity}>

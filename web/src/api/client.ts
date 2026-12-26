@@ -23,6 +23,7 @@ function requestTimeoutMs(path: string): number {
     path === '/system/backup' ||
     path === '/node-jobs' ||
     path.endsWith('/tls-check') ||
+    path.endsWith('/probe') ||
     path.endsWith('/ledger/replace')
   ) {
     return 120_000
@@ -202,6 +203,8 @@ export const api = {
   nodeLedger: (id: string, signal?: AbortSignal) => request<Schema['NodeLedgerStatus']>(`/nodes/${encodeURIComponent(id)}/ledger`, 'GET', undefined, undefined, signal),
   replaceNodeLedger: (id: string, body: Schema['ReplaceNodeLedgerInput'], key: string) => request<Schema['ReplaceNodeLedgerResult']>(`/nodes/${encodeURIComponent(id)}/ledger/replace`, 'POST', body, key),
   checkNodeTls: (id: string, key: string) => request<Schema['NodeTLSCheck']>(`/nodes/${encodeURIComponent(id)}/tls-check`, 'POST', undefined, key),
+  probeNodeEndpoints: (id: string, key: string) => request<Schema['NodeEndpointProbe']>(`/nodes/${encodeURIComponent(id)}/probe`, 'POST', undefined, key),
+  nodeConfigHistory: (id: string, signal?: AbortSignal) => request<Schema['NodeConfigHistory']>(`/nodes/${encodeURIComponent(id)}/config/history`, 'GET', undefined, undefined, signal),
   updateInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpdateInboundUsersInput'], key: string) => request<Schema['UpdateInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/users`, 'POST', body, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),

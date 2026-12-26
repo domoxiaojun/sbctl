@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button } from 'antd'
+import { Button, Collapse } from 'antd'
 import { Download, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
@@ -150,13 +150,27 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
           </div>)}</dl>
         <div className="flex flex-wrap justify-between gap-1 border-t px-3 py-2 text-xs text-muted-foreground sm:px-4"><span>当前筛选 · {rows.length} 条记录{!period && nodes.length < report.nodes.length && ` · ${report.nodes.length - nodes.length} 台暂无采样，未计入`}</span><span role="status">{refreshMessage || (sampled ? `节点最早采样 ${formatTime(sampled, true)}` : '等待统计快照')}</span></div>
       </section>
-      {period && <details className={`rounded-lg border px-3 text-xs sm:px-4 ${report.periods.some(p => p.status !== 'complete') ? 'bg-warning/5 text-warning' : 'bg-card text-muted-foreground'}`} open={report.periods.some(p => p.status === 'unavailable') || undefined}>
-        <summary className="min-h-10 cursor-pointer py-3 font-medium">{report.periods.some(p => p.status !== 'complete') ? '该时段记录不完整 · 查看记录范围' : '该时段记录完整 · 查看记录范围'}</summary>
-        <div className="space-y-2 border-t py-3 text-muted-foreground">
-          {report.periods.map(p => <p key={p.node_id}>{report.nodes.find(n => n.id === p.node_id)?.name ?? p.node_id}：{p.status === 'unavailable' ? '该时段无日期明细，不能按零流量判断。' : p.status === 'partial' ? '当前显示已记录部分。' : '该时段记录完整。'} 明细起点：{formatTime(p.history_started_at, true)}。</p>)}
-          <p>跨天采样只在所选区间覆盖整段时计入合计。单日仅显示可归属到当天的用量。</p>
-        </div>
-      </details>}
+      {period && (
+        <Collapse
+          size="small"
+          className={report.periods.some(p => p.status !== 'complete') ? '!bg-warning/5' : ''}
+          defaultActiveKey={report.periods.some(p => p.status === 'unavailable') ? ['period-range'] : []}
+          items={[{
+            key: 'period-range',
+            label: (
+              <span className={`text-xs font-medium ${report.periods.some(p => p.status !== 'complete') ? 'text-warning' : 'text-muted-foreground'}`}>
+                {report.periods.some(p => p.status !== 'complete') ? '该时段记录不完整 · 查看记录范围' : '该时段记录完整 · 查看记录范围'}
+              </span>
+            ),
+            children: (
+              <div className="space-y-2 text-xs text-muted-foreground">
+                {report.periods.map(p => <p key={p.node_id}>{report.nodes.find(n => n.id === p.node_id)?.name ?? p.node_id}：{p.status === 'unavailable' ? '该时段无日期明细，不能按零流量判断。' : p.status === 'partial' ? '当前显示已记录部分。' : '该时段记录完整。'} 明细起点：{formatTime(p.history_started_at, true)}。</p>)}
+                <p>跨天采样只在所选区间覆盖整段时计入合计。单日仅显示可归属到当天的用量。</p>
+              </div>
+            ),
+          }]}
+        />
+      )}
       <Suspense fallback={<DataState loading />}><TrafficTrend report={report} onSelect={(from, to) => change({ from, to })}
         onGranularity={value => change({ granularity: value === 'day' ? undefined : value })} hourlyDisabled={hourlyDisabled} /></Suspense>
       <TrafficRankings report={report} scope={scope} onSelect={change} />

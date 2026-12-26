@@ -1,14 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { queryOptions, skipToken, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { ListChecks, RefreshCw } from 'lucide-react'
+import { Activity, Layers, ListChecks, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, Node, Schema } from '@/api/types'
 import { nodeCheck } from '@/lib/node-check'
 import { acceptedNodeJob, uncertainNodeWrite } from '@/lib/node-job-receipts'
+import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { NodeBatchConfigModal } from './node-batch-config-modal'
 import { StatusBadge } from './status'
 
 type Kind = 'check' | 'restart'
@@ -62,6 +64,8 @@ export function NodeSelectBox({ node }: { node: Node }) {
 export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Node[]; scope: string; children: ReactNode; returnSearch: Filters }) {
   const client = useQueryClient(), allId = useId()
   const [selected, setSelected] = useState<string[]>([]), [listed, setListed] = useState(scope), [confirming, setConfirming] = useState(false)
+  const [batchConfigOpen, setBatchConfigOpen] = useState(false)
+  const [probingBatch, setProbingBatch] = useState(false)
   // Paging or filtering shows another list; a selection made on the previous one must neither follow nor come back.
   if (listed !== scope) { setListed(scope); setSelected([]) }
   const toggle = useCallback((id: string, checked: boolean) => setSelected(old => checked ? [...old, id] : old.filter(v => v !== id)), [])
@@ -123,10 +127,40 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
     }
     for (let i = 0; i < Math.min(concurrency, chosen.length); i++) void runWorker()
   }
+  const runBatchProbe = async () => {
+    if (!chosen.length || probingBatch) return
+    setProbingBatch(true)
+    let ok = 0
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < chosen.length) {
+        const target = chosen[cursor++]
+        try {
+          await api.probeNodeEndpoints(target.id, crypto.randomUUID())
+          ok++
+        } catch {
+          // Non-fatal; continue probing remaining nodes.
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, chosen.length) }, () => worker()))
+    await Promise.all([
+      client.invalidateQueries({ queryKey: ['nodes'] }),
+      ...chosen.map(n => client.invalidateQueries({ queryKey: ['node', n.id] })),
+    ])
+    setProbingBatch(false)
+    if (ok === chosen.length) {
+      toast.success(`已完成 ${ok} 台节点的入口延迟巡检`)
+    } else if (ok > 0) {
+      toast.warning(`完成 ${ok}/${chosen.length} 台节点延迟巡检`)
+    } else {
+      toast.error('批量延迟巡检失败，请稍后重试')
+    }
+  }
   return <Selection value={selection}>
     <div className="border-b px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
       <label htmlFor={allId} className="flex min-h-10 items-center gap-3 text-sm cursor-pointer"><Checkbox id={allId} aria-label="全选本页节点" disabled={!nodes.length} checked={nodes.length > 0 && chosen.length === nodes.length} onCheckedChange={v => setSelected(v === true ? nodes.map(n => n.id) : [])} />全选本页</label>
-      {chosen.length > 0 ? <div role="group" aria-label="批量节点操作" className="flex flex-wrap items-center gap-2"><span role="status" className="mr-1 text-sm">已选 <strong className="tabular-nums">{chosen.length}</strong> 台</span><Button variant="outline" aria-label="批量检查所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => start('check')}><ListChecks />批量检查</Button><Button variant="outline" aria-label="批量重启所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => setConfirming(true)}><RefreshCw />批量重启</Button><Button variant="ghost" aria-label="取消选择节点" onClick={() => setSelected([])}>取消选择</Button></div> : <span className="text-xs text-muted-foreground">勾选节点后可批量检查或重启。</span>}
+      {chosen.length > 0 ? <div role="group" aria-label="批量节点操作" className="flex flex-wrap items-center gap-2"><span role="status" className="mr-1 text-sm">已选 <strong className="tabular-nums">{chosen.length}</strong> 台</span><Button variant="outline" aria-label="批量检查所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => start('check')}><ListChecks />批量检查</Button><Button variant="outline" aria-label="批量重启所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => setConfirming(true)}><RefreshCw />批量重启</Button><Button variant="outline" aria-label="批量下发配置到所选节点" disabled={over || !chosen.length} onClick={() => setBatchConfigOpen(true)}><Layers />批量下发配置</Button><Button variant="outline" aria-label="批量延迟巡检所选节点" disabled={probingBatch || !chosen.length} onClick={() => { void runBatchProbe() }}><Activity className={probingBatch ? 'animate-pulse' : ''} />{probingBatch ? '巡检中…' : '批量测延迟'}</Button><Button variant="ghost" aria-label="取消选择节点" onClick={() => setSelected([])}>取消选择</Button></div> : <span className="text-xs text-muted-foreground">勾选节点后可批量检查、重启、下发配置或延迟巡检。</span>}
       {over ? <p role="alert" className="field-error basis-full">最多同时选择 {limit} 台节点，请减少选择后再操作。</p> : busy && chosen.length > 0 && <p className="basis-full text-xs text-muted-foreground">批量任务进行中，全部结束后可再次提交。</p>}
     </div>
     {run && <section aria-label="批量任务进度" className="border-b p-5">
@@ -146,6 +180,14 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
       <ul className="mt-3 divide-y">{rows.map(r => <li key={r.id} className="py-3 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"><Link to="/nodes/$nodeId" params={{ nodeId: r.id }} search={{ ...returnSearch, node_view: 'tasks' }} className="min-w-0 break-all font-medium hover:text-primary sm:w-44">{r.name}</Link><span className="flex sm:w-20"><StatusBadge status={marks[r.mark]} /></span><span className={`basis-full min-w-0 break-words sm:basis-0 sm:grow ${r.tone === 'bad' ? 'text-destructive' : r.tone === 'warn' ? 'text-warning' : 'text-muted-foreground'}`}>{r.note}</span></li>)}</ul>
     </section>}
     <Dialog open={confirming} onOpenChange={setConfirming}><DialogContent><DialogHeader><DialogTitle>批量重启 {chosen.length} 台节点？</DialogTitle><DialogDescription>将重建以下节点的受管容器并检查运行结果，每台节点上的现有连接会短暂中断。主控会分批并行执行，默认最多 3 台同时进行。现有配置、凭据和统计账本保留。</DialogDescription></DialogHeader><ul className="max-h-60 overflow-auto text-sm space-y-2">{chosen.map(n => <li key={n.id}>{n.name}<code className="block text-xs text-muted-foreground break-all">{n.id}</code></li>)}</ul><DialogFooter><Button variant="outline" onClick={() => setConfirming(false)}>取消</Button><Button disabled={blocked} onClick={() => { setConfirming(false); start('restart') }}>确认重启</Button></DialogFooter></DialogContent></Dialog>
+    {batchConfigOpen && (
+      <NodeBatchConfigModal
+        nodes={nodes}
+        initialSelectedIds={chosen.map(n => n.id)}
+        open={batchConfigOpen}
+        onClose={() => setBatchConfigOpen(false)}
+      />
+    )}
     {children}
   </Selection>
 }

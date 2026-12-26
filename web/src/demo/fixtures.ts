@@ -84,6 +84,15 @@ export function fixtures(now: number) {
         { inbound_id: `inb_${id.replaceAll('-', '_')}_anytls`, tag: 'anytls-in', protocol: 'anytls', port: 5443, server: `${id}.example.invalid`, sni: `${id}.example.invalid`, retiring: false, users_count: 0 },
         { inbound_id: `inb_${id.replaceAll('-', '_')}_tuic`, tag: 'tuic-in', protocol: 'tuic', port: 4443, server: `${id}.example.invalid`, sni: `${id}.example.invalid`, retiring: false, users_count: 0 },
       ],
+      endpoint_probe: status === 'online' ? {
+        node_id: id,
+        checked_at: time(180),
+        status: 'ok',
+        entries: [
+          { inbound_id: `inb_${id.replaceAll('-', '_')}_anytls`, tag: 'anytls-in', protocol: 'anytls', server: `${id}.example.invalid`, port: 5443, transport: 'tcp', status: 'ok', reachable: true, latency_ms: 22 + (index % 7) * 9, tls_days_remaining: 68 },
+          { inbound_id: `inb_${id.replaceAll('-', '_')}_tuic`, tag: 'tuic-in', protocol: 'tuic', server: `${id}.example.invalid`, port: 4443, transport: 'udp', status: 'udp_skipped', reachable: false, latency_ms: null, error: 'UDP/QUIC 入口跳过 TCP 测速' },
+        ],
+      } : null,
       quality: quality(status !== 'online', id === 'jp-05'),
     }
   }))

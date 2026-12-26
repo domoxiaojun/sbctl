@@ -1,4 +1,4 @@
-import { Button as ButtonPrimitive } from "@base-ui/react/button"
+import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
@@ -39,17 +39,37 @@ const buttonVariants = cva(
   }
 )
 
+type ButtonProps = React.ComponentProps<"button"> &
+  VariantProps<typeof buttonVariants> & {
+    focusableWhenDisabled?: boolean
+  }
+
 function Button({
   className,
   variant = "default",
   size = "default",
+  type = "button",
+  disabled,
+  focusableWhenDisabled,
+  onClick,
   ...props
-}: ButtonPrimitive.Props & VariantProps<typeof buttonVariants>) {
+}: ButtonProps) {
+  const ariaDisabled = focusableWhenDisabled && disabled ? true : props["aria-disabled"]
   return (
-    <ButtonPrimitive
+    <button
+      type={type}
       data-slot="button"
       data-size={size}
+      disabled={focusableWhenDisabled ? undefined : disabled}
+      aria-disabled={ariaDisabled}
       className={cn(buttonVariants({ variant, size, className }))}
+      onClick={e => {
+        if (disabled) {
+          e.preventDefault()
+          return
+        }
+        onClick?.(e)
+      }}
       {...props}
     />
   )

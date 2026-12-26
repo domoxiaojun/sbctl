@@ -15,7 +15,7 @@ type DemoNotificationState = {
   updated_at: string | null
 }
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -171,7 +171,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.17.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.18.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -329,7 +329,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
       const result: Schema['SystemHealth'] = {
-        version: '0.17.0',
+        version: '0.18.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -394,7 +394,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.17.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.18.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -501,6 +501,47 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         if (!state.nodes.some(n => n.id === id)) return fail('NOT_FOUND', '节点不存在', 404)
         save(); return json(getOrInitLedger(id))
       }
+      if (/^\/nodes\/[^/]+\/config\/history$/.test(p)) {
+        const id = p.split('/')[2]
+        const node = state.nodes.find(n => n.id === id)
+        if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+        state.nodeConfigHistory ??= {}
+        if (!state.nodeConfigHistory[id]) {
+          state.nodeConfigHistory[id] = [
+            {
+              id: 2,
+              event_seq: 2,
+              semantic_hash: '2'.repeat(64),
+              source: 'controller',
+              state: 'synced',
+              summary: '主控下发配置快照（事件 #2）',
+              created_at: new Date(now() - 600_000).toISOString(),
+              config: {
+                log: { level: 'info', timestamp: true },
+                dns: { servers: [{ type: 'local', tag: 'local' }] },
+                route: { rules: [{ inbound: ['anytls-in', 'tuic-in'], action: 'sniff' }], final: 'direct' },
+                inbounds: node.inbounds.map(i => ({ tag: i.tag, type: i.protocol, listen: '::', listen_port: i.port, users: [{ name: 'usr_demo', password: '••••••' }] })),
+              },
+            },
+            {
+              id: 1,
+              event_seq: 1,
+              semantic_hash: '1'.repeat(64),
+              source: 'external',
+              state: 'synced',
+              summary: '检测到节点外部修改（事件 #1）',
+              created_at: new Date(now() - 7200_000).toISOString(),
+              config: {
+                log: { level: 'warn', timestamp: true },
+                dns: { servers: [{ type: 'local', tag: 'local' }] },
+                route: { rules: [{ inbound: ['anytls-in'], action: 'sniff' }], final: 'direct' },
+                inbounds: node.inbounds.slice(0, 1).map(i => ({ tag: i.tag, type: i.protocol, listen: '::', listen_port: i.port, users: [{ name: 'local_user', password: '••••••' }] })),
+              },
+            },
+          ]
+        }
+        return json({ node_id: id, items: state.nodeConfigHistory[id] } satisfies Schema['NodeConfigHistory'])
+      }
       if (/^\/users\/[^/]+\/subscription-access$/.test(p)) {
         const id = p.split('/')[2]
         if (!state.users.some(u => u.id === id)) return fail('NOT_FOUND', '用户不存在', 404)
@@ -587,6 +628,49 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       ))
       const result: Schema['NodeTLSCheck'] = { node_id: id, checked_at: checkedAt, status: 'ok', entries }
       getOrInitLedger(id).tls_check = result
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/probe$/.test(p)) {
+      const id = p.split('/')[2]
+      const node = state.nodes.find(n => n.id === id)
+      if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+      const checkedAt = new Date(now()).toISOString()
+      const eps = node.managed_endpoints ?? []
+      const entries: Schema['NodeEndpointProbeEntry'][] = eps.map((ep, idx) => {
+        if (ep.protocol === 'tuic' || ep.protocol === 'hysteria2') {
+          return {
+            inbound_id: ep.inbound_id,
+            tag: ep.tag,
+            protocol: ep.protocol,
+            server: ep.server || node.public_host,
+            port: ep.port,
+            transport: 'udp',
+            status: 'udp_skipped',
+            reachable: false,
+            latency_ms: null,
+            error: 'UDP/QUIC 入口跳过 TCP 测速',
+          }
+        }
+        const ok = node.status !== 'offline'
+        return {
+          inbound_id: ep.inbound_id,
+          tag: ep.tag,
+          protocol: ep.protocol,
+          server: ep.server || node.public_host,
+          port: ep.port,
+          transport: 'tcp',
+          status: ok ? 'ok' : 'error',
+          reachable: ok,
+          latency_ms: ok ? 24 + idx * 11 : null,
+          ...(ok ? { tls_days_remaining: 68 } : { error: '连接超时（演示离线节点）' }),
+        }
+      })
+      const tcpEntries = entries.filter(e => e.transport === 'tcp')
+      const tcpOk = tcpEntries.filter(e => e.reachable).length
+      const status: Schema['NodeEndpointProbe']['status'] =
+        entries.length === 0 ? 'empty' : tcpEntries.length > 0 && tcpOk === 0 ? 'error' : tcpOk < tcpEntries.length ? 'degraded' : 'ok'
+      const result: Schema['NodeEndpointProbe'] = { node_id: id, checked_at: checkedAt, status, entries }
+      node.endpoint_probe = result
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (method === 'POST' && p === '/users/batch') {

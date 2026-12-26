@@ -267,6 +267,7 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 	var billingMap map[string]NodeBilling
 	retiringMap := map[string]bool{}
 	inboundUserCounts := map[string]int{}
+	endpointProbes := map[string]M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		rows = d.Rows("SELECT n.*,(SELECT count(DISTINCT user_id) FROM credentials WHERE node_id=n.id AND revoked=0) AS users_count,COALESCE(cs.event_seq,0) AS config_event_seq,COALESCE(cs.semantic_hash,'') AS config_semantic_hash,COALESCE(cs.state,'unknown') AS config_sync_state,cs.updated_at AS config_sync_at,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,COALESCE(a.version,'') AS agent_version,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE (?='' OR n.id=?) ORDER BY n.id LIMIT 1001", filterID, filterID)
 		billingMap = loadNodeBillingMap(d)
@@ -275,6 +276,14 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		}
 		for _, cr := range d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 AND (?='' OR node_id=?) GROUP BY node_id,inbound_id", filterID, filterID) {
 			inboundUserCounts[str(cr["node_id"])+"\x00"+str(cr["inbound_id"])] = int(integer(cr["total"]))
+		}
+		for _, pr := range d.Rows("SELECT key,value FROM meta WHERE key LIKE 'endpoint-probe:%'") {
+			nid := strings.TrimPrefix(str(pr["key"]), "endpoint-probe:")
+			if filterID == "" || nid == filterID {
+				_ = Attempt(func() {
+					endpointProbes[nid] = object([]byte(str(pr["value"])))
+				})
+			}
 		}
 	})
 	hub := hubFor(v.Settings.ControlDB)
@@ -326,6 +335,11 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		}
 		row := pick(r, "id", "name", "region", "location", "management_address", "public_host", "public_ipv4", "public_ipv6", "revision", "users_count", "config_event_seq", "config_semantic_hash", "config_sync_state", "config_sync_at", "config_sync_error")
 		row["managed_endpoints"] = managedEndpoints
+		if pr, ok := endpointProbes[id]; ok {
+			row["endpoint_probe"] = pr
+		} else {
+			row["endpoint_probe"] = nil
+		}
 		subMode := str(r["subscription_address_mode"])
 		if subMode == "" {
 			subMode = "dual_stack"

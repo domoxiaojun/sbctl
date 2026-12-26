@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.17.0",
+    "version": "0.18.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -5402,6 +5402,112 @@
         }
       }
     },
+    "/api/v1/nodes/{id}/probe": {
+      "post": {
+        "summary": "Probe Node Managed Endpoints Reachability And Latency",
+        "operationId": "post__nodes__id__probe",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeEndpointProbe"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/config/history": {
+      "get": {
+        "summary": "List Sanitized Node Configuration History Snapshots",
+        "operationId": "get__nodes__id__config__history",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeConfigHistory"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/nodes/{id}/tls-check": {
       "post": {
         "summary": "Check Node TLS Certificates",
@@ -5977,11 +6083,7 @@
           },
           "protocols": {
             "items": {
-              "type": "string",
-              "enum": [
-                "AnyTLS",
-                "TUIC v5"
-              ]
+              "type": "string"
             },
             "type": "array",
             "title": "Protocols"
@@ -6024,6 +6126,16 @@
             "items": {
               "$ref": "#/components/schemas/NodeManagedEndpoint"
             }
+          },
+          "endpoint_probe": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeEndpointProbe"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "inbound_upload_bytes": {
             "type": "string",
@@ -7590,6 +7702,170 @@
           "reason"
         ],
         "title": "EnableUser"
+      },
+      "NodeEndpointProbeEntry": {
+        "type": "object",
+        "properties": {
+          "inbound_id": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "transport": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "error",
+              "udp_skipped"
+            ]
+          },
+          "reachable": {
+            "type": "boolean"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tls_days_remaining": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "inbound_id",
+          "tag",
+          "protocol",
+          "server",
+          "port",
+          "transport",
+          "status",
+          "reachable",
+          "latency_ms"
+        ],
+        "additionalProperties": false
+      },
+      "NodeEndpointProbe": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "degraded",
+              "error",
+              "empty"
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeEndpointProbeEntry"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "checked_at",
+          "status",
+          "entries"
+        ],
+        "additionalProperties": false
+      },
+      "NodeConfigHistoryItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "event_seq": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "semantic_hash": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "id",
+          "event_seq",
+          "semantic_hash",
+          "source",
+          "state",
+          "summary",
+          "created_at",
+          "config"
+        ],
+        "additionalProperties": false
+      },
+      "NodeConfigHistory": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeConfigHistoryItem"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "items"
+        ],
+        "additionalProperties": false
       },
       "EndpointGrant": {
         "type": "object",

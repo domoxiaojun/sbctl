@@ -222,7 +222,7 @@ describe('F0 演示交互契约（不代表后端验收）', () => {
     const service = createDemoService(undefined, () => now)
 
     const health = await (await service(request('/system/health'))).json()
-    expect(health.version).toBe('0.17.0')
+    expect(health.version).toBe('0.18.0')
     expect(health.journal).toBe('wal')
     expect(health.agents.total).toBeGreaterThan(0)
 

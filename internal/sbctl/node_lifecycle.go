@@ -344,6 +344,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM group_nodes WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_catalog WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_config_snapshots WHERE node_id=?", id)
+		d.Exec("DELETE FROM node_config_history WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_management WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_subscription_routes WHERE node_id=?", id)
 		d.Exec("DELETE FROM node_billing WHERE node_id=?", id)
@@ -352,7 +353,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM agents WHERE node_id=?", id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE node_id=? AND state<>'resolved'", id)
 		d.Exec("UPDATE alerts SET node_id=NULL WHERE node_id=?", id)
-		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "ledger-pending:"+id)
+		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "ledger-pending:"+id, "endpoint-probe:"+id)
 		d.Exec("DELETE FROM nodes WHERE id=?", id)
 		out = M{"deleted": true, "node_id": id}
 		c.remember(d, actor, key, path, req, out, 200, false)

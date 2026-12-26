@@ -131,6 +131,18 @@ CREATE TABLE IF NOT EXISTS node_config_snapshots (
  config_ciphertext TEXT NOT NULL, projection_ciphertext TEXT NOT NULL,
  state TEXT NOT NULL, error_code TEXT, checked_at TEXT NOT NULL, updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS node_config_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ event_seq INTEGER NOT NULL,
+ semantic_hash TEXT NOT NULL,
+ source TEXT NOT NULL,
+ state TEXT NOT NULL,
+ summary TEXT NOT NULL,
+ config_json TEXT NOT NULL,
+ created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS node_config_history_node ON node_config_history(node_id,id DESC);
 CREATE TABLE IF NOT EXISTS agent_registrations (
  id TEXT PRIMARY KEY, node_id TEXT NOT NULL UNIQUE, code_hash TEXT NOT NULL UNIQUE,
  expires_at REAL NOT NULL, used_at TEXT, created_at TEXT NOT NULL

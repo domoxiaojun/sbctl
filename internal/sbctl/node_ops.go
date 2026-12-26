@@ -356,3 +356,185 @@ func (c *Control) probeNodeTLS(id string) M {
 	})
 	return out
 }
+
+func (c *Control) ProbeNodeEndpoints(actor, key, id string) M {
+	validIdentity(id)
+	path := "/nodes/" + id + "/probe"
+	reqBody := M{"node_id": id}
+	var out M
+	c.withIdempotencyLock(actor, path, key, func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			out = c.replay(d, actor, key, path, reqBody)
+		})
+		if out != nil {
+			return
+		}
+		out = c.probeEndpoints(id)
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if replayed := c.replay(d, actor, key, path, reqBody); replayed != nil {
+				out = replayed
+				return
+			}
+			putMeta(d, "endpoint-probe:"+id, string(canonical(out)))
+			c.remember(d, actor, key, path, reqBody, out, 200, false)
+			audit(d, actor, "probe_node_endpoints", id, fmt.Sprintf("巡检节点协议入口连通性：%s", out["status"]))
+		})
+	})
+	return out
+}
+
+func (c *Control) probeEndpoints(id string) M {
+	var endpoints []Endpoint
+	var publicHost string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		row := d.One("SELECT endpoints_json,public_host FROM nodes WHERE id=?", id)
+		if row == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		endpoints = decodeEndpoints(row["endpoints_json"])
+		publicHost = str(row["public_host"])
+	})
+
+	nowTime := time.Now().UTC()
+	nowISO := nowTime.Format(time.RFC3339)
+
+	results := make([]M, len(endpoints))
+	probeCtx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+
+	sem := make(chan struct{}, 4)
+	var wg sync.WaitGroup
+	for idx, ep := range endpoints {
+		dialHost := ep.Server
+		if dialHost == "" {
+			dialHost = publicHost
+		}
+		sni := ep.SNI
+		if sni == "" {
+			sni = dialHost
+		}
+		isUDP := ep.Protocol == "tuic" || ep.Protocol == "hysteria2"
+		if isUDP {
+			results[idx] = M{
+				"inbound_id": ep.InboundID,
+				"tag":        ep.Tag,
+				"protocol":   ep.Protocol,
+				"server":     dialHost,
+				"port":       ep.Port,
+				"transport":  "udp",
+				"status":     "udp_skipped",
+				"reachable":  false,
+				"latency_ms": nil,
+				"error":      "UDP/QUIC 入口跳过 TCP 测速",
+			}
+			continue
+		}
+		if dialHost == "" || ep.Port < 1 || ep.Port > 65535 {
+			results[idx] = M{
+				"inbound_id": ep.InboundID,
+				"tag":        ep.Tag,
+				"protocol":   ep.Protocol,
+				"server":     dialHost,
+				"port":       ep.Port,
+				"transport":  "tcp",
+				"status":     "error",
+				"reachable":  false,
+				"latency_ms": nil,
+				"error":      "缺少有效公网连接地址或端口",
+			}
+			continue
+		}
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(i int, target Endpoint, host, serverName string) {
+			defer wg.Done()
+			defer func() { <-sem }()
+			defer recoverRuntimePanic("endpoint_probe")
+			entry := M{
+				"inbound_id": target.InboundID,
+				"tag":        target.Tag,
+				"protocol":   target.Protocol,
+				"server":     host,
+				"port":       target.Port,
+				"transport":  "tcp",
+			}
+			epCtx, epCancel := context.WithTimeout(probeCtx, 4*time.Second)
+			defer epCancel()
+			dialer := &net.Dialer{Timeout: 4 * time.Second}
+			if !c.allowPrivateTLSDial {
+				dialer.Control = func(network, address string, rawConn syscall.RawConn) error {
+					h, _, err := net.SplitHostPort(address)
+					if err != nil {
+						return errors.New("目标探测地址无效")
+					}
+					addr, err := netip.ParseAddr(h)
+					if err != nil || isBlockedTLSProbeIP(addr) {
+						return errors.New("禁止对本机或内网保留地址发起连通性探测")
+					}
+					return nil
+				}
+			}
+			useTLS := (target.Protocol == "anytls" || target.Protocol == "trojan" || (target.TLS != nil && *target.TLS)) && target.RealityPublicKey == ""
+			start := time.Now()
+			var conn net.Conn
+			var err error
+			if useTLS {
+				tlsDialer := &tls.Dialer{
+					NetDialer: dialer,
+					Config:    &tls.Config{ServerName: serverName, InsecureSkipVerify: true},
+				}
+				conn, err = tlsDialer.DialContext(epCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(target.Port)))
+			} else {
+				conn, err = dialer.DialContext(epCtx, "tcp", net.JoinHostPort(host, strconv.Itoa(target.Port)))
+			}
+			elapsedMs := max(int64(1), time.Since(start).Milliseconds())
+			if err != nil {
+				entry["status"] = "error"
+				entry["reachable"] = false
+				entry["latency_ms"] = nil
+				entry["error"] = err.Error()
+				results[i] = entry
+				return
+			}
+			if useTLS {
+				if tc, ok := conn.(*tls.Conn); ok {
+					if certs := tc.ConnectionState().PeerCertificates; len(certs) > 0 {
+						days := int(math.Floor(certs[0].NotAfter.Sub(nowTime).Hours() / 24))
+						entry["tls_days_remaining"] = days
+					}
+				}
+			}
+			_ = conn.Close()
+			entry["status"] = "ok"
+			entry["reachable"] = true
+			entry["latency_ms"] = elapsedMs
+			results[i] = entry
+		}(idx, ep, dialHost, sni)
+	}
+	wg.Wait()
+
+	tcpTotal, tcpOK := 0, 0
+	for _, r := range results {
+		if str(r["transport"]) == "tcp" {
+			tcpTotal++
+			if boolean(r["reachable"]) {
+				tcpOK++
+			}
+		}
+	}
+	overall := "ok"
+	switch {
+	case len(results) == 0:
+		overall = "empty"
+	case tcpTotal > 0 && tcpOK == 0:
+		overall = "error"
+	case tcpTotal > 0 && tcpOK < tcpTotal:
+		overall = "degraded"
+	}
+	return M{
+		"node_id":    id,
+		"checked_at": nowISO,
+		"status":     overall,
+		"entries":    results,
+	}
+}

@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { Collapse } from 'antd'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { formatBytes, formatRate, formatTime } from '@/lib/format'
@@ -25,7 +26,28 @@ export function NodeInterfaceTraffic({ nodeId, cycleTimezone, active = true }: {
         <div className="grid gap-x-8 gap-y-2 md:grid-cols-2"><dl><KeyValue label="接收速率 RX">{data.state === 'fresh' && data.rx_bps != null ? formatRate(data.rx_bps) : '未知'}</KeyValue><KeyValue label="发送速率 TX">{data.state === 'fresh' && data.tx_bps != null ? formatRate(data.tx_bps) : '未知'}</KeyValue><KeyValue label="已观测接收 / 发送">{bytes(data.observed_rx_bytes)} / {bytes(data.observed_tx_bytes)}</KeyValue><KeyValue label="最近网卡采样">{formatTime(data.sampled_at, true)}</KeyValue></dl>
           <dl><KeyValue label={`账期（${tzLabel}）`}>{data.cycle_from} 至 {data.cycle_to}</KeyValue><KeyValue label="本期接收 RX">{data.cycle_coverage === 'partial' && data.cycle_rx_bytes != null && '至少 '}{bytes(data.cycle_rx_bytes)}</KeyValue><KeyValue label="本期发送 TX">{data.cycle_coverage === 'partial' && data.cycle_tx_bytes != null && '至少 '}{bytes(data.cycle_tx_bytes)}</KeyValue><KeyValue label="本期采样覆盖">{coverageLabels[data.cycle_coverage]} · 已覆盖 {Math.floor(data.cycle_covered_seconds / 60).toLocaleString()} / {Math.floor(data.cycle_elapsed_seconds / 60).toLocaleString()} 分钟</KeyValue></dl></div>
         {data.gap_count > 0 && <p className="text-sm text-muted-foreground">历史缺口 {data.gap_count} 次。最近一次 {formatTime(data.last_gap_at, true)}{data.last_gap_reason && ` · ${gaps[data.last_gap_reason]}`}。</p>}
-        <details><summary className="cursor-pointer text-sm">查看账期每日网卡记录</summary><div className="mt-2 max-h-64 overflow-auto">{data.days.length ? <table className="w-full text-left text-xs"><thead><tr><th>日期</th><th>接收 RX</th><th>发送 TX</th><th>覆盖分钟</th><th>缺口</th></tr></thead><tbody>{data.days.map(day => <tr key={day.day} className="border-t"><td className="py-2">{day.day}</td><td>{bytes(day.rx_bytes)}</td><td>{bytes(day.tx_bytes)}</td><td>{Math.floor(day.covered_seconds / 60)}</td><td>{day.gap_count}</td></tr>)}</tbody></table> : <p className="text-xs text-muted-foreground">本期暂无可归属到具体日期的网卡记录。</p>}{data.days.some(d => d.boundary_rx_bytes != null || d.boundary_tx_bytes != null) && <p className="mt-2 text-xs text-muted-foreground">存在跨日采样，跨日差值保留在观测累计中，单日表仅显示可归属的差值。</p>}</div></details>
+        <Collapse
+          size="small"
+          items={[{
+            key: 'daily-interface',
+            label: '查看账期每日网卡记录',
+            children: (
+              <div className="max-h-64 overflow-auto">
+                {data.days.length ? (
+                  <table className="w-full text-left text-xs">
+                    <thead><tr><th>日期</th><th>接收 RX</th><th>发送 TX</th><th>覆盖分钟</th><th>缺口</th></tr></thead>
+                    <tbody>{data.days.map(day => <tr key={day.day} className="border-t"><td className="py-2">{day.day}</td><td>{bytes(day.rx_bytes)}</td><td>{bytes(day.tx_bytes)}</td><td>{Math.floor(day.covered_seconds / 60)}</td><td>{day.gap_count}</td></tr>)}</tbody>
+                  </table>
+                ) : (
+                  <p className="text-xs text-muted-foreground">本期暂无可归属到具体日期的网卡记录。</p>
+                )}
+                {data.days.some(d => d.boundary_rx_bytes != null || d.boundary_tx_bytes != null) && (
+                  <p className="mt-2 text-xs text-muted-foreground">存在跨日采样，跨日差值保留在观测累计中，单日表仅显示可归属的差值。</p>
+                )}
+              </div>
+            ),
+          }]}
+        />
       </>}
     </>}
   </section>
