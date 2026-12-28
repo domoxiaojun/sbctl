@@ -6,6 +6,7 @@ import { Clock, Database, Download, HardDriveDownload, Info, RefreshCw, ShieldCh
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
+import { IpGeoSettingsCard } from '@/components/business/ip-geo-settings-card'
 import { NodeFailoverCard } from '@/components/business/node-failover-card'
 import { RemoteBackupCard } from '@/components/business/remote-backup-card'
 import { SystemUpgradePanel } from '@/components/business/system-upgrade-panel'
@@ -267,6 +268,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     {view === 'health' && <>
       <SystemUpgradePanel />
       <NodeFailoverCard />
+      <IpGeoSettingsCard />
     </>}
     </> : <><section className="panel" aria-label="主控一致性备份">
       <SettingsHeader title="主控一致性备份" description="只创建双库快照和加密清单，不执行恢复验证。"

@@ -384,7 +384,7 @@ func (c *Control) SubscriptionAccess(userID string) M {
 		userManagement(d, userID)
 		tokenHash = str(d.Value("SELECT token_hash FROM subscriptions WHERE user_id=?", userID))
 	})
-	report := enrichSubscriptionAccess(c.Settings, c.Public.ReadAccess(tokenHash))
+	report := enrichSubscriptionAccessWithGeo(c.Settings, c.geo(), c.Public.ReadAccess(tokenHash))
 	report["user_id"] = userID
 	return report
 }

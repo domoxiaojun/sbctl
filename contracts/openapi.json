@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.23.0",
+    "version": "0.24.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -2373,6 +2373,88 @@
                 "day"
               ]
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "全字段模糊关键字搜索（域名/IP/入站/出站/规则）"
+          },
+          {
+            "name": "min_bytes",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "单连接最小总字节数门槛"
+          },
+          {
+            "name": "min_duration_sec",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "单连接最小持续时长（秒）"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "upload_heavy",
+                "download_heavy"
+              ]
+            },
+            "description": "上下行流量方向筛选"
+          },
+          {
+            "name": "port_group",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "dns",
+                "ssh_rdp",
+                "mail",
+                "sensitive",
+                "high_ports"
+              ]
+            },
+            "description": "按常见服务或敏感端口分组筛选"
+          },
+          {
+            "name": "ip_version",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ipv4",
+                "ipv6"
+              ]
+            },
+            "description": "按目标 IP 地址族筛选"
+          },
+          {
+            "name": "source_country",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按来源 IP 归属国家/地区代码筛选（如 CN/US/PRIVATE）"
+          },
+          {
+            "name": "destination_country",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按目标 IP 归属国家/地区代码筛选（如 CN/US/JP）"
           }
         ],
         "responses": {
@@ -4287,6 +4369,14 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按用户名或用户 ID 模糊搜索"
           }
         ],
         "responses": {
@@ -5334,6 +5424,396 @@
           }
         }
       }
+    },
+    "/api/v1/traffic/connections/export.csv": {
+      "get": {
+        "operationId": "get__traffic_connections_export_csv",
+        "summary": "导出筛选后的连接审查明细（UTF-8 CSV，含离线 IP 归属地与端口服务识别）",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "连接明细筛选"
+          },
+          {
+            "name": "inbound",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "连接明细筛选"
+          },
+          {
+            "name": "outbound",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "连接明细筛选"
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "连接明细筛选"
+          },
+          {
+            "name": "rule",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "连接明细筛选"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination_ip",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination_port",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 65535
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "tcp",
+                "udp"
+              ]
+            }
+          },
+          {
+            "name": "destination",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_ip",
+            "in": "query",
+            "description": "Exact normalized client source IP, without its ephemeral port.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "outbound_type",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "match",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "exact",
+                "contains"
+              ]
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "started_at",
+                "bytes",
+                "upload",
+                "download"
+              ]
+            }
+          },
+          {
+            "name": "order",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "全字段模糊关键字搜索（域名/IP/入站/出站/规则）"
+          },
+          {
+            "name": "min_bytes",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "单连接最小总字节数门槛"
+          },
+          {
+            "name": "min_duration_sec",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "单连接最小持续时长（秒）"
+          },
+          {
+            "name": "direction",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "upload_heavy",
+                "download_heavy"
+              ]
+            },
+            "description": "上下行流量方向筛选"
+          },
+          {
+            "name": "port_group",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "web",
+                "dns",
+                "ssh_rdp",
+                "mail",
+                "sensitive",
+                "high_ports"
+              ]
+            },
+            "description": "按常见服务或敏感端口分组筛选"
+          },
+          {
+            "name": "ip_version",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ipv4",
+                "ipv6"
+              ]
+            },
+            "description": "按目标 IP 地址族筛选"
+          },
+          {
+            "name": "source_country",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按来源 IP 归属国家/地区代码筛选（如 CN/US/PRIVATE）"
+          },
+          {
+            "name": "destination_country",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按目标 IP 归属国家/地区代码筛选（如 CN/US/JP）"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV 导出文件",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ip-geo": {
+      "get": {
+        "operationId": "get__settings_ip_geo",
+        "summary": "读取离线 IP 归属地数据库状态",
+        "responses": {
+          "200": {
+            "description": "IP 归属地库状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IPGeoSettingsStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ip-geo/reload": {
+      "post": {
+        "operationId": "post__settings_ip_geo_reload",
+        "summary": "免重启热重载离线 IP 归属地库文件",
+        "responses": {
+          "200": {
+            "description": "重载后的库状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IPGeoSettingsStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ip-geo/lookup": {
+      "post": {
+        "operationId": "post__settings_ip_geo_lookup",
+        "summary": "使用本地离线 IP 库即时验证单个 IPv4/IPv6 地址归属地",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IPGeoLookupInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "归属地查询结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IPGeoLookupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5894,6 +6374,15 @@
                 "type": "null"
               }
             ]
+          },
+          "management_geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
+          },
+          "public_ipv4_geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
+          },
+          "public_ipv6_geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
           }
         },
         "additionalProperties": false,
@@ -8734,6 +9223,30 @@
                 "items": {
                   "$ref": "#/components/schemas/TrafficConnectionSummary"
                 }
+              },
+              "outbound_types": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "ip_versions": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "source_countries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "destination_countries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
               }
             },
             "required": [
@@ -8814,6 +9327,9 @@
               "download_bytes"
             ],
             "additionalProperties": false
+          },
+          "audit_insights": {
+            "$ref": "#/components/schemas/TrafficAuditInsights"
           }
         },
         "required": [
@@ -8847,6 +9363,9 @@
           },
           "geo": {
             "$ref": "#/components/schemas/IPGeolocation"
+          },
+          "label": {
+            "type": "string"
           }
         },
         "required": [
@@ -9466,6 +9985,9 @@
             "type": "integer",
             "minimum": 0,
             "description": "拥有有效速率窗口且采样新鲜的节点数。"
+          },
+          "ip_geolocation": {
+            "$ref": "#/components/schemas/IPGeolocationStatus"
           }
         },
         "required": [
@@ -9621,6 +10143,9 @@
           },
           "download_bytes": {
             "type": "string"
+          },
+          "geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
           }
         },
         "required": [
@@ -10979,6 +11504,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "ip_geolocation": {
+            "$ref": "#/components/schemas/IPGeolocationStatus"
           }
         },
         "required": [
@@ -12193,6 +12721,36 @@
                 "download_bytes": {
                   "type": "string",
                   "pattern": "^[0-9]+$"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "quota_limit_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "quota_used_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "quota_used_percent": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "quota_state": {
+                  "type": "string",
+                  "enum": [
+                    "unconfigured",
+                    "normal",
+                    "warning",
+                    "exceeded"
+                  ]
+                },
+                "node_breakdown": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ManagedUserNodeBreakdown"
+                  }
                 }
               },
               "required": [
@@ -13927,6 +14485,266 @@
           "refreshed_users"
         ],
         "additionalProperties": false
+      },
+      "TrafficAuditInsights": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "unique_source_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unique_domains": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unique_destination_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tcp_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "tcp_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "udp_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "udp_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "ipv4_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ipv4_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "ipv6_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ipv6_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "upload_heavy_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_heavy_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "sensitive_port_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "sensitive_port_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "blocked_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "large_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "large_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "long_connections": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "unique_source_ips",
+          "unique_domains",
+          "unique_destination_ips",
+          "tcp_connections",
+          "tcp_bytes",
+          "udp_connections",
+          "udp_bytes",
+          "ipv4_connections",
+          "ipv4_bytes",
+          "ipv6_connections",
+          "ipv6_bytes",
+          "upload_heavy_connections",
+          "upload_heavy_bytes",
+          "sensitive_port_connections",
+          "sensitive_port_bytes",
+          "blocked_connections",
+          "blocked_bytes",
+          "large_connections",
+          "large_bytes",
+          "long_connections"
+        ]
+      },
+      "ManagedUserNodeBreakdown": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "upload_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "download_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "upload_bytes",
+          "download_bytes"
+        ]
+      },
+      "IPGeoDatabaseInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_configured",
+              "unavailable",
+              "unsupported"
+            ]
+          },
+          "configured": {
+            "type": "boolean"
+          },
+          "database_date": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "configured",
+          "database_date"
+        ]
+      },
+      "IPGeoSettingsStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "world": {
+            "$ref": "#/components/schemas/IPGeoDatabaseInfo"
+          },
+          "china_ipv4": {
+            "$ref": "#/components/schemas/IPGeoDatabaseInfo"
+          },
+          "china_ipv6": {
+            "$ref": "#/components/schemas/IPGeoDatabaseInfo"
+          },
+          "reloaded_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "world",
+          "china_ipv4",
+          "china_ipv6",
+          "reloaded_at"
+        ]
+      },
+      "IPGeoLookupInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ip": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "ip"
+        ]
+      },
+      "IPGeoLookupResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "normalized_ip": {
+            "type": "string"
+          },
+          "family": {
+            "type": "string",
+            "enum": [
+              "ipv4",
+              "ipv6"
+            ]
+          },
+          "classification": {
+            "type": "string",
+            "enum": [
+              "public",
+              "private",
+              "cgnat",
+              "loopback",
+              "reserved"
+            ]
+          },
+          "geo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IPGeolocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ip",
+          "normalized_ip",
+          "family",
+          "classification",
+          "geo",
+          "label"
+        ]
       }
     },
     "responses": {

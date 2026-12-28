@@ -22,6 +22,8 @@ type connectionGeo struct {
 	world                                   *geoip2.Reader
 	china4, china6                          *ipdb.City
 	worldStatus, china4Status, china6Status string
+	worldDate, china4Date, china6Date       string
+	reloadedAt                              string
 }
 
 type ipLocation struct {
@@ -32,6 +34,27 @@ type ipLocation struct {
 type ipLookup func(netip.Addr) ipLocation
 
 var publicV6 = netip.MustParsePrefix("2000::/3")
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+func classifyIPAddress(addr netip.Addr) string {
+	addr = addr.Unmap()
+	if !addr.IsValid() {
+		return "reserved"
+	}
+	if addr.IsLoopback() {
+		return "loopback"
+	}
+	if addr.Is4() && cgnatPrefix.Contains(addr) {
+		return "cgnat"
+	}
+	if addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+		return "private"
+	}
+	if publicGeoIP(addr) {
+		return "public"
+	}
+	return "reserved"
+}
 
 var skipGeoPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"), netip.MustParsePrefix("100.64.0.0/10"),
@@ -296,6 +319,16 @@ func loadConnectionGeo(s Settings) *connectionGeo {
 	}
 	g.china4, g.china4Status = load(s.IPGeoChinaIPv4, true)
 	g.china6, g.china6Status = load(s.IPGeoChinaIPv6, false)
+	if g.world != nil {
+		g.worldDate = geoDate(time.Unix(int64(g.world.Metadata().BuildEpoch), 0))
+	}
+	if g.china4 != nil {
+		g.china4Date = geoDate(g.china4.BuildTime())
+	}
+	if g.china6 != nil {
+		g.china6Date = geoDate(g.china6.BuildTime())
+	}
+	g.reloadedAt = now()
 	return g
 }
 
@@ -404,5 +437,255 @@ func (g *connectionGeo) annotate(report M) {
 				}
 			}
 		}
+	}
+}
+
+func (g *connectionGeo) lookupLocation(raw string) ipLocation {
+	if g == nil {
+		return ipLocation{}
+	}
+	addr := connectionIP(raw)
+	if !publicGeoIP(addr) {
+		return ipLocation{}
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return chooseIPLocation(addr, func(a netip.Addr) ipLocation {
+		return readMMDB(g.world, a)
+	}, func(a netip.Addr) ipLocation {
+		if a.Is4() {
+			return readIPDB(g.china4, a)
+		}
+		return readIPDB(g.china6, a)
+	})
+}
+
+func (g *connectionGeo) statusMap() M {
+	if g == nil {
+		return M{"world": "not_configured", "china_ipv4": "not_configured", "china_ipv6": "not_configured"}
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return M{"world": g.worldStatus, "china_ipv4": g.china4Status, "china_ipv6": g.china6Status}
+}
+
+func (g *connectionGeo) annotateNode(node M) {
+	if g == nil || node == nil {
+		return
+	}
+	for _, pair := range [][2]string{
+		{"management_address", "management_geo"},
+		{"public_ipv4", "public_ipv4_geo"},
+		{"public_ipv6", "public_ipv6_geo"},
+	} {
+		raw := strings.TrimSpace(str(node[pair[0]]))
+		if raw == "" {
+			continue
+		}
+		if loc := g.lookupLocation(raw).response(); loc != nil {
+			node[pair[1]] = loc
+		}
+	}
+}
+
+func (g *connectionGeo) annotateNodes(nodes []M) {
+	if g == nil || len(nodes) == 0 {
+		return
+	}
+	for _, n := range nodes {
+		g.annotateNode(n)
+	}
+}
+
+func (g *connectionGeo) annotateLive(snapshot M) {
+	if g == nil || snapshot == nil {
+		return
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	snapshot["ip_geolocation"] = M{"world": g.worldStatus, "china_ipv4": g.china4Status, "china_ipv6": g.china6Status}
+	seen := map[netip.Addr]ipLocation{}
+	find := func(raw string) M {
+		addr := connectionIP(raw)
+		if !publicGeoIP(addr) {
+			return nil
+		}
+		if cached, ok := seen[addr]; ok {
+			return cached.response()
+		}
+		loc := chooseIPLocation(addr, func(a netip.Addr) ipLocation {
+			return readMMDB(g.world, a)
+		}, func(a netip.Addr) ipLocation {
+			if a.Is4() {
+				return readIPDB(g.china4, a)
+			}
+			return readIPDB(g.china6, a)
+		})
+		seen[addr] = loc
+		return loc.response()
+	}
+	if activeItems, ok := snapshot["active_items"].([]M); ok {
+		for _, row := range activeItems {
+			src := str(row["source_ip"])
+			if src == "" {
+				src = str(row["source"])
+			}
+			if loc := find(src); loc != nil {
+				row["source_geo"] = loc
+			}
+			target := str(row["destination_ip"])
+			if target == "" {
+				target = str(row["destination"])
+			}
+			if loc := find(target); loc != nil {
+				row["destination_geo"] = loc
+			}
+		}
+	}
+	if rankings, ok := snapshot["rankings"].(M); ok {
+		if dstIPs, ok := rankings["destination_ips"].([]liveTarget); ok {
+			for i := range dstIPs {
+				if loc := find(dstIPs[i].Name); loc != nil {
+					dstIPs[i].Geo = loc
+				}
+			}
+		}
+	}
+}
+
+var connectionGeoSwapMu sync.RWMutex
+
+func (c *Control) geo() *connectionGeo {
+	connectionGeoSwapMu.RLock()
+	g := c.connectionGeo
+	connectionGeoSwapMu.RUnlock()
+	return g
+}
+
+func (c *Control) IPGeoSettings() M {
+	g := c.geo()
+	worldCfg := strings.TrimSpace(c.Settings.IPGeoWorldMMDB) != ""
+	cn4Cfg := strings.TrimSpace(c.Settings.IPGeoChinaIPv4) != ""
+	cn6Cfg := strings.TrimSpace(c.Settings.IPGeoChinaIPv6) != ""
+	if g == nil {
+		return M{
+			"enabled": false,
+			"world": M{
+				"status":        "not_configured",
+				"configured":    worldCfg,
+				"database_date": "",
+			},
+			"china_ipv4": M{
+				"status":        "not_configured",
+				"configured":    cn4Cfg,
+				"database_date": "",
+			},
+			"china_ipv6": M{
+				"status":        "not_configured",
+				"configured":    cn6Cfg,
+				"database_date": "",
+			},
+			"reloaded_at": nil,
+		}
+	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	enabled := g.worldStatus == "ready" || g.china4Status == "ready" || g.china6Status == "ready"
+	var reloaded any
+	if g.reloadedAt != "" {
+		reloaded = g.reloadedAt
+	}
+	return M{
+		"enabled": enabled,
+		"world": M{
+			"status":        g.worldStatus,
+			"configured":    worldCfg,
+			"database_date": g.worldDate,
+		},
+		"china_ipv4": M{
+			"status":        g.china4Status,
+			"configured":    cn4Cfg,
+			"database_date": g.china4Date,
+		},
+		"china_ipv6": M{
+			"status":        g.china6Status,
+			"configured":    cn6Cfg,
+			"database_date": g.china6Date,
+		},
+		"reloaded_at": reloaded,
+	}
+}
+
+func (c *Control) ReloadIPGeo(actor, key string) M {
+	if key != "" {
+		validIdentity(key)
+	}
+	fresh := loadConnectionGeo(c.Settings)
+	connectionGeoSwapMu.Lock()
+	old := c.connectionGeo
+	c.connectionGeo = fresh
+	connectionGeoSwapMu.Unlock()
+	if old != nil {
+		old.close()
+	}
+	c.hub().ClearLiveFrames()
+	if exists(c.Settings.ControlDB) {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			audit(d, actor, "reload_ip_geo", "controller", "热重载本地离线 IP 归属地数据库")
+		})
+	}
+	return c.IPGeoSettings()
+}
+
+func (c *Control) LookupIPGeo(raw string) M {
+	raw = strings.TrimSpace(raw)
+	addr := connectionIP(raw)
+	if !addr.IsValid() {
+		fail("INVALID_REQUEST", "请输入有效的 IPv4 或 IPv6 地址", 422)
+	}
+	family := "ipv4"
+	if addr.Is6() {
+		family = "ipv6"
+	}
+	cls := classifyIPAddress(addr)
+	var geoResp any
+	label := ""
+	switch cls {
+	case "loopback":
+		label = "本机回环"
+	case "cgnat":
+		label = "CGNAT / 虚拟内网"
+	case "private":
+		label = "私有内网"
+	case "reserved":
+		label = "保留 / 文档测试网段"
+	case "public":
+		if g := c.geo(); g != nil {
+			loc := g.lookupLocation(addr.String())
+			if resp := loc.response(); resp != nil {
+				geoResp = resp
+				parts := []string{}
+				country := loc.country
+				if country == "" {
+					country = loc.countryCode
+				}
+				parts = append(parts, country)
+				if loc.subdivision != "" && loc.subdivision != country {
+					parts = append(parts, loc.subdivision)
+				}
+				if loc.city != "" && loc.city != loc.subdivision && loc.city != country {
+					parts = append(parts, loc.city)
+				}
+				label = strings.Join(parts, " · ")
+			}
+		}
+	}
+	return M{
+		"ip":             raw,
+		"normalized_ip":  addr.String(),
+		"family":         family,
+		"classification": cls,
+		"geo":            geoResp,
+		"label":          label,
 	}
 }

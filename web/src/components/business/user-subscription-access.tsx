@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Alert, Tag } from 'antd'
 import { api } from '@/api/client'
 import { DataState } from '@/components/business/common'
+import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { formatTime } from '@/lib/format'
 
 export function UserSubscriptionAccess({ userId }: { userId: string }) {
@@ -40,7 +41,7 @@ export function UserSubscriptionAccess({ userId }: { userId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <code className="text-xs break-all">{item.ip || '未知 IP'}</code>
-            {item.ip_location && <Tag color="geekblue" className="!m-0 text-[11px]">{item.ip_location}</Tag>}
+            {item.ip_location ? <Tag color="geekblue" className="!m-0 text-[11px]">{item.ip_location}</Tag> : <IPGeoBadge ip={item.ip} />}
             {item.client_name && <Tag color="cyan" className="!m-0 text-[11px]">{item.client_name}</Tag>}
             <Tag className="!m-0 text-[11px]">{item.format}</Tag>
             {item.status === 'blocked_bot' && <Tag color="error" className="!m-0 text-[11px]">爬虫拦截</Tag>}

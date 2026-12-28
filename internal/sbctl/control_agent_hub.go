@@ -413,6 +413,10 @@ func (h *AgentHub) resetNode(nodeID string, registered bool) {
 }
 
 func (h *AgentHub) LiveFrame(nodeIDs []string) []byte {
+	return h.LiveFrameWithAnnotator(nodeIDs, nil)
+}
+
+func (h *AgentHub) LiveFrameWithAnnotator(nodeIDs []string, annotate func(M)) []byte {
 	key := strings.Join(nodeIDs, ",")
 	nowTime := time.Now()
 	h.mu.RLock()
@@ -425,7 +429,11 @@ func (h *AgentHub) LiveFrame(nodeIDs []string) []byte {
 	}
 	h.mu.RUnlock()
 
-	payload := canonical(h.LiveSnapshot(nodeIDs))
+	snap := h.LiveSnapshot(nodeIDs)
+	if annotate != nil {
+		annotate(snap)
+	}
+	payload := canonical(snap)
 	h.mu.Lock()
 	if h.liveFrames == nil || len(h.liveFrames) > 64 {
 		h.liveFrames = map[string]cachedLiveFrame{}
@@ -433,6 +441,12 @@ func (h *AgentHub) LiveFrame(nodeIDs []string) []byte {
 	h.liveFrames[key] = cachedLiveFrame{seq: seq, builtAt: nowTime, payload: payload}
 	h.mu.Unlock()
 	return payload
+}
+
+func (h *AgentHub) ClearLiveFrames() {
+	h.mu.Lock()
+	h.liveFrames = map[string]cachedLiveFrame{}
+	h.mu.Unlock()
 }
 
 func (h *AgentHub) commandChan(nodeID string) chan struct{} {
@@ -901,6 +915,9 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 			"download_bps":   cand.downBps,
 			"started_at":     item.StartedAt,
 			"closed_at":      "",
+		}
+		if srcIP := observedSourceIP(item.Source); srcIP != "" {
+			row["source_ip"] = srcIP
 		}
 		if item.DestinationIP != "" {
 			row["destination_ip"] = item.DestinationIP

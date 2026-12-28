@@ -1,17 +1,20 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { ArrowUpRight, Filter } from 'lucide-react'
+import { Tag } from 'antd'
+import { ArrowUpRight, Download, Filter, Globe, Search, ShieldAlert } from 'lucide-react'
+import { api, isDemo } from '@/api/client'
+import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { api } from '@/api/client'
-import type { Schema } from '@/api/types'
 import { exactBytes, formatBytes, formatTime, totalBytes, usageChartScale } from '@/lib/format'
 import { calendarDate, connectionRankingCsv, downloadTrafficCsv, type TrafficFilters } from '@/lib/traffic'
 import {
   averageBytes, bucketTime, dimensions, filterDimensions, formatDuration, metrics, metricValue,
-  quickDimensions, sharePercent, type Dimension, type Metric, type FilterDimension,
+  quickDimensions, sharePercent, type Dimension, type Metric, type FilterDimension, type PortGroup,
 } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
+import { IPGeoBadge } from './ip-geo-badge'
+import { formatGeoLocation, geoLoadLabel, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { SortableTh, SortButton } from './sortable-header'
 import type { ConnectionBarPoint } from './analysis-chart'
 
@@ -19,6 +22,14 @@ const ConnectionBarChart = lazy(() => import('./analysis-chart').then(m => ({ de
 const pageSize = 20
 const sortOptions = [{ value: 'started_at', label: '建立时间' }, { value: 'bytes', label: '总流量' }, { value: 'upload', label: '上传' }, { value: 'download', label: '下载' }]
 const domainSources: Record<string, string> = { requested: '请求域名', routed: '路由域名', metadata: '连接元数据' }
+const portGroupLabels: Record<PortGroup, string> = {
+  web: 'Web (80/443)',
+  dns: 'DNS (53/853)',
+  ssh_rdp: '远程管理 (22/3389)',
+  mail: '邮件 (25/465/587)',
+  sensitive: '敏感/高危端口',
+  high_ports: '高位端口 (≥10000)',
+}
 
 type NodeRef = { id: string; name: string }
 type Props = { search: TrafficFilters; update: (next: TrafficFilters) => void; nodes?: NodeRef[] }
@@ -63,11 +74,8 @@ function ConnectionTrend({ report, metric, interval }: { report: Schema['Traffic
 }
 
 const geoSourceLabel = { ipip: 'IPIP', maxmind: 'MaxMind' } as const
-const geoLoadLabel = {
-  ready: '正常', not_configured: '未配置', unavailable: '无法读取', unsupported: '版本或地址族不符',
-} as const
 function GeoHint({ label, geo, compact = false }: { label: string; geo: Schema['IPGeolocation']; compact?: boolean }) {
-  const location = [...new Set([geo.country, geo.subdivision, geo.city].filter(Boolean))].join(' · ')
+  const location = formatGeoLocation(geo)
   if (compact) return <span className="text-[11px] text-muted-foreground">{location}</span>
   const source = [geoSourceLabel[geo.source], geo.database_date, geo.accuracy_radius_km && `参考半径 ${geo.accuracy_radius_km} km`].filter(Boolean).join(' · ')
   return <span className="text-xs text-muted-foreground"><span className="text-foreground">{label}归属</span> {location}
@@ -89,12 +97,16 @@ function DrillButton({ label, value, mono = false, onClick }: { label: string; v
 function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConnection']; nodeNames: Map<string, string>; onFilter: (patch: TrafficFilters) => void }) {
   const duration = formatDuration(row.started_at, row.closed_at)
   const nodeName = nodeNames.get(row.node_id) ?? row.node_id
+  const srcIp = row.source_ip || normalizeIpLiteral(row.source)
+  const dstIp = row.destination_ip || normalizeIpLiteral(row.destination)
+  const svc = portServiceInfo(row.destination_port)
   const targetMeta = [
     row.domain_source ? (domainSources[row.domain_source] ?? row.domain_source) : '',
     row.destination_ip ? `IP ${row.destination_ip}` : '',
     row.destination_port ? `:${row.destination_port}` : '',
   ].filter(Boolean).join(' · ')
   const outboundMeta = [row.outbound_type, row.rule].filter(Boolean).join(' · ')
+  const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
 
   return <tr className="border-b align-top hover:bg-muted/25 last:border-0">
     <td className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">
@@ -106,10 +118,14 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
     <td className="hidden min-w-0 max-w-44 px-3 py-2.5 md:table-cell">
       {row.source_ip ? (
         <DrillButton label="来源 IP" value={row.source_ip} mono onClick={() => onFilter({ conn_source_ip: row.source_ip })} />
+      ) : srcIp ? (
+        <span className="break-all font-mono text-xs text-muted-foreground">{srcIp}</span>
       ) : (
         <span className="text-xs text-muted-foreground">未记录</span>
       )}
-      {row.source_geo && <div className="mt-0.5"><GeoHint label="来源 IP" geo={row.source_geo} compact /></div>}
+      <div className="mt-0.5">
+        {row.source_geo ? <GeoHint label="来源 IP" geo={row.source_geo} compact /> : <IPGeoBadge ip={srcIp} />}
+      </div>
     </td>
     <td className="hidden break-words px-3 py-2.5 lg:table-cell">
       {row.inbound ? (
@@ -122,7 +138,7 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
       </small>
     </td>
     <td className="min-w-0 break-words px-2 py-2.5 sm:px-3">
-      <div className="font-medium">
+      <div className="flex flex-wrap items-center gap-1.5 font-medium">
         {row.domain ? (
           <DrillButton label="域名" value={row.domain} onClick={() => onFilter({ conn_domain: row.domain })} />
         ) : row.destination_ip ? (
@@ -130,21 +146,26 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
         ) : (
           <span className="text-muted-foreground">未记录目标</span>
         )}
+        {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
       </div>
       {targetMeta && <small className="block break-all text-muted-foreground">{targetMeta}</small>}
-      {row.destination_geo && <p className="text-xs"><GeoHint label="目标 IP" geo={row.destination_geo} /></p>}
+      {row.destination_geo ? (
+        <p className="text-xs"><GeoHint label="目标 IP" geo={row.destination_geo} /></p>
+      ) : dstIp ? (
+        <div className="mt-0.5"><IPGeoBadge ip={dstIp} /></div>
+      ) : null}
       <small className="mt-0.5 block text-muted-foreground lg:hidden">
         {nodeName}{row.inbound ? ` · ${row.inbound}` : ''}{duration ? ` · ${duration}` : ''} · {formatTime(row.started_at, true)}
       </small>
-      {row.source_ip && <small className="block font-mono text-[11px] text-muted-foreground md:hidden">
-        来源 {row.source_ip}{row.source_geo && <> · <GeoHint label="来源 IP" geo={row.source_geo} compact /></>}
+      {srcIp && <small className="block font-mono text-[11px] text-muted-foreground md:hidden">
+        来源 {srcIp}{row.source_geo ? <> · <GeoHint label="来源 IP" geo={row.source_geo} compact /></> : <> <IPGeoBadge ip={srcIp} /></>}
       </small>}
       <details className="mt-0.5"><summary className="min-h-8 cursor-pointer py-1 text-xs text-primary">连接地址</summary>
-        <p className="break-all text-xs">
+        <p className="break-all text-xs space-y-0.5">
           原始请求 {row.requested_destination || '未记录'}<br />
           路由目标 {row.destination || '未记录'}<br />
-          目标 IP {row.destination_ip || '未记录'}<br />
-          来源 IP {row.source_ip || '未记录'}<br />
+          目标 IP {row.destination_ip || '未记录'}{row.destination_geo ? `（${formatGeoLocation(row.destination_geo)}）` : ''}<br />
+          来源 IP {row.source_ip || '未记录'}{row.source_geo ? `（${formatGeoLocation(row.source_geo)}）` : ''}<br />
           原始来源地址 {row.source || '未记录'}<br />
           路由规则 {row.rule || '未记录'}
         </p>
@@ -158,9 +179,12 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
       </details>
     </td>
     <td className="hidden break-words px-3 py-2.5 lg:table-cell">
-      {row.outbound ? (
-        <strong><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
-      ) : <strong className="text-muted-foreground">未记录</strong>}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {row.outbound ? (
+          <strong><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
+        ) : <strong className="text-muted-foreground">未记录</strong>}
+        {blocked && <Tag color="error" className="!m-0 text-[10px]">已拦截</Tag>}
+      </div>
       {outboundMeta && <small className="block text-muted-foreground">{outboundMeta}</small>}
       {row.chain.length > 1 && <small className="block text-muted-foreground">{row.chain.join(' → ')}</small>}
     </td>
@@ -184,7 +208,14 @@ function ConnectionFilterBar({
 }) {
   const [addDimension, setAddDimension] = useState<FilterDimension>(defaultDimension)
   const [input, setInput] = useState('')
+  const [fuzzyDraft, setFuzzyDraft] = useState(search.conn_q ?? '')
+  const [externalFuzzy, setExternalFuzzy] = useState(search.conn_q ?? '')
   const [inputError, setInputError] = useState('')
+
+  if (externalFuzzy !== (search.conn_q ?? '')) {
+    setExternalFuzzy(search.conn_q ?? '')
+    setFuzzyDraft(search.conn_q ?? '')
+  }
 
   const add = (event: FormEvent) => {
     event.preventDefault()
@@ -194,33 +225,98 @@ function ConnectionFilterBar({
       setInputError('请输入 1 至 65535 的端口。')
       return
     }
-    onChange({ [filterDimensions[addDimension].key]: value })
+    const normalized = (addDimension === 'source_countries' || addDimension === 'destination_countries')
+      ? value.toUpperCase()
+      : value
+    onChange({ [filterDimensions[addDimension].key]: normalized })
     setInput('')
     setInputError('')
   }
 
+  const submitFuzzy = (event: FormEvent) => {
+    event.preventDefault()
+    onChange({ conn_q: fuzzyDraft.trim() || undefined })
+  }
+
+  const hasAuditChips = Boolean(
+    search.conn_q || search.conn_min_bytes || search.conn_min_duration || search.conn_direction || search.conn_port_group,
+  )
+  const hasAnyChip = activeFilters.length > 0 || hasAuditChips
+
+  const clearAll = () => {
+    onChange({
+      ...Object.fromEntries(activeFilters.map(d => [d.key, undefined])),
+      conn_q: undefined,
+      conn_min_bytes: undefined,
+      conn_min_duration: undefined,
+      conn_direction: undefined,
+      conn_port_group: undefined,
+    })
+  }
+
   return (
-    <div className="space-y-2 rounded-md border bg-muted/20 p-2.5 sm:p-3">
-      <form onSubmit={add} className="flex flex-wrap items-center gap-2">
-        <Filter size={14} className="hidden text-muted-foreground sm:block" aria-hidden />
-        <FilterSelect
-          label="连接筛选维度"
-          value={addDimension}
-          onChange={v => { setAddDimension(v as FilterDimension); setInputError('') }}
-          options={Object.entries(filterDimensions).map(([value, d]) => ({ value, label: d.label }))}
-        />
-        <Input
-          className="h-10 min-w-0 basis-36 grow sm:max-w-72"
-          aria-label="精确筛选值"
-          placeholder={`输入${filterDimensions[addDimension].label}精确值`}
-          value={input}
-          maxLength={512}
-          onChange={e => setInput(e.target.value)}
-        />
-        <Button type="submit" variant="outline" disabled={!input.trim()}>添加条件</Button>
-      </form>
+    <div className="space-y-2.5 rounded-md border bg-muted/20 p-2.5 sm:p-3">
+      <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+        <form onSubmit={submitFuzzy} className="flex items-center gap-2">
+          <div className="relative min-w-0 flex-1">
+            <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              className="h-10 pl-9"
+              aria-label="连接关键词模糊搜索"
+              placeholder="模糊搜索域名、IP、规则、入站或出站…"
+              value={fuzzyDraft}
+              maxLength={256}
+              onChange={e => setFuzzyDraft(e.target.value)}
+            />
+          </div>
+          <Button type="submit" variant="outline">搜索</Button>
+        </form>
+        <form onSubmit={add} className="flex flex-wrap items-center gap-2">
+          <Filter size={14} className="hidden text-muted-foreground sm:block" aria-hidden />
+          <FilterSelect
+            label="连接筛选维度"
+            value={addDimension}
+            onChange={v => { setAddDimension(v as FilterDimension); setInputError('') }}
+            options={Object.entries(filterDimensions).map(([value, d]) => ({ value, label: d.label }))}
+          />
+          <Input
+            className="h-10 min-w-0 basis-36 grow sm:max-w-72"
+            aria-label="精确筛选值"
+            placeholder={`输入${filterDimensions[addDimension].label}精确值`}
+            value={input}
+            maxLength={512}
+            onChange={e => setInput(e.target.value)}
+          />
+          <Button type="submit" variant="outline" disabled={!input.trim()}>添加条件</Button>
+        </form>
+      </div>
       {inputError && <p role="alert" className="text-sm text-destructive">{inputError}</p>}
-      {activeFilters.length > 0 && <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="当前连接条件">
+      {hasAnyChip && <div className="flex flex-wrap items-center gap-1.5 pt-1" aria-label="当前连接条件">
+        {search.conn_q && (
+          <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_q: undefined })} aria-label="移除关键词条件">
+            <span className="truncate">关键词：{search.conn_q}</span> ×
+          </Button>
+        )}
+        {search.conn_min_bytes && (
+          <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_min_bytes: undefined })} aria-label="移除最小流量条件">
+            <span>单连接 ≥ {formatBytes(String(search.conn_min_bytes))}</span> ×
+          </Button>
+        )}
+        {search.conn_min_duration && (
+          <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_min_duration: undefined })} aria-label="移除最小时长条件">
+            <span>时长 ≥ {Math.round(search.conn_min_duration / 60)} 分钟</span> ×
+          </Button>
+        )}
+        {search.conn_direction && (
+          <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_direction: undefined })} aria-label="移除流量方向条件">
+            <span>{search.conn_direction === 'upload_heavy' ? '上传 > 下载' : '下载 ≥ 上传'}</span> ×
+          </Button>
+        )}
+        {search.conn_port_group && (
+          <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_port_group: undefined })} aria-label="移除端口分组条件">
+            <span>端口分组：{portGroupLabels[search.conn_port_group]}</span> ×
+          </Button>
+        )}
         {activeFilters.map(d => (
           <Button
             variant="secondary"
@@ -233,12 +329,193 @@ function ConnectionFilterBar({
             <span className="truncate">{d.label}：{search[d.key]}</span> ×
           </Button>
         ))}
-        <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => onChange(Object.fromEntries(activeFilters.map(d => [d.key, undefined])))}>
+        <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={clearAll}>
           清除连接条件
         </Button>
       </div>}
     </div>
   )
+}
+
+function MultiDimAuditMatrix({
+  report,
+  onFilter,
+}: {
+  report: Schema['TrafficConnectionReport']
+  onFilter: (patch: TrafficFilters) => void
+}) {
+  const [geoSide, setGeoSide] = useState<'source_countries' | 'destination_countries'>('destination_countries')
+  const insights = report.audit_insights
+  const tcpBytes = BigInt(insights?.tcp_bytes ?? '0')
+  const udpBytes = BigInt(insights?.udp_bytes ?? '0')
+  const netTotal = tcpBytes + udpBytes
+  const tcpPct = sharePercent(tcpBytes, netTotal)
+  const udpPct = netTotal > 0n ? Math.max(0, Number((100 - tcpPct).toFixed(1))) : 0
+
+  const v4Bytes = BigInt(insights?.ipv4_bytes ?? '0')
+  const v6Bytes = BigInt(insights?.ipv6_bytes ?? '0')
+  const ipTotal = v4Bytes + v6Bytes
+  const v4Pct = sharePercent(v4Bytes, ipTotal)
+  const v6Pct = ipTotal > 0n ? Math.max(0, Number((100 - v4Pct).toFixed(1))) : 0
+
+  const outTypes = report.summary.outbound_types ?? []
+  const outTypeTotal = outTypes.reduce((acc, r) => acc + BigInt(totalBytes(r)), 0n)
+  const ports = report.summary.destination_ports ?? []
+  const portTotal = ports.reduce((acc, r) => acc + BigInt(totalBytes(r)), 0n)
+  const countries = report.summary[geoSide] ?? []
+  const countryTotal = countries.reduce((acc, r) => acc + BigInt(totalBytes(r)), 0n)
+
+  if (!insights && !outTypes.length && !ports.length && !countries.length) return null
+
+  return (
+    <section className="grid gap-3 md:grid-cols-2 xl:grid-cols-4" aria-label="多维结构透视">
+      <div className="rounded-md border bg-muted/15 p-3 space-y-2.5 text-xs">
+        <div className="font-medium text-foreground">传输层 &amp; 双栈占比</div>
+        <div className="space-y-1">
+          <div className="flex items-center justify-between text-[11px] tabular-nums">
+            <button type="button" className="hover:text-primary hover:underline" onClick={() => onFilter({ conn_network: 'tcp' })}>
+              TCP {tcpPct}% ({(insights?.tcp_connections ?? 0).toLocaleString()})
+            </button>
+            <button type="button" className="hover:text-primary hover:underline" onClick={() => onFilter({ conn_network: 'udp' })}>
+              UDP {udpPct}% ({(insights?.udp_connections ?? 0).toLocaleString()})
+            </button>
+          </div>
+          <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <span style={{ width: `${tcpPct}%`, background: 'var(--chart-1)' }} />
+            <span style={{ width: `${udpPct}%`, background: 'var(--chart-2)' }} />
+          </div>
+        </div>
+        <div className="space-y-1 pt-1 border-t">
+          <div className="flex items-center justify-between text-[11px] tabular-nums">
+            <button type="button" className="hover:text-primary hover:underline" onClick={() => onFilter({ conn_ip_version: 'ipv4' })}>
+              IPv4 {v4Pct}% ({(insights?.ipv4_connections ?? 0).toLocaleString()})
+            </button>
+            <button type="button" className="hover:text-primary hover:underline" onClick={() => onFilter({ conn_ip_version: 'ipv6' })}>
+              IPv6 {v6Pct}% ({(insights?.ipv6_connections ?? 0).toLocaleString()})
+            </button>
+          </div>
+          <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
+            <span style={{ width: `${v4Pct}%`, background: 'var(--primary)' }} />
+            <span style={{ width: `${v6Pct}%`, background: 'var(--chart-3, var(--chart-2))' }} />
+          </div>
+        </div>
+      </div>
+
+      <div className="rounded-md border bg-muted/15 p-3 space-y-2 text-xs">
+        <div className="font-medium text-foreground">出站类型分布</div>
+        {outTypes.length ? (
+          <ul className="space-y-1.5">
+            {outTypes.slice(0, 4).map(row => {
+              const tot = BigInt(totalBytes(row))
+              const pct = sharePercent(tot, outTypeTotal)
+              const isBlock = row.name === 'block' || row.name === 'reject'
+              return (
+                <li key={row.name}>
+                  <button type="button" className="w-full text-left hover:text-primary" onClick={() => onFilter({ conn_outbound_type: row.name })}>
+                    <div className="flex items-center justify-between gap-2 tabular-nums">
+                      <span className={isBlock ? 'text-destructive font-medium' : 'font-medium'}>{row.name}</span>
+                      <span className="text-muted-foreground">{formatBytes(tot.toString())} ({pct}%)</span>
+                    </div>
+                    <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full" style={{ width: `${pct}%`, background: isBlock ? 'var(--destructive)' : 'var(--primary)' }} />
+                    </div>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : <p className="text-muted-foreground">暂无出站类型记录。</p>}
+      </div>
+
+      <div className="rounded-md border bg-muted/15 p-3 space-y-2 text-xs">
+        <div className="font-medium text-foreground">高发端口与服务</div>
+        {ports.length ? (
+          <ul className="space-y-1.5">
+            {ports.slice(0, 4).map(row => {
+              const tot = BigInt(totalBytes(row))
+              const pct = sharePercent(tot, portTotal)
+              const svc = portServiceInfo(row.name)
+              return (
+                <li key={row.name}>
+                  <button type="button" className="w-full text-left hover:text-primary" onClick={() => onFilter({ conn_port: row.name })}>
+                    <div className="flex items-center justify-between gap-2 tabular-nums">
+                      <span className="inline-flex items-center gap-1.5 font-mono">
+                        :{row.name}
+                        {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+                      </span>
+                      <span className="text-muted-foreground">{formatBytes(tot.toString())} ({pct}%)</span>
+                    </div>
+                    <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full" style={{ width: `${pct}%`, background: svc?.sensitive ? 'var(--destructive)' : 'var(--primary)' }} />
+                    </div>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : <p className="text-muted-foreground">暂无目标端口记录。</p>}
+      </div>
+
+      <div className="rounded-md border bg-muted/15 p-3 space-y-2 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1 font-medium text-foreground"><Globe size={13} className="text-primary" />地理分布</span>
+          <div className="inline-flex rounded border bg-background p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setGeoSide('destination_countries')}
+              className={`rounded px-1.5 py-0.5 ${geoSide === 'destination_countries' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground'}`}
+            >
+              目标
+            </button>
+            <button
+              type="button"
+              onClick={() => setGeoSide('source_countries')}
+              className={`rounded px-1.5 py-0.5 ${geoSide === 'source_countries' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground'}`}
+            >
+              来源
+            </button>
+          </div>
+        </div>
+        {countries.length ? (
+          <ul className="space-y-1.5">
+            {countries.slice(0, 4).map(row => {
+              const tot = BigInt(totalBytes(row))
+              const pct = sharePercent(tot, countryTotal)
+              const filterKey = geoSide === 'source_countries' ? 'conn_source_country' : 'conn_destination_country'
+              return (
+                <li key={row.name}>
+                  <button type="button" className="w-full text-left hover:text-primary" onClick={() => onFilter({ [filterKey]: row.name })}>
+                    <div className="flex items-center justify-between gap-2 tabular-nums">
+                      <span className="truncate font-medium">{row.label || row.name} <code className="text-[10px] text-muted-foreground">{row.name}</code></span>
+                      <span className="text-muted-foreground shrink-0">{formatBytes(tot.toString())} ({pct}%)</span>
+                    </div>
+                    <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted">
+                      <div className="h-full rounded-full bg-primary/75" style={{ width: `${pct}%` }} />
+                    </div>
+                  </button>
+                </li>
+              )
+            })}
+          </ul>
+        ) : <p className="text-muted-foreground">未命中离线 IP 库地理分布（可在「系统与安全 → 运行状态」核对离线 IP 库）。</p>}
+      </div>
+    </section>
+  )
+}
+
+function demoConnectionsDetailCsv(report: Schema['TrafficConnectionReport'], nodeNames: Map<string, string>) {
+  const esc = (v: string | number) => {
+    const s = /^(?:[\t\r\n]|\s*[=+\-@])/.test(String(v)) ? `'${v}` : String(v)
+    return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
+  }
+  const header = ['建立时间', '结束时间', '节点', '入站标签', '入站协议', '传输层', '来源 IP', '来源归属地', '目标域名', '目标 IP', '目标归属地', '目标端口', '端口服务', '出站标签', '出站类型', '路由规则', '上传字节', '下载字节', '合计字节']
+  const rows = report.items.map(r => [
+    r.started_at, r.closed_at ?? '', nodeNames.get(r.node_id) ?? r.node_id, r.inbound ?? '', r.inbound_type ?? '', r.network ?? '',
+    r.source_ip ?? '', formatGeoLocation(r.source_geo), r.domain ?? '', r.destination_ip ?? '', formatGeoLocation(r.destination_geo),
+    r.destination_port ?? '', portServiceInfo(r.destination_port)?.name ?? '', r.outbound ?? '', r.outbound_type ?? '', r.rule ?? '',
+    r.upload_bytes, r.download_bytes, totalBytes(r),
+  ])
+  return '\uFEFF' + [header, ...rows].map(r => r.map(esc).join(',')).join('\r\n') + '\r\n'
 }
 
 export function TrafficConnections({ search, update, nodes = [] }: Props) {
@@ -247,11 +524,23 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
   const days = search.from && search.to ? (Date.parse(search.to) - Date.parse(search.from)) / 86_400_000 + 1 : 1
   const interval = search.conn_trend ?? (days <= 3 ? 'hour' : 'day')
   const activeFilters = Object.values(filterDimensions).filter(d => search[d.key])
-  const params = {
+  const sortKey = search.conn_sort ?? 'started_at'
+  const sortOrder = search.conn_order ?? 'desc'
+  const filterParams: Record<string, string | number | undefined> = {
     ...Object.fromEntries(activeFilters.map(d => [d.field, search[d.key]])),
-    from: search.from, to: search.to, page, page_size: pageSize, match: 'exact',
+    q: search.conn_q,
+    min_bytes: search.conn_min_bytes,
+    min_duration_sec: search.conn_min_duration,
+    direction: search.conn_direction,
+    port_group: search.conn_port_group,
+    from: search.from, to: search.to, match: 'exact',
+    sort: sortKey, order: sortOrder,
+  }
+  const params = {
+    ...filterParams,
+    sort: sortKey, order: sortOrder,
+    page, page_size: pageSize,
     summary_by: dimension, rank_by: metric, trend_by: interval,
-    sort: search.conn_sort ?? 'started_at', order: search.conn_order ?? 'desc',
   }
   const query = useQuery({
     queryKey: ['traffic-connections', params],
@@ -281,15 +570,80 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
 
   const gapLabels = (report?.history_gap_nodes ?? []).map(id => nodeNames.get(id) ?? id)
   const singleDomainHint = dimension === 'domains' && !search.conn_domain && (rankings?.length ?? 0) === 1 && (report?.total ?? 0) > 1
+  const insights = report?.audit_insights
+
+  const auditPresets: Array<{ id: string; label: string; count?: number; active: boolean; apply: () => void }> = [
+    {
+      id: 'large',
+      label: '大象流 ≥50MiB',
+      count: insights?.large_connections,
+      active: search.conn_min_bytes === 52_428_800,
+      apply: () => change(search.conn_min_bytes === 52_428_800 ? { conn_min_bytes: undefined } : { conn_min_bytes: 52_428_800, conn_sort: 'bytes', conn_order: 'desc' }),
+    },
+    {
+      id: 'upload_heavy',
+      label: '高上传异常',
+      count: insights?.upload_heavy_connections,
+      active: search.conn_direction === 'upload_heavy',
+      apply: () => change(search.conn_direction === 'upload_heavy' ? { conn_direction: undefined, conn_min_bytes: undefined } : { conn_direction: 'upload_heavy', conn_min_bytes: 1_048_576, conn_sort: 'upload', conn_order: 'desc' }),
+    },
+    {
+      id: 'sensitive',
+      label: '敏感/高危端口',
+      count: insights?.sensitive_port_connections,
+      active: search.conn_port_group === 'sensitive',
+      apply: () => change({ conn_port_group: search.conn_port_group === 'sensitive' ? undefined : 'sensitive' }),
+    },
+    {
+      id: 'blocked',
+      label: '被拦截/拒绝',
+      count: insights?.blocked_connections,
+      active: search.conn_outbound_type === 'block',
+      apply: () => change({ conn_outbound_type: search.conn_outbound_type === 'block' ? undefined : 'block' }),
+    },
+    {
+      id: 'long',
+      label: '长连接 ≥10m',
+      count: insights?.long_connections,
+      active: search.conn_min_duration === 600,
+      apply: () => change({ conn_min_duration: search.conn_min_duration === 600 ? undefined : 600 }),
+    },
+    {
+      id: 'ipv6',
+      label: '仅 IPv6',
+      count: insights?.ipv6_connections,
+      active: search.conn_ip_version === 'ipv6',
+      apply: () => change({ conn_ip_version: search.conn_ip_version === 'ipv6' ? undefined : 'ipv6' }),
+    },
+    {
+      id: 'udp',
+      label: '仅 UDP',
+      count: insights?.udp_connections,
+      active: search.conn_network === 'udp',
+      apply: () => change({ conn_network: search.conn_network === 'udp' ? undefined : 'udp' }),
+    },
+  ]
+
+  const exportDetailCsv = () => {
+    if (!report) return
+    if (isDemo) {
+      downloadTrafficCsv(demoConnectionsDetailCsv(report, nodeNames), `sbctl-connections-${calendarDate()}.csv`)
+      return
+    }
+    const link = document.createElement('a')
+    link.href = api.trafficConnectionsCsvUrl(filterParams)
+    link.download = `sbctl-connections-${calendarDate()}.csv`
+    link.click()
+  }
 
   return <section id="connection-analysis" className="min-w-0 overflow-hidden rounded-lg border bg-card scroll-mt-20" aria-label="连接明细">
     <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
       <div>
         <div className="flex flex-wrap items-center gap-2">
-          <h2>历史连接分析</h2>
-          <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">已结束连接 · 按建立时间归属</span>
+          <h2>历史连接与流量审查</h2>
+          <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">已结束连接 · 15 维透视与风险排查</span>
         </div>
-        <p className="mt-1 text-xs text-muted-foreground">跨时段长连接会在结束后计入其建立时段；排行、趋势与明细共用筛选条件。</p>
+        <p className="mt-1 text-xs text-muted-foreground">跨时段长连接会在结束后计入其建立时段；排行、多维透视、趋势与明细共用筛选条件。</p>
       </div>
       <Button
         type="button"
@@ -303,6 +657,30 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
     </header>
 
     <div className="min-w-0 space-y-4 p-3 sm:p-4">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="流量审查快捷场景">
+        <span className="mr-1 inline-flex items-center gap-1 text-xs font-medium text-muted-foreground">
+          <ShieldAlert size={13} className="text-primary" aria-hidden />审查快捷场景
+        </span>
+        {auditPresets.map(preset => (
+          <Button
+            key={preset.id}
+            type="button"
+            size="sm"
+            variant={preset.active ? 'default' : 'outline'}
+            aria-pressed={preset.active}
+            className="h-7 px-2.5 text-xs"
+            onClick={preset.apply}
+          >
+            <span>{preset.label}</span>
+            {preset.count !== undefined && preset.count > 0 && (
+              <span className={`ml-1 rounded-full px-1.5 text-[10px] tabular-nums ${preset.active ? 'bg-primary-foreground/20' : 'bg-muted text-foreground'}`}>
+                {preset.count.toLocaleString()}
+              </span>
+            )}
+          </Button>
+        ))}
+      </div>
+
       <ConnectionFilterBar
         defaultDimension={dimension}
         search={search}
@@ -339,20 +717,26 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
               </div>
             </div>
             <div className="rounded-md border bg-muted/25 px-3 py-2.5">
-              <div className="text-xs text-muted-foreground">已记录连接</div>
-              <div className="mt-1 text-lg font-semibold tabular-nums">{report.total.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">条</span></div>
-              <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-                均值 {report.total > 0 ? `${formatBytes(averageBytes(totalBig, report.total))} / 条` : '—'}
-              </div>
+              <div className="text-xs text-muted-foreground">已记录连接与独立实体</div>
+              <div className="mt-1 text-lg font-semibold tabular-nums">{report.total.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">条 · 均值 {report.total > 0 ? formatBytes(averageBytes(totalBig, report.total)) : '—'}</span></div>
+              {insights ? (
+                <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                  {insights.unique_source_ips} 来源 IP · {insights.unique_domains} 域名 · {insights.unique_destination_ips} 目标 IP
+                </div>
+              ) : (
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">均值 {report.total > 0 ? `${formatBytes(averageBytes(totalBig, report.total))} / 条` : '—'}</div>
+              )}
             </div>
             <div className="rounded-md border bg-muted/25 px-3 py-2.5">
               <div className="text-xs text-muted-foreground">留存窗口</div>
               <div className="mt-1 text-lg font-semibold tabular-nums">{report.retention_days} <span className="text-xs font-normal text-muted-foreground">天</span></div>
               <div className="mt-1 text-xs text-muted-foreground">
-                {outsideRetention ? '所选范围超出留存期，仅含留存部分' : '点击明细任意字段可一键下钻筛选'}
+                {outsideRetention ? '所选范围超出留存期，仅含留存部分' : '点击任意 IP / 域名 / 国家可一键下钻'}
               </div>
             </div>
           </div>
+
+          <MultiDimAuditMatrix report={report} onFilter={change} />
 
           {report.history_gap && <p className="notice notice-warning text-xs sm:text-sm">
             {gapLabels.length > 0
@@ -446,7 +830,14 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                   {rankings.map((row, index) => {
                     const rowVal = metricValue(row, metric)
                     const pct = sharePercent(rowVal, metricDenominator)
-                    const displayName = dimension === 'nodes' ? (nodeNames.get(row.name) ?? row.name) : row.name
+                    const isIpDim = dimension === 'source_ips' || dimension === 'destination_ips'
+                    const isCountryDim = dimension === 'source_countries' || dimension === 'destination_countries'
+                    const displayName = dimension === 'nodes'
+                      ? (nodeNames.get(row.name) ?? row.name)
+                      : isCountryDim && row.label
+                        ? `${row.label} (${row.name})`
+                        : row.name
+                    const svc = dimension === 'destination_ports' ? portServiceInfo(row.name) : null
                     return <li key={row.name}>
                       <button
                         type="button"
@@ -457,10 +848,15 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                         <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5">
                           <span className="w-5 text-xs text-muted-foreground tabular-nums">{String(index + 1).padStart(2, '0')}</span>
                           <span className="min-w-0">
-                            <span title={displayName} className={dimension === 'source_ips' || dimension === 'destination_ips' ? 'block break-all font-mono text-xs' : 'block truncate font-medium'}>
-                              {displayName}
+                            <span title={displayName} className={isIpDim ? 'block break-all font-mono text-xs' : 'inline-flex max-w-full items-center gap-1.5 font-medium'}>
+                              <span className="truncate">{displayName}</span>
+                              {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4 shrink-0">{svc.name}</Tag>}
                             </span>
-                            {row.geo && <span className="block truncate"><GeoHint label={dimension === 'source_ips' ? '来源 IP' : '目标 IP'} geo={row.geo} compact /></span>}
+                            {row.geo ? (
+                              <span className="block truncate"><GeoHint label={dimension === 'source_ips' ? '来源 IP' : '目标 IP'} geo={row.geo} compact /></span>
+                            ) : isIpDim ? (
+                              <span className="mt-0.5 block"><IPGeoBadge ip={row.name} /></span>
+                            ) : null}
                           </span>
                           <span className="text-right tabular-nums">
                             <span className="font-medium">{metric === 'connections' ? `${row.connections.toLocaleString()} 条` : formatBytes(String(rowVal))}</span>
@@ -494,6 +890,9 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             <h3 className="text-sm font-medium">连接明细</h3>
             <div className="flex flex-wrap items-center gap-2">
+              <Button type="button" size="sm" variant="outline" disabled={!report.items.length} onClick={exportDetailCsv}>
+                <Download size={13} />导出明细 CSV
+              </Button>
               <FilterSelect label="连接明细排序" value={params.sort} onChange={v => change({ conn_sort: v as TrafficFilters['conn_sort'] })} options={sortOptions} />
               <Button variant="outline" onClick={() => change({ conn_order: params.order === 'asc' ? 'desc' : 'asc' })}>{params.order === 'asc' ? '升序' : '降序'}</Button>
             </div>
@@ -510,16 +909,16 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
                     onSort={col => change({ conn_sort: col, conn_order: params.sort === col ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
                     className="hidden px-3 py-2 lg:table-cell"
                   />
-                  <th className="hidden px-3 py-2 md:table-cell" scope="col">来源 IP</th>
-                  <th className="hidden px-3 py-2 lg:table-cell" scope="col">节点 / 入站</th>
-                  <th className="px-2 py-2 sm:px-3" scope="col">目标</th>
-                  <th className="hidden px-3 py-2 lg:table-cell" scope="col">出站 / 规则</th>
+                  <th className="hidden whitespace-nowrap px-3 py-2 md:table-cell" scope="col">来源 IP / 归属地</th>
+                  <th className="hidden whitespace-nowrap px-3 py-2 lg:table-cell" scope="col">节点 / 入站</th>
+                  <th className="whitespace-nowrap px-2 py-2 sm:px-3" scope="col">目标 / 归属地</th>
+                  <th className="hidden whitespace-nowrap px-3 py-2 lg:table-cell" scope="col">出站 / 规则</th>
                   <th
-                    className="px-2 py-2 text-right sm:px-3"
+                    className="whitespace-nowrap px-2 py-2 text-right sm:px-3"
                     scope="col"
                     aria-sort={['bytes', 'upload', 'download'].includes(params.sort) ? (params.order === 'asc' ? 'ascending' : 'descending') : 'none'}
                   >
-                    <div className="inline-flex items-center justify-end gap-2">
+                    <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
                       <SortButton
                         label="流量"
                         active={params.sort === 'bytes'}

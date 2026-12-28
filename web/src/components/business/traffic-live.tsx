@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ArrowDownLeft, ArrowUpRight, Download, Pause, Play, Radio } from 'lucide-react'
+import { Tag } from 'antd'
+import { Activity, ArrowDownLeft, ArrowUpRight, Download, Pause, Play, Radio, Search } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { FilterSelect } from './common'
+import { IPGeoBadge } from './ip-geo-badge'
+import { normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 import { downloadTrafficCsv, liveRankingCsv } from '@/lib/traffic'
@@ -49,11 +53,11 @@ type LiveProps = {
   node?: string
   search: AnalysisSearch
   update: (next: AnalysisSearch) => void
-  onDrill: (dimension: 'domains' | 'destination_ips', target: string) => void
+  onDrill: (dimension: 'domains' | 'destination_ips' | 'source_ips', target: string) => void
 }
 
 type LiveRankSortKey = 'name' | 'bps' | 'connections' | 'bytes'
-type ActiveConnSortKey = 'inbound' | 'target' | 'outbound' | 'bps' | 'bytes' | 'started_at'
+type ActiveConnSortKey = 'source' | 'inbound' | 'target' | 'outbound' | 'bps' | 'bytes' | 'started_at'
 
 function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema['LiveTraffic'] }) {
   const [sort, setSort] = useState<SortState<LiveRankSortKey>>({ key: 'bps', dir: 'desc' })
@@ -82,7 +86,7 @@ function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema
         <SortableTh column="bps" label="上传 / 下载速率" sort={sort} onSort={handleSort} className="py-2 pr-2" />
         <SortableTh column="connections" label="活跃连接" sort={sort} onSort={handleSort} className="py-2 pr-2" />
         <SortableTh column="bytes" label="已传输" sort={sort} onSort={handleSort} className="hidden py-2 sm:table-cell" />
-      </tr></thead><tbody>{items.map(row => <tr className="border-b last:border-0" key={row.name}><td className="max-w-28 pr-2 sm:max-w-40"><button type="button" className="block min-h-10 max-w-full truncate text-primary hover:underline" title={row.name} onClick={() => onDrill(dimension, row.name)} aria-label={`查看 ${row.name} 的历史连接`}>{row.name}</button><small className="block pb-1 text-muted-foreground sm:hidden">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</small></td><td className="pr-2 tabular-nums">{rank.rate_nodes && (rank.rate_nodes === rank.sampled_nodes || row.upload_bps + row.download_bps > 0) ? `${formatRate(row.upload_bps)} / ${formatRate(row.download_bps)}` : '速率未知'}</td><td className="tabular-nums">{row.active_connections}</td><td className="hidden tabular-nums sm:table-cell">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</td></tr>)}</tbody></table></div> : <p className="text-xs text-muted-foreground">当前没有可归属的活跃目标。</p>}
+      </tr></thead><tbody>{items.map(row => <tr className="border-b last:border-0" key={row.name}><td className="max-w-36 pr-2 py-1.5 sm:max-w-48"><button type="button" className={`block min-h-8 max-w-full truncate text-primary hover:underline ${domain ? '' : 'font-mono'}`} title={row.name} onClick={() => onDrill(dimension, row.name)} aria-label={`查看 ${row.name} 的历史连接`}>{row.name}</button>{!domain && <div className="mt-0.5"><IPGeoBadge ip={row.name} geo={row.geo} label="目标 IP" /></div>}<small className="block pb-1 text-muted-foreground sm:hidden">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</small></td><td className="pr-2 tabular-nums">{rank.rate_nodes && (rank.rate_nodes === rank.sampled_nodes || row.upload_bps + row.download_bps > 0) ? `${formatRate(row.upload_bps)} / ${formatRate(row.download_bps)}` : '速率未知'}</td><td className="tabular-nums">{row.active_connections}</td><td className="hidden tabular-nums sm:table-cell">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</td></tr>)}</tbody></table></div> : <p className="text-xs text-muted-foreground">当前没有可归属的活跃目标。</p>}
     </>}
   </section>
 }
@@ -92,6 +96,8 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const streamData = stream?.node === node ? stream?.data : undefined
   const streamConnected = Boolean(streamData && stream?.connected)
   const [showActive, setShowActive] = useState(false)
+  const [activeFilter, setActiveFilter] = useState('')
+  const [activeNet, setActiveNet] = useState<'all' | 'tcp' | 'udp'>('all')
   const [activeSort, setActiveSort] = useState<SortState<ActiveConnSortKey>>({ key: 'bps', dir: 'desc' })
   const handleActiveSort = (column: ActiveConnSortKey, defaultDir: SortDir) => setActiveSort(prev => toggleSort(prev, column, defaultDir))
   const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
@@ -208,6 +214,31 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const latest = streamConnected ? streamData : [streamData, fallback.data].reduce<Schema['LiveTraffic'] | undefined>((newest, candidate) =>
     candidate && (!newest || Date.parse(candidate.as_of) > Date.parse(newest.as_of)) ? candidate : newest, undefined)
   const live = frozenData ?? latest
+
+  const filteredActive = useMemo(() => {
+    const raw = live?.active_items ?? []
+    const q = activeFilter.trim().toLowerCase()
+    const filtered = raw.filter(item => {
+      if (activeNet !== 'all' && (item.network || '').toLowerCase() !== activeNet) return false
+      if (!q) return true
+      const srcIp = item.source_ip || normalizeIpLiteral(item.source)
+      return [
+        item.node_id, item.inbound, item.inbound_type, item.domain, item.destination_ip,
+        item.destination, srcIp, item.outbound, item.rule,
+        item.source_geo?.country, item.source_geo?.city, item.destination_geo?.country, item.destination_geo?.city,
+      ].filter(Boolean).join(' ').toLowerCase().includes(q)
+    })
+    return sortRows(filtered, activeSort, {
+      source: item => item.source_ip || normalizeIpLiteral(item.source) || '',
+      inbound: item => `${item.node_id} ${item.inbound || ''}`,
+      target: item => item.domain || item.destination_ip || '',
+      outbound: item => item.outbound || '',
+      bps: item => (item.upload_bps ?? -1) + (item.download_bps ?? -1),
+      bytes: item => BigInt(item.upload_bytes) + BigInt(item.download_bytes),
+      started_at: item => Date.parse(item.started_at || '') || 0,
+    }, item => item.connection_id)
+  }, [live?.active_items, activeFilter, activeNet, activeSort])
+
   if (!live) return <section className="rounded-lg border bg-card p-4 text-sm text-muted-foreground" aria-live="polite">{!online ? '网络离线，无法读取实时遥测' : fallback.isError ? '实时遥测暂时无法连接' : '正在读取实时遥测…'}</section>
   const hasSamples = live.fresh_node_count > 0
   const rateNodes = live.rate_node_count ?? live.fresh_node_count
@@ -243,14 +274,36 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
       </div>
 
       {hasSamples && showActive && (
-        <div id="traffic-live-connections" className="space-y-2 border-t p-3 sm:p-4">
-          <p className="text-xs text-muted-foreground">当前实时进行中的连接（点击列头可排序，最多显示前 100 条）：</p>
+        <div id="traffic-live-connections" className="space-y-3 border-t p-3 sm:p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">当前实时进行中的连接（点击列头排序，点击来源/目标一键下钻历史审查，最多 100 条）：</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative">
+                <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input
+                  className="h-8 w-56 pl-8 text-xs"
+                  aria-label="筛选实时活跃连接"
+                  placeholder="搜索域名 / IP / 归属地 / 出站…"
+                  value={activeFilter}
+                  onChange={e => setActiveFilter(e.target.value)}
+                />
+              </div>
+              <FilterSelect
+                label="实时传输层过滤"
+                triggerClassName="!h-8 !min-h-8 text-xs"
+                value={activeNet}
+                onChange={v => setActiveNet(v as 'all' | 'tcp' | 'udp')}
+                options={[{ value: 'all', label: '全部协议' }, { value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]}
+              />
+            </div>
+          </div>
           <div className="overflow-x-auto">
             <table className="w-full text-xs">
               <thead>
                 <tr className="border-b text-left text-muted-foreground">
+                  <SortableTh column="source" label="来源 IP / 归属地" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="py-2 pr-3" />
                   <SortableTh column="inbound" label="节点 / 入口" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="py-2 pr-3" />
-                  <SortableTh column="target" label="目标域名或地址" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="py-2 pr-3" />
+                  <SortableTh column="target" label="目标域名 / IP / 归属地" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="py-2 pr-3" />
                   <SortableTh column="outbound" label="出站 / 规则" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="py-2 pr-3" />
                   <SortableTh column="bps" label="实时速率" sort={activeSort} onSort={handleActiveSort} className="py-2 pr-3" />
                   <SortableTh column="bytes" label="已传输流量" sort={activeSort} onSort={handleActiveSort} className="py-2 pr-3" />
@@ -258,25 +311,42 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                 </tr>
               </thead>
               <tbody>
-                {sortRows(live.active_items, activeSort, {
-                  inbound: item => `${item.node_id} ${item.inbound || ''}`,
-                  target: item => item.domain || item.destination_ip || '',
-                  outbound: item => item.outbound || '',
-                  bps: item => (item.upload_bps ?? -1) + (item.download_bps ?? -1),
-                  bytes: item => BigInt(item.upload_bytes) + BigInt(item.download_bytes),
-                  started_at: item => Date.parse(item.started_at || '') || 0,
-                }, item => item.connection_id).map(item => (
-                  <tr className="border-b last:border-0" key={`${item.node_id}/${item.connection_id}`}>
-                    <td className="py-2 pr-3"><span className="text-muted-foreground">{item.node_id}</span> · <strong>{item.inbound || '—'}</strong></td>
-                    <td className="py-2 pr-3 max-w-60 break-all">{item.domain ? <button className="text-primary hover:underline" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : '域名未知'}<small className="block text-muted-foreground">目标 IP {item.destination_ip ? <button className="text-primary hover:underline" onClick={() => onDrill('destination_ips', item.destination_ip!)}>{item.destination_ip}</button> : '未知'} · 端口 {item.destination_port ?? '未知'}</small></td>
-                    <td className="py-2 pr-3">{item.outbound || '—'} <span className="text-muted-foreground">({item.rule || '规则未知'})</span></td>
-                    <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{item.upload_bps !== undefined || item.download_bps !== undefined ? <>↓ {item.download_bps === undefined ? '未知' : formatRate(item.download_bps)} · ↑ {item.upload_bps === undefined ? '未知' : formatRate(item.upload_bps)}</> : '等待采样'}</td>
-                    <td className="py-2 pr-3 tabular-nums whitespace-nowrap">↑ {formatBytes(item.upload_bytes)} · ↓ {formatBytes(item.download_bytes)}</td>
-                    <td className="py-2 whitespace-nowrap text-muted-foreground">{formatTime(item.started_at, true)}</td>
-                  </tr>
-                ))}
-                {!live.active_items.length && (
-                  <tr><td colSpan={6} className="py-4 text-center text-muted-foreground">当前没有活跃传输连接。</td></tr>
+                {filteredActive.map(item => {
+                  const srcIp = item.source_ip || normalizeIpLiteral(item.source)
+                  const dstIp = item.destination_ip || normalizeIpLiteral(item.destination)
+                  const svc = portServiceInfo(item.destination_port)
+                  return (
+                    <tr className="border-b align-top last:border-0 hover:bg-muted/25" key={`${item.node_id}/${item.connection_id}`}>
+                      <td className="py-2 pr-3 max-w-44">
+                        {srcIp ? (
+                          <button type="button" className="block break-all font-mono text-primary hover:underline text-left" onClick={() => onDrill('source_ips', srcIp)}>
+                            {srcIp}
+                          </button>
+                        ) : <span className="text-muted-foreground">未记录</span>}
+                        <div className="mt-0.5"><IPGeoBadge ip={srcIp} geo={item.source_geo} label="来源 IP" /></div>
+                      </td>
+                      <td className="py-2 pr-3">
+                        <span className="text-muted-foreground">{item.node_id}</span> · <strong>{item.inbound || '—'}</strong>
+                        <div className="mt-0.5 text-[11px] text-muted-foreground">{item.inbound_type || ''}{item.network ? ` · ${item.network.toUpperCase()}` : ''}</div>
+                      </td>
+                      <td className="py-2 pr-3 max-w-64 break-all">
+                        <div>{item.domain ? <button type="button" className="text-primary hover:underline font-medium text-left" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : '域名未知'}</div>
+                        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
+                          <span>目标 IP {dstIp ? <button type="button" className="font-mono text-primary hover:underline" onClick={() => onDrill('destination_ips', dstIp)}>{dstIp}</button> : '未知'}</span>
+                          <span>:{item.destination_port ?? '?'}</span>
+                          {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+                        </div>
+                        {dstIp && <div className="mt-0.5"><IPGeoBadge ip={dstIp} geo={item.destination_geo} label="目标 IP" /></div>}
+                      </td>
+                      <td className="py-2 pr-3">{item.outbound || '—'} <span className="text-muted-foreground">({item.rule || '规则未知'})</span></td>
+                      <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{item.upload_bps !== undefined || item.download_bps !== undefined ? <>↓ {item.download_bps === undefined ? '未知' : formatRate(item.download_bps)} · ↑ {item.upload_bps === undefined ? '未知' : formatRate(item.upload_bps)}</> : '等待采样'}</td>
+                      <td className="py-2 pr-3 tabular-nums whitespace-nowrap">↑ {formatBytes(item.upload_bytes)} · ↓ {formatBytes(item.download_bytes)}</td>
+                      <td className="py-2 whitespace-nowrap text-muted-foreground">{formatTime(item.started_at, true)}</td>
+                    </tr>
+                  )
+                })}
+                {!filteredActive.length && (
+                  <tr><td colSpan={7} className="py-4 text-center text-muted-foreground">{activeFilter || activeNet !== 'all' ? '没有匹配筛选条件的活跃连接。' : '当前没有活跃传输连接。'}</td></tr>
                 )}
               </tbody>
             </table>

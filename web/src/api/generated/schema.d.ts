@@ -1630,6 +1630,74 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/traffic/connections/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 导出筛选后的连接审查明细（UTF-8 CSV，含离线 IP 归属地与端口服务识别） */
+        get: operations["get__traffic_connections_export_csv"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/ip-geo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取离线 IP 归属地数据库状态 */
+        get: operations["get__settings_ip_geo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/ip-geo/reload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 免重启热重载离线 IP 归属地库文件 */
+        post: operations["post__settings_ip_geo_reload"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/ip-geo/lookup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 使用本地离线 IP 库即时验证单个 IPv4/IPv6 地址归属地 */
+        post: operations["post__settings_ip_geo_lookup"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1816,6 +1884,9 @@ export interface components {
             failover_isolated?: boolean;
             failover_reason?: string | null;
             failover_since?: string | null;
+            management_geo?: components["schemas"]["IPGeolocation"];
+            public_ipv4_geo?: components["schemas"]["IPGeolocation"];
+            public_ipv6_geo?: components["schemas"]["IPGeolocation"];
         };
         /** NodePage */
         NodePage: {
@@ -2550,6 +2621,10 @@ export interface components {
                 inbounds?: components["schemas"]["TrafficConnectionSummary"][];
                 networks?: components["schemas"]["TrafficConnectionSummary"][];
                 source_ips?: components["schemas"]["TrafficConnectionSummary"][];
+                outbound_types?: components["schemas"]["TrafficConnectionSummary"][];
+                ip_versions?: components["schemas"]["TrafficConnectionSummary"][];
+                source_countries?: components["schemas"]["TrafficConnectionSummary"][];
+                destination_countries?: components["schemas"]["TrafficConnectionSummary"][];
             };
             history_gap: boolean;
             history_gap_nodes?: string[];
@@ -2567,6 +2642,7 @@ export interface components {
                 upload_bytes: string;
                 download_bytes: string;
             };
+            audit_insights?: components["schemas"]["TrafficAuditInsights"];
         };
         TrafficConnectionSummary: {
             name: string;
@@ -2574,6 +2650,7 @@ export interface components {
             upload_bytes: string;
             download_bytes: string;
             geo?: components["schemas"]["IPGeolocation"];
+            label?: string;
         };
         AgentRegistration: {
             node_id: string;
@@ -2727,6 +2804,7 @@ export interface components {
             rankings?: components["schemas"]["LiveRankings"];
             /** @description 拥有有效速率窗口且采样新鲜的节点数。 */
             rate_node_count?: number;
+            ip_geolocation?: components["schemas"]["IPGeolocationStatus"];
         };
         AgentTelemetryRequest: {
             version?: string;
@@ -2777,6 +2855,7 @@ export interface components {
             download_bps: number;
             upload_bytes: string;
             download_bytes: string;
+            geo?: components["schemas"]["IPGeolocation"];
         };
         LiveRankings: {
             sampled_nodes: number;
@@ -3047,6 +3126,7 @@ export interface components {
             leak_warning: boolean;
             unique_locations_24h?: number;
             anomaly_reasons?: string[];
+            ip_geolocation?: components["schemas"]["IPGeolocationStatus"];
         };
         ResetUserQuota: {
             version: number;
@@ -3303,6 +3383,13 @@ export interface components {
                 name: string;
                 upload_bytes: string;
                 download_bytes: string;
+                status?: string;
+                quota_limit_bytes?: string;
+                quota_used_bytes?: string;
+                quota_used_percent?: number;
+                /** @enum {string} */
+                quota_state?: "unconfigured" | "normal" | "warning" | "exceeded";
+                node_breakdown?: components["schemas"]["ManagedUserNodeBreakdown"][];
             }[];
             total_users: number;
             sampled_nodes: number;
@@ -3682,6 +3769,60 @@ export interface components {
             cleared: boolean;
             node_id: string;
             refreshed_users: number;
+        };
+        TrafficAuditInsights: {
+            unique_source_ips: number;
+            unique_domains: number;
+            unique_destination_ips: number;
+            tcp_connections: number;
+            tcp_bytes: string;
+            udp_connections: number;
+            udp_bytes: string;
+            ipv4_connections: number;
+            ipv4_bytes: string;
+            ipv6_connections: number;
+            ipv6_bytes: string;
+            upload_heavy_connections: number;
+            upload_heavy_bytes: string;
+            sensitive_port_connections: number;
+            sensitive_port_bytes: string;
+            blocked_connections: number;
+            blocked_bytes: string;
+            large_connections: number;
+            large_bytes: string;
+            long_connections: number;
+        };
+        ManagedUserNodeBreakdown: {
+            node_id: string;
+            node_name: string;
+            upload_bytes: string;
+            download_bytes: string;
+        };
+        IPGeoDatabaseInfo: {
+            /** @enum {string} */
+            status: "ready" | "not_configured" | "unavailable" | "unsupported";
+            configured: boolean;
+            database_date: string;
+        };
+        IPGeoSettingsStatus: {
+            enabled: boolean;
+            world: components["schemas"]["IPGeoDatabaseInfo"];
+            china_ipv4: components["schemas"]["IPGeoDatabaseInfo"];
+            china_ipv6: components["schemas"]["IPGeoDatabaseInfo"];
+            reloaded_at: string | null;
+        };
+        IPGeoLookupInput: {
+            ip: string;
+        };
+        IPGeoLookupResult: {
+            ip: string;
+            normalized_ip: string;
+            /** @enum {string} */
+            family: "ipv4" | "ipv6";
+            /** @enum {string} */
+            classification: "public" | "private" | "cgnat" | "loopback" | "reserved";
+            geo: components["schemas"]["IPGeolocation"] | null;
+            label: string;
         };
     };
     responses: {
@@ -5292,6 +5433,22 @@ export interface operations {
                 order?: "asc" | "desc";
                 summary_by?: string;
                 trend_by?: "hour" | "day";
+                /** @description 全字段模糊关键字搜索（域名/IP/入站/出站/规则） */
+                q?: string;
+                /** @description 单连接最小总字节数门槛 */
+                min_bytes?: number;
+                /** @description 单连接最小持续时长（秒） */
+                min_duration_sec?: number;
+                /** @description 上下行流量方向筛选 */
+                direction?: "upload_heavy" | "download_heavy";
+                /** @description 按常见服务或敏感端口分组筛选 */
+                port_group?: "web" | "dns" | "ssh_rdp" | "mail" | "sensitive" | "high_ports";
+                /** @description 按目标 IP 地址族筛选 */
+                ip_version?: "ipv4" | "ipv6";
+                /** @description 按来源 IP 归属国家/地区代码筛选（如 CN/US/PRIVATE） */
+                source_country?: string;
+                /** @description 按目标 IP 归属国家/地区代码筛选（如 CN/US/JP） */
+                destination_country?: string;
             };
             header?: never;
             path?: never;
@@ -6697,6 +6854,8 @@ export interface operations {
                 node?: string;
                 from?: string;
                 to?: string;
+                /** @description 按用户名或用户 ID 模糊搜索 */
+                q?: string;
             };
             header?: never;
             path?: never;
@@ -7408,6 +7567,194 @@ export interface operations {
                 };
             };
             401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    get__traffic_connections_export_csv: {
+        parameters: {
+            query?: {
+                /** @description 连接明细筛选 */
+                node?: string;
+                /** @description 连接明细筛选 */
+                inbound?: string;
+                /** @description 连接明细筛选 */
+                outbound?: string;
+                /** @description 连接明细筛选 */
+                domain?: string;
+                /** @description 连接明细筛选 */
+                rule?: string;
+                from?: string;
+                to?: string;
+                protocol?: string;
+                destination_ip?: string;
+                destination_port?: number;
+                network?: "tcp" | "udp";
+                destination?: string;
+                source?: string;
+                /** @description Exact normalized client source IP, without its ephemeral port. */
+                source_ip?: string;
+                outbound_type?: string;
+                match?: "exact" | "contains";
+                sort?: "started_at" | "bytes" | "upload" | "download";
+                order?: "asc" | "desc";
+                /** @description 全字段模糊关键字搜索（域名/IP/入站/出站/规则） */
+                q?: string;
+                /** @description 单连接最小总字节数门槛 */
+                min_bytes?: number;
+                /** @description 单连接最小持续时长（秒） */
+                min_duration_sec?: number;
+                /** @description 上下行流量方向筛选 */
+                direction?: "upload_heavy" | "download_heavy";
+                /** @description 按常见服务或敏感端口分组筛选 */
+                port_group?: "web" | "dns" | "ssh_rdp" | "mail" | "sensitive" | "high_ports";
+                /** @description 按目标 IP 地址族筛选 */
+                ip_version?: "ipv4" | "ipv6";
+                /** @description 按来源 IP 归属国家/地区代码筛选（如 CN/US/PRIVATE） */
+                source_country?: string;
+                /** @description 按目标 IP 归属国家/地区代码筛选（如 CN/US/JP） */
+                destination_country?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV 导出文件 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__settings_ip_geo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description IP 归属地库状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IPGeoSettingsStatus"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings_ip_geo_reload: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 重载后的库状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IPGeoSettingsStatus"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings_ip_geo_lookup: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IPGeoLookupInput"];
+            };
+        };
+        responses: {
+            /** @description 归属地查询结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IPGeoLookupResult"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
 }

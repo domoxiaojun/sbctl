@@ -548,10 +548,27 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/traffic/managed-users", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.ManagedUserTraffic(r.URL.Query()))
 	})
+	auth("GET /api/v1/settings/ip-geo", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.IPGeoSettings())
+	})
+	auth("POST /api/v1/settings/ip-geo/reload", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.ReloadIPGeo(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("POST /api/v1/settings/ip-geo/lookup", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input struct {
+			IP string `json:"ip"`
+		}
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.LookupIPGeo(input.IP))
+	})
 	auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
-		report := v.TrafficConnections(r.URL.Query())
-		c.connectionGeo.annotate(report)
+		g := c.geo()
+		report := v.TrafficConnectionsWithGeo(r.URL.Query(), g)
+		g.annotate(report)
 		jsonResponse(w, 200, report)
+	})
+	auth("GET /api/v1/traffic/connections/export.csv", func(w http.ResponseWriter, r *http.Request, a M) {
+		v.WriteTrafficConnectionsCSV(w, r.URL.Query(), c.geo())
 	})
 	auth("GET /api/v1/traffic/interface", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.hostInterface(r.URL.Query(), time.Now()))
@@ -564,7 +581,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		if nodeFilter != "" {
 			validIdentity(nodeFilter)
 		}
-		jsonResponse(w, 200, c.hub().LiveSnapshot(v.liveNodeIDs(nodeFilter)))
+		snap := c.hub().LiveSnapshot(v.liveNodeIDs(nodeFilter))
+		c.geo().annotateLive(snap)
+		jsonResponse(w, 200, snap)
 	})
 	auth("GET /api/v1/traffic/live/stream", func(w http.ResponseWriter, r *http.Request, a M) {
 		nodeFilter := strings.TrimSpace(r.URL.Query().Get("node"))
@@ -590,7 +609,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 			var payload []byte
 			if err := Attempt(func() {
 				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				payload = c.hub().LiveFrame(nodeIDs)
+				payload = c.hub().LiveFrameWithAnnotator(nodeIDs, func(snap M) {
+					c.geo().annotateLive(snap)
+				})
 			}); err != nil {
 				return false
 			}
@@ -693,11 +714,19 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	}{{"nodes", v.Nodes}, {"users", v.Users}, {"operations", v.Operations}, {"alerts", v.Alerts}} {
 		auth("GET /api/v1/"+route.path, func(w http.ResponseWriter, r *http.Request, a M) {
 			f := filters(r)
-			jsonResponse(w, 200, Paginate(route.get(), f))
+			page := Paginate(route.get(), f)
+			if route.path == "nodes" {
+				if items, ok := page["items"].([]M); ok {
+					c.geo().annotateNodes(items)
+				}
+			}
+			jsonResponse(w, 200, page)
 		})
 	}
 	auth("GET /api/v1/nodes/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.Node(r.PathValue("id")))
+		node := v.Node(r.PathValue("id"))
+		c.geo().annotateNode(node)
+		jsonResponse(w, 200, node)
 	})
 	auth("GET /api/v1/users/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.User(r.PathValue("id")))

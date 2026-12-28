@@ -928,8 +928,19 @@ func detectSubscriptionClient(ua string) string {
 }
 
 func enrichSubscriptionAccess(settings Settings, report M) M {
-	geo := loadConnectionGeo(settings)
-	defer geo.close()
+	return enrichSubscriptionAccessWithGeo(settings, nil, report)
+}
+
+func enrichSubscriptionAccessWithGeo(settings Settings, shared *connectionGeo, report M) M {
+	geo := shared
+	owned := false
+	if geo == nil {
+		geo = loadConnectionGeo(settings)
+		owned = geo != nil
+	}
+	if owned {
+		defer geo.close()
+	}
 
 	items, _ := report["items"].([]M)
 	cutoff := time.Now().UTC().Add(-24 * time.Hour)
@@ -947,6 +958,9 @@ func enrichSubscriptionAccess(settings Settings, report M) M {
 				locations24h[loc] = true
 			}
 		}
+	}
+	if geo != nil {
+		report["ip_geolocation"] = geo.statusMap()
 	}
 	uniqueIPs := int(integer(report["unique_ips_24h"]))
 	uniqueLocs := len(locations24h)

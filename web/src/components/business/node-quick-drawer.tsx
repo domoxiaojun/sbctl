@@ -3,6 +3,7 @@ import { Link } from '@tanstack/react-router'
 import { Button as AntButton, Descriptions, Divider, Drawer, Progress, Space, Statistic, Tag } from 'antd'
 import { ArrowRight, ArrowUpRight, Copy, Eye, Settings2, Wrench } from 'lucide-react'
 import type { Filters, Node } from '@/api/types'
+import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { StatusBadge } from '@/components/business/status'
 import { accountingModeNames, copyText, formatBytes, formatRate, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
@@ -88,12 +89,18 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
             </Space>
           </Descriptions.Item>
           <Descriptions.Item label="位置 / 地区">{node.location} ({node.region})</Descriptions.Item>
+          <Descriptions.Item label="管理 IP">
+            <span className="inline-flex flex-wrap items-center gap-1.5">
+              <code className="text-xs break-all">{node.management_address}</code>
+              <IPGeoBadge ip={node.management_address} geo={node.management_geo} label="管理 IP" />
+            </span>
+          </Descriptions.Item>
           <Descriptions.Item label="公网主域名"><code>{node.public_host || '未设置'}</code></Descriptions.Item>
           {(node.public_ipv4 || node.public_ipv6) && (
             <Descriptions.Item label="独立 IPv4 / IPv6">
-              <Space direction="vertical" size={2}>
-                {node.public_ipv4 && <code className="text-xs">IPv4: {node.public_ipv4}</code>}
-                {node.public_ipv6 && <code className="text-xs">IPv6: {node.public_ipv6}</code>}
+              <Space orientation="vertical" size={4}>
+                {node.public_ipv4 && <span className="inline-flex flex-wrap items-center gap-1.5"><code className="text-xs">IPv4: {node.public_ipv4}</code><IPGeoBadge ip={node.public_ipv4} geo={node.public_ipv4_geo} label="IPv4" /></span>}
+                {node.public_ipv6 && <span className="inline-flex flex-wrap items-center gap-1.5"><code className="text-xs">IPv6: {node.public_ipv6}</code><IPGeoBadge ip={node.public_ipv6} geo={node.public_ipv6_geo} label="IPv6" /></span>}
               </Space>
             </Descriptions.Item>
           )}

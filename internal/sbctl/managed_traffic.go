@@ -134,6 +134,7 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 	if node != "" {
 		validIdentity(node)
 	}
+	searchQ := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	onDates := !start.IsZero()
 	if onDates && end.Sub(start) > managedUsageDays*24*time.Hour {
 		fail("DATE_RANGE_INVALID", "授权用户用量最多查询 90 天", 422)
@@ -150,6 +151,19 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 	}
 	sampled := map[string]bool{}
 	totals := map[string]rawManagedTraffic{}
+	perUserNode := map[string]map[string]rawManagedTraffic{}
+	addPerNode := func(uid, nid string, up, down *big.Int) {
+		if perUserNode[uid] == nil {
+			perUserNode[uid] = map[string]rawManagedTraffic{}
+		}
+		cur := perUserNode[uid][nid]
+		if cur.Upload == nil {
+			cur = rawManagedTraffic{new(big.Int), new(big.Int)}
+		}
+		cur.Upload.Add(cur.Upload, up)
+		cur.Download.Add(cur.Download, down)
+		perUserNode[uid][nid] = cur
+	}
 	incomplete := false
 	result := M{"scope": "cumulative", "from": "", "to": "", "rows": []M{}, "total_users": 0, "sampled_nodes": 0, "selected_nodes": 0, "attribution_incomplete": false}
 	if onDates {
@@ -202,6 +216,9 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 					docTotals[u.Name] = cur
 				}
 				mergeManagedUserTotals(totals, docTotals)
+				for uid, amt := range docTotals {
+					addPerNode(uid, id, amt.Upload, amt.Download)
+				}
 			}
 			return
 		}
@@ -243,17 +260,50 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 				}
 			}
 		}
-		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_days WHERE day>=? AND day<? AND (?='' OR node_id=?) UNION ALL SELECT user_id,upload,download FROM managed_usage_spans WHERE day_from>=? AND day_to<? AND (?='' OR node_id=?)", f, t, node, node, f, t, node, node) {
+		for _, row := range d.Rows("SELECT node_id,user_id,upload,download FROM managed_usage_days WHERE day>=? AND day<? AND (?='' OR node_id=?) UNION ALL SELECT node_id,user_id,upload,download FROM managed_usage_spans WHERE day_from>=? AND day_to<? AND (?='' OR node_id=?)", f, t, node, node, f, t, node, node) {
 			uid := str(row["user_id"])
+			nid := str(row["node_id"])
+			up, down := bytesInt(row["upload"]), bytesInt(row["download"])
 			item := totals[uid]
 			if item.Upload == nil {
 				item = rawManagedTraffic{new(big.Int), new(big.Int)}
 			}
-			item.Upload.Add(item.Upload, bytesInt(row["upload"]))
-			item.Download.Add(item.Download, bytesInt(row["download"]))
+			item.Upload.Add(item.Upload, up)
+			item.Download.Add(item.Download, down)
 			totals[uid] = item
+			addPerNode(uid, nid, up, down)
 		}
 	})
+	type userMeta struct {
+		name            string
+		status          string
+		quotaLimitBytes string
+	}
+	userMetas := map[string]userMeta{}
+	nodeNames := map[string]string{}
+	baselines := map[string]userQuotaBaseline{}
+	if exists(v.Settings.ControlDB) {
+		transaction(v.Settings.ControlDB, false, func(d *DB) {
+			for _, row := range d.Rows("SELECT u.id,u.display_name,u.status,COALESCE(um.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u LEFT JOIN user_management um ON um.user_id=u.id") {
+				userMetas[str(row["id"])] = userMeta{
+					name:            str(row["display_name"]),
+					status:          str(row["status"]),
+					quotaLimitBytes: str(row["quota_limit_bytes"]),
+				}
+			}
+			for _, row := range d.Rows("SELECT id,name FROM nodes") {
+				nodeNames[str(row["id"])] = str(row["name"])
+			}
+			baselines = loadUserQuotaBaselines(d, "")
+		})
+	}
+	allCumulativeTotals := totals
+	if onDates {
+		if loaded, err := loadManagedUserTotals(v.Settings.TrafficDB); err == nil {
+			allCumulativeTotals = loaded
+		}
+	}
+
 	type rank struct {
 		id      string
 		amounts rawManagedTraffic
@@ -261,12 +311,20 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 	}
 	ranked := make([]rank, 0, len(totals))
 	for id, amounts := range totals {
-		if isManagedUsageID(id) {
-			n := new(big.Int).Add(amounts.Upload, amounts.Download)
-			if n.Sign() > 0 {
-				ranked = append(ranked, rank{id, amounts, n})
+		if !isManagedUsageID(id) {
+			continue
+		}
+		n := new(big.Int).Add(amounts.Upload, amounts.Download)
+		if n.Sign() <= 0 {
+			continue
+		}
+		if searchQ != "" {
+			nm := strings.ToLower(userMetas[id].name)
+			if !strings.Contains(strings.ToLower(id), searchQ) && !strings.Contains(nm, searchQ) {
+				continue
 			}
 		}
+		ranked = append(ranked, rank{id, amounts, n})
 	}
 	slices.SortFunc(ranked, func(a, b rank) int {
 		if c := b.total.Cmp(a.total); c != 0 {
@@ -278,23 +336,60 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 	if len(ranked) > 50 {
 		ranked = ranked[:50]
 	}
-	names := map[string]string{}
-	if len(ranked) > 0 && exists(v.Settings.ControlDB) {
-		ids := make([]any, 0, len(ranked))
-		qMarks := make([]string, 0, len(ranked))
-		for _, item := range ranked {
-			ids = append(ids, item.id)
-			qMarks = append(qMarks, "?")
-		}
-		transaction(v.Settings.ControlDB, false, func(d *DB) {
-			for _, row := range d.Rows("SELECT id,display_name FROM users WHERE id IN ("+strings.Join(qMarks, ",")+")", ids...) {
-				names[str(row["id"])] = str(row["display_name"])
-			}
-		})
-	}
 	rows := make([]M, 0, len(ranked))
 	for _, x := range ranked {
-		rows = append(rows, M{"user_id": x.id, "name": names[x.id], "upload_bytes": x.amounts.Upload.String(), "download_bytes": x.amounts.Download.String()})
+		meta := userMetas[x.id]
+		row := M{
+			"user_id":        x.id,
+			"name":           meta.name,
+			"upload_bytes":   x.amounts.Upload.String(),
+			"download_bytes": x.amounts.Download.String(),
+		}
+		if meta.status != "" {
+			row["status"] = meta.status
+			qv := computeUserQuotaView(allCumulativeTotals[x.id], baselines[x.id], meta.quotaLimitBytes)
+			row["quota_limit_bytes"] = qv.Limit.String()
+			row["quota_used_bytes"] = qv.Used.String()
+			row["quota_used_percent"] = qv.UsedPercent
+			row["quota_state"] = qv.State
+		}
+		if byNode := perUserNode[x.id]; len(byNode) > 0 {
+			type nbItem struct {
+				nid   string
+				up    *big.Int
+				down  *big.Int
+				total *big.Int
+			}
+			nbs := make([]nbItem, 0, len(byNode))
+			for nid, amt := range byNode {
+				tot := new(big.Int).Add(amt.Upload, amt.Download)
+				if tot.Sign() <= 0 {
+					continue
+				}
+				nbs = append(nbs, nbItem{nid: nid, up: amt.Upload, down: amt.Download, total: tot})
+			}
+			slices.SortFunc(nbs, func(a, b nbItem) int {
+				if c := b.total.Cmp(a.total); c != 0 {
+					return c
+				}
+				return strings.Compare(a.nid, b.nid)
+			})
+			breakdown := make([]M, 0, len(nbs))
+			for _, nb := range nbs {
+				nn := nodeNames[nb.nid]
+				if nn == "" {
+					nn = nb.nid
+				}
+				breakdown = append(breakdown, M{
+					"node_id":        nb.nid,
+					"node_name":      nn,
+					"upload_bytes":   nb.up.String(),
+					"download_bytes": nb.down.String(),
+				})
+			}
+			row["node_breakdown"] = breakdown
+		}
+		rows = append(rows, row)
 	}
 	result["rows"] = rows
 	result["sampled_nodes"] = len(sampled)

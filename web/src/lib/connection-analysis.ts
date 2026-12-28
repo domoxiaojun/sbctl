@@ -5,10 +5,14 @@ export const dimensions = {
   domains: { label: '域名', field: 'domain', key: 'conn_domain' },
   destination_ips: { label: '目标 IP', field: 'destination_ip', key: 'conn_ip' },
   destination_ports: { label: '目标端口', field: 'destination_port', key: 'conn_port' },
+  source_countries: { label: '来源国家/地区', field: 'source_country', key: 'conn_source_country' },
+  destination_countries: { label: '目标国家/地区', field: 'destination_country', key: 'conn_destination_country' },
   networks: { label: '传输层', field: 'network', key: 'conn_network' },
+  ip_versions: { label: 'IP 地址族', field: 'ip_version', key: 'conn_ip_version' },
   protocols: { label: '入站协议', field: 'protocol', key: 'protocol' },
   inbounds: { label: '入站标签', field: 'inbound', key: 'conn_inbound' },
   outbounds: { label: '出站标签', field: 'outbound', key: 'outbound' },
+  outbound_types: { label: '出站类型', field: 'outbound_type', key: 'conn_outbound_type' },
   rules: { label: '路由规则', field: 'rule', key: 'conn_rule' },
   destinations: { label: '路由目标', field: 'destination', key: 'conn_destination' },
   nodes: { label: '节点', field: 'node', key: 'node' },
@@ -16,14 +20,20 @@ export const dimensions = {
 export const filterDimensions = {
   ...dimensions,
   sources: { label: '来源地址', field: 'source', key: 'conn_source' },
-  outbound_types: { label: '出站协议', field: 'outbound_type', key: 'conn_outbound_type' },
 } as const
 export const quickDimensions = ['source_ips', 'domains', 'inbounds', 'outbounds'] as const
 export const metrics = { bytes: '总流量', connections: '连接数', upload: '上传', download: '下载' } as const
 export type Dimension = keyof typeof dimensions
 export type Metric = keyof typeof metrics
 export type FilterDimension = keyof typeof filterDimensions
+export type PortGroup = 'web' | 'dns' | 'ssh_rdp' | 'mail' | 'sensitive' | 'high_ports'
+export type TrafficDirection = 'upload_heavy' | 'download_heavy'
 export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDimension]['key'], string>> & {
+  conn_q?: string
+  conn_min_bytes?: number
+  conn_min_duration?: number
+  conn_direction?: TrafficDirection
+  conn_port_group?: PortGroup
   conn_dimension?: Dimension
   conn_metric?: Metric
   conn_trend?: 'hour' | 'day'
@@ -48,6 +58,14 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
     const parsed = searchText(raw[key], 512)
     if (parsed) search[key] = parsed
   }
+  const connQ = searchText(raw.conn_q, 256)
+  if (connQ) search.conn_q = connQ
+  const minBytes = Number(raw.conn_min_bytes)
+  if (Number.isSafeInteger(minBytes) && minBytes > 0) search.conn_min_bytes = minBytes
+  const minDur = Number(raw.conn_min_duration)
+  if (Number.isSafeInteger(minDur) && minDur > 0) search.conn_min_duration = minDur
+  if (raw.conn_direction === 'upload_heavy' || raw.conn_direction === 'download_heavy') search.conn_direction = raw.conn_direction
+  if (['web', 'dns', 'ssh_rdp', 'mail', 'sensitive', 'high_ports'].includes(String(raw.conn_port_group))) search.conn_port_group = raw.conn_port_group as PortGroup
   if (typeof raw.conn_dimension === 'string' && Object.hasOwn(dimensions, raw.conn_dimension)) search.conn_dimension = raw.conn_dimension as Dimension
   if (typeof raw.conn_metric === 'string' && Object.hasOwn(metrics, raw.conn_metric)) search.conn_metric = raw.conn_metric as Metric
   if (raw.conn_trend === 'hour' || raw.conn_trend === 'day') search.conn_trend = raw.conn_trend

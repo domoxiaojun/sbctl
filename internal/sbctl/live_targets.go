@@ -16,6 +16,7 @@ type liveTarget struct {
 	Down     int64  `json:"download_bps"`
 	Upload   string `json:"upload_bytes"`
 	Download string `json:"download_bytes"`
+	Geo      M      `json:"geo,omitempty"`
 }
 type nodeLiveTargets struct {
 	Domains           []liveTarget `json:"domains"`

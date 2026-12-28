@@ -1,7 +1,7 @@
 import type { Schema, Filters } from '../api/types'
 import { demoPublications, recordDemoPublication } from './subscription-publications'
 import { fixtures } from './fixtures'
-import { demoHostInterface, demoManagedUserTraffic, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
+import { demoGeoLookup, demoHostInterface, demoManagedUserTraffic, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
 import { createNodeManagementDemo } from './node-management'
 
 type DemoNotificationState = {
@@ -223,7 +223,27 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       n.failover_since = rec?.isolated_at ?? null
     }
   }
+  const demoRegionGeo = (region: string): Schema['IPGeolocation'] => {
+    switch (region) {
+      case 'hk': return { source: 'maxmind', country_code: 'HK', country: '中国香港', accuracy_radius_km: 10, database_date: '2026-12-01' }
+      case 'jp': return { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', accuracy_radius_km: 20, database_date: '2026-12-01' }
+      case 'sg': return { source: 'maxmind', country_code: 'SG', country: '新加坡', accuracy_radius_km: 10, database_date: '2026-12-01' }
+      default: return { source: 'maxmind', country_code: 'US', country: '美国', subdivision: '加利福尼亚州', city: '洛杉矶', accuracy_radius_km: 25, database_date: '2026-12-01' }
+    }
+  }
+  for (const n of state.nodes) {
+    if (n.public_ipv4 && !n.public_ipv4_geo) n.public_ipv4_geo = demoGeoLookup(n.public_ipv4) ?? demoRegionGeo(n.region)
+    if (n.public_ipv6 && !n.public_ipv6_geo) n.public_ipv6_geo = demoGeoLookup(n.public_ipv6) ?? demoRegionGeo(n.region)
+  }
+  let demoIpGeoReloadedAt = new Date(now() - 3600_000).toISOString()
   syncDemoFailoverFlags()
+  const demoIpGeoStatus = (): Schema['IPGeoSettingsStatus'] => ({
+    enabled: true,
+    world: { status: 'ready', configured: true, database_date: '2026-12-01' },
+    china_ipv4: { status: 'ready', configured: true, database_date: '2026-12-01' },
+    china_ipv6: { status: 'ready', configured: true, database_date: '2026-12-01' },
+    reloaded_at: demoIpGeoReloadedAt,
+  })
   const remoteBackupView = (): Schema['RemoteBackupSettings'] => {
     const r = state.remoteBackup!
     return {
@@ -302,8 +322,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -482,7 +502,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.23.0',
+        version: '0.24.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -520,8 +540,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.23.0',
-        latest_version: '0.23.0',
+        current_version: '0.24.0',
+        latest_version: '0.24.0',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
         published_at: new Date(now() - 7200_000).toISOString(),
@@ -549,7 +569,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -708,7 +728,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -982,12 +1002,36 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const result: Schema['ClearNodeFailoverResult'] = { node_id: id, cleared: had, refreshed_users: refreshed }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
+    if (p === '/settings/ip-geo' && method === 'GET') {
+      return json(demoIpGeoStatus())
+    }
+    if (p === '/settings/ip-geo/reload' && method === 'POST') {
+      demoIpGeoReloadedAt = new Date(now()).toISOString()
+      pushDemoAudit('admin', 'reload_ip_geo', 'controller', '热重载本地离线 IP 归属地数据库（演示模式）')
+      const result = demoIpGeoStatus()
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/settings/ip-geo/lookup' && method === 'POST') {
+      const rawIp = String(body?.ip ?? '').trim()
+      if (!rawIp || (!/^(\d{1,3}\.){3}\d{1,3}$/.test(rawIp) && !rawIp.includes(':'))) {
+        return fail('INVALID_REQUEST', '请输入有效的 IPv4 或 IPv6 地址', 422)
+      }
+      const family: 'ipv4' | 'ipv6' = rawIp.includes(':') ? 'ipv6' : 'ipv4'
+      const isLoopback = rawIp.startsWith('127.') || rawIp === '::1'
+      const isCgnat = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(rawIp)
+      const isPrivate = rawIp.startsWith('10.') || rawIp.startsWith('192.168.') || /^172\.(1[6-9]|2\d|3[01])\./.test(rawIp) || rawIp.toLowerCase().startsWith('fd') || rawIp.toLowerCase().startsWith('fc')
+      const classification: Schema['IPGeoLookupResult']['classification'] = isLoopback ? 'loopback' : isCgnat ? 'cgnat' : isPrivate ? 'private' : 'public'
+      const geo = classification === 'public' ? (demoGeoLookup(rawIp) ?? { source: 'maxmind', country_code: 'US', country: '美国', city: '旧金山', accuracy_radius_km: 20, database_date: '2026-12-01' }) : null
+      const label = classification === 'loopback' ? '本机回环' : classification === 'cgnat' ? 'CGNAT / 虚拟内网' : classification === 'private' ? '私有内网' : geo ? [geo.country, geo.subdivision, geo.city].filter(Boolean).join(' · ') : ''
+      const result: Schema['IPGeoLookupResult'] = { ip: rawIp, normalized_ip: rawIp, family, classification, geo, label }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
     if (p === '/system/backup' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)

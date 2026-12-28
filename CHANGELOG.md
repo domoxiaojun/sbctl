@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-28
+
+### Added
+- **全站 IP 归属地 100% 覆盖与免重启热重载管理**：
+  - 后端统一复用内存常驻离线 IP 库（MaxMind MMDB + IPIP IPv4/IPv6 IPDB，零外发 DNS/第三方查询），全面补齐所有展示 IP 的接口归属地标注：
+    - **实时流量 (`GET /api/v1/traffic/live` & `/stream`)**：`active_items` 补齐 `source_ip` 并同时注入 `source_geo` / `destination_geo`；实时目标排行 `rankings.destination_ips` 注入 `geo`；前端活跃连接表新增「来源 IP / 归属地」列与实时过滤栏，点击来源/目标 IP 可一键下钻历史审查。
+    - **节点管理 (`GET /api/v1/nodes` & `/nodes/{id}`)**：为 `management_address`、`public_ipv4`、`public_ipv6` 按需注入 `management_geo` / `public_ipv4_geo` / `public_ipv6_geo`（纯 IP 字面量才查库，绝不解析域名）；节点详情「节点资料」与节点快捷预览抽屉紧邻每个 IP 显示归属地标签，非公网地址自动识别标注 `CGNAT 内网` / `私有内网` / `本机回环`。
+    - **用户订阅拉取审计 (`GET /api/v1/users/{id}/subscription-access`)**：改为复用常驻内存 `connectionGeo` 消除每次请求重复开库开销，并补齐私网语义识别。
+  - 新增 `GET /api/v1/settings/ip-geo`、`POST /api/v1/settings/ip-geo/reload`（免重启热重载磁盘最新库文件）与 `POST /api/v1/settings/ip-geo/lookup`（单 IP 即时归属地自测），在「系统与安全 → 运行状态」新增「离线 IP 归属地库」状态与即时验真卡片。
+- **深度多维流量审查工作台（15 维透视 · 风险快捷场景 · 模糊搜索 · CSV 审计导出）**：
+  - `GET /api/v1/traffic/connections` 聚合引擎新增 `outbound_types`、`ip_versions`、`source_countries`、`destination_countries`（共 15 个聚合维度），并在单趟扫描中同步输出 `audit_insights`（独立来源 IP / 独立域名 / 独立目标 IP、TCP vs UDP 占比、IPv4 vs IPv6 双栈占比、大象流 ≥50 MiB、高上传异常、敏感/高危端口、被拦截流量与 ≥10 分钟长连接计数）。
+  - 新增审查筛选参数：`q`（跨域名/IP/入站/出站/规则全字段模糊检索）、`min_bytes`、`min_duration_sec`、`direction`（`upload_heavy` / `download_heavy`）、`port_group`（`web` / `dns` / `ssh_rdp` / `mail` / `sensitive` / `high_ports`）、`ip_version`（`ipv4` / `ipv6`）、`source_country`、`destination_country`。
+  - 新增 `GET /api/v1/traffic/connections/export.csv` 流式明细导出接口（UTF-8 BOM、防表格公式注入），完整导出来源/目标 IP 归属地、端口服务识别、持续时长与上下行字节。
+  - 历史连接分析界面新增「审查快捷场景」带实时计数芯片、「多维结构透视」四联分布卡片（传输层/双栈、出站类型、高发端口与服务、来源/目标国家地理分布，全项支持点击下钻）及常见/高危端口服务标签（HTTPS / DNS / SSH / RDP / SMB / SMTP 等）。
+- **授权用户各节点流量拆解 & 用量账本地区多维分布**：
+  - `GET /api/v1/traffic/managed-users` 支持 `q` 模糊搜索，每行新增 `node_breakdown`（各节点上传/下载拆解）、用户状态与当前配额进度；前端支持点击任意用户行展开各节点流量拆解卡片与一键导出用户 CSV。
+  - 用量账本排行补齐精确占比与上下行拆解，多地区部署时新增「地区用量分布」多维对比卡片。
+
 ## [0.23.0] - 2026-12-28
 
 ### Added

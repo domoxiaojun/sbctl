@@ -8,6 +8,7 @@ import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
 import { useCompactContainer } from '@/hooks/use-mobile'
 import { NodeLatencySummaryBadge } from '@/components/business/latency-badge'
+import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { NodeFleetMatrix } from '@/components/business/node-fleet-matrix'
 import { GroupManagerButton } from '@/components/business/node-group-manager'
 import { LedgerRecovery } from '@/components/business/node-ledger-recovery'
@@ -358,10 +359,10 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
         <h2>节点资料</h2>
         <dl>
           <KeyValue label="节点 ID"><code className="wrap-anywhere">{n.id}</code></KeyValue>
-          <KeyValue label="管理 IP"><code className="wrap-anywhere">{n.management_address}</code></KeyValue>
+          <KeyValue label="管理 IP"><span className="inline-flex flex-wrap items-center gap-1.5"><code className="wrap-anywhere">{n.management_address}</code><IPGeoBadge ip={n.management_address} geo={n.management_geo} label="管理 IP" /></span></KeyValue>
           <KeyValue label="公网主域名"><code className="wrap-anywhere">{n.public_host || '—'}</code></KeyValue>
-          {n.public_ipv4 && <KeyValue label="IPv4 接入地址"><code className="wrap-anywhere">{n.public_ipv4}</code></KeyValue>}
-          {n.public_ipv6 && <KeyValue label="IPv6 接入地址"><code className="wrap-anywhere">{n.public_ipv6}</code></KeyValue>}
+          {n.public_ipv4 && <KeyValue label="IPv4 接入地址"><span className="inline-flex flex-wrap items-center gap-1.5"><code className="wrap-anywhere">{n.public_ipv4}</code><IPGeoBadge ip={n.public_ipv4} geo={n.public_ipv4_geo} label="IPv4" /></span></KeyValue>}
+          {n.public_ipv6 && <KeyValue label="IPv6 接入地址"><span className="inline-flex flex-wrap items-center gap-1.5"><code className="wrap-anywhere">{n.public_ipv6}</code><IPGeoBadge ip={n.public_ipv6} geo={n.public_ipv6_geo} label="IPv6" /></span></KeyValue>}
           <KeyValue label="订阅地址模式">{subAddressModes[n.subscription_address_mode ?? 'dual_stack']}</KeyValue>
           <KeyValue label="内核版本">sing-box {n.version}</KeyValue>
           {n.agent_version && <KeyValue label="Agent 版本">{n.agent_version}</KeyValue>}

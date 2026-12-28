@@ -50,12 +50,13 @@ export default function UsagePage() {
       resetScroll: false,
     })
   }, [navigate, view])
-  const drill = (target: 'domains' | 'destination_ips', name: string) => {
+  const drill = (target: 'domains' | 'destination_ips' | 'source_ips', name: string) => {
     followDrill.current = true
     update({
       traffic_view: 'connections',
       conn_domain: target === 'domains' ? name : undefined,
       conn_ip: target === 'destination_ips' ? name : undefined,
+      conn_source_ip: target === 'source_ips' ? name : undefined,
       conn_dimension: target,
       conn_page: undefined,
     })
