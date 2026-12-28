@@ -57,7 +57,7 @@ test('节点协议支持现场新建用户与中转落地出站生成器', async
   await page.getByRole('button', { name: '新增协议入口' }).click()
   const protoDialog = page.getByRole('dialog')
   await protoDialog.getByText('从零生成新协议配置').click()
-  await protoDialog.getByRole('button', { name: '真密钥生成' }).click()
+  await protoDialog.getByRole('button', { name: '重新生成密钥' }).click()
   await expect(protoDialog.getByText(/Reality 客户端公钥/)).toBeVisible()
   await protoDialog.getByRole('button', { name: '关闭' }).last().click()
 

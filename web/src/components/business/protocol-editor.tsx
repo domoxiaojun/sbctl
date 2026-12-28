@@ -1,7 +1,7 @@
 import { useId, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Segmented, Space, Tag } from 'antd'
-import { BookmarkPlus, Check, Copy, KeyRound, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { BookmarkPlus, Check, Copy, KeyRound, Sparkles, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -40,7 +40,6 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
   const [wsPath, setWsPath] = useState('/ws')
   const [upMbps, setUpMbps] = useState(100)
   const [downMbps, setDownMbps] = useState(100)
-  const [nonce, setNonce] = useState(0)
   const [overrideKeys, setOverrideKeys] = useState<Schema['ProtocolKeygenResult'] | null>(null)
   const [templateName, setTemplateName] = useState('')
   const [selectedTemplateJson, setSelectedTemplateJson] = useState<string | null>(null)
@@ -76,6 +75,28 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
     onError: err => toast.error(err.message),
   })
 
+  const option = SCRATCH_PROTOCOL_OPTIONS.find(o => o.value === kind) ?? SCRATCH_PROTOCOL_OPTIONS[0]
+
+  const snippet = useMemo(() => buildScratchInboundSnippet({
+    kind,
+    tag,
+    listen,
+    port,
+    handshakeServer,
+    handshakePort,
+    ssMethod,
+    tlsMode,
+    certPath,
+    keyPath,
+    acmeEmail,
+    acmeDataDir,
+    sni,
+    wsPath,
+    upMbps,
+    downMbps,
+    overrideKeys: overrideKeys ?? undefined,
+  }), [kind, tag, listen, port, handshakeServer, handshakePort, ssMethod, tlsMode, certPath, keyPath, acmeEmail, acmeDataDir, sni, wsPath, upMbps, downMbps, overrideKeys])
+
   const saveTplMutation = useMutation({
     mutationFn: () => api.saveProtocolTemplate({
       name: templateName.trim(),
@@ -100,31 +121,6 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
     },
     onError: err => toast.error(err.message),
   })
-
-  const option = SCRATCH_PROTOCOL_OPTIONS.find(o => o.value === kind) ?? SCRATCH_PROTOCOL_OPTIONS[0]
-
-  const snippet = useMemo(() => {
-    void nonce
-    return buildScratchInboundSnippet({
-      kind,
-      tag,
-      listen,
-      port,
-      handshakeServer,
-      handshakePort,
-      ssMethod,
-      tlsMode,
-      certPath,
-      keyPath,
-      acmeEmail,
-      acmeDataDir,
-      sni,
-      wsPath,
-      upMbps,
-      downMbps,
-      overrideKeys: overrideKeys ?? undefined,
-    })
-  }, [kind, tag, listen, port, handshakeServer, handshakePort, ssMethod, tlsMode, certPath, keyPath, acmeEmail, acmeDataDir, sni, wsPath, upMbps, downMbps, nonce, overrideKeys])
 
   const activeJson = selectedTemplateJson ?? snippet.json
 
@@ -313,10 +309,7 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
           </div>
           <Space size={6} wrap>
             <AntButton size="small" icon={<KeyRound size={12} />} loading={keygenMutation.isPending} onClick={() => keygenMutation.mutate()}>
-              真密钥生成
-            </AntButton>
-            <AntButton size="small" icon={<RefreshCw size={12} />} onClick={() => { setSelectedTemplateJson(null); setOverrideKeys(null); setNonce(n => n + 1) }}>
-              重置
+              重新生成密钥
             </AntButton>
             <AntButton size="small" type="primary" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={handleCopy}>
               {copied ? '已复制' : '复制 JSON 配置'}
