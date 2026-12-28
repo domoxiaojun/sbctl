@@ -1,14 +1,15 @@
-import type { ReactNode } from 'react'
-import { Alert, Button, Collapse } from 'antd'
+import { useState, type ReactNode } from 'react'
+import { Alert, Button, Collapse, Segmented, Space } from 'antd'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { HardDriveDownload, Info, RefreshCw } from 'lucide-react'
+import { Database, HardDriveDownload, Info, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
 import { formatBytes, formatTime } from '@/lib/format'
 import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
+import { toast } from '@/lib/toast'
 
 export function SettingsHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
   return <header className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4 sm:flex-nowrap sm:px-6">
@@ -54,6 +55,30 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   })
   const busy = useIsMutating({ mutationKey }) > 0 || backup.isPending
   const h = health.data
+  const currentRetention = h?.storage.connection_retention_days ?? 90
+  const [selectedRetention, setSelectedRetention] = useState<number | null>(null)
+  const effectiveRetention = selectedRetention ?? currentRetention
+  const [storageNotice, setStorageNotice] = useState('')
+  const retentionMutation = useMutation({
+    mutationFn: (days: number) => api.updateStorageRetention({ connection_retention_days: days }, crypto.randomUUID()),
+    onSuccess: async res => {
+      setSelectedRetention(res.connection_retention_days)
+      setStorageNotice(`已将连接明细留存期更新为 ${res.connection_retention_days} 天，清理 ${res.deleted_connections.toLocaleString()} 条过期记录（traffic.db：${formatBytes(String(res.traffic_db_bytes_before))} → ${formatBytes(String(res.traffic_db_bytes_after))}）。`)
+      toast.success(`连接留存期已更新为 ${res.connection_retention_days} 天`)
+      await client.invalidateQueries({ queryKey: ['system-health'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+  const compactMutation = useMutation({
+    mutationFn: () => api.compactStorage(crypto.randomUUID()),
+    onSuccess: async res => {
+      setStorageNotice(`空间压缩完成：清理 ${res.deleted_connections.toLocaleString()} 条过期连接（traffic.db：${formatBytes(String(res.traffic_db_bytes_before))} → ${formatBytes(String(res.traffic_db_bytes_after))}）。`)
+      toast.success('已完成数据库空间清理与压缩')
+      await client.invalidateQueries({ queryKey: ['system-health'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+  const storageBusy = retentionMutation.isPending || compactMutation.isPending
   const operational = h?.operational
   const available = operational?.disk_available_bytes?.backup
   const expired = pending && !canRetryBackup(pending.startedAt, Math.max(health.dataUpdatedAt, health.errorUpdatedAt))
@@ -77,7 +102,16 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           <KeyValue label="主控版本"><code>{h.version}</code> · SQLite {h.sqlite} ({h.journal.toUpperCase()})</KeyValue>
           <KeyValue label="运行时长">{formatUptime(h.uptime_seconds)}</KeyValue>
           <KeyValue label="后台 Worker"><span className={h.worker_running && h.worker_alive ? 'text-success' : 'text-warning'}>{h.worker_running ? (h.worker_alive ? '运行正常' : '心跳超期') : '未启动'}</span>{h.worker_last_beat && <span className="block text-xs text-muted-foreground">最近心跳 {formatTime(h.worker_last_beat, true)}</span>}</KeyValue>
-          <KeyValue label="数据库占用"><span className="block">control.db {formatBytes(String(h.storage.control_db_bytes))}</span><span className="block">traffic.db {formatBytes(String(h.storage.traffic_db_bytes))}</span></KeyValue>
+          <KeyValue label="数据库占用">
+            <span className="block tabular-nums">control.db {formatBytes(String(h.storage.control_db_bytes))}</span>
+            <span className="block tabular-nums">
+              traffic.db {formatBytes(String(h.storage.traffic_db_bytes))}
+              {h.storage.traffic_connections_count !== undefined && ` · ${h.storage.traffic_connections_count.toLocaleString()} 条连接`}
+            </span>
+            {h.storage.backup_total_bytes !== undefined && h.storage.backup_total_bytes > 0 && (
+              <span className="block text-xs text-muted-foreground tabular-nums">备份总占用 {formatBytes(String(h.storage.backup_total_bytes))}</span>
+            )}
+          </KeyValue>
           {operational && <KeyValue label="数据盘剩余">
             <span className="block text-xs leading-5 text-muted-foreground">按各目录所在文件系统显示，不能相加。</span>
             {([['control', '主控库'], ['traffic', '流量库'], ['backup', '备份']] as const).map(([name, label]) => {
@@ -123,6 +157,58 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           </>}
         </dl>
       </div>}
+      {h && (
+        <div className="border-t px-4 py-4 sm:px-5 space-y-3" aria-label="存储留存与空间维护">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                <Database size={14} className="text-primary" />
+                <span>流量库留存策略与空间压缩</span>
+              </h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                当前连接明细保留 <strong className="text-foreground tabular-nums">{currentRetention}</strong> 天，调整后立即清理超期记录并回收 SQLite 空闲页。
+              </p>
+            </div>
+            <Space wrap size={8}>
+              <Segmented
+                size="small"
+                aria-label="连接明细留存天数"
+                disabled={storageBusy}
+                value={[7, 30, 60, 90, 180].includes(effectiveRetention) ? effectiveRetention : 90}
+                onChange={v => { setSelectedRetention(Number(v)); setStorageNotice('') }}
+                options={[
+                  { label: '7 天', value: 7 },
+                  { label: '30 天', value: 30 },
+                  { label: '60 天', value: 60 },
+                  { label: '90 天', value: 90 },
+                  { label: '180 天', value: 180 },
+                ]}
+              />
+              <Button
+                size="small"
+                type="primary"
+                loading={retentionMutation.isPending}
+                disabled={storageBusy || effectiveRetention === currentRetention}
+                onClick={() => retentionMutation.mutate(effectiveRetention)}
+              >
+                应用留存期
+              </Button>
+              <Button
+                size="small"
+                loading={compactMutation.isPending}
+                disabled={storageBusy}
+                onClick={() => compactMutation.mutate()}
+              >
+                清理并压缩空间
+              </Button>
+            </Space>
+          </div>
+          {(retentionMutation.error || compactMutation.error) && (
+            <Alert type="error" showIcon title={(retentionMutation.error ?? compactMutation.error)?.message} />
+          )}
+          {storageNotice && <Alert type="success" role="status" showIcon title={storageNotice} />}
+        </div>
+      )}
     </section> : <section className="panel" aria-label="主控一致性备份">
       <SettingsHeader title="主控一致性备份" description="只创建双库快照和加密清单，不执行恢复验证。"
         action={<Button type="primary" icon={<HardDriveDownload size={15} />} disabled={locked || busy} loading={busy}

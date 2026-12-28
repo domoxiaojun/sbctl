@@ -1286,6 +1286,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/storage/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Connection Retention Days */
+        post: operations["post__system__storage__retention"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/storage/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Compact System Storage */
+        post: operations["post__system__storage__compact"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1669,6 +1703,8 @@ export interface components {
             clash_url?: string | null;
             /** Singbox Profile Url */
             singbox_profile_url?: string | null;
+            /** Portal Url */
+            portal_url?: string | null;
         };
         /** User */
         User: {
@@ -2814,6 +2850,9 @@ export interface components {
             storage: {
                 control_db_bytes: number;
                 traffic_db_bytes: number;
+                traffic_connections_count?: number;
+                connection_retention_days?: number;
+                backup_total_bytes?: number;
             };
             agents: {
                 total: number;
@@ -2964,6 +3003,7 @@ export interface components {
             updated_at: string | null;
             /** @enum {string} */
             subscription_rule_preset?: "balanced" | "global" | "minimal";
+            subscription_custom_rules?: string;
         };
         NotificationSettingsInput: {
             enabled?: boolean;
@@ -2978,6 +3018,7 @@ export interface components {
             subscription_naming?: "node_id" | "node_name";
             /** @enum {string} */
             subscription_rule_preset?: "balanced" | "global" | "minimal";
+            subscription_custom_rules?: string;
         };
         NotificationTestResult: {
             delivered: boolean;
@@ -3020,6 +3061,18 @@ export interface components {
         NodeProbeHistory: {
             node_id: string;
             items: components["schemas"]["NodeProbeHistoryItem"][];
+        };
+        StorageRetentionInput: {
+            connection_retention_days: number;
+        };
+        StorageMaintenanceResult: {
+            connection_retention_days: number;
+            deleted_connections: number;
+            traffic_db_bytes_before: number;
+            traffic_db_bytes_after: number;
+            control_db_bytes_after: number;
+            /** Format: date-time */
+            compacted_at: string;
         };
     };
     responses: {
@@ -6128,6 +6181,58 @@ export interface operations {
             401: components["responses"]["UnauthorizedError"];
             403: components["responses"]["ForbiddenError"];
             404: components["responses"]["NotFoundError"];
+        };
+    };
+    post__system__storage__retention: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StorageRetentionInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMaintenanceResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+        };
+    };
+    post__system__storage__compact: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StorageMaintenanceResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
         };
     };
 }

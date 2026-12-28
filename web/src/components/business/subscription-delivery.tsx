@@ -2,7 +2,7 @@ import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Collapse, Popover, Space, Tag } from 'antd'
-import { ArrowRight, Check, Copy, ExternalLink, EyeOff, FileCode2, Link2, LoaderCircle, QrCode } from 'lucide-react'
+import { ArrowRight, Check, Copy, ExternalLink, EyeOff, FileCode2, Globe, Link2, LoaderCircle, QrCode } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api, ApiError, isDemo } from '@/api/client'
 import type { Filters, Schema, User } from '@/api/types'
@@ -45,6 +45,30 @@ function SingleNodeRow({ node }: { node: Schema['SubscriptionNodeURI'] }) {
       </Popover>
     </Space>
   </li>
+}
+
+function UserPortalStrip({ portalUrl }: { portalUrl?: string | null }) {
+  const { copied, copy } = useCopyFeedback()
+  if (!portalUrl) return null
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/25 bg-primary/5 px-3.5 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+          <Globe size={13} className="shrink-0 text-primary" />
+          <span>用户自助状态与订阅门户（只读）</span>
+        </div>
+        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={portalUrl}>{portalUrl}</p>
+      </div>
+      <Space size={6} className="shrink-0">
+        <AntButton size="small" type="primary" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={() => copy(portalUrl, '已复制用户自助门户链接')}>
+          {copied ? '已复制' : '复制门户链接'}
+        </AntButton>
+        <AntButton size="small" href={portalUrl} target="_blank" rel="noopener noreferrer" icon={<ExternalLink size={12} />}>
+          打开
+        </AntButton>
+      </Space>
+    </div>
+  )
 }
 
 export function SubscriptionExtras({ links, userName, compact = false }: {
@@ -118,6 +142,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
         {reveal.isPending && <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
         {reveal.error && <p role="alert" className="field-error">{reveal.error.message}</p>}
         {links && <div className="space-y-3">
+          <UserPortalStrip portalUrl={links.portal_url} />
           <div className="grid items-stretch gap-3 sm:grid-cols-2">
             {links.clash_url && <SubscriptionLinkCard format="Clash / Mihomo 完整配置" url={links.clash_url} />}
             {links.singbox_profile_url && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url} />}
@@ -165,6 +190,7 @@ function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => v
     </div>
     {reveal.error && <p className="field-error" role="alert">{reveal.error.message}</p>}
     {links && <>
+      <UserPortalStrip portalUrl={links.portal_url} />
       <div className="grid items-stretch gap-3 xl:grid-cols-2">
         {links.clash_url && <SubscriptionLinkCard format="Clash / Mihomo 完整配置" url={links.clash_url} />}
         {links.singbox_profile_url && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url} />}

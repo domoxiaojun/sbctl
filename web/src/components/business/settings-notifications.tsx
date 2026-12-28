@@ -29,6 +29,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const [clearSecret, setClearSecret] = useState(false)
   const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
   const [rulePreset, setRulePreset] = useState<RulePreset>(data.subscription_rule_preset ?? 'balanced')
+  const [customRules, setCustomRules] = useState(data.subscription_custom_rules ?? '')
   const [saveNotice, setSaveNotice] = useState('')
   const [testResult, setTestResult] = useState<Schema['NotificationTestResult'] | null>(null)
 
@@ -41,6 +42,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       ...(clearSecret ? { clear_secret: true } : secretInput ? { secret: secretInput } : {}),
       subscription_naming: naming,
       subscription_rule_preset: rulePreset,
+      subscription_custom_rules: customRules,
     }, crypto.randomUUID()),
     onSuccess: async saved => {
       setUrlInput('')
@@ -52,6 +54,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       setChatId(saved.chat_id)
       setNaming(saved.subscription_naming)
       setRulePreset(saved.subscription_rule_preset ?? 'balanced')
+      setCustomRules(saved.subscription_custom_rules ?? '')
       setSaveNotice('设置已保存；若更改了订阅节点命名方式或分流策略，活跃用户订阅已在后台自动刷新。')
       toast.success('通知与订阅设置已保存')
       setTestResult(null)
@@ -82,7 +85,15 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const sourceLabel = data.source === 'panel' ? '控制台加密保存' : data.source === 'config' ? '来自配置文件' : '尚未配置'
   const busy = saveMutation.isPending || testMutation.isPending
   const canTest = data.enabled && data.has_url && !urlInput.trim() && !clearUrl
-  const subSettingsChanged = naming !== data.subscription_naming || rulePreset !== (data.subscription_rule_preset ?? 'balanced')
+  const subSettingsChanged = naming !== data.subscription_naming || rulePreset !== (data.subscription_rule_preset ?? 'balanced') || customRules.trim() !== (data.subscription_custom_rules ?? '').trim()
+  const appendCustomSnippet = (snippet: string) => {
+    setSaveNotice('')
+    setCustomRules(prev => {
+      const base = prev.trim()
+      return base ? `${base}\n${snippet}` : snippet
+    })
+  }
+  const customRuleCount = customRules.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).length
 
   return <div className="grid items-stretch gap-5 xl:grid-cols-2">
     <section className="panel flex flex-col" aria-label="告警推送通道">
@@ -237,6 +248,29 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           <p className="rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
             {RULE_PRESET_DESCS[rulePreset]}
           </p>
+        </div>
+
+        <div className="space-y-2.5 border-t pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label htmlFor="sub-custom-rules">自定义分流规则模板 <span className="font-normal text-muted-foreground">（优先匹配 · 同步生效于 Clash &amp; sing-box）</span></Label>
+            <Tag className="!m-0 tabular-nums">{customRuleCount} 条规则</Tag>
+          </div>
+          <Space wrap size={6}>
+            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# AI 服务走代理\nDOMAIN-SUFFIX,openai.com,PROXY\nDOMAIN-SUFFIX,chatgpt.com,PROXY\nDOMAIN-SUFFIX,claude.ai,PROXY\nDOMAIN-SUFFIX,anthropic.com,PROXY')}>+ AI 服务走代理</Button>
+            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# 流媒体走代理\nDOMAIN-SUFFIX,netflix.com,PROXY\nDOMAIN-SUFFIX,youtube.com,PROXY')}>+ 流媒体走代理</Button>
+            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# 内网域名直连\nDOMAIN-SUFFIX,internal,DIRECT')}>+ 内网直连</Button>
+            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# 拦截广告追踪\nDOMAIN-KEYWORD,adservice,REJECT')}>+ 广告拦截</Button>
+          </Space>
+          <AntInput.TextArea
+            id="sub-custom-rules"
+            aria-label="自定义分流规则模板"
+            rows={4}
+            disabled={busy}
+            className="font-mono text-xs"
+            placeholder={'每行一条规则（# 开头为注释），支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / GEOIP\n例如：DOMAIN-SUFFIX,openai.com,PROXY'}
+            value={customRules}
+            onChange={e => { setCustomRules(e.target.value); setSaveNotice('') }}
+          />
         </div>
 
         <p className="text-xs leading-5 text-muted-foreground">

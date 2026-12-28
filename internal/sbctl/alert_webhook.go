@@ -29,15 +29,16 @@ type alertWebhookConfig struct {
 }
 
 type NotificationSettingsInput struct {
-	Enabled                *bool   `json:"enabled,omitempty"`
-	Format                 string  `json:"format,omitempty"`
-	URL                    string  `json:"url,omitempty"`
-	ClearURL               bool    `json:"clear_url,omitempty"`
-	ChatID                 *string `json:"chat_id,omitempty"`
-	Secret                 string  `json:"secret,omitempty"`
-	ClearSecret            bool    `json:"clear_secret,omitempty"`
-	SubscriptionNaming     string  `json:"subscription_naming,omitempty"`
-	SubscriptionRulePreset string  `json:"subscription_rule_preset,omitempty"`
+	Enabled                 *bool   `json:"enabled,omitempty"`
+	Format                  string  `json:"format,omitempty"`
+	URL                     string  `json:"url,omitempty"`
+	ClearURL                bool    `json:"clear_url,omitempty"`
+	ChatID                  *string `json:"chat_id,omitempty"`
+	Secret                  string  `json:"secret,omitempty"`
+	ClearSecret             bool    `json:"clear_secret,omitempty"`
+	SubscriptionNaming      string  `json:"subscription_naming,omitempty"`
+	SubscriptionRulePreset  string  `json:"subscription_rule_preset,omitempty"`
+	SubscriptionCustomRules *string `json:"subscription_custom_rules,omitempty"`
 }
 
 type alertWebhook struct {
@@ -230,7 +231,7 @@ func (c *Control) effectiveAlertWebhookConfig(d *DB) (alertWebhookConfig, string
 	return alertWebhookConfig{Enabled: false, Format: "json"}, "none"
 }
 
-func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rulePreset string) M {
+func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rulePreset, customRules string) M {
 	if naming != "node_name" {
 		naming = "node_id"
 	}
@@ -246,16 +247,17 @@ func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rule
 		updatedAt = cfg.UpdatedAt
 	}
 	return M{
-		"enabled":                  cfg.Enabled && strings.TrimSpace(cfg.URL) != "",
-		"source":                   source,
-		"format":                   fmtName,
-		"url_masked":               maskWebhookURL(cfg.URL),
-		"has_url":                  strings.TrimSpace(cfg.URL) != "",
-		"chat_id":                  cfg.ChatID,
-		"has_secret":               cfg.Secret != "",
-		"subscription_naming":      naming,
-		"subscription_rule_preset": rulePreset,
-		"updated_at":               updatedAt,
+		"enabled":                   cfg.Enabled && strings.TrimSpace(cfg.URL) != "",
+		"source":                    source,
+		"format":                    fmtName,
+		"url_masked":                maskWebhookURL(cfg.URL),
+		"has_url":                   strings.TrimSpace(cfg.URL) != "",
+		"chat_id":                   cfg.ChatID,
+		"has_secret":                cfg.Secret != "",
+		"subscription_naming":       naming,
+		"subscription_rule_preset":  rulePreset,
+		"subscription_custom_rules": customRules,
+		"updated_at":                updatedAt,
 	}
 }
 
@@ -278,7 +280,7 @@ func (c *Control) NotificationSettings() M {
 	var out M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		cfg, source := c.effectiveAlertWebhookConfig(d)
-		out = formatNotificationSettingsView(cfg, source, subscriptionNamingMode(d), subscriptionRulePreset(d))
+		out = formatNotificationSettingsView(cfg, source, subscriptionNamingMode(d), subscriptionRulePreset(d), subscriptionCustomRules(d))
 	})
 	return out
 }
@@ -299,6 +301,10 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 	}
 	if req.SubscriptionRulePreset != "" && !contains([]string{"balanced", "global", "minimal"}, req.SubscriptionRulePreset) {
 		fail("INVALID_REQUEST", "完整订阅分流策略必须为 balanced、global 或 minimal", 400)
+	}
+	var normalizedCustomRules string
+	if req.SubscriptionCustomRules != nil {
+		_, normalizedCustomRules = parseCustomSubscriptionRules(*req.SubscriptionCustomRules)
 	}
 	trimmedURL := strings.TrimSpace(req.URL)
 	if trimmedURL != "" {
@@ -327,6 +333,7 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 		curCfg, _ := c.effectiveAlertWebhookConfig(d)
 		prevNaming := subscriptionNamingMode(d)
 		prevRulePreset := subscriptionRulePreset(d)
+		prevCustomRules := subscriptionCustomRules(d)
 		nextCfg := curCfg
 
 		if req.Format != "" {
@@ -381,13 +388,18 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 			nextRulePreset = req.SubscriptionRulePreset
 			putMeta(d, subscriptionRulePresetMetaKey, nextRulePreset)
 		}
-		if nextNaming != prevNaming || nextRulePreset != prevRulePreset {
+		nextCustomRules := prevCustomRules
+		if req.SubscriptionCustomRules != nil {
+			nextCustomRules = normalizedCustomRules
+			putMeta(d, subscriptionCustomRulesMetaKey, nextCustomRules)
+		}
+		if nextNaming != prevNaming || nextRulePreset != prevRulePreset || nextCustomRules != prevCustomRules {
 			for _, r := range d.Rows("SELECT id FROM users WHERE status<>'disabled'") {
 				affectedUsers = append(affectedUsers, str(r["id"]))
 			}
 		}
 
-		out = formatNotificationSettingsView(nextCfg, "panel", nextNaming, nextRulePreset)
+		out = formatNotificationSettingsView(nextCfg, "panel", nextNaming, nextRulePreset, nextCustomRules)
 		c.remember(d, actor, key, path, req, out, 200, false)
 		audit(d, actor, "update_notification_settings", "controller", fmt.Sprintf("更新告警通知与订阅配置（通知=%v，格式=%s，命名=%s，策略=%s）", nextCfg.Enabled, nextCfg.Format, nextNaming, nextRulePreset))
 	})

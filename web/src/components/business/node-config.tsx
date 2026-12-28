@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { NodeConfigDiff } from './node-config-diff'
+import { NodeRoutingEditor } from './node-routing-editor'
 import { formatTime } from '@/lib/format'
 
 type View = Schema['NodeConfigView']
@@ -47,7 +48,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     return () => controller.abort()
   }, [nodeId])
   const config = useQuery({ queryKey: ['node-config', nodeId], queryFn: ({ signal }) => api.nodeConfig(nodeId, signal) })
-  const [panelTab, setPanelTab] = useState<'edit' | 'history'>('edit')
+  const [panelTab, setPanelTab] = useState<'edit' | 'visual' | 'history'>('edit')
   const [snapshot, setSnapshot] = useState<{ view: View; version: number } | null>(null)
   const [section, setSection] = useState<Section>('route'), [drafts, setDrafts] = useState<Partial<Record<Section, string>>>({})
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [saved, setSaved] = useState('')
@@ -101,19 +102,52 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
       <div className="flex flex-wrap items-center gap-2">
         <Segmented
           value={panelTab}
-          onChange={v => setPanelTab(v as 'edit' | 'history')}
+          onChange={v => {
+            const next = v as 'edit' | 'visual' | 'history'
+            setPanelTab(next)
+            if (next === 'visual') setSection('route')
+          }}
           options={[
             { label: '在线编辑', value: 'edit' },
+            { label: '可视化分流', value: 'visual' },
             { label: '历史对比 (Diff)', value: 'history' },
           ]}
         />
-        {panelTab === 'edit' && (
+        {panelTab !== 'history' && (
           <Button variant="outline" disabled={!config.data || busy} onClick={() => { save.reset(); setSaved(''); read.mutate() }}><RefreshCw size={16} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button>
         )}
       </div>
     </div>
     {panelTab === 'history' ? (
       <NodeConfigDiff nodeId={nodeId} />
+    ) : panelTab === 'visual' ? (
+      <>
+        {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}
+        {stale && !open && !error && <p role="alert" className="field-error">节点配置已变化，请重新读取。</p>}
+        {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
+        {!view ? (
+          <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前出站与分流规则（只读操作，不会重启节点），即可可视化编排出站绑定与分流优先级。</p>
+        ) : (
+          <NodeRoutingEditor
+            view={view}
+            routeValue={parseSection(drafts.route ?? pretty(view.sections.route)).value ?? view.sections.route}
+            onChangeRoute={nextRoute => {
+              setSaved('')
+              setSection('route')
+              setDrafts(old => ({ ...old, route: pretty(nextRoute) }))
+            }}
+            onSaveRequest={() => {
+              setSection('route')
+              save.reset()
+              setKey(crypto.randomUUID())
+              setOpen(true)
+            }}
+            dirty={changed('route')}
+            busy={busy}
+            stale={stale}
+          />
+        )}
+      </>
     ) : (
       <>
         {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}

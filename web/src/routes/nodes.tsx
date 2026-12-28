@@ -1,21 +1,20 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
-import { Alert, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
-import { Activity, AlertTriangle, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RefreshCw, Server, ShieldAlert, Trash2, Users, type LucideIcon } from 'lucide-react'
+import { Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
+import { Activity, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, Server, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Checkbox } from '@/components/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
 import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
 import { useCompactContainer } from '@/hooks/use-mobile'
 import { NodeLatencySummaryBadge } from '@/components/business/latency-badge'
 import { NodeFleetMatrix } from '@/components/business/node-fleet-matrix'
+import { GroupManagerButton } from '@/components/business/node-group-manager'
+import { LedgerRecovery } from '@/components/business/node-ledger-recovery'
 import { NodeManagementPanel } from '@/components/business/node-management'
 import { NodeInterfaceTraffic } from '@/components/business/node-interface'
 import { NodeProbeChart } from '@/components/business/node-probe-chart'
+import { NodeTlsPanel } from '@/components/business/node-tls-panel'
 import { NodeTasks } from '@/components/business/node-tasks'
 import { NodeProtocols } from '@/components/business/node-protocols'
 import { NodeConfigSections } from '@/components/business/node-config'
@@ -26,7 +25,6 @@ import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { accountingModeNames, formatBytes, formatRate, formatTime } from '@/lib/format'
-import { fetchAllNodes } from '@/lib/grants'
 import { nodeListSearch } from '@/lib/node-view'
 import { toast } from '@/lib/toast'
 import type { Filters, Node, Schema } from '@/api/types'
@@ -103,108 +101,6 @@ function BillingBar({ node }: { node: Node }) {
     </div>
     {(BigInt(b.boundary_upload_bytes ?? '0') > 0n || BigInt(b.boundary_download_bytes ?? '0') > 0n) && <p className="text-xs text-muted-foreground">跨账期归属待定，上传最多 {formatBytes(b.boundary_upload_bytes ?? '0')}，下载最多 {formatBytes(b.boundary_download_bytes ?? '0')}。配额提醒按已确认用量计算。</p>}
   </div>
-}
-
-function GroupManagerButton({ nodes }: { nodes: Node[] }) {
-  const client = useQueryClient()
-  const [open, setOpen] = useState(false)
-  const [groupId, setGroupId] = useState('')
-  const [groupName, setGroupName] = useState('')
-  const [selectedNodes, setSelectedNodes] = useState<string[]>([])
-  const [nodeSearch, setNodeSearch] = useState('')
-  const [isNew, setIsNew] = useState(true)
-  const [saveKey, setSaveKey] = useState(() => crypto.randomUUID())
-  const [notice, setNotice] = useState('')
-  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
-  const allNodesQuery = useQuery({
-    queryKey: ['nodes', 'all-for-groups'],
-    queryFn: ({ signal }) => fetchAllNodes(signal),
-    enabled: open,
-    staleTime: 15_000,
-  })
-  const nodePool = allNodesQuery.data?.length ? allNodesQuery.data : nodes
-  const filteredPool = nodeSearch.trim()
-    ? nodePool.filter(n => `${n.name} ${n.id} ${n.location}`.toLowerCase().includes(nodeSearch.trim().toLowerCase()))
-    : nodePool
-
-  const invalidate = async () => {
-    await Promise.all(['groups', 'nodes', 'users', 'operations', 'overview'].map(k => client.invalidateQueries({ queryKey: [k] })))
-  }
-  const saveGroup = useMutation({
-    mutationFn: () => api.saveGroup({ id: groupId.trim(), name: groupName.trim(), node_ids: selectedNodes }, saveKey),
-    onSuccess: async res => {
-      setIsNew(false)
-      const msg = `分组「${res.name}」已保存，自动同步 ${res.reconciled_users} 位关联用户授权。`
-      setNotice(msg)
-      toast.success(msg)
-      await invalidate()
-    },
-  })
-  const removeGroup = useMutation({
-    mutationFn: (id: string) => api.deleteGroup(id),
-    onSuccess: async () => {
-      setNotice('空闲分组已删除。')
-      toast.success('空闲分组已删除')
-      setIsNew(true)
-      setGroupId('')
-      setGroupName('')
-      setSelectedNodes([])
-      await invalidate()
-    },
-  })
-
-  return <>
-    <Button variant="outline" onClick={() => { setOpen(true); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(crypto.randomUUID()) }}><Layers size={15} />分组编排</Button>
-    <Dialog open={open} onOpenChange={v => { if (!saveGroup.isPending && !removeGroup.isPending) setOpen(v) }}>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader><DialogTitle>多节点组编排与自动同步</DialogTitle><DialogDescription>调整各节点组的节点成员。分组节点增减后将自动为授权用户补发或撤销凭据，并刷新公开订阅。</DialogDescription></DialogHeader>
-        {groupsQuery.isPending || groupsQuery.error ? <DataState loading={groupsQuery.isPending} error={groupsQuery.error} retry={() => groupsQuery.refetch()} /> : <div className="grid gap-5 md:grid-cols-5">
-          <div className="md:col-span-2 space-y-2 border-r pr-4">
-            <div className="flex items-center justify-between mb-2">
-              <strong className="text-sm">现有分组</strong>
-              <Button type="button" size="sm" variant="outline" onClick={() => { setIsNew(true); setGroupId(''); setGroupName(''); setSelectedNodes([]); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(crypto.randomUUID()) }}><Plus size={13} />新建</Button>
-            </div>
-            <div className="space-y-1.5 max-h-72 overflow-y-auto">
-              {groupsQuery.data.map(g => <button key={g.id} type="button" className={`w-full text-left rounded-lg border px-3 py-2 text-sm transition-colors ${!isNew && groupId === g.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'}`} onClick={() => { setIsNew(false); setGroupId(g.id); setGroupName(g.name); setSelectedNodes(g.node_ids); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(crypto.randomUUID()) }}>
-                <div className="font-medium">{g.name}</div>
-                <div className="text-xs text-muted-foreground">{g.id} · {g.node_ids.length} 个节点</div>
-              </button>)}
-            </div>
-          </div>
-          <form className="md:col-span-3 space-y-4" onSubmit={e => { e.preventDefault(); saveGroup.mutate() }}>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="field"><Label htmlFor="grp-id">分组 ID</Label><Input id="grp-id" readOnly={!isNew} value={groupId} placeholder="例如：grp_vip" onChange={e => { setGroupId(e.target.value); setSaveKey(crypto.randomUUID()) }} required /></div>
-              <div className="field"><Label htmlFor="grp-name">分组名称</Label><Input id="grp-name" value={groupName} placeholder="例如：VIP 专线" onChange={e => { setGroupName(e.target.value); setSaveKey(crypto.randomUUID()) }} required /></div>
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-                <Label>包含节点（已选 {selectedNodes.length} 个）</Label>
-                <div className="flex items-center gap-1.5">
-                  <Button type="button" size="sm" variant="ghost" disabled={!filteredPool.length} onClick={() => { setSelectedNodes(prev => [...new Set([...prev, ...filteredPool.map(n => n.id)])]); setSaveKey(crypto.randomUUID()) }}>全选匹配</Button>
-                  <Button type="button" size="sm" variant="ghost" disabled={!selectedNodes.length} onClick={() => { setSelectedNodes([]); setSaveKey(crypto.randomUUID()) }}>清空</Button>
-                </div>
-              </div>
-              <Input className="mb-2 h-8 text-xs" placeholder="搜索节点名称、ID 或地区…" value={nodeSearch} onChange={e => setNodeSearch(e.target.value)} />
-              <div className="grid gap-2 sm:grid-cols-2 max-h-48 overflow-y-auto rounded-lg border p-3">
-                {filteredPool.map(n => <label key={n.id} className="flex items-center gap-2 text-sm cursor-pointer">
-                  <Checkbox checked={selectedNodes.includes(n.id)} onCheckedChange={checked => { setSelectedNodes(prev => checked === true ? [...prev, n.id] : prev.filter(x => x !== n.id)); setSaveKey(crypto.randomUUID()) }} />
-                  <span className="truncate">{n.name} <small className="text-muted-foreground">({n.id})</small></span>
-                </label>)}
-                {!filteredPool.length && <p className="text-xs text-muted-foreground col-span-2">无匹配节点。</p>}
-              </div>
-            </div>
-            {notice && <p role="status" className="text-xs text-primary">{notice}</p>}
-            {(saveGroup.error || removeGroup.error) && <p role="alert" className="field-error">{(saveGroup.error ?? removeGroup.error)?.message}</p>}
-            <DialogFooter className="gap-2">
-              {!isNew && groupId && <Button type="button" variant="outline" className="text-destructive mr-auto" disabled={removeGroup.isPending || saveGroup.isPending} onClick={() => removeGroup.mutate(groupId)}><Trash2 size={14} />删除分组</Button>}
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>关闭</Button>
-              <Button type="submit" disabled={saveGroup.isPending || !groupId.trim() || !groupName.trim()}>{saveGroup.isPending ? '保存并同步…' : '保存分组并同步'}</Button>
-            </DialogFooter>
-          </form>
-        </div>}
-      </DialogContent>
-    </Dialog>
-  </>
 }
 
 export function NodesPage() {
@@ -357,67 +253,6 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
 }
 
 type LedgerStatus = Schema['NodeLedgerStatus']
-type PendingLedger = Schema['PendingLedgerReplacement']
-
-function LedgerRecovery({ node, ledger, readError, showDetails, onViewStatus }: {
-  node: Node; ledger?: LedgerStatus; readError: Error | null; showDetails: boolean; onViewStatus: () => void
-}) {
-  const client = useQueryClient(), pending = ledger?.pending_replacement
-  const [intent, setIntent] = useState<{ snapshot: PendingLedger; key: string } | null>(null)
-  const replace = useMutation({
-    mutationFn: ({ snapshot, key }: NonNullable<typeof intent>) => api.replaceNodeLedger(node.id, {
-      previous_ledger_id: snapshot.previous_ledger_id, ledger_id: snapshot.new_ledger_id,
-    }, key),
-    onSuccess: async () => {
-      setIntent(null)
-      await Promise.all([['node', node.id], ['node-ledger', node.id], ['alerts'], ['overview']].map(
-        queryKey => client.invalidateQueries({ queryKey }),
-      ))
-    },
-  })
-  const stale = !!intent && (!!readError || pending?.new_ledger_id !== intent.snapshot.new_ledger_id || pending?.previous_ledger_id !== intent.snapshot.previous_ledger_id)
-  if (!intent && !replace.data && !pending && ledger?.observation_error !== 'LEDGER_CHANGED') return null
-  return <div className="mb-4 space-y-3">
-    {(pending || ledger?.observation_error === 'LEDGER_CHANGED') && <section aria-label="节点流量记录重置待确认">
-      <Alert type="warning" showIcon icon={<AlertTriangle size={18} />} title="节点流量记录已重置，需要确认" description={<div className="min-w-0 space-y-3">
-        <p>检测到节点统计从零重新开始（例如重装容器或清理了节点数据）。确认后会继续累计新流量，同时保留此前历史统计。</p>
-        {showDetails && pending && <>
-          <dl className="grid gap-2 text-xs sm:grid-cols-3">
-            <div><dt className="text-muted-foreground">原记录 ID</dt><dd><code className="wrap-anywhere">{pending.previous_ledger_id}</code></dd></div>
-            <div><dt className="text-muted-foreground">新记录 ID</dt><dd><code className="wrap-anywhere">{pending.new_ledger_id}</code></dd></div>
-            <div><dt className="text-muted-foreground">发现时间</dt><dd>{formatTime(pending.detected_at, true)}</dd></div>
-          </dl>
-          <AntButton disabled={!!readError || replace.isPending} onClick={() => {
-            replace.reset()
-            setIntent({ snapshot: pending, key: crypto.randomUUID() })
-          }}>核对并确认续记</AntButton>
-        </>}
-        {!showDetails && <AntButton onClick={onViewStatus}>前往运行状态确认</AntButton>}
-      </div>} />
-    </section>}
-    {replace.data && <Alert type="success" role="status" showIcon title="已确认新流量记录" description="原有历史流量已保留，后续将继续累加新统计数据。" />}
-    <Dialog open={!!intent} onOpenChange={open => { if (!open && !replace.isPending) setIntent(null) }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>确认续记「{node.name}」的流量统计？</DialogTitle>
-          <DialogDescription>原有历史流量会完整保留，确认后主控将采纳新的节点计数继续累加。</DialogDescription>
-        </DialogHeader>
-        {intent && <dl className="text-xs">
-          <KeyValue label="原记录 ID"><code className="wrap-anywhere">{intent.snapshot.previous_ledger_id}</code></KeyValue>
-          <KeyValue label="新记录 ID"><code className="wrap-anywhere">{intent.snapshot.new_ledger_id}</code></KeyValue>
-        </dl>}
-        {stale && <p role="alert" className="field-error">统计记录状态已变化，请关闭后重新核对。</p>}
-        {replace.error && <p role="alert" className="field-error">{replace.error.message}</p>}
-        <DialogFooter>
-          <Button variant="outline" disabled={replace.isPending} onClick={() => setIntent(null)}>取消</Button>
-          <Button disabled={!intent || stale || replace.isPending} onClick={() => { if (intent && !stale && !replace.isPending) replace.mutate(intent) }}>
-            {replace.isPending ? '正在确认…' : '确认续记历史流量'}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  </div>
-}
 
 function HealthCard({ title, icon: Icon, children }: { title: string; icon: LucideIcon; children: ReactNode }) {
   return <section className="panel min-w-0 p-5 flex flex-col justify-between gap-2.5">
@@ -503,7 +338,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
       <NodeBilling node={n} active={active} onConfigure={onConfigure} />
     </div>
     <NodeInterfaceTraffic nodeId={n.id} cycleTimezone={b.cycle_timezone} active={active} />
-    <NodeCertificates nodeId={n.id} ledger={ledger} ledgerError={ledgerError} retryLedger={retryLedger} />
+    <NodeTlsPanel node={n} ledger={ledger} ledgerError={ledgerError} retryLedger={retryLedger} onConfigure={onConfigure} />
   </div>
 }
 
@@ -547,58 +382,5 @@ function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolea
         </div>,
       }]}
     />
-  </section>
-}
-
-type CertificateEntry = Schema['NodeTLSCheckEntry']
-const certColumns: DisplayColumn<CertificateEntry>[] = [
-  { id: 'tag', label: '入口', render: e => <code>{e.tag}</code> },
-  { id: 'protocol', label: '协议', render: e => <span className="uppercase">{e.protocol}</span> },
-  { id: 'address', label: 'SNI / 地址', render: e => <code>{e.sni || e.server}:{e.port}</code> },
-  { id: 'status', label: '状态', render: e => <StatusBadge status={e.status} /> },
-  { id: 'days', label: '剩余天数', render: e => e.days_remaining !== undefined ? `${e.days_remaining} 天` : '—' },
-  { id: 'issuer', label: '签发者 / 说明', render: e => e.error ? <span className="inline-flex items-center gap-1 text-destructive"><ShieldAlert size={13} />{e.error}</span> : <span>{e.issuer || '—'}{e.not_after && ` · 到期 ${formatTime(e.not_after, true)}`}</span> },
-]
-
-function NodeCertificates({ nodeId, ledger, ledgerError, retryLedger }: { nodeId: string; ledger?: LedgerStatus; ledgerError: Error | null; retryLedger: () => void }) {
-  const client = useQueryClient()
-  const check = useMutation({
-    mutationFn: () => api.checkNodeTls(nodeId, crypto.randomUUID()),
-    onSuccess: async () => {
-      await Promise.all([['node-ledger', nodeId], ['alerts'], ['overview']].map(queryKey => client.invalidateQueries({ queryKey })))
-    },
-  })
-  const latest = ledger?.tls_check
-  const result = check.data && (!latest || Date.parse(check.data.checked_at) > Date.parse(latest.checked_at)) ? check.data : latest
-  return <section id="node-certificates" className="panel min-w-0 overflow-hidden scroll-mt-20" aria-label="TLS 证书到期检测">
-    <div className="p-4 sm:p-5 space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className="flex flex-wrap items-center gap-2"><h2>TLS 证书到期检测</h2>{result && <StatusBadge status={result.status} />}</div>
-          <p className="text-sm text-muted-foreground mt-1">检查启用了 TLS 的 TCP 入口。QUIC/UDP 不参与；距到期不足 14 天会触发告警。</p>
-        </div>
-        <AntButton loading={check.isPending} icon={<RefreshCw size={15} />} onClick={() => check.mutate()}>立即检测证书</AntButton>
-      </div>
-      {ledgerError && (result ? <StaleErrorBanner error={ledgerError} onRetry={retryLedger} /> : <Alert type="warning" showIcon title="暂时无法读取检测记录"
-        description={ledgerError.message} action={<AntButton onClick={retryLedger}>重试</AntButton>} />)}
-      {check.error && <p role="alert" className="field-error">{check.error.message}</p>}
-      {result
-        ? <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          <span>最近检测：{formatTime(result.checked_at, true)}</span>
-          {ledger?.current_ledger_id && <span>当前账本：<code className="wrap-anywhere">{ledger.current_ledger_id}</code></span>}
-          {!result.entries.length && <p className="basis-full">暂无需要单独检测证书的入口，例如仅启用了 Reality 的配置。</p>}
-        </div>
-        : !ledgerError && <p className="text-sm text-muted-foreground">{ledger ? '尚未执行 TLS 证书检测。' : '正在读取证书检测记录…'}</p>}
-    </div>
-    {!!result?.entries.length && <>
-      <div className="desktop-table"><DataTable data={result.entries} columns={certColumns} rowId={e => e.inbound_id || `${e.tag}:${e.port}`} /></div>
-      <div className="mobile-cards">
-        {result.entries.map(e => <article key={e.inbound_id || `${e.tag}:${e.port}`} className="mobile-record space-y-1 border-t">
-          <div className="flex items-center justify-between gap-2"><strong className="wrap-anywhere">{e.tag}</strong><StatusBadge status={e.status} /></div>
-          <p className="text-xs text-muted-foreground wrap-anywhere">{e.protocol.toUpperCase()} · {e.sni || e.server}:{e.port}</p>
-          {e.error ? <p className="text-xs text-destructive">{e.error}</p> : <p className="text-xs text-muted-foreground">{e.days_remaining !== undefined && `剩余 ${e.days_remaining} 天`}{e.not_after && ` · ${formatTime(e.not_after, true)} 到期`}{e.issuer && ` · ${e.issuer}`}</p>}
-        </article>)}
-      </div>
-    </>}
   </section>
 }

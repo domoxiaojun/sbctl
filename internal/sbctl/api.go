@@ -425,6 +425,18 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 		jsonResponse(w, 201, c.TriggerBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
 	})
+	auth("POST /api/v1/system/storage/retention", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+		var input struct {
+			ConnectionRetentionDays int `json:"connection_retention_days"`
+		}
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.UpdateStorageRetention(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.ConnectionRetentionDays))
+	})
+	auth("POST /api/v1/system/storage/compact", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+		jsonResponse(w, 200, c.CompactStorage(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
 	auth("GET /api/v1/settings/notifications", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.NotificationSettings())
 	})
@@ -1047,6 +1059,22 @@ func PublicAPIWithOptions(store PublicStore, trustedProxies []string) http.Handl
 	}
 	mux.HandleFunc("GET /s/{token}", func(w http.ResponseWriter, r *http.Request) {
 		serveSub(w, r, r.PathValue("token"), "")
+	})
+	mux.HandleFunc("GET /s/{token}/portal", func(w http.ResponseWriter, r *http.Request) {
+		tok := r.PathValue("token")
+		ua := r.UserAgent()
+		ip := publicClientIP(r, trustedProxies)
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		if isCrawlerUA(ua) {
+			recordAccessSafe(tok, ip, ua, "portal", "blocked_bot")
+			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
+			return
+		}
+		meta, entries := store.ReadPortalInfo(tok)
+		recordAccessSafe(tok, ip, ua, "portal", "delivered")
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		_, _ = w.Write(renderSubscriptionPortalHTML(r, tok, meta, entries))
 	})
 	mux.HandleFunc("GET /s/{token}/{filename}", func(w http.ResponseWriter, r *http.Request) {
 		serveSub(w, r, r.PathValue("token"), r.PathValue("filename"))

@@ -597,6 +597,7 @@ func (c *Control) SubscriptionLink(actor, key, user string) M {
 			"singbox_url":         base + "sing-box.json",
 			"singbox_profile_url": base + "sing-box-profile.json",
 			"v2ray_url":           base + "v2ray.txt",
+			"portal_url":          base + "portal",
 		}
 		var nodes []M
 		_ = Attempt(func() {
@@ -845,6 +846,19 @@ func (c *Control) SystemHealth() M {
 	})
 	wh["configured"] = configured
 	backups := listControllerBackups(c.Settings.backupDir(), c.Vault)
+	var backupTotalBytes int64
+	for _, b := range backups {
+		backupTotalBytes += integer(b["size_bytes"])
+	}
+	var trafficConnCount int64
+	retentionDays := c.effectiveConnectionRetentionDays()
+	if exists(c.Settings.TrafficDB) {
+		_ = Attempt(func() {
+			transaction(c.Settings.TrafficDB, false, func(d *DB) {
+				trafficConnCount = integer(d.Value("SELECT count(*) FROM connections"))
+			})
+		})
+	}
 	out := M{
 		"version":        Version,
 		"sqlite":         str(doc["sqlite"]),
@@ -854,8 +868,11 @@ func (c *Control) SystemHealth() M {
 		"worker_alive":   alive,
 		"counts":         doc["counts"],
 		"storage": M{
-			"control_db_bytes": fileSizeBytes(c.Settings.ControlDB),
-			"traffic_db_bytes": fileSizeBytes(c.Settings.TrafficDB),
+			"control_db_bytes":          fileSizeBytes(c.Settings.ControlDB),
+			"traffic_db_bytes":          fileSizeBytes(c.Settings.TrafficDB),
+			"traffic_connections_count": trafficConnCount,
+			"connection_retention_days": retentionDays,
+			"backup_total_bytes":        backupTotalBytes,
 		},
 		"agents": M{
 			"total":        totalNodes,
@@ -900,6 +917,100 @@ func (c *Control) TriggerBackup(actor, key string) M {
 			}
 			c.remember(d, actor, key, path, reqBody, out, 201, false)
 			audit(d, actor, "controller_backup", "controller", "在控制台创建主控一致性备份 "+filepath.Base(dir))
+		})
+	})
+	return out
+}
+
+func (c *Control) effectiveConnectionRetentionDays() int {
+	days := c.Settings.connectionRetentionDays()
+	_ = Attempt(func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			if v := integer(d.Value("SELECT value FROM meta WHERE key='connection-retention-days'")); v >= 7 && v <= 365 {
+				days = int(v)
+			}
+		})
+	})
+	return days
+}
+
+func (c *Control) UpdateStorageRetention(actor, key string, days int) M {
+	if days < 7 || days > 365 {
+		fail("INVALID_REQUEST", "连接明细留存天数须在 7 至 365 天之间", 422)
+	}
+	path := "/system/storage/retention"
+	reqBody := M{"connection_retention_days": days}
+	var out M
+	c.withIdempotencyLock(actor, path, key, func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			out = c.replay(d, actor, key, path, reqBody)
+		})
+		if out != nil {
+			return
+		}
+		beforeTraffic := fileSizeBytes(c.Settings.TrafficDB)
+		var deleted int64
+		t := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+		if exists(t.Path) {
+			t.setConnectionRetention(days)
+			deleted = t.pruneConnectionHistoryWithCapCount(days, c.Settings.maxConnectionRows(), time.Now())
+		}
+		incrementalVacuum(c.Settings.ControlDB, 2048)
+		out = M{
+			"connection_retention_days": days,
+			"deleted_connections":       deleted,
+			"traffic_db_bytes_before":   beforeTraffic,
+			"traffic_db_bytes_after":    fileSizeBytes(c.Settings.TrafficDB),
+			"control_db_bytes_after":    fileSizeBytes(c.Settings.ControlDB),
+			"compacted_at":              now(),
+		}
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if replayed := c.replay(d, actor, key, path, reqBody); replayed != nil {
+				out = replayed
+				return
+			}
+			putMeta(d, "connection-retention-days", fmt.Sprint(days))
+			c.remember(d, actor, key, path, reqBody, out, 200, false)
+			audit(d, actor, "update_storage_retention", "controller", fmt.Sprintf("调整连接明细留存期为 %d 天，已清理 %d 条过期记录", days, deleted))
+		})
+	})
+	return out
+}
+
+func (c *Control) CompactStorage(actor, key string) M {
+	path := "/system/storage/compact"
+	reqBody := M{"action": "compact"}
+	var out M
+	c.withIdempotencyLock(actor, path, key, func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			out = c.replay(d, actor, key, path, reqBody)
+		})
+		if out != nil {
+			return
+		}
+		days := c.effectiveConnectionRetentionDays()
+		beforeTraffic := fileSizeBytes(c.Settings.TrafficDB)
+		var deleted int64
+		t := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+		if exists(t.Path) {
+			deleted = t.pruneConnectionHistoryWithCapCount(days, c.Settings.maxConnectionRows(), time.Now())
+		}
+		incrementalVacuum(c.Settings.ControlDB, 2048)
+		out = M{
+			"connection_retention_days": days,
+			"deleted_connections":       deleted,
+			"traffic_db_bytes_before":   beforeTraffic,
+			"traffic_db_bytes_after":    fileSizeBytes(c.Settings.TrafficDB),
+			"control_db_bytes_after":    fileSizeBytes(c.Settings.ControlDB),
+			"compacted_at":              now(),
+		}
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if replayed := c.replay(d, actor, key, path, reqBody); replayed != nil {
+				out = replayed
+				return
+			}
+			c.remember(d, actor, key, path, reqBody, out, 200, false)
+			audit(d, actor, "compact_storage", "controller", fmt.Sprintf("执行数据库空间压缩与过期连接清理（清理 %d 条记录）", deleted))
 		})
 	})
 	return out

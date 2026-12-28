@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -15,9 +16,181 @@ import (
 )
 
 const (
-	subscriptionRulePresetMetaKey = "subscription-rule-preset"
-	internalSubscriptionMetaFile  = "_meta.json"
+	subscriptionRulePresetMetaKey  = "subscription-rule-preset"
+	subscriptionCustomRulesMetaKey = "subscription-custom-rules"
+	internalSubscriptionMetaFile   = "_meta.json"
+	maxSubscriptionCustomRulesLen  = 8192
+	maxSubscriptionCustomRulesCnt  = 200
 )
+
+type customSubscriptionRule struct {
+	Kind      string
+	Value     string
+	Target    string // "proxy", "direct", "reject"
+	NoResolve bool
+}
+
+func subscriptionCustomRules(d *DB) string {
+	return str(d.Value("SELECT value FROM meta WHERE key=?", subscriptionCustomRulesMetaKey))
+}
+
+var customRuleDomainRE = regexp.MustCompile(`^[A-Za-z0-9._-]{1,253}$`)
+var customRuleCountryRE = regexp.MustCompile(`^[A-Za-z]{2,8}$`)
+
+func parseCustomSubscriptionRules(raw string) ([]customSubscriptionRule, string) {
+	if len(raw) > maxSubscriptionCustomRulesLen {
+		fail("INVALID_REQUEST", "自定义分流规则不能超过 8192 字符", 400)
+	}
+	lines := strings.Split(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	var parsed []customSubscriptionRule
+	var normalized []string
+	for idx, rawLine := range lines {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			normalized = append(normalized, line)
+			continue
+		}
+		if len(parsed) >= maxSubscriptionCustomRulesCnt {
+			fail("INVALID_REQUEST", fmt.Sprintf("自定义分流规则最多支持 %d 条", maxSubscriptionCustomRulesCnt), 400)
+		}
+		parts := strings.Split(line, ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		if len(parts) < 3 || len(parts) > 4 {
+			fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行规则格式无效（需为 类型,匹配值,目标[,no-resolve]）", idx+1), 400)
+		}
+		kind := strings.ToUpper(parts[0])
+		val := parts[1]
+		targetRaw := strings.ToUpper(parts[2])
+		noResolve := false
+		if len(parts) == 4 {
+			if strings.EqualFold(parts[3], "no-resolve") {
+				noResolve = true
+			} else {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行第 4 列仅支持 no-resolve", idx+1), 400)
+			}
+		}
+		var target string
+		switch targetRaw {
+		case "PROXY", "🚀 节点选择":
+			target = "proxy"
+		case "DIRECT", "🎯 全球直连":
+			target = "direct"
+		case "REJECT":
+			target = "reject"
+		default:
+			fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行规则目标须为 PROXY、DIRECT 或 REJECT", idx+1), 400)
+		}
+		switch kind {
+		case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD":
+			if !customRuleDomainRE.MatchString(val) {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行域名或关键词包含不支持字符", idx+1), 400)
+			}
+			val = strings.ToLower(val)
+		case "IP-CIDR", "IP-CIDR6":
+			pfx, err := netip.ParsePrefix(val)
+			if err != nil {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行 IP CIDR 格式无效：%s", idx+1, val), 400)
+			}
+			if kind == "IP-CIDR" && !pfx.Addr().Is4() {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行 IP-CIDR 需为 IPv4 网段", idx+1), 400)
+			}
+			if kind == "IP-CIDR6" && !pfx.Addr().Is6() {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行 IP-CIDR6 需为 IPv6 网段", idx+1), 400)
+			}
+			val = pfx.String()
+		case "GEOIP":
+			if !customRuleCountryRE.MatchString(val) {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行 GEOIP 国家代码无效", idx+1), 400)
+			}
+			val = strings.ToUpper(val)
+		default:
+			fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行不支持的规则类型 %s（支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / IP-CIDR6 / GEOIP）", idx+1, kind), 400)
+		}
+		parsed = append(parsed, customSubscriptionRule{Kind: kind, Value: val, Target: target, NoResolve: noResolve})
+		canonTarget := map[string]string{"proxy": "PROXY", "direct": "DIRECT", "reject": "REJECT"}[target]
+		if noResolve {
+			normalized = append(normalized, fmt.Sprintf("%s,%s,%s,no-resolve", kind, val, canonTarget))
+		} else {
+			normalized = append(normalized, fmt.Sprintf("%s,%s,%s", kind, val, canonTarget))
+		}
+	}
+	return parsed, strings.Join(normalized, "\n")
+}
+
+func clashCustomRuleLines(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var parsed []customSubscriptionRule
+	if Attempt(func() { parsed, _ = parseCustomSubscriptionRules(raw) }) != nil {
+		return nil
+	}
+	out := make([]string, 0, len(parsed))
+	for _, r := range parsed {
+		tgt := "🚀 节点选择"
+		if r.Target == "direct" {
+			tgt = "🎯 全球直连"
+		} else if r.Target == "reject" {
+			tgt = "REJECT"
+		}
+		if r.NoResolve || r.Kind == "IP-CIDR" || r.Kind == "IP-CIDR6" || r.Kind == "GEOIP" {
+			out = append(out, fmt.Sprintf("%s,%s,%s,no-resolve", r.Kind, r.Value, tgt))
+		} else {
+			out = append(out, fmt.Sprintf("%s,%s,%s", r.Kind, r.Value, tgt))
+		}
+	}
+	return out
+}
+
+func singBoxCustomRouteRules(raw string) []M {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var parsed []customSubscriptionRule
+	if Attempt(func() { parsed, _ = parseCustomSubscriptionRules(raw) }) != nil {
+		return nil
+	}
+	out := make([]M, 0, len(parsed))
+	for _, r := range parsed {
+		rule := M{}
+		switch r.Kind {
+		case "DOMAIN":
+			rule["domain"] = []string{r.Value}
+		case "DOMAIN-SUFFIX":
+			sfx := r.Value
+			if !strings.HasPrefix(sfx, ".") {
+				sfx = "." + sfx
+			}
+			rule["domain_suffix"] = []string{sfx}
+		case "DOMAIN-KEYWORD":
+			rule["domain_keyword"] = []string{r.Value}
+		case "IP-CIDR", "IP-CIDR6":
+			rule["ip_cidr"] = []string{r.Value}
+		case "GEOIP":
+			// sing-box 1.12+ deprecated inline geoip; map CN suffix heuristic cleanly or skip unknown geoip cleanly
+			if r.Value == "CN" {
+				rule["domain_suffix"] = []string{".cn"}
+			} else {
+				continue
+			}
+		}
+		switch r.Target {
+		case "reject":
+			rule["action"] = "reject"
+		case "direct":
+			rule["outbound"] = "direct"
+		default:
+			rule["outbound"] = "🚀 节点选择"
+		}
+		out = append(out, rule)
+	}
+	return out
+}
 
 func subscriptionRulePreset(d *DB) string {
 	switch str(d.Value("SELECT value FROM meta WHERE key=?", subscriptionRulePresetMetaKey)) {
@@ -30,7 +203,7 @@ func subscriptionRulePreset(d *DB) string {
 	}
 }
 
-func buildClashFullProfile(proxies []M, rulePreset string) string {
+func buildClashFullProfile(proxies []M, rulePreset string, customRaw ...string) string {
 	names := make([]string, 0, len(proxies))
 	for _, p := range proxies {
 		if n := str(p["name"]); n != "" {
@@ -67,6 +240,9 @@ func buildClashFullProfile(proxies []M, rulePreset string) string {
 		"IP-CIDR6,fc00::/7,DIRECT,no-resolve",
 		"IP-CIDR6,fe80::/10,DIRECT,no-resolve",
 	}
+	if len(customRaw) > 0 && strings.TrimSpace(customRaw[0]) != "" {
+		rules = append(rules, clashCustomRuleLines(customRaw[0])...)
+	}
 	if rulePreset != "global" && rulePreset != "minimal" {
 		rules = append(rules,
 			"DOMAIN-SUFFIX,cn,🎯 全球直连",
@@ -77,24 +253,24 @@ func buildClashFullProfile(proxies []M, rulePreset string) string {
 	rules = append(rules, "MATCH,🚀 节点选择")
 
 	doc := M{
-		"mixed-port":          7890,
-		"allow-lan":           false,
-		"mode":                "rule",
-		"log-level":           "info",
-		"ipv6":                true,
-		"unified-delay":       true,
-		"tcp-concurrent":      true,
-		"find-process-mode":   "strict",
+		"mixed-port":                7890,
+		"allow-lan":                 false,
+		"mode":                      "rule",
+		"log-level":                 "info",
+		"ipv6":                      true,
+		"unified-delay":             true,
+		"tcp-concurrent":            true,
+		"find-process-mode":         "strict",
 		"global-client-fingerprint": "chrome",
 		"dns": M{
-			"enable":              true,
-			"ipv6":                true,
-			"enhanced-mode":       "fake-ip",
-			"fake-ip-range":       "198.18.0.1/16",
-			"default-nameserver":  []string{"223.5.5.5", "1.1.1.1"},
-			"nameserver":          []string{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
-			"fallback":            []string{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
-			"fallback-filter":     M{"geoip": true, "geoip-code": "CN"},
+			"enable":             true,
+			"ipv6":               true,
+			"enhanced-mode":      "fake-ip",
+			"fake-ip-range":      "198.18.0.1/16",
+			"default-nameserver": []string{"223.5.5.5", "1.1.1.1"},
+			"nameserver":         []string{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
+			"fallback":           []string{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
+			"fallback-filter":    M{"geoip": true, "geoip-code": "CN"},
 		},
 		"proxies":      proxies,
 		"proxy-groups": groups,
@@ -105,7 +281,7 @@ func buildClashFullProfile(proxies []M, rulePreset string) string {
 	return string(out)
 }
 
-func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string) string {
+func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string, customRaw ...string) string {
 	tags := make([]string, 0, len(sbOutbounds))
 	for _, ob := range sbOutbounds {
 		if tag := str(ob["tag"]); tag != "" {
@@ -132,6 +308,9 @@ func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string) string {
 		{"action": "sniff"},
 		{"protocol": "dns", "action": "hijack-dns"},
 		{"ip_is_private": true, "outbound": "direct"},
+	}
+	if len(customRaw) > 0 && strings.TrimSpace(customRaw[0]) != "" {
+		routeRules = append(routeRules, singBoxCustomRouteRules(customRaw[0])...)
 	}
 	if rulePreset != "global" && rulePreset != "minimal" {
 		routeRules = append(routeRules, M{"domain_suffix": []string{".cn", ".local"}, "outbound": "direct"})

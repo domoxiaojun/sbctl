@@ -13,10 +13,11 @@ type DemoNotificationState = {
   secret: string
   subscription_naming: 'node_id' | 'node_name'
   subscription_rule_preset: 'balanced' | 'global' | 'minimal'
+  subscription_custom_rules: string
   updated_at: string | null
 }
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]> } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -140,8 +141,12 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const n of state.nodes) {n.enabled??=true;n.managed_endpoints??=n.inbounds.filter(i=>i.active && ['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol)).map(i=>({inbound_id:i.inbound_id||`inb_${n.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,port:i.port,server:n.public_host,sni:n.public_host,retiring:false,users_count:0}));n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
   for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_reset_day??=0;u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1;u.direct_grants??=[];u.active_endpoints??=(u.status==='disabled'?[]:resolveDemoEndpoints(u.group_ids,u.direct_grants))}
   refreshDemoNodeCounts()
-  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', subscription_rule_preset: 'balanced', updated_at: null }
+  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', subscription_rule_preset: 'balanced', subscription_custom_rules: '', updated_at: null }
   state.notifications.subscription_rule_preset ??= 'balanced'
+  state.notifications.subscription_custom_rules ??= ''
+  state.connectionRetentionDays ??= 90
+  state.demoTrafficDbBytes ??= 4_718_592
+  state.demoTrafficConnCount ??= 12_480
   const maskDemoUrl = (raw: string) => {
     const trimmed = raw.trim()
     if (!trimmed) return ''
@@ -168,13 +173,14 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       has_secret: !!n.secret,
       subscription_naming: n.subscription_naming,
       subscription_rule_preset: n.subscription_rule_preset,
+      subscription_custom_rules: n.subscription_custom_rules ?? '',
       updated_at: n.updated_at,
     }
   }
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.19.2', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.20.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -331,8 +337,10 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const online = state.nodes.filter(n => n.agent_state === 'online').length
       const offline = state.nodes.filter(n => n.agent_state === 'offline').length
       const unregistered = state.nodes.filter(n => n.agent_state === 'unregistered').length
+      const backups = state.backups ?? []
+      const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.19.2',
+        version: '0.20.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -340,14 +348,58 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         worker_alive: true,
         worker_last_beat: new Date(now() - 4_000).toISOString(),
         counts: { nodes: state.nodes.length, users: state.users.length, operations: state.operations.length },
-        storage: { control_db_bytes: 1_572_864, traffic_db_bytes: 4_718_592 },
+        storage: {
+          control_db_bytes: 1_572_864,
+          traffic_db_bytes: state.demoTrafficDbBytes ?? 4_718_592,
+          traffic_connections_count: state.demoTrafficConnCount ?? 12_480,
+          connection_retention_days: state.connectionRetentionDays ?? 90,
+          backup_total_bytes: backupTotalBytes,
+        },
         agents: { total: state.nodes.length, online, offline, unregistered },
         open_alerts: state.alerts.filter(a => a.state === 'open').length,
         alert_webhook: { pending: 0, retrying: 0, oldest_event_unix: null, configured: Boolean(state.notifications?.enabled && state.notifications?.url) },
         backup_dir: '/data/backups',
-        backups: state.backups ?? [],
+        backups,
       }
       return json(result)
+    }
+    if (p === '/system/storage/retention' && method === 'POST') {
+      const days = Number(body?.connection_retention_days)
+      if (!Number.isInteger(days) || days < 7 || days > 365) {
+        return fail('INVALID_REQUEST', '连接明细留存天数须在 7 至 365 天之间', 422)
+      }
+      const prevDays = state.connectionRetentionDays ?? 90
+      const beforeBytes = state.demoTrafficDbBytes ?? 4_718_592
+      const prevRows = state.demoTrafficConnCount ?? 12_480
+      const deleted = days < prevDays ? Math.round(prevRows * Math.min(0.65, (prevDays - days) / prevDays)) : 0
+      const afterRows = Math.max(0, prevRows - deleted)
+      const afterBytes = Math.max(1_048_576, beforeBytes - deleted * 256)
+      state.connectionRetentionDays = days
+      state.demoTrafficConnCount = afterRows
+      state.demoTrafficDbBytes = afterBytes
+      const result: Schema['StorageMaintenanceResult'] = {
+        connection_retention_days: days,
+        deleted_connections: deleted,
+        traffic_db_bytes_before: beforeBytes,
+        traffic_db_bytes_after: afterBytes,
+        control_db_bytes_after: 1_572_864,
+        compacted_at: new Date(now()).toISOString(),
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/system/storage/compact' && method === 'POST') {
+      const beforeBytes = state.demoTrafficDbBytes ?? 4_718_592
+      const afterBytes = Math.max(1_048_576, Math.round(beforeBytes * 0.92))
+      state.demoTrafficDbBytes = afterBytes
+      const result: Schema['StorageMaintenanceResult'] = {
+        connection_retention_days: state.connectionRetentionDays ?? 90,
+        deleted_connections: 120,
+        traffic_db_bytes_before: beforeBytes,
+        traffic_db_bytes_after: afterBytes,
+        control_db_bytes_after: 1_572_864,
+        compacted_at: new Date(now()).toISOString(),
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (p === '/settings/notifications' && method === 'GET') {
       return json(notificationView())
@@ -379,6 +431,18 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (body?.subscription_rule_preset === 'balanced' || body?.subscription_rule_preset === 'global' || body?.subscription_rule_preset === 'minimal') {
         next.subscription_rule_preset = body.subscription_rule_preset
       }
+      if (typeof body?.subscription_custom_rules === 'string') {
+        const lines = body.subscription_custom_rules.replaceAll('\r\n', '\n').split('\n').map((l: string) => l.trim()).filter(Boolean)
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i]
+          if (line.startsWith('#')) continue
+          const parts = line.split(',').map((x: string) => x.trim())
+          if (parts.length < 3 || parts.length > 4 || !['DOMAIN', 'DOMAIN-SUFFIX', 'DOMAIN-KEYWORD', 'IP-CIDR', 'IP-CIDR6', 'GEOIP'].includes(parts[0].toUpperCase())) {
+            return fail('INVALID_REQUEST', `第 ${i + 1} 行自定义规则格式无效`, 400)
+          }
+        }
+        next.subscription_custom_rules = lines.join('\n')
+      }
       next.source = 'panel'
       next.updated_at = new Date(now()).toISOString()
       state.notifications = next
@@ -400,7 +464,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.19.2', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.20.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -856,6 +920,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         singbox_url: `${base}/sing-box.json`,
         singbox_profile_url: `${base}/sing-box-profile.json`,
         v2ray_url: `${base}/v2ray.txt`,
+        portal_url: `${base}/portal`,
         nodes,
       } satisfies Schema['SubscriptionLink'])
     }
@@ -893,13 +958,16 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const queryString = params.size ? `?${params.toString()}` : ''
       const names = filtered.map(e => e.name)
       let content: string
+      const customRulesRaw = (state.notifications?.subscription_custom_rules ?? '').split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#'))
       if (fmt === 'clash.yaml') {
         const proxyLines = filtered.map(e => `  - name: "${e.name}"\n    type: ${e.protocol === 'shadowsocks' ? 'ss' : e.protocol}\n    server: ${e.server}\n    port: ${e.port}\n    password: "${secretVal}"\n    sni: ${e.sni || e.server}`).join('\n')
-        const ruleLines = rulePreset === 'global'
+        const customClash = customRulesRaw.map(r => `  - ${r.replace(/,PROXY\b/i, ',🚀 节点选择').replace(/,DIRECT\b/i, ',🎯 全球直连')}`).join('\n')
+        const baseRuleLines = rulePreset === 'global'
           ? '  - MATCH,🚀 节点选择'
           : rulePreset === 'minimal'
             ? '  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n  - MATCH,🚀 节点选择'
             : '  - DOMAIN-SUFFIX,local,DIRECT\n  - GEOIP,LAN,DIRECT,no-resolve\n  - GEOIP,CN,DIRECT,no-resolve\n  - MATCH,🚀 节点选择'
+        const ruleLines = customClash ? `${customClash}\n${baseRuleLines}` : baseRuleLines
         content = `mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nproxies:\n${proxyLines || '  []'}\nproxy-groups:\n  - name: 🚀 节点选择\n    type: select\n    proxies:\n      - ♻️ 自动选择\n${names.map(n => `      - "${n}"`).join('\n')}\n  - name: ♻️ 自动选择\n    type: url-test\n    url: https://www.gstatic.com/generate_204\n    interval: 300\n    proxies:\n${names.map(n => `      - "${n}"`).join('\n')}\nrules:\n${ruleLines}\n`
       } else if (fmt === 'sing-box-profile.json') {
         const outbounds = [

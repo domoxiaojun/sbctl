@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.19.2",
+    "version": "0.20.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -4401,6 +4401,88 @@
           }
         }
       }
+    },
+    "/api/v1/system/storage/retention": {
+      "post": {
+        "summary": "Update Connection Retention Days",
+        "operationId": "post__system__storage__retention",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StorageRetentionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageMaintenanceResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/storage/compact": {
+      "post": {
+        "summary": "Compact System Storage",
+        "operationId": "post__system__storage__compact",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageMaintenanceResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5575,6 +5657,17 @@
               }
             ],
             "title": "Singbox Profile Url"
+          },
+          "portal_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portal Url"
           }
         },
         "additionalProperties": false,
@@ -10554,6 +10647,18 @@
               "traffic_db_bytes": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "traffic_connections_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "connection_retention_days": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "backup_total_bytes": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
@@ -11279,6 +11384,9 @@
               "global",
               "minimal"
             ]
+          },
+          "subscription_custom_rules": {
+            "type": "string"
           }
         },
         "required": [
@@ -11341,6 +11449,10 @@
               "global",
               "minimal"
             ]
+          },
+          "subscription_custom_rules": {
+            "type": "string",
+            "maxLength": 8192
           }
         },
         "additionalProperties": false
@@ -11533,6 +11645,58 @@
         "required": [
           "node_id",
           "items"
+        ],
+        "additionalProperties": false
+      },
+      "StorageRetentionInput": {
+        "type": "object",
+        "properties": {
+          "connection_retention_days": {
+            "type": "integer",
+            "minimum": 7,
+            "maximum": 365
+          }
+        },
+        "required": [
+          "connection_retention_days"
+        ],
+        "additionalProperties": false
+      },
+      "StorageMaintenanceResult": {
+        "type": "object",
+        "properties": {
+          "connection_retention_days": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "deleted_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "traffic_db_bytes_before": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "traffic_db_bytes_after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "control_db_bytes_after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "compacted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "connection_retention_days",
+          "deleted_connections",
+          "traffic_db_bytes_before",
+          "traffic_db_bytes_after",
+          "control_db_bytes_after",
+          "compacted_at"
         ],
         "additionalProperties": false
       }

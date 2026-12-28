@@ -11,6 +11,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DataState, FilterSelect, KeyValue } from './common'
 import { RestartNodeButton } from './node-tasks'
+import { NodeUpgradeButton } from './node-upgrade-modal'
 import { formatTime } from '@/lib/format'
 import { nodeCheck } from '@/lib/node-check'
 import { nodeListSearch } from '@/lib/node-view'
@@ -167,6 +168,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         <Button variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}检查节点</Button>
         <Button variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步分组授权</Button>
         <Button variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '正在生成…' : '重签容器注册码'}</Button>
+        {currentNode && <NodeUpgradeButton node={currentNode} image={text(binding.image) || undefined} configDir={config.data.draft.config_dir} />}
         <RestartNodeButton config={config.data} />
       </div>
       {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '本次未创建授权任务，请核对分组成员和可授权入口。'}</p></div>}

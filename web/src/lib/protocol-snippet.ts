@@ -15,8 +15,11 @@ export type ScratchProtocolParams = {
   handshakeServer: string
   handshakePort: number
   ssMethod: '2022-blake3-aes-128-gcm' | '2022-blake3-aes-256-gcm'
+  tlsMode?: 'files' | 'acme'
   certPath: string
   keyPath: string
+  acmeEmail?: string
+  acmeDataDir?: string
   sni: string
   wsPath: string
   upMbps: number
@@ -61,6 +64,30 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
   const port = Math.min(65535, Math.max(1, Math.trunc(params.port || 443)))
   const notes: string[] = []
   let inbound: Record<string, unknown>
+
+  const buildTlsObject = (alpn?: string[]) => {
+    const domain = params.sni.trim() || 'node.example.com'
+    if (params.tlsMode === 'acme') {
+      return {
+        enabled: true,
+        ...(alpn ? { alpn } : {}),
+        server_name: domain,
+        acme: {
+          domain: [domain],
+          ...(params.acmeEmail?.trim() ? { email: params.acmeEmail.trim() } : {}),
+          data_directory: params.acmeDataDir?.trim() || '/etc/sing-box/acme',
+        },
+      }
+    }
+    return {
+      enabled: true,
+      ...(alpn ? { alpn } : {}),
+      ...(params.sni.trim() ? { server_name: params.sni.trim() } : {}),
+      certificate_path: params.certPath.trim() || '/etc/letsencrypt/live/example.com/fullchain.pem',
+      key_path: params.keyPath.trim() || '/etc/letsencrypt/live/example.com/privkey.pem',
+    }
+  }
+  const acmeHint = '已启用 sing-box 原生 ACME（Let\'s Encrypt 自动签发与续签）：请确保域名已解析到本节点并放行 TCP 80/443（或自行补充 dns01_challenge）。'
 
   switch (params.kind) {
     case 'vless_reality': {
@@ -116,15 +143,9 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         ...(params.upMbps > 0 ? { up_mbps: params.upMbps } : {}),
         ...(params.downMbps > 0 ? { down_mbps: params.downMbps } : {}),
         users: [{ name: 'local_user', password: randomPassword(24) }],
-        tls: {
-          enabled: true,
-          alpn: ['h3'],
-          ...(params.sni.trim() ? { server_name: params.sni.trim() } : {}),
-          certificate_path: params.certPath.trim() || '/etc/letsencrypt/live/example.com/fullchain.pem',
-          key_path: params.keyPath.trim() || '/etc/letsencrypt/live/example.com/privkey.pem',
-        },
+        tls: buildTlsObject(['h3']),
       }
-      notes.push('请确认证书与私钥路径已只读挂载到 sing-box 容器内；重启后主控自动发现，点「加入订阅」即可分发给用户。')
+      notes.push(params.tlsMode === 'acme' ? acmeHint : '请确认证书与私钥路径已只读挂载到 sing-box 容器内；重启后主控自动发现，点「加入订阅」即可分发给用户。')
       break
     }
     case 'tuic': {
@@ -135,15 +156,9 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen_port: port,
         congestion_control: 'bbr',
         users: [{ name: 'local_user', uuid: crypto.randomUUID(), password: randomPassword(24) }],
-        tls: {
-          enabled: true,
-          alpn: ['h3'],
-          ...(params.sni.trim() ? { server_name: params.sni.trim() } : {}),
-          certificate_path: params.certPath.trim() || '/etc/letsencrypt/live/example.com/fullchain.pem',
-          key_path: params.keyPath.trim() || '/etc/letsencrypt/live/example.com/privkey.pem',
-        },
+        tls: buildTlsObject(['h3']),
       }
-      notes.push('TUIC v5 使用 UDP 监听，请放行宿主机对应 UDP 端口。')
+      notes.push(params.tlsMode === 'acme' ? acmeHint : 'TUIC v5 使用 UDP 监听，请放行宿主机对应 UDP 端口。')
       break
     }
     case 'anytls': {
@@ -153,13 +168,9 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen,
         listen_port: port,
         users: [{ name: 'local_user', password: randomPassword(24) }],
-        tls: {
-          enabled: true,
-          ...(params.sni.trim() ? { server_name: params.sni.trim() } : {}),
-          certificate_path: params.certPath.trim() || '/etc/letsencrypt/live/example.com/fullchain.pem',
-          key_path: params.keyPath.trim() || '/etc/letsencrypt/live/example.com/privkey.pem',
-        },
+        tls: buildTlsObject(),
       }
+      if (params.tlsMode === 'acme') notes.push(acmeHint)
       break
     }
     case 'trojan': {
@@ -169,13 +180,9 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen,
         listen_port: port,
         users: [{ name: 'local_user', password: randomPassword(24) }],
-        tls: {
-          enabled: true,
-          ...(params.sni.trim() ? { server_name: params.sni.trim() } : {}),
-          certificate_path: params.certPath.trim() || '/etc/letsencrypt/live/example.com/fullchain.pem',
-          key_path: params.keyPath.trim() || '/etc/letsencrypt/live/example.com/privkey.pem',
-        },
+        tls: buildTlsObject(),
       }
+      if (params.tlsMode === 'acme') notes.push(acmeHint)
       break
     }
     case 'vmess': {
@@ -186,17 +193,11 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen_port: port,
         users: [{ name: 'local_user', uuid: crypto.randomUUID(), alterId: 0 }],
         transport: { type: 'ws', path: params.wsPath.trim() || '/ws' },
-        ...(params.certPath.trim() && params.keyPath.trim()
-          ? {
-            tls: {
-              enabled: true,
-              ...(params.sni.trim() ? { server_name: params.sni.trim() } : {}),
-              certificate_path: params.certPath.trim(),
-              key_path: params.keyPath.trim(),
-            },
-          }
+        ...(params.tlsMode === 'acme' || (params.certPath.trim() && params.keyPath.trim())
+          ? { tls: buildTlsObject() }
           : {}),
       }
+      if (params.tlsMode === 'acme') notes.push(acmeHint)
       break
     }
   }

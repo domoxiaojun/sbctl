@@ -569,6 +569,7 @@ type publishSharedContext struct {
 	routes        map[string]M
 	namingMode    string
 	rulePreset    string
+	customRules   string
 	nodeEndpoints map[string][]M
 }
 
@@ -590,6 +591,7 @@ func loadPublishSharedContext(d *DB) *publishSharedContext {
 		routes:        routes,
 		namingMode:    subscriptionNamingMode(d),
 		rulePreset:    subscriptionRulePreset(d),
+		customRules:   subscriptionCustomRules(d),
 		nodeEndpoints: map[string][]M{},
 	}
 }
@@ -620,7 +622,7 @@ func (c *Control) preparePublishUserOutsideTx(d *DB, u M, live M, ctx *publishSh
 	if len(eps) == 0 {
 		return nil
 	}
-	files, entries := renderSubscriptions(eps, ctx.rulePreset)
+	files, entries := renderSubscriptions(eps, ctx.rulePreset, ctx.customRules)
 	filesDigest := digest(M{"files": files})
 	rev := integer(u["publish_revision"])
 	liveRev := integer(live["revision"])
@@ -695,10 +697,14 @@ func (c *Control) publishUserWithBatchContext(d *DB, u M, batch *PublicIndexBatc
 			c.withdrawPublicationWithBatch(d, uid, u, live, batch)
 			return nil
 		}
-		files, entries = renderSubscriptions(eps, ctx.rulePreset)
+		files, entries = renderSubscriptions(eps, ctx.rulePreset, ctx.customRules)
 		filesDigest = digest(M{"files": files})
 	}
-	mgmt := d.One("SELECT expires_at,quota_limit_bytes FROM user_management WHERE user_id=?", uid)
+	mgmt := d.One("SELECT expires_at,quota_limit_bytes,quota_reset_day FROM user_management WHERE user_id=?", uid)
+	portalMeta := M{
+		"name":      str(u["display_name"]),
+		"reset_day": integer(mgmt["quota_reset_day"]),
+	}
 	var qView UserQuotaView
 	totalsOK := false
 	if len(usage) > 0 && usage[0] != nil {
@@ -755,14 +761,25 @@ func (c *Control) publishUserWithBatchContext(d *DB, u M, batch *PublicIndexBatc
 		d.Exec("UPDATE subscriptions SET state='published',publish_revision=? WHERE user_id=?", rev, uid)
 		putMeta(d, "publication:"+uid, filesDigest)
 		putMeta(d, "userinfo_sync:"+uid, now())
-		stage = func() { batch.StageSet(tokenHash, rev, files, userinfo) }
+		stage = func() { batch.StageSet(tokenHash, rev, files, userinfo, portalMeta) }
 	} else {
 		if str(prev) != filesDigest {
 			putMeta(d, "publication:"+uid, filesDigest)
 		}
-		if shouldSyncUserinfo(d, uid, str(live["userinfo"]), userinfo) {
+		syncUI := shouldSyncUserinfo(d, uid, str(live["userinfo"]), userinfo)
+		syncPortal := digest(live["portal"]) != digest(portalMeta)
+		if syncUI {
 			putMeta(d, "userinfo_sync:"+uid, now())
-			stage = func() { batch.StageUserinfo(tokenHash, userinfo) }
+		}
+		if syncUI || syncPortal {
+			stage = func() {
+				if syncUI {
+					batch.StageUserinfo(tokenHash, userinfo)
+				}
+				if syncPortal {
+					batch.StagePortal(tokenHash, portalMeta)
+				}
+			}
 		}
 	}
 	d.Exec("UPDATE users SET status='active' WHERE id=? AND status='provisioning'", uid)

@@ -28,8 +28,11 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
   const [handshakePort, setHandshakePort] = useState(443)
   const [ssMethod, setSsMethod] = useState<'2022-blake3-aes-128-gcm' | '2022-blake3-aes-256-gcm'>('2022-blake3-aes-128-gcm')
   const [sni, setSni] = useState(defaultHost)
-  const [certPath, setCertPath] = useState('/etc/letsencrypt/live/example.com/fullchain.pem')
-  const [keyPath, setKeyPath] = useState('/etc/letsencrypt/live/example.com/privkey.pem')
+  const [tlsMode, setTlsMode] = useState<'files' | 'acme'>('files')
+  const [certPath, setCertPath] = useState('/etc/sing-box/fullchain.pem')
+  const [keyPath, setKeyPath] = useState('/etc/sing-box/privkey.pem')
+  const [acmeEmail, setAcmeEmail] = useState('')
+  const [acmeDataDir, setAcmeDataDir] = useState('/etc/sing-box/acme')
   const [wsPath, setWsPath] = useState('/ws')
   const [upMbps, setUpMbps] = useState(100)
   const [downMbps, setDownMbps] = useState(100)
@@ -48,14 +51,17 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
       handshakeServer,
       handshakePort,
       ssMethod,
+      tlsMode,
       certPath,
       keyPath,
+      acmeEmail,
+      acmeDataDir,
       sni,
       wsPath,
       upMbps,
       downMbps,
     })
-  }, [kind, tag, listen, port, handshakeServer, handshakePort, ssMethod, certPath, keyPath, sni, wsPath, upMbps, downMbps, nonce])
+  }, [kind, tag, listen, port, handshakeServer, handshakePort, ssMethod, tlsMode, certPath, keyPath, acmeEmail, acmeDataDir, sni, wsPath, upMbps, downMbps, nonce])
 
   const handleKindChange = (next: string) => {
     const k = next as ScratchProtocolKind
@@ -154,17 +160,44 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
         {option.needsCert && (
           <>
             <div className="field sm:col-span-2">
-              <Label htmlFor={`${id}-scratch-sni`}>TLS 域名 SNI（可选）</Label>
+              <Label>TLS 证书管理方式</Label>
+              <Segmented
+                block
+                value={tlsMode}
+                onChange={v => setTlsMode(v as 'files' | 'acme')}
+                options={[
+                  { label: '挂载证书文件路径', value: 'files' },
+                  { label: 'sing-box 原生 ACME 自动签发续签', value: 'acme' },
+                ]}
+              />
+            </div>
+            <div className="field sm:col-span-2">
+              <Label htmlFor={`${id}-scratch-sni`}>TLS 域名 SNI{tlsMode === 'acme' ? '（必填，用于 ACME 签发）' : '（可选）'}</Label>
               <Input id={`${id}-scratch-sni`} value={sni} onChange={e => setSni(e.target.value)} placeholder="hk.example.com" />
             </div>
-            <div className="field">
-              <Label htmlFor={`${id}-scratch-cert`}>容器内证书路径</Label>
-              <Input id={`${id}-scratch-cert`} value={certPath} onChange={e => setCertPath(e.target.value)} className="font-mono text-xs" />
-            </div>
-            <div className="field">
-              <Label htmlFor={`${id}-scratch-key`}>容器内私钥路径</Label>
-              <Input id={`${id}-scratch-key`} value={keyPath} onChange={e => setKeyPath(e.target.value)} className="font-mono text-xs" />
-            </div>
+            {tlsMode === 'acme' ? (
+              <>
+                <div className="field">
+                  <Label htmlFor={`${id}-acme-email`}>ACME 通知邮箱（可选）</Label>
+                  <Input id={`${id}-acme-email`} value={acmeEmail} onChange={e => setAcmeEmail(e.target.value)} placeholder="ops@example.com" />
+                </div>
+                <div className="field">
+                  <Label htmlFor={`${id}-acme-dir`}>ACME 证书存储目录</Label>
+                  <Input id={`${id}-acme-dir`} value={acmeDataDir} onChange={e => setAcmeDataDir(e.target.value)} className="font-mono text-xs" />
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="field">
+                  <Label htmlFor={`${id}-scratch-cert`}>容器内证书路径</Label>
+                  <Input id={`${id}-scratch-cert`} value={certPath} onChange={e => setCertPath(e.target.value)} className="font-mono text-xs" />
+                </div>
+                <div className="field">
+                  <Label htmlFor={`${id}-scratch-key`}>容器内私钥路径</Label>
+                  <Input id={`${id}-scratch-key`} value={keyPath} onChange={e => setKeyPath(e.target.value)} className="font-mono text-xs" />
+                </div>
+              </>
+            )}
           </>
         )}
       </div>

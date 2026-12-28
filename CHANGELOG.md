@@ -6,6 +6,30 @@
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+### Added
+- **用户只读自助订阅门户（`GET /s/{token}/portal`）**：
+  - 在独立公开订阅面新增零外链、自适应明暗主题的只读状态与下载页，直接基于 `PublicStore` 中的 `userinfo`、`portal` 元数据与内部 `_meta.json` 渲染，零主控库耦合且禁用/轮换后即时失效，严格拦截爬虫并受内联 CSP 保护。
+  - 用户可自助查看剩余流量进度条、账号到期时间与月度重置日、按地区/协议/IPv4-IPv6 实时筛选子订阅、一键复制各客户端链接或拉起 Clash / Mihomo / sing-box / Shadowrocket / Surge。
+  - `SubscriptionLink` 新增 `portal_url`，用户访问与交付页新增「复制门户链接 / 打开」快捷条。
+- **自定义订阅分流规则模板（Clash & sing-box 同步编译）**：
+  - `NotificationSettings` 新增 `subscription_custom_rules`，支持 `DOMAIN`、`DOMAIN-SUFFIX`、`DOMAIN-KEYWORD`、`IP-CIDR`、`IP-CIDR6`、`GEOIP` 指令与 `PROXY / DIRECT / REJECT` 目标，经严格语法与 CIDR 校验后同步编入 `clash.yaml` 与 `sing-box-profile.json` 优先匹配，保存后自动刷新全量活跃用户订阅。
+  - 「系统与安全 → 通知与订阅」内置快捷插入模板（AI 服务走代理、流媒体走代理、内网直连、广告拦截）。
+- **节点可视化出站与分流管理（`可视化分流` 标签页）**：
+  - 在「节点详情 → 配置与协议 → 配置片段」新增与 JSON 源码双向同步的可视化分流编排器，自动列出节点全部出站与入站标签，支持可视化设置默认出站（`route.final`）、增删改排分流规则优先级、快捷场景预设（入口绑定出站、AI 流量分流、私有 IP 直连、广告拦截），无损保留高级字段并经 `sing-box check` 预检原子生效。
+- **TLS ACME 自动续签助手与节点镜像安全升级引导**：
+  - 节点运行态升级为 `NodeTlsPanel`，在证书临期、过期或域名不匹配时提供一键定位修复引导，并内置 `acme.sh` 续签重载命令与 `sing-box` 原生 `tls.acme` 自动续签配置片段；协议「从零生成」向导同步支持选择 `sing-box` 原生 ACME 模式。
+  - 节点配置页新增「升级节点镜像」安全升级弹窗，自动生成带 `config.json` 备份与容器健康核验的一键升级命令。
+- **流量库存储可观测、可配留存期与一键空间压缩**：
+  - `GET /api/v1/system/health` 的 `storage` 新增 `traffic_connections_count`、`connection_retention_days` 与 `backup_total_bytes`；后台留存清理循环支持动态读取面板配置的留存天数无需重启容器。
+  - 新增 `POST /api/v1/system/storage/retention`（7–365 天）与 `POST /api/v1/system/storage/compact` 幂等接口，并在「系统与安全 → 运行状态」集成留存期切换与一键清理压缩控件。
+
+### Changed
+- **前后端热点大文件模块化治理**：
+  - 后端拆分 `control_agent.go`（→ `control_agent_hub.go` + `control_agent.go`）与 `subscriptions.go`（→ `subscriptions_store.go` + `subscriptions_portal.go` + `subscriptions.go`）。
+  - 前端拆分 `routes/nodes.tsx`（抽离 `node-tls-panel.tsx`、`node-group-manager.tsx`、`node-ledger-recovery.tsx`）与 `routes/users.tsx`（抽离 `user-endpoints-panel.tsx`），单文件体积显著收敛。
+
 ## [0.19.2] - 2026-12-26
 
 ### Fixed

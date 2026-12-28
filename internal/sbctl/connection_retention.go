@@ -21,6 +21,10 @@ func (t Traffic) pruneConnectionHistory(days int, at time.Time) {
 }
 
 func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) {
+	_ = t.pruneConnectionHistoryWithCapCount(days, maxRows, at)
+}
+
+func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.Time) int64 {
 	cutoff := connectionTime(connectionCutoff(days, at))
 	purgeCachedConnectionGroups(t.Path, connectionCutoff(days, at))
 	var totalDeleted int64
@@ -95,11 +99,25 @@ func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) 
 			}
 		}
 	}
-	_ = totalDeleted
 	incrementalVacuum(t.Path, 2048)
+	return totalDeleted
 }
 func (t Traffic) setConnectionRetention(days int) {
 	transaction(t.Path, true, func(d *DB) { putMeta(d, "connection-retention-days", strconv.Itoa(days)) })
+}
+func (t Traffic) readConnectionRetentionDays(fallback int) int {
+	out := fallback
+	_ = Attempt(func() {
+		if !exists(t.Path) {
+			return
+		}
+		transaction(t.Path, false, func(d *DB) {
+			if n, err := strconv.Atoi(str(d.Value("SELECT value FROM meta WHERE key='connection-retention-days'"))); err == nil && n >= 7 && n <= 365 {
+				out = n
+			}
+		})
+	})
+	return out
 }
 func (t Traffic) maintainConnectionRetention(ctx context.Context, days int, maxRows ...int) {
 	capRows := 0
@@ -107,7 +125,8 @@ func (t Traffic) maintainConnectionRetention(ctx context.Context, days int, maxR
 		capRows = maxRows[0]
 	}
 	for ctx.Err() == nil {
-		if err := Attempt(func() { t.pruneConnectionHistoryWithCap(days, capRows, time.Now()) }); err != nil {
+		effectiveDays := t.readConnectionRetentionDays(days)
+		if err := Attempt(func() { t.pruneConnectionHistoryWithCap(effectiveDays, capRows, time.Now()) }); err != nil {
 			logInternalError("connection_retention", err)
 		}
 		if stopped(ctx, 10*time.Minute) {
