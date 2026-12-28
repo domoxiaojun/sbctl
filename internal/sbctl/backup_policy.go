@@ -267,6 +267,9 @@ func (c *Control) runScheduledBackup() {
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key='controller-backup:auto'")
 		audit(d, "system", "auto_controller_backup", "controller", "定时自动创建主控一致性备份 "+filepath.Base(dir))
 	})
+	if err == nil && dir != "" {
+		c.pushBackupToRemoteAsync(filepath.Base(dir))
+	}
 }
 
 func (c *Control) StreamBackupArchive(w http.ResponseWriter, name string) {

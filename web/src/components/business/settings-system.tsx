@@ -6,6 +6,8 @@ import { Clock, Database, Download, HardDriveDownload, Info, RefreshCw, ShieldCh
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
+import { NodeFailoverCard } from '@/components/business/node-failover-card'
+import { RemoteBackupCard } from '@/components/business/remote-backup-card'
 import { SystemUpgradePanel } from '@/components/business/system-upgrade-panel'
 import { formatBytes, formatTime } from '@/lib/format'
 import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
@@ -262,8 +264,11 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
         </div>
       )}
     </section>
-    {view === 'health' && <SystemUpgradePanel />}
-    </> : <section className="panel" aria-label="主控一致性备份">
+    {view === 'health' && <>
+      <SystemUpgradePanel />
+      <NodeFailoverCard />
+    </>}
+    </> : <><section className="panel" aria-label="主控一致性备份">
       <SettingsHeader title="主控一致性备份" description="只创建双库快照和加密清单，不执行恢复验证。"
         action={<Button type="primary" icon={<HardDriveDownload size={15} />} disabled={locked || busy} loading={busy}
           onClick={() => { if (!locked && !busy) backup.mutate() }}>
@@ -438,6 +443,8 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
         </>}
         <p className="flex items-start gap-2 text-xs text-muted-foreground"><Info size={14} className="shrink-0" />恢复时需要另行保管的主密钥。请在隔离环境验证，勿覆盖正在使用的数据目录。</p>
       </div>}
-    </section>}
+    </section>
+    <RemoteBackupCard />
+    </>}
   </>
 }

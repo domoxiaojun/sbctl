@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-28
+
+### Added
+- **Telegram 深度运维推送中心与每日舰队简报（直填 Bot Token · HTML 富文本 · 细粒度事件开关）**：
+  - `POST /api/v1/settings/notifications` 支持直接粘贴 Telegram `bot_token`（自动标准化为加密存储的 `https://api.telegram.org/bot<TOKEN>/sendMessage`，保留自定义反代地址支持），新增细粒度推送开关 `notify_events`（`alerts` / `failover` / `backups` / `upgrades` / `digest`）及每日运维简报推送时间（`digest_hour` / `digest_timezone`）。
+  - 全面升级 Telegram 告警与运维通知模板为结构化 HTML（`parse_mode: "HTML"`），包含 🚨/✅ 状态标识、真实告警标题与详细描述；后台 `Worker` 按设定小时定时汇总舰队在线率、24h 流量、活跃连接、待处理告警、隔离节点与备份健康并推送每日运维简报，同时支持 `POST /api/v1/settings/notifications/digest` 随时手动推送。
+  - 版本雷达检测到新稳定版时自动向 Telegram 推送一次版本升级提醒（按版本去重），触发主控升级后同步发送升级回执通知。
+- **全自动异地容灾备份（Telegram 文件推送 / WebDAV / S3 & Cloudflare R2 · 零新增依赖）**：
+  - 新增 `GET/POST /api/v1/system/backup/remote` 与 `POST /api/v1/system/backup/remote/sync`，纯 Go 实现加密备份快照（`.tar.gz`）向 **Telegram**（`sendDocument` `multipart/form-data`，支持零重复配置直接复用通知通道 Bot & Chat ID，内置 49 MiB 上限保护）、**WebDAV**（HTTPS `PUT` + Basic Auth + `keep_remote` 自动轮转清理）及 **S3 / Cloudflare R2 / MinIO**（纯 Go `AWS4-HMAC-SHA256` SigV4 签名 `PUT` 与远端轮转清理）的推送。
+  - 开启 `auto_push` 后，每次手动创建或定时自动备份完成时在后台异步推送到异地存储，失败自动写入 `controller-backup:remote` 告警并推送通知。
+- **故障节点自动订阅摘除与恢复自愈（高可用 HA）**：
+  - 新增 `GET/POST /api/v1/settings/failover` 与 `POST /api/v1/nodes/{id}/failover/clear`，节点视图新增 `failover_isolated` / `failover_reason` / `failover_since` 状态。
+  - 开启后，当节点连续入口巡检不可达达到阈值（2–5 次）或 Agent 心跳离线超时（5–60 分钟）时，自动将该节点从用户已发布订阅中暂摘（**不吊销节点上已有用户凭据**）并推送 Telegram 故障摘除通知；待巡检或心跳恢复后自动放回订阅并推送自愈通知，也支持在节点列表、节点详情与「系统与安全 → 运行状态」一键手动放回。
+- **本地密码迁移 24h / 7d 活跃度观测与订阅节点智能排序**：
+  - `GET /api/v1/nodes/{id}/config` 的 `local_entries` 结合 `traffic.db` 历史账本自动附加 `bytes_24h`、`bytes_7d`、`last_seen_at` 与 `activity_state`（`active` / `idle` / `unknown`），在协议入口详情与「本地密码升级为用户级」弹窗直观标出「活跃」与「近 7 天无流量 · 可安全清理」，助力无痛下线旧密码。
+  - `NotificationSettings` 新增 `subscription_node_order`（`default` / `region` / `latency`），支持按地区或最新巡检延迟自动排序客户端订阅节点；`PublicStore` 元数据 `_meta.json` 同步写入各节点延迟并在自助订阅门户 `/s/{token}/portal` 展示参考延迟（ms）。
+
 ## [0.22.0] - 2026-12-28
 
 ### Added

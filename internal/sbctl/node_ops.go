@@ -512,6 +512,7 @@ func (c *Control) ProbeNodeEndpoints(actor, key, id string) M {
 			c.remember(d, actor, key, path, reqBody, out, 200, false)
 			audit(d, actor, "probe_node_endpoints", id, fmt.Sprintf("巡检节点协议入口连通性：%s", out["status"]))
 		})
+		c.reconcileNodeFailover()
 	})
 	return out
 }
@@ -524,6 +525,7 @@ func (c *Control) autoProbeNodeEndpoints(id string) M {
 		}
 		recordEndpointProbeResult(d, id, out)
 	})
+	c.reconcileNodeFailover()
 	return out
 }
 

@@ -200,8 +200,8 @@ func (c *Control) DisableNode(actor, key, id string, req NodeDisableInput) M {
 		}
 		var opIDs []string
 		affected, opIDs = drainNodeCredentials(d, id, str(n["name"]), integer(n["revision"]))
-		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key IN (?,?)", "telemetry:"+id, "endpoint-probe:"+id)
-		d.Exec("DELETE FROM meta WHERE key=?", "endpoint-probe-fail-streak:"+id)
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key IN (?,?,?)", "telemetry:"+id, "endpoint-probe:"+id, "controller-failover:"+id)
+		d.Exec("DELETE FROM meta WHERE key IN (?,?)", "endpoint-probe-fail-streak:"+id, failoverIsolatedMetaPrefix+id)
 		nextVer := *req.Version + 1
 		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,?,'{}') ON CONFLICT(node_id) DO UPDATE SET version=excluded.version", id, nextVer)
 		out = M{"saved": true, "version": nextVer, "revoked_users": len(affected), "reconciled_users": 0, "operation_ids": opIDs}
@@ -358,7 +358,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM agents WHERE node_id=?", id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE node_id=? AND state<>'resolved'", id)
 		d.Exec("UPDATE alerts SET node_id=NULL WHERE node_id=?", id)
-		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "endpoint-probe:"+id, "endpoint-probe-fail-streak:"+id)
+		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "endpoint-probe:"+id, "endpoint-probe-fail-streak:"+id, failoverIsolatedMetaPrefix+id)
 		d.Exec("DELETE FROM nodes WHERE id=?", id)
 		out = M{"deleted": true, "node_id": id}
 		c.remember(d, actor, key, path, req, out, 200, false)

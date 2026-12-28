@@ -11,13 +11,48 @@ type DemoNotificationState = {
   url: string
   chat_id: string
   secret: string
+  notify_events: Schema['NotificationEventPreferences']
+  digest_hour: number
+  digest_timezone: string
+  last_digest_at: string | null
   subscription_naming: 'node_id' | 'node_name'
   subscription_rule_preset: 'balanced' | 'global' | 'minimal'
+  subscription_node_order: 'default' | 'region' | 'latency'
   subscription_custom_rules: string
   updated_at: string | null
 }
+type DemoRemoteBackupState = {
+  enabled: boolean
+  provider: 'none' | 'telegram' | 'webdav' | 's3'
+  auto_push: boolean
+  use_notification_telegram: boolean
+  telegram_token: string
+  telegram_chat_id: string
+  webdav_url: string
+  webdav_username: string
+  webdav_password: string
+  s3_endpoint: string
+  s3_region: string
+  s3_bucket: string
+  s3_prefix: string
+  s3_access_key: string
+  s3_secret_key: string
+  keep_remote: number
+  last_sync_at: string | null
+  last_sync_snapshot: string
+  last_sync_status: '' | 'ok' | 'failed'
+  last_sync_error: string
+  updated_at: string | null
+}
+type DemoFailoverState = {
+  enabled: boolean
+  probe_fail_threshold: number
+  agent_offline_minutes: number
+  isolated: Record<string, Schema['NodeFailoverState']>
+  updated_at: string | null
+}
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; backupPolicy?: Schema['BackupPolicy']; verifiedRecovery?: { backup_at: string; verified_at: string; snapshot: string } | null; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number; upgradePolicy?: Schema['UpgradePolicy']; agentAccess?: { auto_allow_registered_nodes: boolean; extra_cidrs: string[]; updated_at: string | null }; userPlans?: Schema['UserPlan'][]; globalAudit?: Schema['AuditEntry'][] } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; remoteBackup?: DemoRemoteBackupState; failover?: DemoFailoverState; backups?: Schema['SystemBackupItem'][]; backupPolicy?: Schema['BackupPolicy']; verifiedRecovery?: { backup_at: string; verified_at: string; snapshot: string } | null; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number; upgradePolicy?: Schema['UpgradePolicy']; agentAccess?: { auto_allow_registered_nodes: boolean; extra_cidrs: string[]; updated_at: string | null }; userPlans?: Schema['UserPlan'][]; globalAudit?: Schema['AuditEntry'][] } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -141,9 +176,90 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const n of state.nodes) {n.enabled??=true;n.managed_endpoints??=n.inbounds.filter(i=>i.active && ['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol)).map(i=>({inbound_id:i.inbound_id||`inb_${n.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,port:i.port,server:n.public_host,sni:n.public_host,retiring:false,users_count:0}));n.config_event_seq??=0;n.config_semantic_hash??='';n.config_sync_state??='unknown';n.config_sync_at??=null;n.config_sync_error??=null;n.config_external_drift??=false;n.agent_state??='unregistered';n.agent_version??='';n.agent_last_seen??=null;n.live_fresh??=(n.agent_state==='online' && n.status==='online');n.live_sampled_at??=null;n.live_received_at??=null;n.outbounds??=[];n.outbound_upload_bytes??='0';n.outbound_download_bytes??='0';n.upload_bps??=0;n.download_bps??=0;n.active_connections??=0;n.billing??={quota_bytes:'0',used_bytes:'0',upload_bytes:'0',download_bytes:'0',interface_used_bytes:'0',used_percent:0,reset_day:1,accounting_mode:'both',warn_percent:80,source:'inbounds',cycle_timezone:'Asia/Singapore',auto_drain_percent:0,auto_drained:false,cycle_from:'2026-11-01',cycle_to:'2026-11-30',state:'unconfigured',completeness:'unavailable'};n.billing.interface_used_bytes??='0';n.billing.source??='inbounds';n.billing.cycle_timezone??='Asia/Singapore';n.billing.auto_drain_percent??=0;n.billing.auto_drained??=false}
   for (const u of state.users) {u.metadata_version??=0;u.archived??=false;u.archived_at??=null;u.expires_at??=null;u.quota_limit_bytes??='0';u.quota_reset_day??=0;u.quota_upload_bytes??='0';u.quota_download_bytes??='0';recomputeUserQuota(u);u.subscription_generation??=1;u.direct_grants??=[];u.active_endpoints??=(u.status==='disabled'?[]:resolveDemoEndpoints(u.group_ids,u.direct_grants))}
   refreshDemoNodeCounts()
-  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', subscription_naming: 'node_id', subscription_rule_preset: 'balanced', subscription_custom_rules: '', updated_at: null }
+  state.notifications ??= { enabled: false, source: 'none', format: 'telegram', url: '', chat_id: '', secret: '', notify_events: { alerts: true, failover: true, backups: true, upgrades: true, digest: false }, digest_hour: 9, digest_timezone: 'Asia/Shanghai', last_digest_at: null, subscription_naming: 'node_id', subscription_rule_preset: 'balanced', subscription_node_order: 'default', subscription_custom_rules: '', updated_at: null }
+  state.notifications.notify_events ??= { alerts: true, failover: true, backups: true, upgrades: true, digest: false }
+  state.notifications.digest_hour ??= 9
+  state.notifications.digest_timezone ??= 'Asia/Shanghai'
+  state.notifications.last_digest_at ??= null
   state.notifications.subscription_rule_preset ??= 'balanced'
+  state.notifications.subscription_node_order ??= 'default'
   state.notifications.subscription_custom_rules ??= ''
+  state.remoteBackup ??= {
+    enabled: false,
+    provider: 'none',
+    auto_push: true,
+    use_notification_telegram: true,
+    telegram_token: '',
+    telegram_chat_id: '',
+    webdav_url: '',
+    webdav_username: '',
+    webdav_password: '',
+    s3_endpoint: '',
+    s3_region: 'auto',
+    s3_bucket: '',
+    s3_prefix: 'sbctl-backups/',
+    s3_access_key: '',
+    s3_secret_key: '',
+    keep_remote: 14,
+    last_sync_at: null,
+    last_sync_snapshot: '',
+    last_sync_status: '',
+    last_sync_error: '',
+    updated_at: null,
+  }
+  state.failover ??= {
+    enabled: false,
+    probe_fail_threshold: 2,
+    agent_offline_minutes: 10,
+    isolated: {},
+    updated_at: null,
+  }
+  const syncDemoFailoverFlags = () => {
+    const iso = state.failover?.isolated ?? {}
+    for (const n of state.nodes) {
+      const rec = iso[n.id]
+      n.failover_isolated = Boolean(rec)
+      n.failover_reason = rec?.reason ?? ''
+      n.failover_since = rec?.isolated_at ?? null
+    }
+  }
+  syncDemoFailoverFlags()
+  const remoteBackupView = (): Schema['RemoteBackupSettings'] => {
+    const r = state.remoteBackup!
+    return {
+      enabled: r.enabled,
+      provider: r.provider,
+      auto_push: r.auto_push,
+      use_notification_telegram: r.use_notification_telegram,
+      has_telegram_token: !!r.telegram_token,
+      telegram_chat_id: r.telegram_chat_id,
+      webdav_url: r.webdav_url,
+      webdav_username: r.webdav_username,
+      has_webdav_password: !!r.webdav_password,
+      s3_endpoint: r.s3_endpoint,
+      s3_region: r.s3_region,
+      s3_bucket: r.s3_bucket,
+      s3_prefix: r.s3_prefix,
+      s3_access_key: r.s3_access_key,
+      has_s3_secret_key: !!r.s3_secret_key,
+      keep_remote: r.keep_remote,
+      last_sync_at: r.last_sync_at,
+      last_sync_snapshot: r.last_sync_snapshot,
+      last_sync_status: r.last_sync_status,
+      last_sync_error: r.last_sync_error,
+      updated_at: r.updated_at,
+    }
+  }
+  const failoverPolicyView = (): Schema['NodeFailoverPolicy'] => {
+    const f = state.failover!
+    return {
+      enabled: f.enabled,
+      probe_fail_threshold: f.probe_fail_threshold,
+      agent_offline_minutes: f.agent_offline_minutes,
+      isolated_nodes: Object.values(f.isolated).sort((a, b) => a.node_id.localeCompare(b.node_id)),
+      updated_at: f.updated_at,
+    }
+  }
   state.connectionRetentionDays ??= 90
   state.demoTrafficDbBytes ??= 4_718_592
   state.demoTrafficConnCount ??= 12_480
@@ -171,8 +287,13 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       has_url: !!n.url,
       chat_id: n.chat_id,
       has_secret: !!n.secret,
+      notify_events: n.notify_events ?? { alerts: true, failover: true, backups: true, upgrades: true, digest: false },
+      digest_hour: n.digest_hour ?? 9,
+      digest_timezone: n.digest_timezone || 'Asia/Shanghai',
+      last_digest_at: n.last_digest_at ?? null,
       subscription_naming: n.subscription_naming,
       subscription_rule_preset: n.subscription_rule_preset,
+      subscription_node_order: n.subscription_node_order ?? 'default',
       subscription_custom_rules: n.subscription_custom_rules ?? '',
       updated_at: n.updated_at,
     }
@@ -181,8 +302,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -361,7 +482,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.22.0',
+        version: '0.23.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -399,8 +520,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.22.0',
-        latest_version: '0.22.0',
+        current_version: '0.23.0',
+        latest_version: '0.23.0',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
         published_at: new Date(now() - 7200_000).toISOString(),
@@ -428,7 +549,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -587,7 +708,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -646,7 +767,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/settings/notifications' && method === 'POST') {
       const cur = state.notifications!
-      const next: DemoNotificationState = { ...cur }
+      const next: DemoNotificationState = { ...cur, notify_events: { ...(cur.notify_events ?? { alerts: true, failover: true, backups: true, upgrades: true, digest: false }) } }
       if (body?.format && ['json', 'telegram', 'slack', 'bark'].includes(body.format)) next.format = body.format
       if (body?.clear_url) next.url = ''
       else if (typeof body?.url === 'string' && body.url.trim()) {
@@ -656,13 +777,34 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
           if (parsed.protocol !== 'https:') return fail('INVALID_REQUEST', '告警通知 Webhook 必须使用有效的 HTTPS 地址', 400)
         } catch { return fail('INVALID_REQUEST', '告警通知 Webhook 必须使用有效的 HTTPS 地址', 400) }
         next.url = trimmed
+      } else if (typeof body?.bot_token === 'string' && body.bot_token.trim()) {
+        const tok = body.bot_token.trim()
+        if (!/^\d{5,}:[A-Za-z0-9_-]{20,}$/.test(tok)) return fail('INVALID_REQUEST', 'Telegram Bot Token 格式无效（应类似 123456789:AAH...）', 400)
+        next.format = 'telegram'
+        next.url = `https://api.telegram.org/bot${tok}/sendMessage`
       }
       if (typeof body?.chat_id === 'string') next.chat_id = body.chat_id.trim()
       if (body?.clear_secret) next.secret = ''
       else if (typeof body?.secret === 'string' && body.secret) next.secret = body.secret
+      if (body?.notify_events && typeof body.notify_events === 'object') {
+        next.notify_events = {
+          alerts: Boolean(body.notify_events.alerts),
+          failover: Boolean(body.notify_events.failover),
+          backups: Boolean(body.notify_events.backups),
+          upgrades: Boolean(body.notify_events.upgrades),
+          digest: Boolean(body.notify_events.digest),
+        }
+      }
+      if (typeof body?.digest_hour === 'number') {
+        if (!Number.isInteger(body.digest_hour) || body.digest_hour < 0 || body.digest_hour > 23) return fail('INVALID_REQUEST', '每日简报推送小时必须在 0 到 23 之间', 400)
+        next.digest_hour = body.digest_hour
+      }
+      if (typeof body?.digest_timezone === 'string' && body.digest_timezone.trim()) {
+        next.digest_timezone = body.digest_timezone.trim()
+      }
       if (typeof body?.enabled === 'boolean') next.enabled = body.enabled
       else if (body?.clear_url) next.enabled = false
-      else if (typeof body?.url === 'string' && body.url.trim()) next.enabled = true
+      else if ((typeof body?.url === 'string' && body.url.trim()) || (typeof body?.bot_token === 'string' && body.bot_token.trim())) next.enabled = true
       if (next.enabled && !next.url) return fail('INVALID_REQUEST', '请先填写有效的 HTTPS Webhook 地址再启用告警通知', 400)
       if (next.enabled && next.format === 'telegram' && !next.chat_id) return fail('INVALID_REQUEST', 'Telegram 通知必须填写 Chat ID', 400)
       if (body?.subscription_naming === 'node_id' || body?.subscription_naming === 'node_name') {
@@ -670,6 +812,9 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       if (body?.subscription_rule_preset === 'balanced' || body?.subscription_rule_preset === 'global' || body?.subscription_rule_preset === 'minimal') {
         next.subscription_rule_preset = body.subscription_rule_preset
+      }
+      if (body?.subscription_node_order === 'default' || body?.subscription_node_order === 'region' || body?.subscription_node_order === 'latency') {
+        next.subscription_node_order = body.subscription_node_order
       }
       if (typeof body?.subscription_custom_rules === 'string') {
         const lines = body.subscription_custom_rules.replaceAll('\r\n', '\n').split('\n').map((l: string) => l.trim()).filter(Boolean)
@@ -700,12 +845,149 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
+    if (p === '/settings/notifications/digest' && method === 'POST') {
+      const cur = state.notifications!
+      if (!cur.enabled || !cur.url) return fail('WEBHOOK_NOT_CONFIGURED', '请先启用并保存有效的 HTTPS 告警通知地址，再发送每日运维简报', 400)
+      const sentAt = new Date(now()).toISOString()
+      cur.last_digest_at = sentAt
+      const result: Schema['NotificationTestResult'] = {
+        delivered: true,
+        status_code: 200,
+        message: '每日运维简报已成功送达（HTTP 200 · 演示模式）',
+        tested_at: sentAt,
+      }
+      pushDemoAudit('admin', 'send_ops_digest', 'controller', '手动推送舰队运维简报')
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/system/backup/remote' && method === 'GET') {
+      return json(remoteBackupView())
+    }
+    if (p === '/system/backup/remote' && method === 'POST') {
+      const cur = state.remoteBackup!
+      const next: DemoRemoteBackupState = { ...cur }
+      const provider = (body?.provider ?? cur.provider) as DemoRemoteBackupState['provider']
+      if (!['none', 'telegram', 'webdav', 's3'].includes(provider)) return fail('INVALID_REQUEST', '不支持的异地备份目标类型', 422)
+      next.provider = provider
+      next.enabled = typeof body?.enabled === 'boolean' ? body.enabled && provider !== 'none' : provider !== 'none'
+      if (typeof body?.auto_push === 'boolean') next.auto_push = body.auto_push
+      if (typeof body?.use_notification_telegram === 'boolean') next.use_notification_telegram = body.use_notification_telegram
+      if (body?.clear_telegram_token) next.telegram_token = ''
+      else if (typeof body?.telegram_token === 'string' && body.telegram_token.trim()) next.telegram_token = body.telegram_token.trim()
+      if (typeof body?.telegram_chat_id === 'string') next.telegram_chat_id = body.telegram_chat_id.trim()
+      if (typeof body?.webdav_url === 'string') next.webdav_url = body.webdav_url.trim()
+      if (typeof body?.webdav_username === 'string') next.webdav_username = body.webdav_username.trim()
+      if (body?.clear_webdav_password) next.webdav_password = ''
+      else if (typeof body?.webdav_password === 'string' && body.webdav_password) next.webdav_password = body.webdav_password
+      if (typeof body?.s3_endpoint === 'string') next.s3_endpoint = body.s3_endpoint.trim()
+      if (typeof body?.s3_region === 'string') next.s3_region = body.s3_region.trim() || 'auto'
+      if (typeof body?.s3_bucket === 'string') next.s3_bucket = body.s3_bucket.trim()
+      if (typeof body?.s3_prefix === 'string') next.s3_prefix = body.s3_prefix.trim()
+      if (typeof body?.s3_access_key === 'string') next.s3_access_key = body.s3_access_key.trim()
+      if (body?.clear_s3_secret_key) next.s3_secret_key = ''
+      else if (typeof body?.s3_secret_key === 'string' && body.s3_secret_key) next.s3_secret_key = body.s3_secret_key
+      if (typeof body?.keep_remote === 'number') {
+        if (!Number.isInteger(body.keep_remote) || body.keep_remote < 0 || body.keep_remote > 60) return fail('INVALID_REQUEST', '远端保留份数必须在 0 到 60 之间', 422)
+        next.keep_remote = body.keep_remote
+      }
+      if (next.enabled) {
+        if (next.provider === 'telegram' && !next.use_notification_telegram && (!next.telegram_token || !next.telegram_chat_id)) {
+          return fail('INVALID_REQUEST', '独立 Telegram 文件备份需要填写 Bot Token 与 Chat ID', 422)
+        }
+        if (next.provider === 'webdav' && (!next.webdav_url.startsWith('https://'))) {
+          return fail('INVALID_REQUEST', 'WebDAV 备份地址必须是有效的 HTTPS URL', 422)
+        }
+        if (next.provider === 's3' && (!next.s3_endpoint.startsWith('https://') || !next.s3_bucket || !next.s3_access_key || !next.s3_secret_key)) {
+          return fail('INVALID_REQUEST', 'S3 / R2 备份需要有效的 HTTPS Endpoint、Bucket、Access Key 与 Secret Key', 422)
+        }
+      }
+      next.updated_at = new Date(now()).toISOString()
+      state.remoteBackup = next
+      pushDemoAudit('admin', 'update_remote_backup', 'controller', `更新异地容灾备份配置（目标=${next.provider}）`)
+      const result = remoteBackupView()
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/system/backup/remote/sync' && method === 'POST') {
+      const r = state.remoteBackup!
+      if (!r.enabled || r.provider === 'none') return fail('REMOTE_BACKUP_DISABLED', '请先启用并保存异地备份配置', 409)
+      if (r.provider === 'telegram' && r.use_notification_telegram && (!state.notifications?.enabled || state.notifications.format !== 'telegram' || !state.notifications.url)) {
+        return fail('REMOTE_BACKUP_NOT_READY', '当前已选择复用通知通道，请先在「通知与订阅」中配置并启用 Telegram 通知', 409)
+      }
+      const snap = (state.backups ?? []).find(b => !b.incomplete && (!body?.snapshot || b.name === body.snapshot)) ?? state.backups?.[0]
+      if (!snap) return fail('NOT_FOUND', '当前没有可推送的本地备份快照', 404)
+      const syncedAt = new Date(now()).toISOString()
+      const target = r.provider === 'telegram'
+        ? `telegram:${r.use_notification_telegram ? state.notifications?.chat_id : r.telegram_chat_id}`
+        : r.provider === 'webdav'
+          ? `${r.webdav_url.replace(/\/+$/, '')}/${snap.name}.tar.gz`
+          : `s3://${r.s3_bucket}/${(r.s3_prefix || '').replace(/^\/+/, '')}${snap.name}.tar.gz`
+      r.last_sync_at = syncedAt
+      r.last_sync_snapshot = snap.name
+      r.last_sync_status = 'ok'
+      r.last_sync_error = ''
+      pushDemoAudit('admin', 'sync_remote_backup', 'controller', `推送快照 ${snap.name} 至异地容灾（${r.provider}）`)
+      const result: Schema['RemoteBackupSyncResult'] = {
+        synced: true,
+        provider: r.provider,
+        snapshot: snap.name,
+        size_bytes: snap.size_bytes ?? 2_480_128,
+        remote_target: target,
+        synced_at: syncedAt,
+        message: `已将加密备份快照 ${snap.name}.tar.gz 推送至 ${r.provider.toUpperCase()}（演示模式）`,
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/settings/failover' && method === 'GET') {
+      syncDemoFailoverFlags()
+      return json(failoverPolicyView())
+    }
+    if (p === '/settings/failover' && method === 'POST') {
+      const probe = Number(body?.probe_fail_threshold ?? state.failover!.probe_fail_threshold)
+      const offline = Number(body?.agent_offline_minutes ?? state.failover!.agent_offline_minutes)
+      if (!Number.isInteger(probe) || probe < 2 || probe > 5) return fail('INVALID_REQUEST', '连续巡检失败阈值必须在 2 到 5 次之间', 422)
+      if (!Number.isInteger(offline) || offline < 0 || offline > 60) return fail('INVALID_REQUEST', 'Agent 失联超时分钟数必须在 0 到 60 之间', 422)
+      const enabled = Boolean(body?.enabled)
+      const nowIso = new Date(now()).toISOString()
+      state.failover!.enabled = enabled
+      state.failover!.probe_fail_threshold = probe
+      state.failover!.agent_offline_minutes = offline
+      state.failover!.updated_at = nowIso
+      if (!enabled) {
+        state.failover!.isolated = {}
+      } else {
+        for (const n of state.nodes) {
+          if (n.enabled && n.status === 'offline' && !state.failover!.isolated[n.id]) {
+            state.failover!.isolated[n.id] = {
+              node_id: n.id,
+              node_name: n.name,
+              reason: `连续 ${probe} 次入口巡检不可达且管理通道离线（自动摘除演示）`,
+              isolated_at: nowIso,
+            }
+          }
+        }
+      }
+      syncDemoFailoverFlags()
+      pushDemoAudit('admin', 'update_failover_policy', 'controller', `更新故障节点自动订阅隔离策略（启用=${enabled}，巡检阈值=${probe}次）`)
+      const result = failoverPolicyView()
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/failover\/clear$/.test(p)) {
+      const id = p.split('/')[2]
+      const node = state.nodes.find(n => n.id === id)
+      if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+      const had = Boolean(state.failover?.isolated?.[id])
+      if (state.failover?.isolated) delete state.failover.isolated[id]
+      syncDemoFailoverFlags()
+      const refreshed = had ? Math.max(1, node.users_count) : 0
+      pushDemoAudit('admin', 'clear_node_failover', id, `手动将节点 ${node.name} 放回用户订阅`)
+      const result: Schema['ClearNodeFailoverResult'] = { node_id: id, cleared: had, refreshed_users: refreshed }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
     if (p === '/system/backup' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.23.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)

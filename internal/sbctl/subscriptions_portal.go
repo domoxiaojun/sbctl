@@ -103,12 +103,16 @@ func renderSubscriptionPortalHTML(r *http.Request, tok string, meta M, entries [
 		if proto != "" {
 			protoSet[proto] = true
 		}
-		safeNodes = append(safeNodes, M{
+		nodeItem := M{
 			"name":     str(e["name"]),
 			"region":   reg,
 			"protocol": proto,
 			"stack":    strings.ToLower(str(e["address_family"])),
-		})
+		}
+		if e["latency_ms"] != nil {
+			nodeItem["latency_ms"] = integer(e["latency_ms"])
+		}
+		safeNodes = append(safeNodes, nodeItem)
 	}
 	regions := make([]string, 0, len(regionSet))
 	for k := range regionSet {
@@ -395,7 +399,8 @@ function render() {
   matched.forEach(n => {
     const sp = document.createElement('span');
     sp.className = 'tag';
-    sp.textContent = n.name + ' · ' + (n.protocol || '').toUpperCase();
+    const lat = typeof n.latency_ms === 'number' && n.latency_ms >= 0 ? ' · ' + n.latency_ms + ' ms' : '';
+    sp.textContent = n.name + ' · ' + (n.protocol || '').toUpperCase() + lat;
     tagWrap.appendChild(sp);
   });
 }

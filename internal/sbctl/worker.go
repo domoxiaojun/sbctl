@@ -359,6 +359,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	nextLeakCheckAt := time.Now().Add(2 * time.Minute)
 	nextBackupCheckAt := time.Now().Add(1 * time.Minute)
 	nextUpgradeCheckAt := time.Now().Add(3 * time.Minute)
+	nextDigestCheckAt := time.Now().Add(2 * time.Minute)
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -433,13 +434,20 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 			}
 			if !time.Now().Before(nextUpgradeCheckAt) {
 				nextUpgradeCheckAt = time.Now().Add(15 * time.Minute)
-				if w.Control.updaterConfigured() && !w.upgradeRunning.Swap(true) {
+				if !w.upgradeRunning.Swap(true) {
 					go func() {
 						defer w.upgradeRunning.Store(false)
 						defer recoverRuntimePanic("worker_auto_upgrade")
 						w.Control.maybeRunScheduledUpgrade()
 					}()
 				}
+			}
+			if !time.Now().Before(nextDigestCheckAt) {
+				nextDigestCheckAt = time.Now().Add(5 * time.Minute)
+				go func() {
+					defer recoverRuntimePanic("worker_daily_digest")
+					w.Control.maybeSendScheduledDigest(time.Now())
+				}()
 			}
 			if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
 				start(false, func() {
@@ -515,6 +523,7 @@ func reconcileSampledQuotaNotice(d *DB, user string, raw rawManagedTraffic) {
 
 func (w *Worker) Reconcile() {
 	c := w.Control
+	c.reconcileNodeFailover()
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	if totalsErr != nil {
 		logInternalError("reconcile_user_quota", totalsErr)
@@ -700,6 +709,8 @@ func (w *Worker) Reconcile() {
 					"group_nodes":  d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
 					"routes":       d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
 					"probes":       d.Rows("SELECT key,value FROM meta WHERE key >= 'inbound-probe:' AND key < 'inbound-probe;' ORDER BY key"),
+					"isolated":     sharedPubCtx.isolatedNodes,
+					"node_order":   sharedPubCtx.nodeOrder,
 					"naming_mode":  sharedPubCtx.namingMode,
 					"rule_preset":  sharedPubCtx.rulePreset,
 					"custom_rules": sharedPubCtx.customRules,

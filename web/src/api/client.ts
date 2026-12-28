@@ -22,6 +22,7 @@ function requestTimeoutMs(path: string): number {
   if (
     path === '/system/backup' ||
     path === '/system/backup/verify' ||
+    path === '/system/backup/remote/sync' ||
     path === '/system/upgrade' ||
     path === '/node-jobs' ||
     path.endsWith('/tls-check') ||
@@ -185,6 +186,12 @@ export const api = {
   updateBackupPolicy: (body: Schema['BackupPolicyInput'], key: string) => request<Schema['BackupPolicy']>('/system/backup/policy', 'POST', body, key),
   verifyBackup: (body: Schema['BackupVerifyInput'], key: string) => request<Schema['BackupVerifyResult']>('/system/backup/verify', 'POST', body, key),
   deleteBackup: (name: string) => request<Schema['DeleteBackupResult']>(`/system/backup/${encodeURIComponent(name)}`, 'DELETE'),
+  remoteBackupSettings: (signal?: AbortSignal) => request<Schema['RemoteBackupSettings']>('/system/backup/remote', 'GET', undefined, undefined, signal),
+  saveRemoteBackupSettings: (body: Schema['RemoteBackupSettingsInput'], key: string) => request<Schema['RemoteBackupSettings']>('/system/backup/remote', 'POST', body, key),
+  syncRemoteBackup: (body: Schema['RemoteBackupSyncInput'], key: string) => request<Schema['RemoteBackupSyncResult']>('/system/backup/remote/sync', 'POST', body, key),
+  failoverPolicy: (signal?: AbortSignal) => request<Schema['NodeFailoverPolicy']>('/settings/failover', 'GET', undefined, undefined, signal),
+  saveFailoverPolicy: (body: Schema['NodeFailoverPolicyInput'], key: string) => request<Schema['NodeFailoverPolicy']>('/settings/failover', 'POST', body, key),
+  clearNodeFailover: (nodeId: string, key: string) => request<Schema['ClearNodeFailoverResult']>(`/nodes/${encodeURIComponent(nodeId)}/failover/clear`, 'POST', {}, key),
   downloadBackup: async (name: string) => {
     const res = await transport(new Request(new URL(`/api/v1/system/backup/${encodeURIComponent(name)}/download`, location.origin), {
       method: 'GET',
@@ -210,6 +217,7 @@ export const api = {
   notificationSettings: (signal?: AbortSignal) => request<Schema['NotificationSettings']>('/settings/notifications', 'GET', undefined, undefined, signal),
   saveNotificationSettings: (body: Schema['NotificationSettingsInput'], key: string) => request<Schema['NotificationSettings']>('/settings/notifications', 'POST', body, key),
   testNotificationSettings: (key: string) => request<Schema['NotificationTestResult']>('/settings/notifications/test', 'POST', undefined, key),
+  sendNotificationDigest: (key: string) => request<Schema['NotificationTestResult']>('/settings/notifications/digest', 'POST', {}, key),
   agentAccessSettings: (signal?: AbortSignal) => request<Schema['AgentAccessSettings']>('/settings/agent-access', 'GET', undefined, undefined, signal),
   saveAgentAccessSettings: (body: Schema['AgentAccessSettingsInput'], key: string) => request<Schema['AgentAccessSettings']>('/settings/agent-access', 'POST', body, key),
   auditLog: (f: { q?: string; action?: string; actor?: string; page?: number; page_size?: number } = {}, signal?: AbortSignal) => request<Schema['AuditPage']>(`/audit${query(f)}`, 'GET', undefined, undefined, signal),

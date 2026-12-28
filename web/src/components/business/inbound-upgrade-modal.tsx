@@ -4,7 +4,7 @@ import { Alert, Button as AntButton, Checkbox, Input as AntInput, Modal, Select,
 import { ArrowUpRight, CheckCircle2, Copy, Download, LoaderCircle, Sparkles } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
-import { copyText } from '@/lib/format'
+import { copyText, formatBytes } from '@/lib/format'
 import { gibToQuotaBytes } from '@/lib/quota'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { toast } from '@/lib/toast'
@@ -416,6 +416,12 @@ export function InboundUpgradeModal({
                         <Tag className="!ml-2 !m-0" color={row.kind === 'single_password' ? 'orange' : row.kind === 'unnamed' ? 'default' : 'blue'}>
                           {row.kind === 'single_password' ? '单密码入口' : row.kind === 'unnamed' ? '未命名本地密码' : '具名本地用户'}
                         </Tag>
+                        {localEntries[idx]?.activity_state === 'active' && (
+                          <Tag className="!ml-1.5 !m-0" color="processing">近 24h {formatBytes(localEntries[idx].bytes_24h ?? '0')}</Tag>
+                        )}
+                        {localEntries[idx]?.activity_state === 'idle' && (
+                          <Tag className="!ml-1.5 !m-0" color="success">近 7 天无流量</Tag>
+                        )}
                       </Checkbox>
                       <Select
                         size="small"

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/netip"
@@ -443,20 +444,51 @@ func (c *Control) TriggerUpgrade(actor, key string, req TriggerUpgradeInput) M {
 			c.remember(d, actor, key, path, req, out, 200, false)
 			audit(d, actor, "trigger_controller_upgrade", "controller", fmt.Sprintf("触发自动升级至 %s（备份 %s，隔离校验=%v）", targetVer, snapshotName, verified))
 		})
+		c.notifyOpsEventAsync(
+			"upgrades",
+			fmt.Sprintf("🚀 主控已触发自动升级至 v%s", targetVer),
+			fmt.Sprintf("• 目标版本：<code>v%s</code>\n• 升级前备份：<code>%s</code>（隔离校验=%v）\n• 状态：已下发更新守护进程，健康检查失败将自动回滚", html.EscapeString(targetVer), html.EscapeString(snapshotName), verified),
+			fmt.Sprintf("主控已触发升级至 v%s，升级前备份 %s（校验=%v）", targetVer, snapshotName, verified),
+		)
 	})
 	return out
 }
 
+func (c *Control) notifyNewReleaseIfNeeded(info cachedReleaseInfo) {
+	if info.latestVersion == "" || !semverNewer(info.latestVersion, Version) {
+		return
+	}
+	shouldSend := false
+	_ = Attempt(func() {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if str(d.Value("SELECT value FROM meta WHERE key=?", lastReleaseAlertKey)) == info.latestVersion {
+				return
+			}
+			putMeta(d, lastReleaseAlertKey, info.latestVersion)
+			shouldSend = true
+		})
+	})
+	if shouldSend {
+		c.notifyOpsEventAsync(
+			"upgrades",
+			fmt.Sprintf("🆕 检测到 sbctl 新版本 v%s", info.latestVersion),
+			fmt.Sprintf("• 当前版本：<code>v%s</code> → 最新版：<code>v%s</code>\n• 发布页：%s", html.EscapeString(Version), html.EscapeString(info.latestVersion), html.EscapeString(info.releaseURL)),
+			fmt.Sprintf("检测到新版本 v%s（当前 v%s），可前往控制台「系统与安全 → 运行状态」一键升级。", info.latestVersion, Version),
+		)
+	}
+}
+
 func (c *Control) maybeRunScheduledUpgrade() {
-	if !c.updaterConfigured() {
+	info, _ := c.fetchLatestRelease(false)
+	if info.latestVersion == "" || !semverNewer(info.latestVersion, Version) {
+		return
+	}
+	c.notifyNewReleaseIfNeeded(info)
+	if !c.updaterConfigured() || info.controllerImage == "" {
 		return
 	}
 	policy := c.effectiveUpgradePolicy()
 	if !policy.Enabled {
-		return
-	}
-	info, _ := c.fetchLatestRelease(false)
-	if info.latestVersion == "" || info.controllerImage == "" || !semverNewer(info.latestVersion, Version) {
 		return
 	}
 	if policy.LastUpgradeTarget == info.latestVersion && policy.LastUpgradeStatus == "accepted" {

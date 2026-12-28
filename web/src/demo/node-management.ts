@@ -52,6 +52,10 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
           kind: name.startsWith('未命名') ? 'unnamed' : name === '单密码入口' ? 'single_password' : 'named',
           has_password: true,
           has_uuid: item.protocol === 'vless' || item.protocol === 'vmess' || item.protocol === 'tuic',
+          bytes_24h: idx === 0 ? '52428800' : '0',
+          bytes_7d: idx === 0 ? '419430400' : '0',
+          last_seen_at: idx === 0 ? new Date(Date.now() - 1800_000).toISOString() : null,
+          activity_state: idx === 0 ? 'active' : 'idle',
         }))
         const upgrade_capability: Schema['ProtocolItem']['upgrade_capability'] = item.upgrade_capability ?? (
           !item.enabled || item.protocol === 'direct' || item.retirement

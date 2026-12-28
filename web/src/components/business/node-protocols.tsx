@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { DataTable, type DisplayColumn } from './data-table'
 import { FilterSelect, Pagination } from './common'
-import { formatTime } from '@/lib/format'
+import { formatBytes, formatTime } from '@/lib/format'
 import { useNodeCommand } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 import { InboundUsersModal } from './inbound-users-modal'
@@ -262,7 +262,18 @@ export function NodeProtocols({ node }: { node: Node }) {
                 <span className="text-[11px] text-muted-foreground">来自节点 config.json</span>
               )}
             </div>
-            {selected.local_users && selected.local_users.length > 0 ? <div className="flex flex-wrap gap-1.5">
+            {selected.local_entries && selected.local_entries.length > 0 ? <ul className="space-y-1.5 text-xs">
+              {selected.local_entries.map(entry => <li key={`${entry.name}-${entry.index}`} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-muted/20 px-2.5 py-1.5">
+                <code className="font-medium text-foreground">{entry.name}</code>
+                {entry.activity_state === 'active' ? (
+                  <span className="text-[11px] text-primary tabular-nums">近 24h {formatBytes(entry.bytes_24h ?? '0')} · 7d {formatBytes(entry.bytes_7d ?? '0')}（活跃）</span>
+                ) : entry.activity_state === 'idle' ? (
+                  <span className="text-[11px] text-success">近 7 天无流量 · 可安全清理</span>
+                ) : (
+                  <span className="text-[11px] text-muted-foreground">暂无流量记录</span>
+                )}
+              </li>)}
+            </ul> : selected.local_users && selected.local_users.length > 0 ? <div className="flex flex-wrap gap-1.5">
               {selected.local_users.map(name => <code key={name} className="rounded border bg-muted/40 px-2 py-1 text-xs">{name}</code>)}
             </div> : <p className="text-xs text-muted-foreground">{selected.protocol === 'direct' ? '转发入口不含用户列表。' : '节点配置文件中未检测到本地用户。'}</p>}
           </div>

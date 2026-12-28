@@ -346,14 +346,18 @@ func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string, customRaw ...st
 func buildSubscriptionMetaIndex(entries []M) string {
 	meta := make([]M, 0, len(entries))
 	for _, e := range entries {
-		meta = append(meta, M{
+		item := M{
 			"name":           str(e["client_name"]),
 			"node_id":        str(e["node_id"]),
 			"node_name":      str(e["node_name"]),
 			"region":         strings.ToLower(str(e["region"])),
 			"protocol":       strings.ToLower(str(e["protocol"])),
 			"address_family": strings.ToLower(str(e["address_family"])),
-		})
+		}
+		if e["latency_ms"] != nil {
+			item["latency_ms"] = integer(e["latency_ms"])
+		}
+		meta = append(meta, item)
 	}
 	return string(canonical(meta))
 }

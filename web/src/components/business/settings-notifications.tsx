@@ -1,7 +1,7 @@
 import { useState } from 'react'
-import { Alert, Button, Input as AntInput, Segmented, Space, Switch, Tag } from 'antd'
+import { Alert, Button, Checkbox, Input as AntInput, Segmented, Select, Space, Switch, Tag } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Send } from 'lucide-react'
+import { CalendarClock, Send } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Label } from '@/components/ui/label'
@@ -11,6 +11,20 @@ import { formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 type RulePreset = NonNullable<Schema['NotificationSettings']['subscription_rule_preset']>
+type NodeOrder = NonNullable<Schema['NotificationSettings']['subscription_node_order']>
+
+const DEFAULT_EVENTS: Schema['NotificationEventPreferences'] = {
+  alerts: true,
+  failover: true,
+  backups: true,
+  upgrades: true,
+  digest: false,
+}
+
+const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
+  value: h,
+  label: `${String(h).padStart(2, '0')}:00`,
+}))
 
 const RULE_PRESET_DESCS: Record<RulePreset, string> = {
   balanced: '推荐默认：局域网 / 本地域名 / 中国大陆 IP 直连，其余流量走自动测速与节点选择策略组，内置防 DNS 污染配置。',
@@ -22,13 +36,17 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const client = useQueryClient()
   const [enabled, setEnabled] = useState(data.enabled)
   const [format, setFormat] = useState<Schema['NotificationSettings']['format']>(data.format)
+  const [botTokenInput, setBotTokenInput] = useState('')
   const [urlInput, setUrlInput] = useState('')
   const [clearUrl, setClearUrl] = useState(false)
   const [chatId, setChatId] = useState(data.chat_id)
   const [secretInput, setSecretInput] = useState('')
   const [clearSecret, setClearSecret] = useState(false)
+  const [events, setEvents] = useState<Schema['NotificationEventPreferences']>(data.notify_events ?? DEFAULT_EVENTS)
+  const [digestHour, setDigestHour] = useState<number>(data.digest_hour ?? 9)
   const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
   const [rulePreset, setRulePreset] = useState<RulePreset>(data.subscription_rule_preset ?? 'balanced')
+  const [nodeOrder, setNodeOrder] = useState<NodeOrder>(data.subscription_node_order ?? 'default')
   const [customRules, setCustomRules] = useState(data.subscription_custom_rules ?? '')
   const [saveNotice, setSaveNotice] = useState('')
   const [testResult, setTestResult] = useState<Schema['NotificationTestResult'] | null>(null)
@@ -37,14 +55,18 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
     mutationFn: () => api.saveNotificationSettings({
       enabled,
       format,
-      ...(clearUrl ? { clear_url: true } : urlInput.trim() ? { url: urlInput.trim() } : {}),
+      ...(clearUrl ? { clear_url: true } : urlInput.trim() ? { url: urlInput.trim() } : botTokenInput.trim() ? { bot_token: botTokenInput.trim() } : {}),
       chat_id: chatId.trim(),
       ...(clearSecret ? { clear_secret: true } : secretInput ? { secret: secretInput } : {}),
+      notify_events: events,
+      digest_hour: digestHour,
       subscription_naming: naming,
       subscription_rule_preset: rulePreset,
+      subscription_node_order: nodeOrder,
       subscription_custom_rules: customRules,
     }, crypto.randomUUID()),
     onSuccess: async saved => {
+      setBotTokenInput('')
       setUrlInput('')
       setClearUrl(false)
       setSecretInput('')
@@ -52,10 +74,13 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       setEnabled(saved.enabled)
       setFormat(saved.format)
       setChatId(saved.chat_id)
+      setEvents(saved.notify_events ?? DEFAULT_EVENTS)
+      setDigestHour(saved.digest_hour ?? 9)
       setNaming(saved.subscription_naming)
       setRulePreset(saved.subscription_rule_preset ?? 'balanced')
+      setNodeOrder(saved.subscription_node_order ?? 'default')
       setCustomRules(saved.subscription_custom_rules ?? '')
-      setSaveNotice('设置已保存；若更改了订阅节点命名方式或分流策略，活跃用户订阅已在后台自动刷新。')
+      setSaveNotice('设置已保存；若更改了订阅节点命名、排序或分流策略，活跃用户订阅已在后台自动刷新。')
       toast.success('通知与订阅设置已保存')
       setTestResult(null)
       await Promise.all([
@@ -74,6 +99,16 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
     },
   })
 
+  const digestMutation = useMutation({
+    mutationFn: () => api.sendNotificationDigest(crypto.randomUUID()),
+    onSuccess: async res => {
+      setTestResult(res)
+      if (res.delivered) toast.success(`每日运维简报已推送：${res.message}`)
+      else toast.warning(res.message)
+      await client.invalidateQueries({ queryKey: ['notification-settings'] })
+    },
+  })
+
   const urlPlaceholder = format === 'telegram'
     ? 'https://api.telegram.org/bot<TOKEN>/sendMessage'
     : format === 'bark'
@@ -83,9 +118,9 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
         : 'https://example.com/webhook/sbctl'
 
   const sourceLabel = data.source === 'panel' ? '控制台加密保存' : data.source === 'config' ? '来自配置文件' : '尚未配置'
-  const busy = saveMutation.isPending || testMutation.isPending
-  const canTest = data.enabled && data.has_url && !urlInput.trim() && !clearUrl
-  const subSettingsChanged = naming !== data.subscription_naming || rulePreset !== (data.subscription_rule_preset ?? 'balanced') || customRules.trim() !== (data.subscription_custom_rules ?? '').trim()
+  const busy = saveMutation.isPending || testMutation.isPending || digestMutation.isPending
+  const canTest = data.enabled && data.has_url && !urlInput.trim() && !botTokenInput.trim() && !clearUrl
+  const subSettingsChanged = naming !== data.subscription_naming || rulePreset !== (data.subscription_rule_preset ?? 'balanced') || nodeOrder !== (data.subscription_node_order ?? 'default') || customRules.trim() !== (data.subscription_custom_rules ?? '').trim()
   const appendCustomSnippet = (snippet: string) => {
     setSaveNotice('')
     setCustomRules(prev => {
@@ -127,13 +162,27 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           />
         </div>
 
+        {format === 'telegram' && (
+          <div className="field">
+            <Label htmlFor="notif-tg-token">Telegram Bot Token <span className="font-normal text-muted-foreground">推荐直接粘贴</span></Label>
+            <AntInput.Password
+              id="notif-tg-token"
+              autoComplete="off"
+              disabled={busy || clearUrl}
+              placeholder={data.has_url && !clearUrl ? '已加密保存（留空保持不变；输入新 Token 自动更新地址）' : '从 @BotFather 获取，例如：123456789:AAH...'}
+              value={botTokenInput}
+              onChange={e => { setBotTokenInput(e.target.value); setUrlInput(''); setSaveNotice('') }}
+            />
+          </div>
+        )}
+
         <div className="field">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Label htmlFor="notif-url">HTTPS 接收地址</Label>
+            <Label htmlFor="notif-url">HTTPS 接收地址 {format === 'telegram' && <span className="font-normal text-muted-foreground">可选 · 自建反代用</span>}</Label>
             {data.has_url && !clearUrl && (
               <Space size={6}>
                 <code className="text-xs text-muted-foreground">{data.url_masked}</code>
-                <Button size="small" type="link" danger disabled={busy} onClick={() => { setClearUrl(true); setEnabled(false); setUrlInput('') }}>清空地址</Button>
+                <Button size="small" type="link" danger disabled={busy} onClick={() => { setClearUrl(true); setEnabled(false); setUrlInput(''); setBotTokenInput('') }}>清空地址</Button>
               </Space>
             )}
             {clearUrl && <Button size="small" type="link" disabled={busy} onClick={() => setClearUrl(false)}>撤销清空</Button>}
@@ -145,9 +194,9 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
             disabled={busy || clearUrl}
             placeholder={data.has_url && !clearUrl ? '留空保持已保存地址；输入新 HTTPS 地址以替换' : urlPlaceholder}
             value={urlInput}
-            onChange={e => { setUrlInput(e.target.value); setSaveNotice('') }}
+            onChange={e => { setUrlInput(e.target.value); if (e.target.value.trim()) setBotTokenInput(''); setSaveNotice('') }}
           />
-          {format === 'telegram' && <p className="text-xs text-muted-foreground">向 @BotFather 获取 Token 后填入 <code>https://api.telegram.org/bot&lt;TOKEN&gt;/sendMessage</code>。</p>}
+          {format === 'telegram' && <p className="text-xs text-muted-foreground">填入上方 Bot Token 后此处可留空；如需走自建 Telegram 反代再填完整 <code>https://.../bot&lt;TOKEN&gt;/sendMessage</code>。</p>}
         </div>
 
         {format === 'telegram' && (
@@ -163,6 +212,33 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
             />
           </div>
         )}
+
+        <div className="rounded-lg border bg-muted/15 p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-medium text-foreground">推送事件与每日运维简报</span>
+            {data.last_digest_at && <span className="text-[11px] text-muted-foreground">上次简报：{formatTime(data.last_digest_at, true)}</span>}
+          </div>
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+            <Checkbox checked={events.alerts} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, alerts: e.target.checked })); setSaveNotice('') }}>故障告警与恢复（含详情）</Checkbox>
+            <Checkbox checked={events.failover} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, failover: e.target.checked })); setSaveNotice('') }}>故障节点自动摘除与自愈</Checkbox>
+            <Checkbox checked={events.upgrades} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, upgrades: e.target.checked })); setSaveNotice('') }}>新版本雷达提醒与升级回执</Checkbox>
+            <Checkbox checked={events.backups} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, backups: e.target.checked })); setSaveNotice('') }}>异地容灾备份完成通知</Checkbox>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
+            <Checkbox checked={events.digest} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, digest: e.target.checked })); setSaveNotice('') }}>
+              每日定时发送舰队运维简报（Asia/Shanghai）
+            </Checkbox>
+            <Select
+              size="small"
+              className="w-24"
+              aria-label="每日简报推送时间"
+              disabled={busy || !events.digest}
+              value={digestHour}
+              onChange={v => { setDigestHour(v); setSaveNotice('') }}
+              options={HOUR_OPTIONS}
+            />
+          </div>
+        </div>
 
         <div className="field">
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -187,7 +263,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
 
         {saveMutation.error && <Alert type="error" showIcon title={saveMutation.error.message} />}
         {saveNotice && <Alert type="success" role="status" showIcon title={saveNotice} />}
-        {testMutation.error && <Alert type="error" showIcon title={testMutation.error.message} />}
+        {(testMutation.error || digestMutation.error) && <Alert type="error" showIcon title={(testMutation.error ?? digestMutation.error)?.message} />}
         {testResult && <Alert type={testResult.delivered ? 'success' : 'warning'} role="status" showIcon title={testResult.message} />}
 
         <Space wrap>
@@ -199,6 +275,13 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
             title={!canTest ? '请先启用并保存配置后再发送测试通知' : undefined}
             onClick={() => { setTestResult(null); testMutation.reset(); testMutation.mutate() }}
           >发送测试通知</Button>
+          <Button
+            icon={<CalendarClock size={14} />}
+            loading={digestMutation.isPending}
+            disabled={busy || !canTest}
+            title={!canTest ? '请先启用并保存配置后再推送简报' : undefined}
+            onClick={() => { setTestResult(null); digestMutation.reset(); digestMutation.mutate() }}
+          >立即推送运维简报</Button>
         </Space>
       </form>
     </section>
@@ -229,6 +312,23 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
               <Tag color="geekblue" className="!m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv6' : 'node_jp-VLESS-IPv6'}</Tag>
             </Space>
           </div>
+        </div>
+
+        <div className="space-y-2.5 border-t pt-4">
+          <Label>订阅节点排序</Label>
+          <Segmented
+            block
+            aria-label="订阅节点排序"
+            disabled={busy}
+            value={nodeOrder}
+            onChange={v => { setNodeOrder(v as NodeOrder); setSaveNotice('') }}
+            options={[
+              { label: '默认顺序', value: 'default' },
+              { label: '按地区分组', value: 'region' },
+              { label: '按实时延迟优先', value: 'latency' },
+            ]}
+          />
+          <p className="text-xs text-muted-foreground">影响客户端订阅节点顺序，自助门户同步展示每台节点的参考延迟（ms）。</p>
         </div>
 
         <div className="space-y-2.5 border-t pt-4">

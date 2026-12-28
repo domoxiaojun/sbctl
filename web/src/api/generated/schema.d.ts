@@ -1543,6 +1543,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/notifications/digest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Send Daily Ops Digest Notification Immediately */
+        post: operations["post__settings_notifications_digest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/remote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Off-Site Remote Backup Settings */
+        get: operations["get__system_backup_remote"];
+        put?: never;
+        /** Save Off-Site Remote Backup Settings */
+        post: operations["post__system_backup_remote"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/remote/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Push Latest Complete Backup to Off-Site Remote Target */
+        post: operations["post__system_backup_remote_sync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/failover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Automatic Node Subscription Failover Policy */
+        get: operations["get__settings_failover"];
+        put?: never;
+        /** Save Automatic Node Subscription Failover Policy */
+        post: operations["post__settings_failover"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/failover/clear": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Manually Clear Node Failover Isolation and Re-include in Subscriptions */
+        post: operations["post__nodes_id_failover_clear"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1726,6 +1813,9 @@ export interface components {
              * @enum {string}
              */
             subscription_address_mode?: "dual_stack" | "split_v4_v6" | "ipv4_only" | "ipv6_only";
+            failover_isolated?: boolean;
+            failover_reason?: string | null;
+            failover_since?: string | null;
         };
         /** NodePage */
         NodePage: {
@@ -3240,6 +3330,12 @@ export interface components {
             /** @enum {string} */
             subscription_rule_preset?: "balanced" | "global" | "minimal";
             subscription_custom_rules?: string;
+            notify_events?: components["schemas"]["NotificationEventPreferences"];
+            digest_hour?: number;
+            digest_timezone?: string;
+            last_digest_at?: string | null;
+            /** @enum {string} */
+            subscription_node_order?: "default" | "region" | "latency";
         };
         NotificationSettingsInput: {
             enabled?: boolean;
@@ -3255,6 +3351,12 @@ export interface components {
             /** @enum {string} */
             subscription_rule_preset?: "balanced" | "global" | "minimal";
             subscription_custom_rules?: string;
+            bot_token?: string;
+            notify_events?: components["schemas"]["NotificationEventPreferences"];
+            digest_hour?: number;
+            digest_timezone?: string;
+            /** @enum {string} */
+            subscription_node_order?: "default" | "region" | "latency";
         };
         NotificationTestResult: {
             delivered: boolean;
@@ -3348,6 +3450,11 @@ export interface components {
             kind: "named" | "unnamed" | "single_password";
             has_password: boolean;
             has_uuid: boolean;
+            bytes_24h?: string;
+            bytes_7d?: string;
+            last_seen_at?: string | null;
+            /** @enum {string} */
+            activity_state?: "active" | "idle" | "unknown";
         };
         UpgradeInboundUserItem: {
             local_name?: string;
@@ -3486,6 +3593,95 @@ export interface components {
         DeleteUserPlanResult: {
             deleted: boolean;
             id: string;
+        };
+        NotificationEventPreferences: {
+            alerts: boolean;
+            failover: boolean;
+            backups: boolean;
+            upgrades: boolean;
+            digest: boolean;
+        };
+        RemoteBackupSettings: {
+            enabled: boolean;
+            /** @enum {string} */
+            provider: "none" | "telegram" | "webdav" | "s3";
+            auto_push: boolean;
+            use_notification_telegram: boolean;
+            telegram_chat_id: string;
+            has_telegram_token: boolean;
+            webdav_url: string;
+            webdav_username: string;
+            has_webdav_password: boolean;
+            s3_endpoint: string;
+            s3_region: string;
+            s3_bucket: string;
+            s3_prefix: string;
+            s3_access_key: string;
+            has_s3_secret_key: boolean;
+            keep_remote: number;
+            last_sync_at: string | null;
+            last_sync_snapshot: string;
+            /** @enum {string} */
+            last_sync_status: "" | "ok" | "failed";
+            last_sync_error: string;
+            updated_at: string | null;
+        };
+        RemoteBackupSettingsInput: {
+            enabled: boolean;
+            /** @enum {string} */
+            provider: "none" | "telegram" | "webdav" | "s3";
+            auto_push?: boolean;
+            use_notification_telegram?: boolean;
+            telegram_chat_id?: string;
+            telegram_token?: string;
+            clear_telegram_token?: boolean;
+            webdav_url?: string;
+            webdav_username?: string;
+            webdav_password?: string;
+            clear_webdav_password?: boolean;
+            s3_endpoint?: string;
+            s3_region?: string;
+            s3_bucket?: string;
+            s3_prefix?: string;
+            s3_access_key?: string;
+            s3_secret_key?: string;
+            clear_s3_secret_key?: boolean;
+            keep_remote?: number;
+        };
+        RemoteBackupSyncInput: {
+            snapshot?: string;
+        };
+        RemoteBackupSyncResult: {
+            synced: boolean;
+            provider: string;
+            snapshot: string;
+            size_bytes: number;
+            remote_target: string;
+            message: string;
+            synced_at: string;
+        };
+        NodeFailoverState: {
+            node_id: string;
+            node_name: string;
+            isolated_at: string;
+            reason: string;
+        };
+        NodeFailoverPolicy: {
+            enabled: boolean;
+            probe_fail_threshold: number;
+            agent_offline_minutes: number;
+            isolated_nodes: components["schemas"]["NodeFailoverState"][];
+            updated_at: string | null;
+        };
+        NodeFailoverPolicyInput: {
+            enabled: boolean;
+            probe_fail_threshold: number;
+            agent_offline_minutes: number;
+        };
+        ClearNodeFailoverResult: {
+            cleared: boolean;
+            node_id: string;
+            refreshed_users: number;
         };
     };
     responses: {
@@ -7051,6 +7247,167 @@ export interface operations {
             401: components["responses"]["UnauthorizedError"];
             403: components["responses"]["ForbiddenError"];
             404: components["responses"]["NotFoundError"];
+        };
+    };
+    post__settings_notifications_digest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationTestResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    get__system_backup_remote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteBackupSettings"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__system_backup_remote: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteBackupSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteBackupSettings"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__system_backup_remote_sync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RemoteBackupSyncInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteBackupSyncResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    get__settings_failover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeFailoverPolicy"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__settings_failover: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeFailoverPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeFailoverPolicy"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__nodes_id_failover_clear: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClearNodeFailoverResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
         };
     };
 }

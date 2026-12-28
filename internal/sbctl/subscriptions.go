@@ -636,6 +636,9 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 			"protocol":       protocol,
 			"address_family": str(e["address_family"]),
 		}
+		if e["latency_ms"] != nil {
+			metaEntry["latency_ms"] = integer(e["latency_ms"])
+		}
 		metaEntries = append(metaEntries, metaEntry)
 	}
 	if len(proxies) == 0 {

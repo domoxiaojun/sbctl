@@ -1088,6 +1088,7 @@ func (c *Control) TriggerBackup(actor, key string) M {
 			c.remember(d, actor, key, path, reqBody, out, 201, false)
 			audit(d, actor, "controller_backup", "controller", "在控制台创建主控一致性备份 "+filepath.Base(dir))
 		})
+		c.pushBackupToRemoteAsync(filepath.Base(dir))
 	})
 	return out
 }

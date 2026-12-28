@@ -450,6 +450,22 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("DELETE /api/v1/system/backup/{name}", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.DeleteBackup(str(a["admin_id"]), r.PathValue("name")))
 	})
+	auth("GET /api/v1/system/backup/remote", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.RemoteBackupSettings())
+	})
+	auth("POST /api/v1/system/backup/remote", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input RemoteBackupSettingsInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveRemoteBackupSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("POST /api/v1/system/backup/remote/sync", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Minute))
+		var input RemoteBackupSyncInput
+		if body := requestBody(w, r); len(bytes.TrimSpace(body)) > 0 {
+			decode(body, &input)
+		}
+		jsonResponse(w, 200, c.SyncRemoteBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
 	auth("POST /api/v1/system/backup/policy", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input BackupPolicyInput
 		decode(requestBody(w, r), &input)
@@ -485,6 +501,17 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	})
 	auth("POST /api/v1/settings/notifications/test", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.TestNotificationSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("POST /api/v1/settings/notifications/digest", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.SendDailyDigestNow(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("GET /api/v1/settings/failover", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.NodeFailoverPolicy())
+	})
+	auth("POST /api/v1/settings/failover", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NodeFailoverPolicyInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveNodeFailoverPolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
 	auth("GET /api/v1/settings/agent-access", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.AgentAccessSettings())
@@ -702,6 +729,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 			decode(body, &input)
 		}
 		jsonResponse(w, 200, c.ReconcileNodeGrants(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
+	})
+	auth("POST /api/v1/nodes/{id}/failover/clear", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.ClearNodeFailover(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
 	})
 	auth("GET /api/v1/nodes/{id}/billing/history", func(w http.ResponseWriter, r *http.Request, a M) {
 		cycles := 6

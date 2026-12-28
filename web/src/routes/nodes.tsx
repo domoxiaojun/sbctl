@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
-import { Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
-import { Activity, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, Server, Users, type LucideIcon } from 'lucide-react'
+import { Alert, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
+import { Activity, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RotateCcw, Server, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
@@ -62,6 +62,7 @@ function NodeStatusSummary({ node }: { node: Node }) {
   return <div className="space-y-1.5">
     <div className="flex flex-wrap items-center gap-1.5">
       <NodeStatusBadge node={node} />
+      {node.failover_isolated && <Tag color="warning" className="!m-0">已摘除订阅</Tag>}
       <NodeLatencySummaryBadge probe={node.endpoint_probe} />
     </div>
     <p className="text-xs text-muted-foreground">{controlState(node)}</p>
@@ -175,7 +176,7 @@ export function NodesPage() {
                   <NodeQuickDrawerButton node={n} listSearch={listSearch} />
                   <NodeStatusBadge node={n} />
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span><NodeLatencySummaryBadge probe={n.endpoint_probe} /><DataFreshness quality={n.quality} compact /></div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span>{n.failover_isolated && <Tag color="warning" className="!m-0">已摘除订阅</Tag>}<NodeLatencySummaryBadge probe={n.endpoint_probe} /><DataFreshness quality={n.quality} compact /></div>
                 <dl className="grid grid-cols-2 gap-3 border-t pt-3">
                   <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
                   <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>
@@ -221,8 +222,21 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const [visited, setVisited] = useState<ReadonlySet<NodeView>>(() => new Set([view]))
   if (!visited.has(view)) setVisited(new Set([...visited, view]))
 
+  const client = useQueryClient()
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
   const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: view === 'status' ? 10_000 : false })
+  const clearFailover = useMutation({
+    mutationFn: () => api.clearNodeFailover(nodeId, crypto.randomUUID()),
+    onSuccess: async res => {
+      toast.success(`已将节点放回订阅（刷新 ${res.refreshed_users} 位用户）`)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['node', nodeId] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['node-failover-policy'] }),
+      ])
+    },
+    onError: error => toast.error(error.message),
+  })
   const n = nodeQuery.data
   const hash = useRouterState({ select: state => state.location.hash })
   const loadedNodeId = n?.id
@@ -240,9 +254,25 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
     <div className="workspace-identity">
       <PageHeader title={n.name} description={`${n.id} · ${n.location}`} action={<div className="flex flex-wrap items-center gap-2">
       <NodeStatusBadge node={n} />
+      {n.failover_isolated && <Tag color="warning" className="!m-0">已摘除订阅</Tag>}
       <Link to="/usage" search={{ node: nodeId, traffic_view: 'ledger' }} className="workspace-link">查看节点流量 <ArrowUpRight size={15} /></Link>
       </div>} />
     </div>
+    {n.failover_isolated && (
+      <Alert
+        type="warning"
+        role="status"
+        showIcon
+        className="mb-4"
+        title="该节点已被故障隔离，当前已从用户订阅暂摘（原凭据保留）"
+        description={n.failover_reason || '节点连续巡检不可达或管理通道超时失联；恢复后将自动放回订阅，也可手动立即恢复。'}
+        action={
+          <AntButton size="small" icon={<RotateCcw size={13} />} loading={clearFailover.isPending} onClick={() => clearFailover.mutate()}>
+            立即放回订阅
+          </AntButton>
+        }
+      />
+    )}
     {nodeQuery.error && <StaleErrorBanner error={nodeQuery.error} onRetry={() => { void nodeQuery.refetch() }} />}
     <div className="mb-4"><WorkspaceTabs label="节点工作区" options={nodeViews} value={view} onChange={select} /></div>
     <LedgerRecovery node={n} ledger={ledgerQuery.data} readError={ledgerQuery.error} showDetails={view === 'status'} onViewStatus={() => { void select('status') }} />

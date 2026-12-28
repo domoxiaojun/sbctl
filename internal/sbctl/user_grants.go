@@ -570,6 +570,9 @@ type publishSharedContext struct {
 	namingMode    string
 	rulePreset    string
 	customRules   string
+	nodeOrder     string
+	isolatedNodes map[string]bool
+	nodeLatencies map[string]int64
 	nodeEndpoints map[string][]M
 }
 
@@ -582,16 +585,80 @@ type preRenderedPublication struct {
 	needsWrite  bool
 }
 
+func loadNodeMinLatenciesTx(d *DB) map[string]int64 {
+	out := map[string]int64{}
+	for _, pr := range d.Rows("SELECT key,value FROM meta WHERE key >= 'endpoint-probe:' AND key < 'endpoint-probe;'") {
+		nid := strings.TrimPrefix(str(pr["key"]), "endpoint-probe:")
+		if nid == "" {
+			continue
+		}
+		_ = Attempt(func() {
+			doc := objectTrusted([]byte(str(pr["value"])))
+			var best int64 = -1
+			for _, raw := range array(doc["entries"]) {
+				e := mapping(raw)
+				if boolean(e["reachable"]) && e["latency_ms"] != nil {
+					ms := integer(e["latency_ms"])
+					if ms >= 0 && (best < 0 || ms < best) {
+						best = ms
+					}
+				}
+			}
+			if best >= 0 {
+				out[nid] = best
+			}
+		})
+	}
+	return out
+}
+
+func sortSubscriptionEndpoints(eps []M, order string, latencies map[string]int64) {
+	if order == "" || order == "default" || len(eps) <= 1 {
+		return
+	}
+	sort.SliceStable(eps, func(i, j int) bool {
+		a, b := eps[i], eps[j]
+		if order == "latency" {
+			la, okA := latencies[str(a["node_id"])]
+			lb, okB := latencies[str(b["node_id"])]
+			if okA != okB {
+				return okA
+			}
+			if okA && la != lb {
+				return la < lb
+			}
+		}
+		ra, rb := strings.ToLower(str(a["region"])), strings.ToLower(str(b["region"]))
+		if ra != rb {
+			return ra < rb
+		}
+		na, nb := strings.ToLower(str(a["node_name"])), strings.ToLower(str(b["node_name"]))
+		if na != nb {
+			return na < nb
+		}
+		return str(a["inbound_id"]) < str(b["inbound_id"])
+	})
+}
+
 func loadPublishSharedContext(d *DB) *publishSharedContext {
 	routes := map[string]M{}
 	for _, rt := range d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override FROM node_subscription_routes") {
 		routes[str(rt["node_id"])+"\x00"+str(rt["inbound_id"])] = rt
+	}
+	isolated := map[string]bool{}
+	if loadFailoverPolicyTx(d).Enabled {
+		for nid := range loadIsolatedNodesTx(d) {
+			isolated[nid] = true
+		}
 	}
 	return &publishSharedContext{
 		routes:        routes,
 		namingMode:    subscriptionNamingMode(d),
 		rulePreset:    subscriptionRulePreset(d),
 		customRules:   subscriptionCustomRules(d),
+		nodeOrder:     subscriptionNodeOrder(d),
+		isolatedNodes: isolated,
+		nodeLatencies: loadNodeMinLatenciesTx(d),
 		nodeEndpoints: map[string][]M{},
 	}
 }
@@ -603,11 +670,17 @@ func (c *Control) preparePublishUserOutsideTx(d *DB, u M, live M, ctx *publishSh
 	tokenHash := str(u["token_hash"])
 	eps := []M{}
 	for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.region AS node_region,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
+		if ctx.isolatedNodes[str(r["node_id"])] {
+			continue
+		}
 		if e := subscriptionEndpointWithCache(r, ctx.nodeEndpoints); e != nil {
 			secret := mapping(c.Vault.Decrypt(str(r["secret_ciphertext"])))
 			ep := merge(e, pick(secret, "password", "uuid"))
 			ep["naming_mode"] = ctx.namingMode
 			ep["region"] = str(r["node_region"])
+			if ms, ok := ctx.nodeLatencies[str(r["node_id"])]; ok {
+				ep["latency_ms"] = ms
+			}
 			nid, iid := str(ep["node_id"]), str(ep["inbound_id"])
 			rt := ctx.routes[nid+"\x00"+iid]
 			if rt == nil {
@@ -622,6 +695,7 @@ func (c *Control) preparePublishUserOutsideTx(d *DB, u M, live M, ctx *publishSh
 	if len(eps) == 0 {
 		return nil
 	}
+	sortSubscriptionEndpoints(eps, ctx.nodeOrder, ctx.nodeLatencies)
 	files, entries := renderSubscriptions(eps, ctx.rulePreset, ctx.customRules)
 	filesDigest := digest(M{"files": files})
 	rev := integer(u["publish_revision"])
@@ -671,11 +745,17 @@ func (c *Control) publishUserWithBatchContext(d *DB, u M, batch *PublicIndexBatc
 		}
 		eps := []M{}
 		for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.region AS node_region,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
+			if ctx.isolatedNodes[str(r["node_id"])] {
+				continue
+			}
 			if e := subscriptionEndpointWithCache(r, ctx.nodeEndpoints); e != nil {
 				secret := mapping(c.Vault.Decrypt(str(r["secret_ciphertext"])))
 				ep := merge(e, pick(secret, "password", "uuid"))
 				ep["naming_mode"] = ctx.namingMode
 				ep["region"] = str(r["node_region"])
+				if ms, ok := ctx.nodeLatencies[str(r["node_id"])]; ok {
+					ep["latency_ms"] = ms
+				}
 				nid, iid := str(ep["node_id"]), str(ep["inbound_id"])
 				rt := ctx.routes[nid+"\x00"+iid]
 				if rt == nil {
@@ -697,6 +777,7 @@ func (c *Control) publishUserWithBatchContext(d *DB, u M, batch *PublicIndexBatc
 			c.withdrawPublicationWithBatch(d, uid, u, live, batch)
 			return nil
 		}
+		sortSubscriptionEndpoints(eps, ctx.nodeOrder, ctx.nodeLatencies)
 		files, entries = renderSubscriptions(eps, ctx.rulePreset, ctx.customRules)
 		filesDigest = digest(M{"files": files})
 	}

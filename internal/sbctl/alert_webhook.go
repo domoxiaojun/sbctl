@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/netip"
@@ -29,16 +30,21 @@ type alertWebhookConfig struct {
 }
 
 type NotificationSettingsInput struct {
-	Enabled                 *bool   `json:"enabled,omitempty"`
-	Format                  string  `json:"format,omitempty"`
-	URL                     string  `json:"url,omitempty"`
-	ClearURL                bool    `json:"clear_url,omitempty"`
-	ChatID                  *string `json:"chat_id,omitempty"`
-	Secret                  string  `json:"secret,omitempty"`
-	ClearSecret             bool    `json:"clear_secret,omitempty"`
-	SubscriptionNaming      string  `json:"subscription_naming,omitempty"`
-	SubscriptionRulePreset  string  `json:"subscription_rule_preset,omitempty"`
-	SubscriptionCustomRules *string `json:"subscription_custom_rules,omitempty"`
+	Enabled                 *bool                         `json:"enabled,omitempty"`
+	Format                  string                        `json:"format,omitempty"`
+	URL                     string                        `json:"url,omitempty"`
+	BotToken                string                        `json:"bot_token,omitempty"`
+	ClearURL                bool                          `json:"clear_url,omitempty"`
+	ChatID                  *string                       `json:"chat_id,omitempty"`
+	Secret                  string                        `json:"secret,omitempty"`
+	ClearSecret             bool                          `json:"clear_secret,omitempty"`
+	SubscriptionNaming      string                        `json:"subscription_naming,omitempty"`
+	SubscriptionRulePreset  string                        `json:"subscription_rule_preset,omitempty"`
+	SubscriptionCustomRules *string                       `json:"subscription_custom_rules,omitempty"`
+	SubscriptionNodeOrder   string                        `json:"subscription_node_order,omitempty"`
+	NotifyEvents            *NotificationEventPreferences `json:"notify_events,omitempty"`
+	DigestHour              *int                          `json:"digest_hour,omitempty"`
+	DigestTimezone          string                        `json:"digest_timezone,omitempty"`
 }
 
 type alertWebhook struct {
@@ -231,12 +237,15 @@ func (c *Control) effectiveAlertWebhookConfig(d *DB) (alertWebhookConfig, string
 	return alertWebhookConfig{Enabled: false, Format: "json"}, "none"
 }
 
-func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rulePreset, customRules string) M {
+func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rulePreset, customRules, nodeOrder string, prefs storedNotificationOpsPrefs, lastDigestAt string) M {
 	if naming != "node_name" {
 		naming = "node_id"
 	}
 	if !contains([]string{"balanced", "global", "minimal"}, rulePreset) {
 		rulePreset = "balanced"
+	}
+	if !contains([]string{"default", "region", "latency"}, nodeOrder) {
+		nodeOrder = "default"
 	}
 	fmtName := cfg.Format
 	if !contains([]string{"json", "slack", "telegram", "bark"}, fmtName) {
@@ -245,6 +254,10 @@ func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rule
 	var updatedAt any
 	if cfg.UpdatedAt != "" {
 		updatedAt = cfg.UpdatedAt
+	}
+	var lastDigest any
+	if lastDigestAt != "" {
+		lastDigest = lastDigestAt
 	}
 	return M{
 		"enabled":                   cfg.Enabled && strings.TrimSpace(cfg.URL) != "",
@@ -257,6 +270,11 @@ func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rule
 		"subscription_naming":       naming,
 		"subscription_rule_preset":  rulePreset,
 		"subscription_custom_rules": customRules,
+		"subscription_node_order":   nodeOrder,
+		"notify_events":             prefs.Events,
+		"digest_hour":               prefs.DigestHour,
+		"digest_timezone":           prefs.DigestTimezone,
+		"last_digest_at":            lastDigest,
 		"updated_at":                updatedAt,
 	}
 }
@@ -280,7 +298,8 @@ func (c *Control) NotificationSettings() M {
 	var out M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		cfg, source := c.effectiveAlertWebhookConfig(d)
-		out = formatNotificationSettingsView(cfg, source, subscriptionNamingMode(d), subscriptionRulePreset(d), subscriptionCustomRules(d))
+		_, lastDigestAt := loadLastDigestAtTx(d)
+		out = formatNotificationSettingsView(cfg, source, subscriptionNamingMode(d), subscriptionRulePreset(d), subscriptionCustomRules(d), subscriptionNodeOrder(d), loadNotificationOpsPrefsTx(d), lastDigestAt)
 	})
 	return out
 }
@@ -302,11 +321,25 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 	if req.SubscriptionRulePreset != "" && !contains([]string{"balanced", "global", "minimal"}, req.SubscriptionRulePreset) {
 		fail("INVALID_REQUEST", "完整订阅分流策略必须为 balanced、global 或 minimal", 400)
 	}
+	if req.SubscriptionNodeOrder != "" && !contains([]string{"default", "region", "latency"}, req.SubscriptionNodeOrder) {
+		fail("INVALID_REQUEST", "订阅节点排序必须为 default、region 或 latency", 400)
+	}
+	if req.DigestHour != nil && (*req.DigestHour < 0 || *req.DigestHour > 23) {
+		fail("INVALID_REQUEST", "每日简报推送小时须在 0 至 23 之间", 400)
+	}
+	if strings.TrimSpace(req.DigestTimezone) != "" {
+		if _, err := time.LoadLocation(strings.TrimSpace(req.DigestTimezone)); err != nil {
+			fail("INVALID_REQUEST", "每日简报时区无效", 400)
+		}
+	}
 	var normalizedCustomRules string
 	if req.SubscriptionCustomRules != nil {
 		_, normalizedCustomRules = parseCustomSubscriptionRules(*req.SubscriptionCustomRules)
 	}
 	trimmedURL := strings.TrimSpace(req.URL)
+	if trimmedURL == "" && strings.TrimSpace(req.BotToken) != "" {
+		trimmedURL = normalizeTelegramBotTokenToURL(req.BotToken)
+	}
 	if trimmedURL != "" {
 		if len(trimmedURL) > 512 || strings.ContainsAny(trimmedURL, "\r\n\x00") {
 			fail("INVALID_REQUEST", "Webhook 地址长度或格式无效", 400)
@@ -334,6 +367,9 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 		prevNaming := subscriptionNamingMode(d)
 		prevRulePreset := subscriptionRulePreset(d)
 		prevCustomRules := subscriptionCustomRules(d)
+		prevNodeOrder := subscriptionNodeOrder(d)
+		nextPrefs := loadNotificationOpsPrefsTx(d)
+		_, lastDigestAt := loadLastDigestAtTx(d)
 		nextCfg := curCfg
 
 		if req.Format != "" {
@@ -393,13 +429,28 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 			nextCustomRules = normalizedCustomRules
 			putMeta(d, subscriptionCustomRulesMetaKey, nextCustomRules)
 		}
-		if nextNaming != prevNaming || nextRulePreset != prevRulePreset || nextCustomRules != prevCustomRules {
+		nextNodeOrder := prevNodeOrder
+		if req.SubscriptionNodeOrder != "" {
+			nextNodeOrder = req.SubscriptionNodeOrder
+			putMeta(d, subNodeOrderMetaKey, nextNodeOrder)
+		}
+		if req.NotifyEvents != nil {
+			nextPrefs.Events = *req.NotifyEvents
+		}
+		if req.DigestHour != nil {
+			nextPrefs.DigestHour = *req.DigestHour
+		}
+		if tz := strings.TrimSpace(req.DigestTimezone); tz != "" {
+			nextPrefs.DigestTimezone = tz
+		}
+		putMeta(d, notifyPrefsMetaKey, string(canonical(nextPrefs)))
+		if nextNaming != prevNaming || nextRulePreset != prevRulePreset || nextCustomRules != prevCustomRules || nextNodeOrder != prevNodeOrder {
 			for _, r := range d.Rows("SELECT id FROM users WHERE status<>'disabled'") {
 				affectedUsers = append(affectedUsers, str(r["id"]))
 			}
 		}
 
-		out = formatNotificationSettingsView(nextCfg, "panel", nextNaming, nextRulePreset, nextCustomRules)
+		out = formatNotificationSettingsView(nextCfg, "panel", nextNaming, nextRulePreset, nextCustomRules, nextNodeOrder, nextPrefs, lastDigestAt)
 		c.remember(d, actor, key, path, req, out, 200, false)
 		audit(d, actor, "update_notification_settings", "controller", fmt.Sprintf("更新告警通知与订阅配置（通知=%v，格式=%s，命名=%s，策略=%s）", nextCfg.Enabled, nextCfg.Format, nextNaming, nextRulePreset))
 	})
@@ -559,9 +610,19 @@ func (h *alertWebhook) step(ctx context.Context) bool {
 }
 
 func (h *alertWebhook) deliver(ctx context.Context, event M) string {
+	// Respect alert event toggle if configured.
+	alertPushEnabled := true
+	_ = Attempt(func() {
+		transaction(h.dbPath, false, func(d *DB) {
+			alertPushEnabled = loadNotificationOpsPrefsTx(d).Events.Alerts
+		})
+	})
+	if !alertPushEnabled {
+		return ""
+	}
 	// Allowlist fields before they cross the operator-configured delivery boundary.
 	kind := str(event["category"])
-	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup"}, kind) {
+	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade"}, kind) {
 		kind = "other"
 	}
 	severity := str(event["severity"])
@@ -576,30 +637,63 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 		body["node_id"] = node
 	}
 	if h.format == "slack" || h.format == "bark" || h.format == "telegram" {
+		resolved := str(event["state"]) == "resolved"
 		stateLabel := "告警触发"
-		if str(event["state"]) == "resolved" {
+		emoji := "🚨"
+		if resolved {
 			stateLabel = "告警已恢复"
+			emoji = "✅"
 		}
 		nodeLabel := "全局系统"
-		if identityRE.MatchString(node) {
-			nodeLabel = node
-			_ = Attempt(func() {
-				transaction(h.dbPath, false, func(d *DB) {
+		alertTitle := ""
+		alertDesc := ""
+		_ = Attempt(func() {
+			transaction(h.dbPath, false, func(d *DB) {
+				if identityRE.MatchString(node) {
+					nodeLabel = node
 					if name := str(d.Value("SELECT name FROM nodes WHERE id=?", node)); name != "" {
 						nodeLabel = fmt.Sprintf("%s (%s)", name, node)
 					}
-				})
+				}
+				if aid := str(event["alert_id"]); aid != "" {
+					if row := d.One("SELECT title,description FROM alerts WHERE id=?", aid); row != nil {
+						alertTitle = str(row["title"])
+						alertDesc = str(row["description"])
+					}
+				}
 			})
-		}
+		})
 		title := fmt.Sprintf("[sbctl] %s · %s", stateLabel, kind)
+		if alertTitle != "" {
+			title = fmt.Sprintf("[sbctl] %s · %s", stateLabel, alertTitle)
+		}
 		summary := fmt.Sprintf("%s | 节点: %s | 类别: %s | 级别: %s | 持续: %ds", stateLabel, nodeLabel, kind, severity, dur)
+		if alertDesc != "" {
+			summary = alertDesc + "\n" + summary
+		}
 		switch h.format {
 		case "slack":
-			body = M{"text": summary}
+			body = M{"text": title + "\n" + summary}
 		case "bark":
 			body = M{"title": title, "body": summary, "group": "sbctl"}
 		case "telegram":
-			body = M{"chat_id": h.chatID, "text": title + "\n" + summary}
+			lines := []string{
+				fmt.Sprintf("%s <b>%s</b>", emoji, html.EscapeString(title)),
+				fmt.Sprintf("• <b>节点</b>：%s", html.EscapeString(nodeLabel)),
+				fmt.Sprintf("• <b>类别 / 级别</b>：<code>%s</code> / <code>%s</code>", html.EscapeString(kind), html.EscapeString(severity)),
+			}
+			if alertDesc != "" {
+				lines = append(lines, "• <b>详情</b>："+html.EscapeString(alertDesc))
+			}
+			if resolved && dur > 0 {
+				lines = append(lines, fmt.Sprintf("• <b>持续时长</b>：%d 秒", dur))
+			}
+			body = M{
+				"chat_id":                  h.chatID,
+				"text":                     strings.Join(lines, "\n"),
+				"parse_mode":               "HTML",
+				"disable_web_page_preview": true,
+			}
 		}
 	}
 	payload := canonical(body)

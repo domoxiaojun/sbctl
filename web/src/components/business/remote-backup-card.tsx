@@ -1,0 +1,238 @@
+import { useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Alert, Button, Input, InputNumber, Segmented, Space, Switch, Tag } from 'antd'
+import { CloudUpload, Save } from 'lucide-react'
+import { api } from '@/api/client'
+import type { Schema } from '@/api/types'
+import { SettingsHeader } from '@/components/business/settings-system'
+import { formatBytes, formatTime } from '@/lib/format'
+import { toast } from '@/lib/toast'
+
+type Provider = Schema['RemoteBackupSettings']['provider']
+
+function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) {
+  const client = useQueryClient()
+  const [provider, setProvider] = useState<Provider>(data.provider)
+  const [autoPush, setAutoPush] = useState(data.auto_push)
+  const [useNotifTg, setUseNotifTg] = useState(data.use_notification_telegram)
+  const [tgChatId, setTgChatId] = useState(data.telegram_chat_id)
+  const [tgToken, setTgToken] = useState('')
+  const [webdavUrl, setWebdavUrl] = useState(data.webdav_url)
+  const [webdavUser, setWebdavUser] = useState(data.webdav_username)
+  const [webdavPass, setWebdavPass] = useState('')
+  const [s3Endpoint, setS3Endpoint] = useState(data.s3_endpoint)
+  const [s3Region, setS3Region] = useState(data.s3_region || 'auto')
+  const [s3Bucket, setS3Bucket] = useState(data.s3_bucket)
+  const [s3Prefix, setS3Prefix] = useState(data.s3_prefix || 'sbctl-backups/')
+  const [s3AccessKey, setS3AccessKey] = useState(data.s3_access_key)
+  const [s3SecretKey, setS3SecretKey] = useState('')
+  const [keepRemote, setKeepRemote] = useState(data.keep_remote)
+  const [syncResult, setSyncResult] = useState<Schema['RemoteBackupSyncResult'] | null>(null)
+
+  const saveMutation = useMutation({
+    mutationFn: () => api.saveRemoteBackupSettings({
+      enabled: provider !== 'none',
+      provider,
+      auto_push: autoPush,
+      use_notification_telegram: useNotifTg,
+      telegram_chat_id: tgChatId.trim(),
+      ...(tgToken.trim() ? { telegram_token: tgToken.trim() } : {}),
+      webdav_url: webdavUrl.trim(),
+      webdav_username: webdavUser.trim(),
+      ...(webdavPass ? { webdav_password: webdavPass } : {}),
+      s3_endpoint: s3Endpoint.trim(),
+      s3_region: s3Region.trim() || 'auto',
+      s3_bucket: s3Bucket.trim(),
+      s3_prefix: s3Prefix.trim(),
+      s3_access_key: s3AccessKey.trim(),
+      ...(s3SecretKey ? { s3_secret_key: s3SecretKey } : {}),
+      keep_remote: keepRemote,
+    }, crypto.randomUUID()),
+    onSuccess: async saved => {
+      setTgToken('')
+      setWebdavPass('')
+      setS3SecretKey('')
+      setSyncResult(null)
+      toast.success('异地容灾备份配置已保存')
+      client.setQueryData(['remote-backup-settings'], saved)
+    },
+    onError: err => toast.error(err.message),
+  })
+
+  const syncMutation = useMutation({
+    mutationFn: () => api.syncRemoteBackup({}, crypto.randomUUID()),
+    onSuccess: async res => {
+      setSyncResult(res)
+      toast.success(res.message)
+      await client.invalidateQueries({ queryKey: ['remote-backup-settings'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+
+  const busy = saveMutation.isPending || syncMutation.isPending
+
+  return (
+    <section className="panel mt-4" aria-label="异地容灾自动备份">
+      <SettingsHeader
+        title="异地容灾自动备份"
+        description="将加密快照 (.tar.gz) 自动推送到 Telegram 私人对话、WebDAV 或 S3 / Cloudflare R2，主控整机故障亦零丢数据。"
+        action={
+          <Space size={8}>
+            <Button
+              size="small"
+              icon={<CloudUpload size={13} />}
+              loading={syncMutation.isPending}
+              disabled={busy || !data.enabled}
+              onClick={() => { setSyncResult(null); syncMutation.mutate() }}
+            >
+              立即推送最新快照
+            </Button>
+            <Button
+              size="small"
+              type="primary"
+              icon={<Save size={13} />}
+              loading={saveMutation.isPending}
+              disabled={busy}
+              onClick={() => saveMutation.mutate()}
+            >
+              保存异地配置
+            </Button>
+          </Space>
+        }
+      />
+      <div className="space-y-4 p-4 sm:p-5 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Segmented
+            size="small"
+            disabled={busy}
+            value={provider}
+            onChange={v => setProvider(v as Provider)}
+            options={[
+              { label: '关闭', value: 'none' },
+              { label: 'Telegram 文件推送', value: 'telegram' },
+              { label: 'WebDAV', value: 'webdav' },
+              { label: 'S3 / Cloudflare R2', value: 's3' },
+            ]}
+          />
+          {provider !== 'none' && (
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <Switch size="small" checked={autoPush} disabled={busy} onChange={setAutoPush} />
+              <span>每次创建/定时备份后自动推送</span>
+            </label>
+          )}
+        </div>
+
+        {provider === 'telegram' && (
+          <div className="space-y-3 rounded-lg border bg-muted/15 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-medium text-foreground">直接复用「通知与订阅」已配置的 Telegram Bot</div>
+                <p className="text-xs text-muted-foreground">开启后零重复填写，直接将加密 `.tar.gz` 备份发送到同一 Chat ID（单文件上限 49 MiB，恢复仍需另行保管 master.key）。</p>
+              </div>
+              <Switch size="small" checked={useNotifTg} disabled={busy} onChange={setUseNotifTg} />
+            </div>
+            {!useNotifTg && (
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <label className="text-muted-foreground block" htmlFor="rem-tg-token">独立 Telegram Bot Token</label>
+                  <Input.Password id="rem-tg-token" size="small" placeholder={data.has_telegram_token ? '已保存（留空保持不变）' : '123456789:AAH...'} value={tgToken} onChange={e => setTgToken(e.target.value)} />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-muted-foreground block" htmlFor="rem-tg-chat">目标 Chat ID</label>
+                  <Input id="rem-tg-chat" size="small" placeholder="例如：123456789 或群组 -100..." value={tgChatId} onChange={e => setTgChatId(e.target.value)} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {provider === 'webdav' && (
+          <div className="grid gap-3 sm:grid-cols-2 rounded-lg border bg-muted/15 p-3.5">
+            <div className="space-y-1 sm:col-span-2">
+              <label className="text-muted-foreground block" htmlFor="rem-dav-url">WebDAV 目录 HTTPS 地址</label>
+              <Input id="rem-dav-url" size="small" placeholder="https://dav.example.com/remote.php/dav/files/user/sbctl" value={webdavUrl} onChange={e => setWebdavUrl(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-dav-user">用户名</label>
+              <Input id="rem-dav-user" size="small" value={webdavUser} onChange={e => setWebdavUser(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-dav-pass">密码 / 应用专用密码</label>
+              <Input.Password id="rem-dav-pass" size="small" placeholder={data.has_webdav_password ? '已加密保存（留空保持不变）' : '输入密码'} value={webdavPass} onChange={e => setWebdavPass(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-dav-keep">远端保留份数（0 = 不自动清理）</label>
+              <InputNumber id="rem-dav-keep" size="small" min={0} max={60} value={keepRemote} onChange={v => setKeepRemote(Number(v ?? 0))} />
+            </div>
+          </div>
+        )}
+
+        {provider === 's3' && (
+          <div className="grid gap-3 sm:grid-cols-2 rounded-lg border bg-muted/15 p-3.5">
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-ep">Endpoint (HTTPS)</label>
+              <Input id="rem-s3-ep" size="small" placeholder="https://<account>.r2.cloudflarestorage.com" value={s3Endpoint} onChange={e => setS3Endpoint(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-bucket">Bucket 名称</label>
+              <Input id="rem-s3-bucket" size="small" placeholder="sbctl-backups" value={s3Bucket} onChange={e => setS3Bucket(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-region">Region（R2 填 auto）</label>
+              <Input id="rem-s3-region" size="small" placeholder="auto" value={s3Region} onChange={e => setS3Region(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-prefix">对象前缀目录</label>
+              <Input id="rem-s3-prefix" size="small" placeholder="sbctl-backups/" value={s3Prefix} onChange={e => setS3Prefix(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-ak">Access Key ID</label>
+              <Input id="rem-s3-ak" size="small" value={s3AccessKey} onChange={e => setS3AccessKey(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-sk">Secret Access Key</label>
+              <Input.Password id="rem-s3-sk" size="small" placeholder={data.has_s3_secret_key ? '已加密保存（留空保持不变）' : '输入 Secret Key'} value={s3SecretKey} onChange={e => setS3SecretKey(e.target.value)} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-muted-foreground block" htmlFor="rem-s3-keep">远端保留份数（0 = 不自动清理）</label>
+              <InputNumber id="rem-s3-keep" size="small" min={0} max={60} value={keepRemote} onChange={v => setKeepRemote(Number(v ?? 0))} />
+            </div>
+          </div>
+        )}
+
+        {data.last_sync_at && (
+          <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+            <span>最近推送：</span>
+            <Tag color={data.last_sync_status === 'ok' ? 'success' : 'error'} className="!m-0">
+              {data.last_sync_status === 'ok' ? '同步成功' : '同步失败'}
+            </Tag>
+            <code className="text-foreground">{data.last_sync_snapshot}</code>
+            <span>· {formatTime(data.last_sync_at, true)}</span>
+            {data.last_sync_error && <span className="text-destructive">· {data.last_sync_error}</span>}
+          </div>
+        )}
+
+        {saveMutation.error && <Alert type="error" showIcon title={saveMutation.error.message} />}
+        {syncMutation.error && <Alert type="error" showIcon title={syncMutation.error.message} />}
+        {syncResult && (
+          <Alert
+            type="success"
+            role="status"
+            showIcon
+            title={syncResult.message}
+            description={`大小 ${formatBytes(String(syncResult.size_bytes))} · 目标 ${syncResult.remote_target}`}
+          />
+        )}
+      </div>
+    </section>
+  )
+}
+
+export function RemoteBackupCard() {
+  const query = useQuery({
+    queryKey: ['remote-backup-settings'],
+    queryFn: ({ signal }) => api.remoteBackupSettings(signal),
+  })
+  if (!query.data) return null
+  return <RemoteBackupEditor key={query.data.updated_at ?? 'init'} data={query.data} />
+}

@@ -291,9 +291,13 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 	retiringMap := map[string]bool{}
 	inboundUserCounts := map[string]int{}
 	endpointProbes := map[string]M{}
+	isolatedNodes := map[string]storedFailoverIsolation{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		rows = d.Rows("SELECT n.*,(SELECT count(DISTINCT user_id) FROM credentials WHERE node_id=n.id AND revoked=0) AS users_count,COALESCE(cs.event_seq,0) AS config_event_seq,COALESCE(cs.semantic_hash,'') AS config_semantic_hash,COALESCE(cs.state,'unknown') AS config_sync_state,cs.updated_at AS config_sync_at,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,COALESCE(a.version,'') AS agent_version,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE (?='' OR n.id=?) ORDER BY n.id LIMIT 1001", filterID, filterID)
 		billingMap = loadNodeBillingMap(d)
+		if loadFailoverPolicyTx(d).Enabled {
+			isolatedNodes = loadIsolatedNodesTx(d)
+		}
 		for _, rr := range d.Rows("SELECT j.node_id,r.inbound_id FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.state<>'completed' AND (?='' OR j.node_id=?)", filterID, filterID) {
 			retiringMap[str(rr["node_id"])+"\x00"+str(rr["inbound_id"])] = true
 		}
@@ -370,6 +374,15 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		}
 		row["subscription_address_mode"] = subMode
 		row["enabled"] = integer(r["enabled"]) != 0
+		if iso, ok := isolatedNodes[id]; ok {
+			row["failover_isolated"] = true
+			row["failover_reason"] = iso.Reason
+			row["failover_since"] = iso.IsolatedAt
+		} else {
+			row["failover_isolated"] = false
+			row["failover_reason"] = nil
+			row["failover_since"] = nil
+		}
 		row["config_external_drift"] = str(r["config_sync_state"]) != "unknown" && str(r["config_sync_state"]) != "synced"
 		row["agent_state"] = agentState
 		row["agent_version"] = str(r["agent_version"])

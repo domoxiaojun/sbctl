@@ -326,6 +326,7 @@ func (c *Control) NodeConfig(id string) M {
 		last = object([]byte(str(row["check_json"])))
 	}
 	var catalog any
+	byLocalUser, byLocalInbound, hasLocalHistory := loadNodeLocalActivity(c.Settings.TrafficDB, id, time.Now())
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		raw := d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id)
 		if raw != nil {
@@ -374,6 +375,10 @@ func (c *Control) NodeConfig(id string) M {
 				entries := localEntriesByTag[tag]
 				if entries == nil {
 					entries = []M{}
+				} else {
+					for _, entry := range entries {
+						annotateLocalEntryActivity(entry, tag, inbID, byLocalUser, byLocalInbound, hasLocalHistory)
+					}
 				}
 				item["local_entries"] = entries
 				managed := managedByInbound[inbID]
