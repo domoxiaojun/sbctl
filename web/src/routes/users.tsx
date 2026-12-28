@@ -10,6 +10,7 @@ import { DataState, FilterBar, KeyValue, PageHeader, Pagination, StaleErrorBanne
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { CreateUserButton, DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { BatchCreateUsersButton, BatchEditUsersButton } from '@/components/business/user-batch'
+import { BatchResetUsersQuotaButton, BatchToggleUsersButton } from '@/components/business/user-bulk-ops'
 import { UserEndpointsPanel } from '@/components/business/user-endpoints-panel'
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { UserSubscriptionAccess } from '@/components/business/user-subscription-access'
@@ -126,6 +127,9 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
       </Button>}
       {!!selectedUsers.length && <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>}
       {!stale && !!selectedUsers.length && <BatchEditUsersButton users={selectedUsers} onDone={clear} />}
+      {!stale && !!selectedUsers.length && <BatchResetUsersQuotaButton users={selectedUsers} onDone={clear} />}
+      {!stale && !!selectedUsers.length && <BatchToggleUsersButton users={selectedUsers} mode="enable" onDone={clear} />}
+      {!stale && !!selectedUsers.length && <BatchToggleUsersButton users={selectedUsers} mode="disable" onDone={clear} />}
       {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
       {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
     </div>

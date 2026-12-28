@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.20.0",
+    "version": "0.21.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -1816,7 +1816,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/NodeSaved"
+                  "$ref": "#/components/schemas/UserMetadataSaveResult"
                 }
               }
             }
@@ -4483,6 +4483,107 @@
           }
         }
       }
+    },
+    "/api/v1/system/backup/policy": {
+      "post": {
+        "summary": "Update Controller Backup Policy",
+        "operationId": "post__system__backup__policy",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupPolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupPolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/verify": {
+      "post": {
+        "summary": "Verify Controller Backup in Isolated Directory",
+        "operationId": "post__system__backup__verify",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BackupVerifyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackupVerifyResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4508,7 +4609,14 @@
             "enum": [
               "config_sync",
               "certificate",
-              "subscription"
+              "subscription",
+              "user_quota",
+              "user_expiry",
+              "subscription_leak",
+              "endpoint_probe",
+              "billing",
+              "telemetry",
+              "node_operation"
             ]
           },
           "id": {
@@ -4556,6 +4664,10 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "user_id": {
+            "type": "string",
+            "title": "User Id"
           }
         },
         "additionalProperties": false,
@@ -7072,6 +7184,9 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 31
+          },
+          "auto_reenable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -10098,6 +10213,9 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 160
+          },
+          "auto_reenable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -10119,6 +10237,12 @@
           "quota_used_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "reenabled": {
+            "type": "boolean"
+          },
+          "operation_id": {
+            "type": "string"
           }
         },
         "required": [
@@ -10740,6 +10864,9 @@
             "items": {
               "$ref": "#/components/schemas/SystemBackupItem"
             }
+          },
+          "backup_policy": {
+            "$ref": "#/components/schemas/BackupPolicy"
           }
         },
         "required": [
@@ -11204,6 +11331,9 @@
           "reason": {
             "type": "string",
             "maxLength": 256
+          },
+          "auto_reenable": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -11219,6 +11349,16 @@
             "minimum": 1
           },
           "user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reenabled_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reenabled_operation_ids": {
             "type": "array",
             "items": {
               "type": "string"
@@ -11697,6 +11837,144 @@
           "traffic_db_bytes_after",
           "control_db_bytes_after",
           "compacted_at"
+        ],
+        "additionalProperties": false
+      },
+      "UserMetadataSaveResult": {
+        "type": "object",
+        "properties": {
+          "saved": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "reenabled": {
+            "type": "boolean"
+          },
+          "operation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "saved",
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "BackupPolicy": {
+        "type": "object",
+        "properties": {
+          "interval_hours": {
+            "type": "integer",
+            "enum": [
+              0,
+              12,
+              24,
+              168
+            ]
+          },
+          "keep_count": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 30
+          },
+          "last_auto_backup_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_auto_backup_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_auto_error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "interval_hours",
+          "keep_count"
+        ],
+        "additionalProperties": false
+      },
+      "BackupPolicyInput": {
+        "type": "object",
+        "properties": {
+          "interval_hours": {
+            "type": "integer",
+            "enum": [
+              0,
+              12,
+              24,
+              168
+            ]
+          },
+          "keep_count": {
+            "type": "integer",
+            "minimum": 3,
+            "maximum": 30
+          }
+        },
+        "required": [
+          "interval_hours",
+          "keep_count"
+        ],
+        "additionalProperties": false
+      },
+      "BackupVerifyInput": {
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "create_fresh": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "BackupVerifyResult": {
+        "type": "object",
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "backup_at": {
+            "type": "string"
+          },
+          "verified_at": {
+            "type": "string"
+          },
+          "duration_millis": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "recorded": {
+            "type": "boolean"
+          },
+          "created_new": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "snapshot",
+          "backup_at",
+          "verified_at",
+          "duration_millis",
+          "recorded",
+          "created_new"
         ],
         "additionalProperties": false
       }

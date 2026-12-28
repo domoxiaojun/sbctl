@@ -105,11 +105,19 @@ function BillingBar({ node }: { node: Node }) {
 
 export function NodesPage() {
   const search = useSearch({ strict: false })
+  const navigate = useNavigate()
   const listSearch = useMemo(() => nodeListSearch(search), [search])
   const { filters, update } = useFilters()
   const compact = useCompactContainer()
   const [batchConfigOpen, setBatchConfigOpen] = useState(false)
-  const [viewMode, setViewMode] = useState<'directory' | 'matrix'>('directory')
+  const viewMode: 'directory' | 'matrix' = search.nodes_view === 'matrix' ? 'matrix' : 'directory'
+  const setViewMode = (next: 'directory' | 'matrix') => {
+    void navigate({
+      to: '/nodes',
+      search: { ...listSearch, nodes_view: next === 'matrix' ? 'matrix' : undefined },
+      resetScroll: false,
+    })
+  }
   const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: 5_000 })
   const nodes = query.data?.items ?? []
   const regionOptions = Array.from(new Map(nodes.map(n => [n.region, { value: n.region, label: n.location || n.region }])).values())

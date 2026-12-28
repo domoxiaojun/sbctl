@@ -477,6 +477,113 @@ func (c *Control) RevokeSubscription(user string) {
 		c.hub().invalidatePublish(user)
 	}
 }
+const userExpiryWarningWindow = 72 * time.Hour
+
+func reconcileUserExpiryAlert(d *DB, userID, displayName, status, expiresAtRaw string, nowTime time.Time) {
+	dedupeKey := "user-expiry:" + userID
+	if status == "disabled" || strings.TrimSpace(expiresAtRaw) == "" {
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=? AND state<>'resolved'", dedupeKey)
+		return
+	}
+	exp, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(expiresAtRaw))
+	if err != nil {
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=? AND state<>'resolved'", dedupeKey)
+		return
+	}
+	remaining := exp.Sub(nowTime.UTC())
+	if remaining <= 0 || remaining > userExpiryWarningWindow {
+		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=? AND state<>'resolved'", dedupeKey)
+		return
+	}
+	hours := int(remaining.Hours())
+	var remLabel string
+	if hours >= 24 {
+		remLabel = fmt.Sprintf("约 %d 天 %d 小时", hours/24, hours%24)
+	} else if hours >= 1 {
+		remLabel = fmt.Sprintf("约 %d 小时", hours)
+	} else {
+		remLabel = "不足 1 小时"
+	}
+	name := strings.TrimSpace(displayName)
+	if name == "" {
+		name = userID
+	}
+	alert(d, dedupeKey, "用户账号即将到期", fmt.Sprintf("用户「%s」将在 %s后到期（%s），请提前续期以免自动停用", name, remLabel, exp.UTC().Format("2006-01-02 15:04 UTC")), "medium", nil)
+}
+
+// tryAutoReenableUserTx re-enables a disabled, non-archived user inside an
+// active control write transaction while c.Public.Lock() is held. Returns
+// (operationID, true) when re-enabled, or ("", false) when not eligible.
+func (c *Control) tryAutoReenableUserTx(d *DB, actor, user, reason string, rawTotals map[string]rawManagedTraffic, totalsErr error) (string, bool) {
+	u := d.One("SELECT * FROM users WHERE id=?", user)
+	if u == nil || str(u["status"]) != "disabled" {
+		return "", false
+	}
+	mgmt := userManagement(d, user)
+	if mgmt["archived_at"] != nil {
+		return "", false
+	}
+	if expRaw := str(mgmt["expires_at"]); expRaw != "" {
+		if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !time.Now().UTC().Before(exp) {
+			return "", false
+		}
+	}
+	quotaLimit := strings.TrimSpace(str(mgmt["quota_limit_bytes"]))
+	if quotaLimit != "" && quotaLimit != "0" {
+		if totalsErr != nil {
+			return "", false
+		}
+		base := loadUserQuotaBaselines(d, user)[user]
+		q := computeUserQuotaView(rawTotals[user], base, quotaLimit)
+		if q.State == "exceeded" {
+			return "", false
+		}
+		reconcileUserQuotaAlert(d, user, q)
+	}
+	if integer(d.Value("SELECT count(*) FROM users WHERE status<>'disabled'")) >= int64(c.Settings.MaxUsers) {
+		return "", false
+	}
+	var nodeRows map[string]M
+	var wantedByNode map[string]map[string]Endpoint
+	var orderedNodeIDs []string
+	if err := Attempt(func() { nodeRows, wantedByNode, orderedNodeIDs = resolveUserSavedTargets(d, user, false) }); err != nil || len(orderedNodeIDs) == 0 {
+		return "", false
+	}
+	for _, nid := range orderedNodeIDs {
+		if hasMutatingNodeJob(d, nid) {
+			return "", false
+		}
+	}
+	sub := d.One("SELECT token_hash,generation,publish_revision FROM subscriptions WHERE user_id=?", user)
+	oldToken := str(sub["token_hash"])
+	if oldToken == "" {
+		return "", false
+	}
+	if err := Attempt(func() { c.withdrawPublication(d, user, sub, mapping(c.Public.Current()[oldToken])) }); err != nil {
+		return "", false
+	}
+	for _, r := range d.Rows("SELECT * FROM credentials WHERE user_id=?", user) {
+		d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", r["node_id"], r["fingerprint"], r["id"], now())
+	}
+	d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE user_id=?", user)
+	nodeIDs := make([]string, 0, len(orderedNodeIDs))
+	for _, nid := range orderedNodeIDs {
+		n := nodeRows[nid]
+		nodeIDs = append(nodeIDs, nid)
+		for _, ep := range sortedEndpointSlice(wantedByNode[nid]) {
+			c.credential(d, user, n, ep, nil)
+		}
+	}
+	t := token(48)
+	d.Exec("UPDATE subscriptions SET token_hash=?,token_ciphertext=?,generation=generation+1,state='pending' WHERE user_id=?", hash([]byte(t)), c.Vault.Encrypt(t), user)
+	d.Exec("UPDATE users SET status='provisioning',revision=revision+1 WHERE id=?", user)
+	d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+user)
+	reconcileUserExpiryAlert(d, user, str(u["display_name"]), "provisioning", str(mgmt["expires_at"]), time.Now())
+	opID := operation(d, "enable_user", user, str(u["display_name"]), nodeIDs, 10)
+	audit(d, actor, "enable_user", user, reason)
+	return opID, true
+}
+
 func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 	req.Validate()
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
@@ -884,6 +991,7 @@ func (c *Control) SystemHealth() M {
 		"alert_webhook": wh,
 		"backup_dir":    c.Settings.backupDir(),
 		"backups":       backups,
+		"backup_policy": c.BackupPolicy(),
 		"operational":   c.operationalHealth(time.Now()),
 	}
 	if lastBeat != "" {
@@ -903,7 +1011,8 @@ func (c *Control) TriggerBackup(actor, key string) M {
 		if out != nil {
 			return
 		}
-		dir := controllerBackup(c.Settings, c.Settings.backupDir(), 14)
+		keep := c.effectiveBackupPolicy().KeepCount
+		dir := controllerBackup(c.Settings, c.Settings.backupDir(), keep)
 		backups := listControllerBackups(c.Settings.backupDir(), c.Vault)
 		out = M{
 			"directory":  dir,

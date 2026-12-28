@@ -118,8 +118,8 @@ export default function Overview() {
                 <Link to="/alerts" search={{ status: 'open' }} className={sectionLink}>前往告警中心<ArrowRight size={14} /></Link>
               </div>
               {recentAlerts.length ? <ul className="divide-y">
-                {recentAlerts.map(alert => <li key={alert.id}>
-                  <Link to="/alerts" search={{ status: 'open', q: alert.id }} className={attentionLink}>
+                {recentAlerts.map(alert => {
+                  const content = <>
                     <span className="min-w-0">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className={`text-xs font-semibold ${alert.severity === 'high' ? 'atlas-severity-high' : alert.severity === 'medium' ? 'atlas-severity-medium' : 'atlas-dim'}`}>{alert.severity === 'high' ? '高危' : alert.severity === 'medium' ? '关注' : '提示'}</span>
@@ -128,8 +128,17 @@ export default function Overview() {
                       <span className="mt-0.5 line-clamp-1 text-xs atlas-dim">{alert.description}</span>
                     </span>
                     <ArrowRight size={14} className="shrink-0 atlas-dim group-hover:text-primary" />
-                  </Link>
-                </li>)}
+                  </>
+                  return <li key={alert.id}>
+                    {alert.user_id ? (
+                      <Link to="/users/$userId" params={{ userId: alert.user_id }} search={alert.category === 'subscription' || alert.category === 'subscription_leak' ? { user_view: 'access' } : {}} className={attentionLink}>{content}</Link>
+                    ) : alert.node_id && (alert.category === 'certificate' || alert.category === 'config_sync') ? (
+                      <Link to="/nodes/$nodeId" params={{ nodeId: alert.node_id }} search={{}} hash={alert.category === 'certificate' ? 'node-certificates' : 'node-sync'} className={attentionLink}>{content}</Link>
+                    ) : (
+                      <Link to="/alerts" search={{ status: 'open', q: alert.id }} className={attentionLink}>{content}</Link>
+                    )}
+                  </li>
+                })}
               </ul> : <p className="py-3 text-sm atlas-dim">没有待处理告警。</p>}
               {recentAlerts.length > 0 && <p className="mt-1.5 text-xs atlas-dim">这里只显示最新 {recentAlerts.length} 条。</p>}
             </div>

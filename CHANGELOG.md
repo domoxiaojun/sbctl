@@ -6,6 +6,28 @@
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-28
+
+### Added
+- **全 API 化自动定时备份与一键隔离恢复验证（免 SSH）**：
+  - 主控后台 `Worker` 新增可配置定时自动备份（关闭 / 每 12 小时 / 每天 / 每周）与保留份数（3–30 份），自动按策略轮转清理旧快照；新增 `POST /api/v1/system/backup/policy` 实时生效，并在 `GET /api/v1/system/health` 中暴露 `backup_policy`。
+  - 新增 `POST /api/v1/system/backup/verify`：在隔离临时目录自动还原最新完整备份并执行双库 `Doctor/Readiness` 校验，通过后写入加密签名验证回执并清理临时目录，无需 SSH 运行宿主机脚本即可点亮恢复点。
+- **用户到期前 72 小时主动预警与告警上下文精准直达**：
+  - `Worker.Reconcile` 新增 72 小时即将到期预警（`user-expiry:<uid>`），自动接入告警中心与 Webhook（同步放行 `user-expiry`、`subscription-leak`、`endpoint-probe`、`controller-backup` 通知事件类型），续期或清空到期时间后自动恢复。
+  - `Alert` 视图新增 `user_id` 与细粒度 `category`；告警中心与总览卡片直接提供精准直达链接（证书告警 → `#node-certificates`、配置同步 → `#node-sync`、用户配额/到期/订阅泄露 → 对应用户详情或订阅页）。
+- **「续期 / 扩容 / 重置流量」一步自动恢复启用**：
+  - `EditUser`、`ResetUserQuota`、`BatchEditUsers` 新增 `auto_reenable` 选项，对非归档的已禁用用户在满足有效期与配额条件时原子提交重新启用与新订阅签发，免去保存后再手动切页启用。
+- **节点关键变更后事件驱动定向巡检**：
+  - 修改节点公网地址/域名、通过 `protocol_change` 新增/编辑/启用协议入口或恢复启用节点后，通过 `AgentHub` 防抖队列自动唤醒 `Worker` 定向执行 `autoProbeNodeEndpoints` + `probeNodeTLS`，几秒内刷新状态并消警。
+- **高频交互便利性升级**：
+  - 用户列表批量工具栏补齐「批量禁用」「批量启用」「批量重置流量」；用户快捷抽屉补齐「复制门户链接」与「禁用 / 重新启用」按钮。
+  - 批量创建用户弹窗新增「节点组 + 直选节点/协议」能力，并在下发完成后直接在弹窗内汇总所有新建用户的自助门户与订阅链接，支持「一键复制全部」与「导出 CSV」；单用户/批量创建在系统仅有单个节点组时自动预选。
+  - 节点目录 / 舰队健康矩阵切换持久化至 URL 参数（`nodes_view=matrix`）；`Cmd+K` 全局命令面板新增「添加新用户」「一键全节点延迟巡检」「立即创建主控备份」「一键验证主控恢复点」。
+
+### Fixed
+- **订阅发布缓存指纹完整性修复**：
+  - `Worker.Reconcile` 的 `globalPubSig` 补齐 `subscription_custom_rules`，`mgmtByUser` 补齐 `quota_reset_day`，修复修改自定义分流规则或用户月度重置日后可能因缓存命中跳过刷新导致订阅或门户重置日未更新的问题。
+
 ## [0.20.0] - 2026-12-28
 
 ### Added

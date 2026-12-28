@@ -13,8 +13,9 @@ import (
 )
 
 type ResetUserQuota struct {
-	Version *int64 `json:"version"`
-	Reason  string `json:"reason"`
+	Version      *int64 `json:"version"`
+	Reason       string `json:"reason"`
+	AutoReenable bool   `json:"auto_reenable,omitempty"`
 }
 
 func (r *ResetUserQuota) Validate() {
@@ -410,37 +411,61 @@ func (c *Control) ResetUserQuota(actor, key, id string, req ResetUserQuota) M {
 	path := "/users/" + id + "/quota-reset"
 	var out M
 	var status string
+	reenabled := false
 	replayed := false
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if out = c.replay(d, actor, key, path, req); out != nil {
-			replayed = true
-			return
+	runTx := func() {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if out = c.replay(d, actor, key, path, req); out != nil {
+				replayed = true
+				return
+			}
+			if err != nil {
+				fail("TRAFFIC_UNAVAILABLE", "流量统计库暂不可用，无法安全重置用户配额，请稍后重试", 503)
+			}
+			u := userManagement(d, id)
+			if integer(u["metadata_version"]) != *req.Version {
+				fail("STALE_REVISION", "用户资料已变化，请重新打开操作", 409)
+			}
+			status = str(u["status"])
+			raw := rawTotals[id]
+			rawUp := nonNegativeBigInt(raw.Upload)
+			rawDown := nonNegativeBigInt(raw.Download)
+			d.Exec("INSERT INTO user_quota_baselines(user_id,upload_offset,download_offset,reset_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET upload_offset=excluded.upload_offset,download_offset=excluded.download_offset,reset_at=excluded.reset_at", id, rawUp.String(), rawDown.String(), now())
+			nextVer := *req.Version + 1
+			quota := str(u["quota_limit_bytes"])
+			if quota == "" {
+				quota = "0"
+			}
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version", id, nextVer, u["expires_at"], quota)
+			d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+id)
+			out = M{"saved": true, "version": nextVer, "quota_used_bytes": "0"}
+			if req.AutoReenable && status == "disabled" {
+				if opID, ok := c.tryAutoReenableUserTx(d, actor, id, "重置已用流量后自动重新启用", rawTotals, err); ok {
+					reenabled = true
+					out["reenabled"] = true
+					out["operation_id"] = opID
+				} else {
+					out["reenabled"] = false
+				}
+			}
+			c.remember(d, actor, key, path, req, out, 200, false)
+			audit(d, actor, "reset_user_quota", id, req.Reason)
+		})
+	}
+	if req.AutoReenable {
+		unlock := c.Public.Lock()
+		runTx()
+		unlock()
+	} else {
+		runTx()
+	}
+	if !replayed {
+		if reenabled {
+			c.hub().invalidatePublish(id)
+			c.hub().NotifyWork()
+		} else if status != "" && status != "disabled" {
+			c.RefreshSubscription(id)
 		}
-		if err != nil {
-			fail("TRAFFIC_UNAVAILABLE", "流量统计库暂不可用，无法安全重置用户配额，请稍后重试", 503)
-		}
-		u := userManagement(d, id)
-		if integer(u["metadata_version"]) != *req.Version {
-			fail("STALE_REVISION", "用户资料已变化，请重新打开操作", 409)
-		}
-		status = str(u["status"])
-		raw := rawTotals[id]
-		rawUp := nonNegativeBigInt(raw.Upload)
-		rawDown := nonNegativeBigInt(raw.Download)
-		d.Exec("INSERT INTO user_quota_baselines(user_id,upload_offset,download_offset,reset_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET upload_offset=excluded.upload_offset,download_offset=excluded.download_offset,reset_at=excluded.reset_at", id, rawUp.String(), rawDown.String(), now())
-		nextVer := *req.Version + 1
-		quota := str(u["quota_limit_bytes"])
-		if quota == "" {
-			quota = "0"
-		}
-		d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version", id, nextVer, u["expires_at"], quota)
-		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+id)
-		out = M{"saved": true, "version": nextVer, "quota_used_bytes": "0"}
-		c.remember(d, actor, key, path, req, out, 200, false)
-		audit(d, actor, "reset_user_quota", id, req.Reason)
-	})
-	if !replayed && status != "" && status != "disabled" {
-		c.RefreshSubscription(id)
 	}
 	return out
 }

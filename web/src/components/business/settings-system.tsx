@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { Alert, Button, Collapse, Segmented, Space } from 'antd'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Database, HardDriveDownload, Info, RefreshCw } from 'lucide-react'
+import { Clock, Database, HardDriveDownload, Info, RefreshCw, ShieldCheck } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
@@ -79,6 +79,37 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     onError: err => toast.error(err.message),
   })
   const storageBusy = retentionMutation.isPending || compactMutation.isPending
+  const currentPolicy = h?.backup_policy ?? { interval_hours: 0 as const, keep_count: 14 }
+  const [policyInterval, setPolicyInterval] = useState<0 | 12 | 24 | 168 | null>(null)
+  const [policyKeep, setPolicyKeep] = useState<number | null>(null)
+  const effectiveInterval = policyInterval ?? currentPolicy.interval_hours
+  const effectiveKeep = policyKeep ?? currentPolicy.keep_count
+  const [policyNotice, setPolicyNotice] = useState('')
+  const [verifyNotice, setVerifyNotice] = useState('')
+  const policyMutation = useMutation({
+    mutationFn: (vars: Schema['BackupPolicyInput']) => api.updateBackupPolicy(vars, crypto.randomUUID()),
+    onSuccess: async res => {
+      setPolicyInterval(res.interval_hours)
+      setPolicyKeep(res.keep_count)
+      const label = res.interval_hours === 0 ? '已关闭自动备份' : res.interval_hours === 12 ? '每 12 小时' : res.interval_hours === 24 ? '每天一次' : '每周一次'
+      setPolicyNotice(`已保存备份策略：${label}，保留最近 ${res.keep_count} 份快照。`)
+      toast.success('备份策略已保存')
+      await client.invalidateQueries({ queryKey: ['system-health'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+  const verifyMutation = useMutation({
+    mutationFn: () => api.verifyBackup({}, crypto.randomUUID()),
+    onSuccess: async res => {
+      setVerifyNotice(`已完成隔离恢复验证：快照 ${res.snapshot}（耗时 ${res.duration_millis} ms${res.created_new ? '，已自动新建快照' : ''}），主控双库校验通过。`)
+      toast.success('隔离恢复验证通过')
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['system-health'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+    },
+    onError: err => toast.error(err.message),
+  })
   const operational = h?.operational
   const available = operational?.disk_available_bytes?.backup
   const expired = pending && !canRetryBackup(pending.startedAt, Math.max(health.dataUpdatedAt, health.errorUpdatedAt))
@@ -238,14 +269,96 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           </span>
           {refreshAction}
         </div>
-        <section aria-label="隔离恢复验证" className="rounded-lg border bg-muted/20 px-3 py-2.5">
-          <h3 className="text-sm font-semibold">隔离恢复验证</h3>
-          {restore.state === 'verified' || restore.state === 'old' ? <div className="mt-1 space-y-1 text-xs">
+        <section aria-label="自动定时备份策略" className="rounded-lg border bg-muted/15 px-3.5 py-3 space-y-2.5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                <Clock size={14} className="text-primary" />
+                <span>自动定时备份与轮转</span>
+              </h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                由主控后台 Worker 自动执行双库快照并按份数轮转清理，免配置宿主机 cron。
+              </p>
+            </div>
+            <Button
+              size="small"
+              type="primary"
+              loading={policyMutation.isPending}
+              disabled={locked || policyMutation.isPending || (effectiveInterval === currentPolicy.interval_hours && effectiveKeep === currentPolicy.keep_count)}
+              onClick={() => { setPolicyNotice(''); policyMutation.mutate({ interval_hours: effectiveInterval, keep_count: effectiveKeep }) }}
+            >
+              保存策略
+            </Button>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">执行周期</span>
+              <Segmented
+                size="small"
+                aria-label="自动备份执行周期"
+                disabled={locked || policyMutation.isPending}
+                value={effectiveInterval}
+                onChange={v => { setPolicyInterval(Number(v) as 0 | 12 | 24 | 168); setPolicyNotice('') }}
+                options={[
+                  { label: '关闭', value: 0 },
+                  { label: '每 12 小时', value: 12 },
+                  { label: '每天', value: 24 },
+                  { label: '每周', value: 168 },
+                ]}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-muted-foreground">保留份数</span>
+              <Segmented
+                size="small"
+                aria-label="备份保留份数"
+                disabled={locked || policyMutation.isPending}
+                value={[3, 7, 14, 30].includes(effectiveKeep) ? effectiveKeep : 14}
+                onChange={v => { setPolicyKeep(Number(v)); setPolicyNotice('') }}
+                options={[
+                  { label: '3 份', value: 3 },
+                  { label: '7 份', value: 7 },
+                  { label: '14 份', value: 14 },
+                  { label: '30 份', value: 30 },
+                ]}
+              />
+            </div>
+          </div>
+          {(currentPolicy.last_auto_backup_at || currentPolicy.next_auto_backup_at) && (
+            <p className="text-xs text-muted-foreground tabular-nums">
+              {currentPolicy.last_auto_backup_at && <>最近自动备份：{formatTime(currentPolicy.last_auto_backup_at, true)}</>}
+              {currentPolicy.last_auto_backup_at && currentPolicy.next_auto_backup_at && ' · '}
+              {currentPolicy.next_auto_backup_at && <>下次预计：{formatTime(currentPolicy.next_auto_backup_at, true)}</>}
+            </p>
+          )}
+          {currentPolicy.last_auto_error && <Alert type="warning" showIcon title={`上次自动备份异常：${currentPolicy.last_auto_error}`} />}
+          {policyMutation.error && <Alert type="error" showIcon title={policyMutation.error.message} />}
+          {policyNotice && <Alert type="success" role="status" showIcon title={policyNotice} />}
+        </section>
+        <section aria-label="隔离恢复验证" className="rounded-lg border bg-muted/20 px-3.5 py-3 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+              <ShieldCheck size={14} className="text-primary" />
+              <span>隔离恢复验证</span>
+            </h3>
+            <Button
+              size="small"
+              icon={<ShieldCheck size={13} />}
+              loading={verifyMutation.isPending}
+              disabled={locked || busy || verifyMutation.isPending}
+              onClick={() => { setVerifyNotice(''); verifyMutation.mutate() }}
+            >
+              {verifyMutation.isPending ? '正在隔离验证…' : '一键验证恢复点'}
+            </Button>
+          </div>
+          {restore.state === 'verified' || restore.state === 'old' ? <div className="space-y-1 text-xs">
             <p>已验证备份的数据时间：<time dateTime={restore.backupAt}>{formatTime(restore.backupAt, true)}</time></p>
             <p>校验完成时间：<time dateTime={restore.verifiedAt}>{formatTime(restore.verifiedAt, true)}</time></p>
-            {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时恢复点窗口。</p>}
-          </div> : <p className="mt-1 text-xs text-warning">{operational ? restoreLabel : '当前主控未提供隔离恢复记录'}。</p>}
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">回执只对应当时验证的快照，不代表更新的备份、异地副本或线上接管已验证。</p>
+            {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时恢复点窗口，可直接点击右上角「一键验证恢复点」。</p>}
+          </div> : <p className="text-xs text-warning">{operational ? restoreLabel : '尚未执行隔离恢复验证，点击右上角「一键验证恢复点」即可通过主控 API 完成验证'}。</p>}
+          {verifyMutation.error && <Alert type="error" showIcon title={verifyMutation.error.message} />}
+          {verifyNotice && <Alert type="success" role="status" showIcon title={verifyNotice} />}
+          <p className="text-xs leading-5 text-muted-foreground">主控会在隔离临时目录还原最新完整快照并校验双库就绪状态，完成后自动清理临时文件并写回签名回执，全程无需 SSH 登录宿主机。</p>
           <Collapse
             size="small"
             ghost
@@ -254,7 +367,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
               key: 'verify-guide',
               label: <span className="text-xs font-medium text-primary">如何验证恢复点？</span>,
               children: <div className="space-y-1 text-xs leading-5">
-                <p>默认 Compose 部署：确认脚本与主控镜像配套后，在主控宿主机执行：</p>
+                <p>推荐直接点击上方「一键验证恢复点」通过主控 API 完成隔离校验。如需在宿主机命令行或异地演练环境手动验证，可执行：</p>
                 <code className="my-1 block break-all rounded bg-muted px-2 py-1">sudo bash /opt/sbctl/backup-docker.sh --verify</code>
                 <p>这会另建快照并在隔离目录还原、检查双库，通过后按保留策略轮转。完成后刷新此页，核对数据时间与校验时间。</p>
               </div>,

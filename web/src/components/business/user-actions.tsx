@@ -42,7 +42,7 @@ export function CreateUserButton() {
   const [links, setLinks] = useState<Schema['SubscriptionLink'] | null>(null)
   const [displayName, setDisplayName] = useState('')
   const [note, setNote] = useState('')
-  const [groupIds, setGroupIds] = useState<string[]>([])
+  const [groupIds, setGroupIds] = useState<string[] | null>(null)
   const [endpoints, setEndpoints] = useState<EndpointGrant[]>([])
   const [expiresLocal, setExpiresLocal] = useState('')
   const [quotaGib, setQuotaGib] = useState('0')
@@ -53,6 +53,25 @@ export function CreateUserButton() {
   const pending = usePendingRequest()
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open && !createdOpId })
   const nodesQuery = useAllNodesForGrants(open && !createdOpId)
+  const selectedGroupIds = groupIds ?? (groups.data?.length === 1 && endpoints.length === 0 ? [groups.data[0].id] : [])
+  useEffect(() => {
+    const onOpenCreate = () => {
+      setCreatedOpId('')
+      setLinks(null)
+      fetchedForRef.current = ''
+      setDisplayName('')
+      setNote('')
+      setGroupIds(null)
+      setEndpoints([])
+      setExpiresLocal('')
+      setQuotaGib('0')
+      setQuotaResetDay(0)
+      setErrors({})
+      setOpen(true)
+    }
+    window.addEventListener('sbctl:open-create-user', onOpenCreate)
+    return () => window.removeEventListener('sbctl:open-create-user', onOpenCreate)
+  }, [])
   const opQuery = useQuery({
     queryKey: ['operation', createdOpId],
     queryFn: ({ signal }) => api.operation(createdOpId, signal),
@@ -77,7 +96,7 @@ export function CreateUserButton() {
   const resetForm = () => {
     setDisplayName('')
     setNote('')
-    setGroupIds([])
+    setGroupIds(null)
     setEndpoints([])
     setExpiresLocal('')
     setQuotaGib('0')
@@ -119,10 +138,10 @@ export function CreateUserButton() {
   } })
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
-    const nextErrors = validateCreateForm({ display_name: displayName, note, group_ids: groupIds, endpoints })
+    const nextErrors = validateCreateForm({ display_name: displayName, note, group_ids: selectedGroupIds, endpoints })
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
-    mutation.mutate({ display_name: displayName, note, group_ids: groupIds, endpoints, expires_local: expiresLocal, quota_gib: quotaGib, quota_reset_day: quotaResetDay })
+    mutation.mutate({ display_name: displayName, note, group_ids: selectedGroupIds, endpoints, expires_local: expiresLocal, quota_gib: quotaGib, quota_reset_day: quotaResetDay })
   }
   const totalTargets = op?.targets.length ?? 0
   const verifiedTargets = op?.targets.filter(t => t.state === 'verified').length ?? 0
@@ -150,6 +169,7 @@ export function CreateUserButton() {
           {links && <div className="space-y-3">
             <p className="flex items-center gap-1.5 text-sm font-medium text-success"><CheckCircle2 size={16} />订阅链接已就绪（直接复制或扫码即可使用）</p>
             <div className="grid gap-3 sm:grid-cols-2">
+              {links.portal_url && <SubscriptionLinkCard format="用户自助门户（查流量 / 一键导入）" url={links.portal_url} />}
               {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
               <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
               {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
@@ -169,13 +189,13 @@ export function CreateUserButton() {
       <DialogHeader><DialogTitle>添加用户</DialogTitle><DialogDescription>创建新用户并分配可用节点，完成后直接生成订阅链接。{isDemo ? '（演示数据）' : ''}</DialogDescription></DialogHeader>
       <form onSubmit={handleSubmit} className="space-y-5">
         <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!errors.display_name} aria-describedby="name-error" value={displayName} onChange={e => { setDisplayName(e.target.value); if (errors.display_name) setErrors(prev => ({ ...prev, display_name: undefined })) }} /><p id="name-error" className="field-error" role="alert">{errors.display_name}</p></div>
-        <fieldset><legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={groupIds.includes(group.id)} onCheckedChange={checked => { const next = checked ? [...groupIds, group.id] : groupIds.filter(id => id !== group.id); setGroupIds(next); if (errors.group_ids && (next.length > 0 || endpoints.length > 0)) setErrors(prev => ({ ...prev, group_ids: undefined })) }} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>}<p className="field-error" role="alert">{errors.group_ids}</p></fieldset>
+        <fieldset><legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={selectedGroupIds.includes(group.id)} onCheckedChange={checked => { const next = checked ? [...selectedGroupIds, group.id] : selectedGroupIds.filter(id => id !== group.id); setGroupIds(next); if (errors.group_ids && (next.length > 0 || endpoints.length > 0)) setErrors(prev => ({ ...prev, group_ids: undefined })) }} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>}<p className="field-error" role="alert">{errors.group_ids}</p></fieldset>
         {nodesQuery.data && nodesQuery.data.length > 0 && (
           <div className="rounded-lg border p-3.5">
             <NodeEndpointPicker
               nodes={nodesQuery.data}
               groups={groups.data ?? []}
-              selectedGroups={groupIds}
+              selectedGroups={selectedGroupIds}
               selectedEndpoints={endpoints}
               disabled={mutation.isPending}
               onChange={(nextGroups, nextEndpoints) => {
@@ -210,14 +230,14 @@ export function CreateUserButton() {
     </>}
   </DialogContent></Dialog></>
 }
-export function DisableUserButton({ user }: { user: User }) {
+export function DisableUserButton({ user, size }: { user: User; size?: 'sm' | 'default' }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState('')
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
   const mutation = useMutation({ mutationFn: () => submitUserRequest('disable_user', key => api.disableUser(user.id, { revision: user.revision, reason: reason.trim() || '管理员停用' }, key), user.id), onSuccess: async result => { setOpen(false); await client.invalidateQueries({ queryKey: ['users'] }); await client.invalidateQueries({ queryKey: ['user', user.id] }); await client.invalidateQueries({ queryKey: ['overview'] }); await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } }) } })
-  return <><Button variant="destructive" disabled={user.status === 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldOff size={15} />禁用用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>禁用「{user.display_name}」？</DialogTitle><DialogDescription>将撤销其在 {user.node_count} 个节点的访问权限并立即失效订阅。节点重载时现有连接可能短暂中断，离线节点恢复后自动清理。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader><div className="field"><Label htmlFor="disable-reason">停用备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="disable-reason" placeholder="默认：管理员停用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button variant="destructive" size={size} disabled={user.status === 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldOff size={size === 'sm' ? 14 : 15} />禁用用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>禁用「{user.display_name}」？</DialogTitle><DialogDescription>将撤销其在 {user.node_count} 个节点的访问权限并立即失效订阅。节点重载时现有连接可能短暂中断，离线节点恢复后自动清理。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader><div className="field"><Label htmlFor="disable-reason">停用备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="disable-reason" placeholder="默认：管理员停用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></DialogFooter></DialogContent></Dialog></>
 }
-export function EnableUserButton({ user }: { user: User }) {
+export function EnableUserButton({ user, size }: { user: User; size?: 'sm' | 'default' }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState('')
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
@@ -237,7 +257,7 @@ export function EnableUserButton({ user }: { user: User }) {
       await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } })
     },
   })
-  return <><Button disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader>
+  return <><Button size={size} disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={size === 'sm' ? 14 : 16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader>
     {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权范围恢复：{selectedGroups.length > 0 ? `分组「${selectedGroups.map(group => group.name).join('、')}」` : ''}{selectedGroups.length > 0 && directGrants.length > 0 ? ' + ' : ''}{directGrants.length > 0 ? `直选 ${directGrants.length} 项` : ''}{selectedGroups.length === 0 && directGrants.length === 0 ? '无可用授权' : ''}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
     <div className="field"><Label htmlFor="enable-reason">启用原因 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="enable-reason" placeholder="默认：管理员重新启用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>
     {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}

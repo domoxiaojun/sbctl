@@ -21,6 +21,7 @@ function emitSessionExpired() {
 function requestTimeoutMs(path: string): number {
   if (
     path === '/system/backup' ||
+    path === '/system/backup/verify' ||
     path === '/node-jobs' ||
     path.endsWith('/tls-check') ||
     path.endsWith('/probe') ||
@@ -177,6 +178,8 @@ export const api = {
   disableTotp: (body: Schema['TOTPDisableInput'], key: string) => request<Schema['TOTPDisableResult']>('/session/totp/disable', 'POST', body, key),
   systemHealth: (signal?: AbortSignal) => request<Schema['SystemHealth']>('/system/health', 'GET', undefined, undefined, signal),
   triggerBackup: (key: string, adminId: string) => request<Schema['SystemBackupResult']>('/system/backup', 'POST', undefined, key, undefined, false, adminId),
+  updateBackupPolicy: (body: Schema['BackupPolicyInput'], key: string) => request<Schema['BackupPolicy']>('/system/backup/policy', 'POST', body, key),
+  verifyBackup: (body: Schema['BackupVerifyInput'], key: string) => request<Schema['BackupVerifyResult']>('/system/backup/verify', 'POST', body, key),
   updateStorageRetention: (body: Schema['StorageRetentionInput'], key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/retention', 'POST', body, key),
   compactStorage: (key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/compact', 'POST', undefined, key),
   notificationSettings: (signal?: AbortSignal) => request<Schema['NotificationSettings']>('/settings/notifications', 'GET', undefined, undefined, signal),
@@ -211,7 +214,7 @@ export const api = {
   updateInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpdateInboundUsersInput'], key: string) => request<Schema['UpdateInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/users`, 'POST', body, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
-  editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['NodeSaved']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
+  editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['UserMetadataSaveResult']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
   batchEditUsers: (body: Schema['BatchUserMetadataInput'], key: string) => request<Schema['BatchUserMetadataResult']>('/users/batch-metadata', 'POST', body, key),
   archiveUsers: (body: Schema['ArchiveUsers'], key: string) => request<Schema['ArchiveResult']>('/users/archive', 'POST', body, key),
   deleteUsers: (body: Schema['DeleteUsers'], key: string) => request<Schema['ArchiveResult']>('/users/delete', 'POST', body, key),

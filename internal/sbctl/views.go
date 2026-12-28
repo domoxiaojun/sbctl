@@ -603,12 +603,23 @@ func (v Views) Groups() []M {
 	return out
 }
 
-// Project fixed categories instead of exposing internal alert keys, which
-// may contain an account or node identifier.
+// Project fixed categories and safe user references instead of exposing
+// internal alert keys.
 const alertViewColumns = `id,title,description,severity,state,node_id,created_at,
  CASE WHEN dedupe_key LIKE 'config-sync:%' THEN 'config_sync'
       WHEN dedupe_key LIKE 'tls-expiry:%' THEN 'certificate'
-      WHEN dedupe_key LIKE 'subscription:%' THEN 'subscription' END AS category`
+      WHEN dedupe_key LIKE 'subscription:%' THEN 'subscription'
+      WHEN dedupe_key LIKE 'user-quota:%' THEN 'user_quota'
+      WHEN dedupe_key LIKE 'user-expiry:%' THEN 'user_expiry'
+      WHEN dedupe_key LIKE 'subscription-leak:%' THEN 'subscription_leak'
+      WHEN dedupe_key LIKE 'endpoint-probe:%' THEN 'endpoint_probe'
+      WHEN dedupe_key LIKE 'billing:%' OR dedupe_key LIKE 'auto-drain:%' THEN 'billing'
+      WHEN dedupe_key LIKE 'telemetry:%' THEN 'telemetry'
+      WHEN dedupe_key LIKE 'node-operation:%' THEN 'node_operation' END AS category,
+ CASE WHEN dedupe_key LIKE 'user-quota:usr_%' THEN substr(dedupe_key, 12)
+      WHEN dedupe_key LIKE 'user-expiry:usr_%' THEN substr(dedupe_key, 13)
+      WHEN dedupe_key LIKE 'subscription-leak:usr_%' THEN substr(dedupe_key, 19)
+      WHEN dedupe_key LIKE 'subscription:usr_%' THEN substr(dedupe_key, 14) END AS user_id`
 
 func (v Views) Alerts() []M {
 	var rows []M
@@ -618,6 +629,9 @@ func (v Views) Alerts() []M {
 	for _, row := range rows {
 		if row["category"] == nil {
 			delete(row, "category")
+		}
+		if row["user_id"] == nil || str(row["user_id"]) == "" {
+			delete(row, "user_id")
 		}
 	}
 	return rows
@@ -747,6 +761,9 @@ func (v Views) Overview() M {
 	for _, row := range openAlerts {
 		if row["category"] == nil {
 			delete(row, "category")
+		}
+		if row["user_id"] == nil || str(row["user_id"]) == "" {
+			delete(row, "user_id")
 		}
 	}
 	r["alerts"] = openAlerts

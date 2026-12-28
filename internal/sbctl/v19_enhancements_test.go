@@ -154,6 +154,7 @@ func TestFullProfilesAllProtocolsAndSubSubscriptionFiltering(t *testing.T) {
 
 	// Test public store stateless query filtering + _meta.json isolation.
 	pubDir := t.TempDir()
+	t.Cleanup(publicAccessWriter.flushOnce)
 	store := PublicStore{Root: pubDir}
 	tok := strings.Repeat("a", 48)
 	files, _ := renderSubscriptions(endpoints, "balanced")

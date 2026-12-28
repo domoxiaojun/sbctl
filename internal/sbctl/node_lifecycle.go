@@ -261,6 +261,7 @@ func (c *Control) EnableNode(actor, key, id string, req NodeEnableInput) M {
 	if !replayed {
 		c.hub().invalidateAgentAuth(id)
 		c.refreshAffectedUsers(affected)
+		c.hub().QueueNodeHealthCheck(id)
 		NewWorker(c, nil).ExportInventory()
 	}
 	return out

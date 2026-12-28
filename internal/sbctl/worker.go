@@ -15,6 +15,7 @@ type Worker struct {
 	Owner           string
 	tlsCheckRunning atomic.Bool
 	probeRunning    atomic.Bool
+	backupRunning   atomic.Bool
 }
 
 func NewWorker(c *Control, t Transport) *Worker {
@@ -355,6 +356,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	}
 	nextEndpointProbeAt := time.Now().Add(3 * time.Minute)
 	nextLeakCheckAt := time.Now().Add(2 * time.Minute)
+	nextBackupCheckAt := time.Now().Add(1 * time.Minute)
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -416,6 +418,21 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 			if !time.Now().Before(nextLeakCheckAt) {
 				nextLeakCheckAt = time.Now().Add(2 * time.Minute)
 				w.checkSubscriptionLeaks()
+			}
+			if !time.Now().Before(nextBackupCheckAt) {
+				nextBackupCheckAt = time.Now().Add(5 * time.Minute)
+				if w.Control.shouldRunScheduledBackup(time.Now()) && !w.backupRunning.Swap(true) {
+					go func() {
+						defer w.backupRunning.Store(false)
+						defer recoverRuntimePanic("worker_auto_backup")
+						w.Control.runScheduledBackup()
+					}()
+				}
+			}
+			if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
+				start(false, func() {
+					w.runTargetedNodeHealthChecks(ctx, queuedNodes)
+				})
 			}
 		})
 		delay := time.Second
@@ -493,6 +510,13 @@ func (w *Worker) Reconcile() {
 		c.reconcileMonthlyUserQuotas(time.Now(), rawTotals)
 	}
 	var expiredUsers []string
+	var expiryUsers []struct {
+		id          string
+		displayName string
+		status      string
+		expiresAt   string
+		soon        bool
+	}
 	var quotaExceeded []struct {
 		id   string
 		view UserQuotaView
@@ -505,29 +529,51 @@ func (w *Worker) Reconcile() {
 	if totalsErr == nil {
 		quotaViews = map[string]UserQuotaView{}
 	}
+	nowTime := time.Now()
 	nowISO := now()
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		var baselines map[string]userQuotaBaseline
 		if totalsErr == nil {
 			baselines = loadUserQuotaBaselines(d, "")
 		}
-		for _, r := range d.Rows("SELECT u.id,u.status,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u LEFT JOIN user_management m ON m.user_id=u.id") {
+		for _, r := range d.Rows("SELECT u.id,u.display_name,u.status,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes FROM users u LEFT JOIN user_management m ON m.user_id=u.id") {
 			uid := str(r["id"])
+			status := str(r["status"])
+			expRaw := str(r["expires_at"])
 			var q UserQuotaView
 			if totalsErr == nil {
 				q = computeUserQuotaView(rawTotals[uid], baselines[uid], str(r["quota_limit_bytes"]))
 				quotaViews[uid] = q
 			}
-			if str(r["status"]) == "disabled" {
+			if status == "disabled" {
+				expiryUsers = append(expiryUsers, struct {
+					id          string
+					displayName string
+					status      string
+					expiresAt   string
+					soon        bool
+				}{uid, str(r["display_name"]), status, expRaw, false})
 				continue
 			}
 			expired := false
-			if expRaw := str(r["expires_at"]); expRaw != "" {
-				if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil && !stamp(nowISO).Before(exp) {
-					expiredUsers = append(expiredUsers, uid)
-					expired = true
+			expiringSoon := false
+			if expRaw != "" {
+				if exp, err := time.Parse(time.RFC3339Nano, expRaw); err == nil {
+					if !stamp(nowISO).Before(exp) {
+						expiredUsers = append(expiredUsers, uid)
+						expired = true
+					} else if exp.Sub(nowTime.UTC()) <= userExpiryWarningWindow {
+						expiringSoon = true
+					}
 				}
 			}
+			expiryUsers = append(expiryUsers, struct {
+				id          string
+				displayName string
+				status      string
+				expiresAt   string
+				soon        bool
+			}{uid, str(r["display_name"]), status, expRaw, expiringSoon})
 			if totalsErr != nil {
 				continue
 			}
@@ -561,7 +607,9 @@ func (w *Worker) Reconcile() {
 	var toDrain []M
 	var toResume []string
 	var openQuotaAlerts map[string]bool
+	var openExpiryAlerts map[string]bool
 	needQuotaSync := false
+	needExpirySync := false
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		openQuotaAlerts = map[string]bool{}
 		for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key >= 'user-quota:' AND dedupe_key < 'user-quota;' AND state<>'resolved'") {
@@ -573,12 +621,34 @@ func (w *Worker) Reconcile() {
 				break
 			}
 		}
+		openExpiryAlerts = map[string]bool{}
+		for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key >= 'user-expiry:' AND dedupe_key < 'user-expiry;' AND state<>'resolved'") {
+			openExpiryAlerts[str(a["dedupe_key"])] = true
+		}
+		for _, item := range expiryUsers {
+			if item.soon || openExpiryAlerts["user-expiry:"+item.id] {
+				needExpirySync = true
+				break
+			}
+		}
 	})
-	if needQuotaSync {
+	if needQuotaSync || needExpirySync {
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
-			for _, item := range quotaAlerts {
-				if item.view.State == "warning" || openQuotaAlerts["user-quota:"+item.id] {
-					reconcileSampledQuotaNotice(d, item.id, rawTotals[item.id])
+			if needQuotaSync {
+				for _, item := range quotaAlerts {
+					if item.view.State == "warning" || openQuotaAlerts["user-quota:"+item.id] {
+						reconcileSampledQuotaNotice(d, item.id, rawTotals[item.id])
+					}
+				}
+			}
+			if needExpirySync {
+				for _, item := range expiryUsers {
+					if item.soon || openExpiryAlerts["user-expiry:"+item.id] {
+						row := d.One("SELECT u.display_name,u.status,m.expires_at FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", item.id)
+						if row != nil {
+							reconcileUserExpiryAlert(d, item.id, str(row["display_name"]), str(row["status"]), str(row["expires_at"]), nowTime)
+						}
+					}
 				}
 			}
 		})
@@ -614,12 +684,13 @@ func (w *Worker) Reconcile() {
 			if indexErr == nil && len(usersToPublish) > 0 {
 				sharedPubCtx = loadPublishSharedContext(d)
 				globalPubSig = digest(M{
-					"nodes":       d.Rows("SELECT id,name,region,location,enabled,public_host,public_ipv4,public_ipv6,subscription_address_mode,endpoints_json,applied_revision FROM nodes ORDER BY id"),
-					"group_nodes": d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
-					"routes":      d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
-					"probes":      d.Rows("SELECT key,value FROM meta WHERE key >= 'inbound-probe:' AND key < 'inbound-probe;' ORDER BY key"),
-					"naming_mode": sharedPubCtx.namingMode,
-					"rule_preset": sharedPubCtx.rulePreset,
+					"nodes":        d.Rows("SELECT id,name,region,location,enabled,public_host,public_ipv4,public_ipv6,subscription_address_mode,endpoints_json,applied_revision FROM nodes ORDER BY id"),
+					"group_nodes":  d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
+					"routes":       d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
+					"probes":       d.Rows("SELECT key,value FROM meta WHERE key >= 'inbound-probe:' AND key < 'inbound-probe;' ORDER BY key"),
+					"naming_mode":  sharedPubCtx.namingMode,
+					"rule_preset":  sharedPubCtx.rulePreset,
+					"custom_rules": sharedPubCtx.customRules,
 				})
 				for _, cr := range d.Rows("SELECT id,user_id,node_id,inbound_id,protocol,generation,verified_revision FROM credentials WHERE revoked=0 ORDER BY id") {
 					uid := str(cr["user_id"])
@@ -636,7 +707,7 @@ func (w *Worker) Reconcile() {
 				for _, a := range d.Rows("SELECT dedupe_key FROM alerts WHERE dedupe_key >= 'subscription:' AND dedupe_key < 'subscription;' AND state<>'resolved'") {
 					openSubAlerts[str(a["dedupe_key"])] = true
 				}
-				for _, m := range d.Rows("SELECT user_id,expires_at,COALESCE(quota_limit_bytes,'0') AS quota_limit_bytes FROM user_management") {
+				for _, m := range d.Rows("SELECT user_id,expires_at,COALESCE(quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(quota_reset_day,0) AS quota_reset_day FROM user_management") {
 					mgmtByUser[str(m["user_id"])] = m
 				}
 				for _, r := range d.Rows("SELECT key,value FROM meta WHERE key >= 'userinfo_sync:' AND key < 'userinfo_sync;'") {
@@ -1004,6 +1075,33 @@ func (w *Worker) Reconcile() {
 	}
 	for _, nid := range toResume {
 		autoResumeDrainedNode(c, nid, "进入新计费周期或配额阈值调整，自动恢复已熔断节点并补发用户凭据")
+	}
+}
+
+func (w *Worker) runTargetedNodeHealthChecks(ctx context.Context, nodeIDs []string) {
+	defer recoverRuntimePanic("worker_targeted_health_check")
+	for _, id := range nodeIDs {
+		if ctx.Err() != nil {
+			return
+		}
+		enabled := false
+		_ = Attempt(func() {
+			transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+				enabled = integer(d.Value("SELECT enabled FROM nodes WHERE id=?", id)) == 1
+			})
+		})
+		if !enabled {
+			continue
+		}
+		if err := Attempt(func() { _ = w.Control.autoProbeNodeEndpoints(id) }); err != nil {
+			logInternalError("targeted_endpoint_probe", err, "node_id", id)
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		if err := Attempt(func() { _ = w.Control.probeNodeTLS(id) }); err != nil {
+			logInternalError("targeted_tls_check", err, "node_id", id)
+		}
 	}
 }
 

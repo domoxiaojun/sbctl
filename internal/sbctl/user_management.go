@@ -14,6 +14,7 @@ type UserMetadata struct {
 	ExpiresAt       *string `json:"expires_at,omitempty"`
 	QuotaLimitBytes string  `json:"quota_limit_bytes,omitempty"`
 	QuotaResetDay   *int    `json:"quota_reset_day,omitempty"`
+	AutoReenable    bool    `json:"auto_reenable,omitempty"`
 }
 
 func validateUserMetaFields(expiresAt *string, quotaLimitBytes string) (*string, string) {
@@ -104,7 +105,7 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 			d.Exec("DELETE FROM subscriptions WHERE user_id=?", item.ID)
 			d.Exec("DELETE FROM user_quota_baselines WHERE user_id=?", item.ID)
 			d.Exec("DELETE FROM user_management WHERE user_id=?", item.ID)
-			d.Exec("DELETE FROM alerts WHERE dedupe_key=?", "user-quota:"+item.ID)
+			d.Exec("DELETE FROM alerts WHERE dedupe_key IN (?,?)", "user-quota:"+item.ID, "user-expiry:"+item.ID)
 			d.Exec("DELETE FROM meta WHERE key IN (?,?)", "publication:"+item.ID, "userinfo_sync:"+item.ID)
 			d.Exec("DELETE FROM users WHERE id=?", item.ID)
 			audit(d, actor, "delete_user", item.ID, "删除已归档用户，保留操作历史与撤销记录")
@@ -147,44 +148,73 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	var out M
 	var status string
+	reenabled := false
 	replayed := false
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if out = c.replay(d, actor, key, path, req); out != nil {
-			replayed = true
-			return
-		}
-		u := userManagement(d, id)
-		if integer(u["metadata_version"]) != *req.Version {
-			fail("STALE_REVISION", "用户资料已变化，请重新打开编辑", 409)
-		}
-		status = str(u["status"])
-		nextResetDay := int(integer(u["quota_reset_day"]))
-		nextResetCycle := str(u["quota_reset_cycle"])
-		if req.QuotaResetDay != nil {
-			nextResetDay = *req.QuotaResetDay
-			if nextResetDay == 0 {
-				nextResetCycle = ""
-			} else if nextResetDay != int(integer(u["quota_reset_day"])) || nextResetCycle == "" {
-				nextResetCycle = userQuotaCycleKey(time.Now(), nextResetDay)
+	runTx := func() {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if out = c.replay(d, actor, key, path, req); out != nil {
+				replayed = true
+				return
 			}
-		}
-		d.Exec("UPDATE users SET display_name=?,note=? WHERE id=?", req.DisplayName, req.Note, id)
-		d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", id, *req.Version+1, expVal, req.QuotaLimitBytes, nextResetDay, nextResetCycle)
-		if totalsErr == nil {
-			base := loadUserQuotaBaselines(d, id)[id]
-			q := computeUserQuotaView(rawTotals[id], base, req.QuotaLimitBytes)
-			if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
-				reconcileUserQuotaAlert(d, id, q)
+			u := userManagement(d, id)
+			if integer(u["metadata_version"]) != *req.Version {
+				fail("STALE_REVISION", "用户资料已变化，请重新打开编辑", 409)
 			}
-		} else if req.QuotaLimitBytes == "0" {
-			d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+id)
+			status = str(u["status"])
+			nextResetDay := int(integer(u["quota_reset_day"]))
+			nextResetCycle := str(u["quota_reset_cycle"])
+			if req.QuotaResetDay != nil {
+				nextResetDay = *req.QuotaResetDay
+				if nextResetDay == 0 {
+					nextResetCycle = ""
+				} else if nextResetDay != int(integer(u["quota_reset_day"])) || nextResetCycle == "" {
+					nextResetCycle = userQuotaCycleKey(time.Now(), nextResetDay)
+				}
+			}
+			d.Exec("UPDATE users SET display_name=?,note=? WHERE id=?", req.DisplayName, req.Note, id)
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", id, *req.Version+1, expVal, req.QuotaLimitBytes, nextResetDay, nextResetCycle)
+			if totalsErr == nil {
+				base := loadUserQuotaBaselines(d, id)[id]
+				q := computeUserQuotaView(rawTotals[id], base, req.QuotaLimitBytes)
+				if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
+					reconcileUserQuotaAlert(d, id, q)
+				}
+			} else if req.QuotaLimitBytes == "0" {
+				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+id)
+			}
+			expStr := ""
+			if req.ExpiresAt != nil {
+				expStr = *req.ExpiresAt
+			}
+			reconcileUserExpiryAlert(d, id, req.DisplayName, status, expStr, time.Now())
+			out = M{"saved": true, "version": *req.Version + 1}
+			if req.AutoReenable && status == "disabled" {
+				if opID, ok := c.tryAutoReenableUserTx(d, actor, id, "更新有效期或配额后自动重新启用", rawTotals, totalsErr); ok {
+					reenabled = true
+					out["reenabled"] = true
+					out["operation_id"] = opID
+				} else {
+					out["reenabled"] = false
+				}
+			}
+			c.remember(d, actor, key, path, req, out, 200, false)
+			audit(d, actor, "edit_user", id, "编辑用户名称、备注与配额有效期")
+		})
+	}
+	if req.AutoReenable {
+		unlock := c.Public.Lock()
+		runTx()
+		unlock()
+	} else {
+		runTx()
+	}
+	if !replayed {
+		if reenabled {
+			c.hub().invalidatePublish(id)
+			c.hub().NotifyWork()
+		} else if status != "" && status != "disabled" {
+			c.RefreshSubscription(id)
 		}
-		out = M{"saved": true, "version": *req.Version + 1}
-		c.remember(d, actor, key, path, req, out, 200, false)
-		audit(d, actor, "edit_user", id, "编辑用户名称、备注与配额有效期")
-	})
-	if !replayed && status != "" && status != "disabled" {
-		c.RefreshSubscription(id)
 	}
 	return out
 }
@@ -197,6 +227,7 @@ type BatchUserMetadataInput struct {
 	QuotaLimitBytes  string   `json:"quota_limit_bytes,omitempty"`
 	SetQuotaResetDay bool     `json:"set_quota_reset_day"`
 	QuotaResetDay    int      `json:"quota_reset_day,omitempty"`
+	AutoReenable     bool     `json:"auto_reenable,omitempty"`
 	Reason           string   `json:"reason"`
 }
 
@@ -235,72 +266,107 @@ func (c *Control) BatchEditUsers(actor, key string, req BatchUserMetadataInput) 
 	rawTotals, totalsErr := loadManagedUserTotals(c.Settings.TrafficDB)
 	var out M
 	var activeIDs []string
+	var reenabledIDs []string
+	var reenabledOpIDs []string
 	replayed := false
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if out = c.replay(d, actor, key, path, req); out != nil {
-			replayed = true
-			return
-		}
-		usersByID := make(map[string]M, len(req.UserIDs))
-		for _, uid := range req.UserIDs {
-			u := userManagement(d, uid)
-			usersByID[uid] = u
-		}
-		for _, uid := range req.UserIDs {
-			u := usersByID[uid]
-			expVal := u["expires_at"]
-			if req.SetExpiresAt {
-				if req.ExpiresAt != nil {
-					expVal = *req.ExpiresAt
-				} else {
-					expVal = nil
-				}
+	runTx := func() {
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if out = c.replay(d, actor, key, path, req); out != nil {
+				replayed = true
+				return
 			}
-			quotaVal := str(u["quota_limit_bytes"])
-			if quotaVal == "" {
-				quotaVal = "0"
+			usersByID := make(map[string]M, len(req.UserIDs))
+			for _, uid := range req.UserIDs {
+				u := userManagement(d, uid)
+				usersByID[uid] = u
 			}
-			if req.SetQuotaLimit {
-				quotaVal = req.QuotaLimitBytes
-			}
-			resetDayVal := int(integer(u["quota_reset_day"]))
-			resetCycleVal := str(u["quota_reset_cycle"])
-			if req.SetQuotaResetDay {
-				resetDayVal = req.QuotaResetDay
-				if resetDayVal == 0 {
-					resetCycleVal = ""
-				} else if resetDayVal != int(integer(u["quota_reset_day"])) || resetCycleVal == "" {
-					resetCycleVal = userQuotaCycleKey(time.Now(), resetDayVal)
-				}
-			}
-			nextVer := integer(u["metadata_version"]) + 1
-			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle",
-				uid, nextVer, expVal, quotaVal, resetDayVal, resetCycleVal)
-			status := str(u["status"])
-			if req.SetQuotaLimit {
-				if totalsErr == nil {
-					base := loadUserQuotaBaselines(d, uid)[uid]
-					q := computeUserQuotaView(rawTotals[uid], base, quotaVal)
-					if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
-						reconcileUserQuotaAlert(d, uid, q)
+			nowTime := time.Now()
+			for _, uid := range req.UserIDs {
+				u := usersByID[uid]
+				expVal := u["expires_at"]
+				if req.SetExpiresAt {
+					if req.ExpiresAt != nil {
+						expVal = *req.ExpiresAt
+					} else {
+						expVal = nil
 					}
-				} else if quotaVal == "0" {
-					d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+uid)
+				}
+				quotaVal := str(u["quota_limit_bytes"])
+				if quotaVal == "" {
+					quotaVal = "0"
+				}
+				if req.SetQuotaLimit {
+					quotaVal = req.QuotaLimitBytes
+				}
+				resetDayVal := int(integer(u["quota_reset_day"]))
+				resetCycleVal := str(u["quota_reset_cycle"])
+				if req.SetQuotaResetDay {
+					resetDayVal = req.QuotaResetDay
+					if resetDayVal == 0 {
+						resetCycleVal = ""
+					} else if resetDayVal != int(integer(u["quota_reset_day"])) || resetCycleVal == "" {
+						resetCycleVal = userQuotaCycleKey(nowTime, resetDayVal)
+					}
+				}
+				nextVer := integer(u["metadata_version"]) + 1
+				d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle",
+					uid, nextVer, expVal, quotaVal, resetDayVal, resetCycleVal)
+				status := str(u["status"])
+				if req.SetQuotaLimit {
+					if totalsErr == nil {
+						base := loadUserQuotaBaselines(d, uid)[uid]
+						q := computeUserQuotaView(rawTotals[uid], base, quotaVal)
+						if status != "disabled" || q.State == "normal" || q.State == "unconfigured" {
+							reconcileUserQuotaAlert(d, uid, q)
+						}
+					} else if quotaVal == "0" {
+						d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "user-quota:"+uid)
+					}
+				}
+				if req.SetExpiresAt {
+					reconcileUserExpiryAlert(d, uid, str(u["display_name"]), status, str(expVal), nowTime)
+				}
+				if req.AutoReenable && status == "disabled" {
+					if opID, ok := c.tryAutoReenableUserTx(d, actor, uid, "批量续期或扩容后自动重新启用", rawTotals, totalsErr); ok {
+						reenabledIDs = append(reenabledIDs, uid)
+						reenabledOpIDs = append(reenabledOpIDs, opID)
+						continue
+					}
+				}
+				if status != "" && status != "disabled" {
+					activeIDs = append(activeIDs, uid)
 				}
 			}
-			if status != "" && status != "disabled" {
-				activeIDs = append(activeIDs, uid)
+			summary := req.Reason
+			if summary == "" {
+				summary = fmt.Sprintf("批量更新 %d 位用户到期时间或流量配额", len(req.UserIDs))
 			}
-		}
-		summary := req.Reason
-		if summary == "" {
-			summary = fmt.Sprintf("批量更新 %d 位用户到期时间或流量配额", len(req.UserIDs))
-		}
-		out = M{"updated": len(req.UserIDs), "user_ids": req.UserIDs}
-		c.remember(d, actor, key, path, req, out, 200, false)
-		audit(d, actor, "batch_edit_users", fmt.Sprintf("batch(%d)", len(req.UserIDs)), summary)
-	})
+			out = M{"updated": len(req.UserIDs), "user_ids": req.UserIDs}
+			if req.AutoReenable {
+				out["reenabled_count"] = len(reenabledOpIDs)
+				if reenabledOpIDs == nil {
+					reenabledOpIDs = []string{}
+				}
+				out["reenabled_operation_ids"] = reenabledOpIDs
+			}
+			c.remember(d, actor, key, path, req, out, 200, false)
+			audit(d, actor, "batch_edit_users", fmt.Sprintf("batch(%d)", len(req.UserIDs)), summary)
+		})
+	}
+	if req.AutoReenable {
+		unlock := c.Public.Lock()
+		runTx()
+		unlock()
+	} else {
+		runTx()
+	}
 	if !replayed {
+		for _, uid := range reenabledIDs {
+			c.hub().invalidatePublish(uid)
+		}
+		if len(reenabledIDs) > 0 {
+			c.hub().NotifyWork()
+		}
 		c.refreshAffectedUsers(activeIDs)
 	}
 	return out

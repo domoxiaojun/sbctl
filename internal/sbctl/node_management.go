@@ -632,6 +632,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 	}
 	if subAddressChanged {
 		c.refreshAffectedUsers(affected)
+		c.hub().QueueNodeHealthCheck(id)
 	}
 	return out
 }

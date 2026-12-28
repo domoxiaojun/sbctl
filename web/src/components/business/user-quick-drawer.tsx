@@ -1,10 +1,14 @@
 import { useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Button as AntButton, Descriptions, Divider, Drawer, Progress, Space, Statistic, Tag } from 'antd'
-import { ArrowRight, Copy, Eye } from 'lucide-react'
+import { ArrowRight, Copy, Eye, Globe, LoaderCircle } from 'lucide-react'
+import { api } from '@/api/client'
 import type { Filters, User } from '@/api/types'
+import { Button } from '@/components/ui/button'
 import { QuickSubscriptionButton } from '@/components/business/subscription-delivery'
 import { StatusBadge } from '@/components/business/status'
+import { DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { EditUserButton, ResetUserQuotaButton, UserGroupNames } from '@/components/business/user-management'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
@@ -15,6 +19,16 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
   const hasQuota = user.quota_limit_bytes !== '0'
   const usageKnown = user.quota_state !== 'unknown'
   const quotaPct = Math.max(0, Math.min(user.quota_used_percent, 100))
+  const copyPortal = useMutation({
+    mutationFn: () => api.subscriptionLink(user.id, crypto.randomUUID()),
+    onSuccess: async res => {
+      const target = res.portal_url || res.adaptive_url || res.url
+      const ok = await copyText(target)
+      if (ok) toast.success(res.portal_url ? '已复制用户自助门户链接' : '已复制订阅链接')
+      else toast.error('无法写入剪贴板，请点「订阅」手动复制')
+    },
+    onError: err => toast.error(err.message),
+  })
 
   return <>
     <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览用户：${user.display_name}`} onClick={() => setOpen(true)}>
@@ -75,12 +89,19 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
         {!stale && (
           <div className="rounded-lg border bg-muted/15 p-3">
             <div className="mb-2 text-xs font-medium text-muted-foreground">快捷操作</div>
-            <Space wrap size={[8, 8]}>
+            <div className="flex flex-wrap items-center gap-2">
               <QuickSubscriptionButton user={user} search={search} />
+              {user.status === 'active' && user.subscription_state === 'published' && (
+                <Button size="sm" variant="outline" disabled={copyPortal.isPending} onClick={() => copyPortal.mutate()}>
+                  {copyPortal.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <Globe size={14} />}
+                  复制门户链接
+                </Button>
+              )}
               {!user.archived && user.status !== 'disabled' && <UserGrantsButton user={user} label="编辑节点与协议" size="sm" />}
               {!user.archived && <EditUserButton user={user} compact />}
               {usageKnown && !user.archived && <ResetUserQuotaButton user={user} />}
-            </Space>
+              {!user.archived && (user.status === 'disabled' ? <EnableUserButton user={user} size="sm" /> : <DisableUserButton user={user} size="sm" />)}
+            </div>
           </div>
         )}
 

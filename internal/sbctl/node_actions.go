@@ -188,6 +188,9 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 	if len(autoReconciledUsers) > 0 {
 		c.refreshAffectedUsers(autoReconciledUsers)
 	}
+	if input.Kind == "protocol_change" && input.Change != nil && contains([]string{"create", "edit", "enable"}, input.Change.Action) {
+		c.hub().QueueNodeHealthCheck(id)
+	}
 	return result
 }
 func encodeNodeInput(c *Control, input NodeJobInput) string {

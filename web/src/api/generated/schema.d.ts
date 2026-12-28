@@ -1320,6 +1320,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/backup/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Controller Backup Policy */
+        post: operations["post__system__backup__policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Controller Backup in Isolated Directory */
+        post: operations["post__system__backup__verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1332,7 +1366,7 @@ export interface components {
         /** Alert */
         Alert: {
             /** @enum {string} */
-            category?: "config_sync" | "certificate" | "subscription";
+            category?: "config_sync" | "certificate" | "subscription" | "user_quota" | "user_expiry" | "subscription_leak" | "endpoint_probe" | "billing" | "telemetry" | "node_operation";
             /** Id */
             id: string;
             /** Title */
@@ -1356,6 +1390,8 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+            /** User Id */
+            user_id?: string;
         };
         /** AlertPage */
         AlertPage: {
@@ -2039,6 +2075,7 @@ export interface components {
             expires_at?: string | null;
             quota_limit_bytes?: string;
             quota_reset_day?: number;
+            auto_reenable?: boolean;
         };
         UserVersion: {
             id: string;
@@ -2732,11 +2769,14 @@ export interface components {
         ResetUserQuota: {
             version: number;
             reason: string;
+            auto_reenable?: boolean;
         };
         QuotaResetResult: {
             saved: boolean;
             version: number;
             quota_used_bytes: string;
+            reenabled?: boolean;
+            operation_id?: string;
         };
         BootstrapInboundPreset: {
             /** @enum {string} */
@@ -2869,6 +2909,7 @@ export interface components {
             };
             backup_dir: string;
             backups: components["schemas"]["SystemBackupItem"][];
+            backup_policy?: components["schemas"]["BackupPolicy"];
         };
         SystemBackupResult: {
             directory: string;
@@ -2962,10 +3003,13 @@ export interface components {
             set_quota_reset_day?: boolean;
             quota_reset_day?: number;
             reason?: string;
+            auto_reenable?: boolean;
         };
         BatchUserMetadataResult: {
             updated: number;
             user_ids: string[];
+            reenabled_count?: number;
+            reenabled_operation_ids?: string[];
         };
         ManagedUserTrafficReport: {
             /** @enum {string} */
@@ -3073,6 +3117,37 @@ export interface components {
             control_db_bytes_after: number;
             /** Format: date-time */
             compacted_at: string;
+        };
+        UserMetadataSaveResult: {
+            saved: boolean;
+            version: number;
+            reenabled?: boolean;
+            operation_id?: string;
+        };
+        BackupPolicy: {
+            /** @enum {integer} */
+            interval_hours: 0 | 12 | 24 | 168;
+            keep_count: number;
+            last_auto_backup_at?: string | null;
+            next_auto_backup_at?: string | null;
+            last_auto_error?: string;
+        };
+        BackupPolicyInput: {
+            /** @enum {integer} */
+            interval_hours: 0 | 12 | 24 | 168;
+            keep_count: number;
+        };
+        BackupVerifyInput: {
+            snapshot?: string;
+            create_fresh?: boolean;
+        };
+        BackupVerifyResult: {
+            snapshot: string;
+            backup_at: string;
+            verified_at: string;
+            duration_millis: number;
+            recorded: boolean;
+            created_new: boolean;
         };
     };
     responses: {
@@ -4297,7 +4372,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["NodeSaved"];
+                    "application/json": components["schemas"]["UserMetadataSaveResult"];
                 };
             };
             /** @description Authentication required */
@@ -6233,6 +6308,65 @@ export interface operations {
             };
             401: components["responses"]["UnauthorizedError"];
             403: components["responses"]["ForbiddenError"];
+        };
+    };
+    post__system__backup__policy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BackupPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupPolicy"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    post__system__backup__verify: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["BackupVerifyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackupVerifyResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["UnprocessableContentError"];
         };
     };
 }

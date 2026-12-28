@@ -5,6 +5,7 @@ import type { Filters } from './api/types'
 import { trafficSearch, type TrafficFilters } from './lib/traffic'
 import { searchText } from './lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
+const NODES_LIST_VIEWS = ['directory', 'matrix'] as const
 const USER_VIEWS = ['overview', 'access', 'audit'] as const
 const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
 
@@ -14,6 +15,7 @@ function allowed<T extends string>(value: unknown, choices: readonly T[]): T | u
 
 function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficFilters & {
   node_view?: (typeof NODE_VIEWS)[number]
+  nodes_view?: (typeof NODES_LIST_VIEWS)[number]
   user_view?: (typeof USER_VIEWS)[number]
   settings_view?: (typeof SETTINGS_VIEWS)[number]
 } {
@@ -28,6 +30,7 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
     region: searchText(raw.region, 80),
     sort: allowed(raw.sort, ['name', 'bytes', 'created'] as const),
     node_view: allowed(raw.node_view, NODE_VIEWS),
+    nodes_view: allowed(raw.nodes_view, NODES_LIST_VIEWS),
     user_view: allowed(raw.user_view, USER_VIEWS),
     settings_view: allowed(raw.settings_view, SETTINGS_VIEWS),
   }

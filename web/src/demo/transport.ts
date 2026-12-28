@@ -17,7 +17,7 @@ type DemoNotificationState = {
   updated_at: string | null
 }
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; backupPolicy?: Schema['BackupPolicy']; verifiedRecovery?: { backup_at: string; verified_at: string; snapshot: string } | null; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -180,7 +180,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.20.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.21.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -340,7 +341,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.20.0',
+        version: '0.21.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -360,8 +361,63 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         alert_webhook: { pending: 0, retrying: 0, oldest_event_unix: null, configured: Boolean(state.notifications?.enabled && state.notifications?.url) },
         backup_dir: '/data/backups',
         backups,
+        backup_policy: state.backupPolicy ?? { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null },
+        ...(state.verifiedRecovery ? {
+          operational: {
+            lifecycle: { pending: 0, oldest_seconds: null },
+            revoke: { pending: 0, oldest_seconds: null },
+            publication: { pending: 0, oldest_seconds: null },
+            disk_available_bytes: { control: 21_474_836_480, traffic: 21_474_836_480, backup: 21_474_836_480 },
+            subscription_store: { state: 'readable', sampled: true },
+            restore_state: 'verified',
+            last_restore_backup_at: state.verifiedRecovery.backup_at,
+            last_restore_verified_at: state.verifiedRecovery.verified_at,
+          },
+        } : {}),
       }
       return json(result)
+    }
+    if (p === '/system/backup/policy' && method === 'POST') {
+      const interval = Number(body?.interval_hours)
+      const keep = Number(body?.keep_count)
+      if (![0, 12, 24, 168].includes(interval) || !Number.isInteger(keep) || keep < 3 || keep > 30) {
+        return fail('INVALID_REQUEST', '自动备份策略参数无效', 422)
+      }
+      const prev = state.backupPolicy ?? { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
+      const next: Schema['BackupPolicy'] = {
+        interval_hours: interval as 0 | 12 | 24 | 168,
+        keep_count: keep,
+        last_auto_backup_at: prev.last_auto_backup_at ?? null,
+        next_auto_backup_at: interval > 0 ? new Date(now() + interval * 3600_000).toISOString() : null,
+      }
+      state.backupPolicy = next
+      if (state.backups && state.backups.length > keep) {
+        state.backups = state.backups.slice(0, keep)
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result: next }; save(); return json(next)
+    }
+    if (p === '/system/backup/verify' && method === 'POST') {
+      const keep = state.backupPolicy?.keep_count ?? 14
+      let target = (state.backups ?? []).find(b => !b.incomplete && (!body?.snapshot || b.name === body.snapshot))
+      let created_new = false
+      if (!target || body?.create_fresh) {
+        const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+        const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.21.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
+        created_new = true
+      }
+      const verified_at = new Date(now()).toISOString()
+      state.verifiedRecovery = { snapshot: target.name, backup_at: target.created_at, verified_at }
+      const result: Schema['BackupVerifyResult'] = {
+        snapshot: target.name,
+        backup_at: target.created_at,
+        verified_at,
+        duration_millis: 184,
+        recorded: true,
+        created_new,
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (p === '/system/storage/retention' && method === 'POST') {
       const days = Number(body?.connection_retention_days)
@@ -464,8 +520,9 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.20.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
-      state.backups = [item, ...(state.backups ?? [])].slice(0, 14)
+      const keep = state.backupPolicy?.keep_count ?? 14
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.21.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
     }
@@ -709,8 +766,26 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
         result={saved:true,count:users.length}
       } else {
         const user=state.users.find(u=>u.id===p.split('/')[2]);if(!user)return fail('NOT_FOUND','用户不存在',404)
-        if(p.endsWith('/metadata')){if(user.metadata_version!==body.version)return fail('STALE_REVISION','用户资料已变化，请重新打开编辑',409);user.display_name=body.display_name.trim();user.note=body.note;user.expires_at=body.expires_at||null;user.quota_limit_bytes=body.quota_limit_bytes||'0';if(typeof body.quota_reset_day==='number')user.quota_reset_day=body.quota_reset_day;recomputeUserQuota(user);user.metadata_version++;result={saved:true,version:user.metadata_version};appendAudit(user.id,'edit_user','编辑用户名称、备注与配额有效期')}
-        else if(p.endsWith('/quota-reset')){if(user.metadata_version!==body?.version)return fail('STALE_REVISION','用户资料已变化，请重新打开操作',409);if(!body?.reason?.trim())return fail('INVALID_REQUEST','请填写重置原因。',422);user.quota_upload_bytes='0';user.quota_download_bytes='0';recomputeUserQuota(user);user.metadata_version++;result={saved:true,version:user.metadata_version,quota_used_bytes:'0'};appendAudit(user.id,'reset_user_quota',body.reason.trim())}
+        const tryAutoReenableDemoUser = (u: Schema['User'], reasonText: string): string | null => {
+          if (u.status !== 'disabled' || u.archived) return null
+          if (u.expires_at && Date.parse(u.expires_at) <= now()) return null
+          if (u.quota_state === 'exceeded') return null
+          const resolved = resolveDemoEndpoints(u.group_ids, u.direct_grants ?? [])
+          if (!resolved.length) return null
+          const targets = new Set(resolved.map(ep => ep.node_id))
+          u.status = 'provisioning'; u.revision++; u.subscription_state = 'pending'; u.subscription_generation++
+          delete state.linkRevisions?.[u.id]; delete state.authorizedNodes?.[u.id]
+          u.active_endpoints = resolved; u.node_count = targets.size
+          refreshDemoNodeCounts()
+          const opId = `op-${crypto.randomUUID()}`
+          state.operations.unshift({ id: opId, kind: 'enable_user', subject: u.display_name, user_id: u.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: state.nodes.filter(n => targets.has(n.id)).map(n => ({ node_id: n.id, name: n.name, state: 'queued', message: '已接收，等待执行' })), subscription_state: 'pending' })
+          state.operationRevisions ??= {}; state.operationRevisions[opId] = u.revision
+          recordPublication(u)
+          appendAudit(u.id, 'enable_user', reasonText)
+          return opId
+        }
+        if(p.endsWith('/metadata')){if(user.metadata_version!==body.version)return fail('STALE_REVISION','用户资料已变化，请重新打开编辑',409);user.display_name=body.display_name.trim();user.note=body.note;user.expires_at=body.expires_at||null;user.quota_limit_bytes=body.quota_limit_bytes||'0';if(typeof body.quota_reset_day==='number')user.quota_reset_day=body.quota_reset_day;recomputeUserQuota(user);user.metadata_version++;const res:Schema['UserMetadataSaveResult']={saved:true,version:user.metadata_version};if(body.auto_reenable && user.status==='disabled'){const opId=tryAutoReenableDemoUser(user,'更新有效期或配额后自动重新启用');if(opId){res.reenabled=true;res.operation_id=opId}else{res.reenabled=false}}result=res;appendAudit(user.id,'edit_user','编辑用户名称、备注与配额有效期')}
+        else if(p.endsWith('/quota-reset')){if(user.metadata_version!==body?.version)return fail('STALE_REVISION','用户资料已变化，请重新打开操作',409);if(!body?.reason?.trim())return fail('INVALID_REQUEST','请填写重置原因。',422);user.quota_upload_bytes='0';user.quota_download_bytes='0';recomputeUserQuota(user);user.metadata_version++;const res:Schema['QuotaResetResult']={saved:true,version:user.metadata_version,quota_used_bytes:'0'};if(body.auto_reenable && user.status==='disabled'){const opId=tryAutoReenableDemoUser(user,'重置已用流量后自动重新启用');if(opId){res.reenabled=true;res.operation_id=opId}else{res.reenabled=false}}result=res;appendAudit(user.id,'reset_user_quota',body.reason.trim())}
         else {if(user.revision!==body.revision || user.subscription_generation!==body.generation)return fail('STALE_REVISION','订阅已变化，请刷新',409);if(user.status!=='active' || user.subscription_state!=='published')return fail('NOT_READY','订阅未发布或用户已禁用',409);user.subscription_generation++;state.linkRevisions??={};state.linkRevisions[user.id]=(state.linkRevisions[user.id]??user.revision)+1;result={saved:true,generation:user.subscription_generation};appendAudit(user.id,'reset_subscription',body.reason);recordPublication(user)}
       }
       state.managementRequests??={};state.managementRequests[key!]={signature,result};save();return json(result)
@@ -805,11 +880,13 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (method === 'POST' && p === '/users/batch') {
       const items = Array.isArray(body?.users) ? body.users : []
       const groupIDs = Array.isArray(body?.group_ids) ? [...new Set<string>(body.group_ids)] : []
-      if (items.length < 1 || items.length > 50 || !groupIDs.length || !groupIDs.every((id: string) => state.groups.some(g => g.id === id))) {
-        return fail('INVALID_REQUEST', '请填写 1 至 50 位用户并选择有效节点组。', 422)
+      const directGrants = normalizeDemoEndpoints(body?.endpoints)
+      if (items.length < 1 || items.length > 50 || groupIDs.length + directGrants.length < 1 || !groupIDs.every((id: string) => state.groups.some(g => g.id === id))) {
+        return fail('INVALID_REQUEST', '请填写 1 至 50 位用户并选择有效节点组或节点协议。', 422)
       }
-      const targetIDs = [...new Set(state.groups.filter(g => groupIDs.includes(g.id)).flatMap(g => g.node_ids))]
-      if (!targetIDs.length) return fail('GRANT_EMPTY', '所选节点组没有可管理节点。', 409)
+      const resolved = resolveDemoEndpoints(groupIDs, directGrants)
+      const targetIDs = [...new Set(resolved.map(ep => ep.node_id))]
+      if (!targetIDs.length) return fail('GRANT_EMPTY', '所选节点组或协议没有可管理入口。', 409)
       const createdAt = new Date(now()).toISOString()
       const createdIDs: string[] = []
       for (const raw of items as { display_name?: string; note?: string }[]) {
@@ -824,15 +901,17 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
           quota_upload_bytes: '0', quota_download_bytes: '0', quota_used_bytes: '0', quota_used_percent: 0, quota_state: 'unconfigured',
           subscription_generation: 1, id: `usr-${crypto.randomUUID()}`,
           display_name: displayName, note: String(raw.note ?? ''),
-          status: 'provisioning', revision: 1, group_ids: groupIDs,
+          status: 'provisioning', revision: 1, group_ids: groupIDs, direct_grants: directGrants, active_endpoints: resolved,
           node_count: targetIDs.length, subscription_state: 'pending', created_at: createdAt,
           quality: { ...state.users[0].quality, started_at: createdAt, has_historical_gap: false, gap_count: 0 },
         }
         recomputeUserQuota(u)
         state.users.unshift(u)
+        state.authorizedNodes ??= {}; state.authorizedNodes[u.id] = targetIDs
         createdIDs.push(u.id)
         recordPublication(u)
       }
+      refreshDemoNodeCounts()
       const opID = `op-${crypto.randomUUID()}`
       const op: Schema['Operation'] = {
         id: opID, kind: 'batch_create_users', subject: `批量创建 ${createdIDs.length} 位用户`, user_id: null,
@@ -887,14 +966,35 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       const targets = userIDs.map(id => state.users.find(u => u.id === id))
       if (targets.some(u => !u)) return fail('NOT_FOUND', '用户不存在', 404)
+      const reenabledOps: string[] = []
+      const autoReenable = body?.auto_reenable === true
       for (const u of targets as Schema['User'][]) {
         if (setExpires) u.expires_at = (body?.expires_at as string | null) ?? null
         if (setQuota) u.quota_limit_bytes = String(body?.quota_limit_bytes || '0')
         if (setResetDay) u.quota_reset_day = Number(body?.quota_reset_day ?? 0)
         u.metadata_version = (u.metadata_version ?? 0) + 1
         recomputeUserQuota(u)
+        if (autoReenable && u.status === 'disabled' && !u.archived && (!u.expires_at || Date.parse(u.expires_at) > now()) && u.quota_state !== 'exceeded') {
+          const resolved = resolveDemoEndpoints(u.group_ids, u.direct_grants ?? [])
+          if (resolved.length > 0) {
+            const targetNodes = new Set(resolved.map(ep => ep.node_id))
+            u.status = 'provisioning'; u.revision++; u.subscription_state = 'pending'; u.subscription_generation++
+            delete state.linkRevisions?.[u.id]; delete state.authorizedNodes?.[u.id]
+            u.active_endpoints = resolved; u.node_count = targetNodes.size
+            const opId = `op-${crypto.randomUUID()}`
+            state.operations.unshift({ id: opId, kind: 'enable_user', subject: u.display_name, user_id: u.id, state: 'queued', created_at: new Date(now()).toISOString(), targets: state.nodes.filter(n => targetNodes.has(n.id)).map(n => ({ node_id: n.id, name: n.name, state: 'queued', message: '已接收，等待执行' })), subscription_state: 'pending' })
+            state.operationRevisions ??= {}; state.operationRevisions[opId] = u.revision
+            recordPublication(u)
+            reenabledOps.push(opId)
+          }
+        }
       }
-      const result: Schema['BatchUserMetadataResult'] = { updated: userIDs.length, user_ids: userIDs }
+      if (reenabledOps.length > 0) refreshDemoNodeCounts()
+      const result: Schema['BatchUserMetadataResult'] = {
+        updated: userIDs.length,
+        user_ids: userIDs,
+        ...(autoReenable ? { reenabled_count: reenabledOps.length, reenabled_operation_ids: reenabledOps } : {}),
+      }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (/^\/alerts\/[^/]+\/ack$/.test(p)) { const alert = state.alerts.find(a => a.id === p.split('/')[2]); if (!alert) return fail('NOT_FOUND', '告警不存在。', 404); alert.state = 'acknowledged'; save(); return json(alert) }

@@ -103,6 +103,8 @@ type AgentHub struct {
 	liveSubs              map[chan struct{}]string
 	exportSignal          chan struct{}
 	workSignal            chan struct{}
+	pendingHealthNodes    map[string]bool
+	lastHealthQueued      map[string]time.Time
 	publishFingerprints   map[string]string
 	agentAuth             map[string]cachedAgentAuth
 	idempMu               sync.Mutex
@@ -126,6 +128,8 @@ func NewAgentHub() *AgentHub {
 		liveNodes:           map[string]*NodeLiveState{},
 		liveSubs:            map[chan struct{}]string{},
 		workSignal:          make(chan struct{}, 1),
+		pendingHealthNodes:  map[string]bool{},
+		lastHealthQueued:    map[string]time.Time{},
 		publishFingerprints: map[string]string{},
 		agentAuth:           map[string]cachedAgentAuth{},
 		idempLocks:          map[string]*idempLockEntry{},
@@ -165,6 +169,48 @@ func (h *AgentHub) WorkSignal() <-chan struct{} {
 		return nil
 	}
 	return h.workSignal
+}
+
+// QueueNodeHealthCheck schedules a debounced post-change endpoint probe and TLS check
+// for nodeID on the active Worker loop without spawning detached goroutines.
+func (h *AgentHub) QueueNodeHealthCheck(nodeID string) {
+	if h == nil || nodeID == "" {
+		return
+	}
+	nowTime := time.Now()
+	h.mu.Lock()
+	if h.pendingHealthNodes == nil {
+		h.pendingHealthNodes = map[string]bool{}
+	}
+	if h.lastHealthQueued == nil {
+		h.lastHealthQueued = map[string]time.Time{}
+	}
+	if prev, ok := h.lastHealthQueued[nodeID]; ok && nowTime.Sub(prev) < 5*time.Second {
+		h.mu.Unlock()
+		return
+	}
+	h.lastHealthQueued[nodeID] = nowTime
+	h.pendingHealthNodes[nodeID] = true
+	h.mu.Unlock()
+	h.NotifyWork()
+}
+
+func (h *AgentHub) DrainNodeHealthChecks() []string {
+	if h == nil {
+		return nil
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.pendingHealthNodes) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(h.pendingHealthNodes))
+	for id := range h.pendingHealthNodes {
+		out = append(out, id)
+	}
+	clear(h.pendingHealthNodes)
+	sort.Strings(out)
+	return out
 }
 
 func (h *AgentHub) shouldSkipPublish(uid, fp string) bool {

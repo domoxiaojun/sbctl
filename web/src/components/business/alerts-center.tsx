@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Modal } from 'antd'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Bell, Check, Info, RefreshCw } from 'lucide-react'
+import type { Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
@@ -15,6 +16,55 @@ const severities = {
   info: { label: '提示', tone: 'text-muted-foreground' },
 }
 const alertStates: [string, string][] = [['open', '待处理'], ['acknowledged', '已确认'], ['resolved', '已恢复']]
+
+function AlertTargetAction({ alert }: { alert: Schema['Alert'] }) {
+  if (alert.user_id) {
+    const isSub = alert.category === 'subscription' || alert.category === 'subscription_leak'
+    const label = alert.category === 'user_quota'
+      ? '处理用户配额'
+      : alert.category === 'user_expiry'
+        ? '前往续期'
+        : isSub
+          ? '管理用户订阅'
+          : '查看相关用户'
+    return (
+      <Link
+        to="/users/$userId"
+        params={{ userId: alert.user_id }}
+        search={isSub ? { user_view: 'access' } : {}}
+        className="inline-flex items-center gap-1 text-primary hover:underline"
+      >
+        {label}<ArrowUpRight size={12} />
+      </Link>
+    )
+  }
+  if (alert.node_id) {
+    const hash = alert.category === 'certificate'
+      ? 'node-certificates'
+      : alert.category === 'config_sync'
+        ? 'node-sync'
+        : undefined
+    const label = alert.category === 'certificate'
+      ? '检查节点证书'
+      : alert.category === 'config_sync'
+        ? '核对节点同步'
+        : alert.category === 'endpoint_probe'
+          ? '查看节点探针'
+          : '查看相关节点'
+    return (
+      <Link
+        to="/nodes/$nodeId"
+        params={{ nodeId: alert.node_id }}
+        search={{}}
+        hash={hash}
+        className="inline-flex items-center gap-1 text-primary hover:underline"
+      >
+        {label}<ArrowUpRight size={12} />
+      </Link>
+    )
+  }
+  return null
+}
 
 export function AlertsCenter() {
   const { filters, update } = useFilters(), client = useQueryClient()
@@ -107,7 +157,7 @@ export function AlertsCenter() {
                   <p className="mt-1 break-words text-sm leading-6 text-muted-foreground">{alert.description}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                     <time dateTime={alert.created_at} className="m-0 text-muted-foreground">{formatTime(alert.created_at)}</time>
-                    {alert.node_id && <Link to="/nodes/$nodeId" params={{ nodeId: alert.node_id }} search={{}} className="inline-flex items-center gap-1 text-primary hover:underline">查看相关节点<ArrowUpRight size={12} /></Link>}
+                    <AlertTargetAction alert={alert} />
                   </div>
                 </div>
               </div>

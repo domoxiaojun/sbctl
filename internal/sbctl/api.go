@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"bytes"
 	"compress/gzip"
 	"crypto/hmac"
 	"errors"
@@ -424,6 +425,19 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("POST /api/v1/system/backup", func(w http.ResponseWriter, r *http.Request, a M) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 		jsonResponse(w, 201, c.TriggerBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("POST /api/v1/system/backup/policy", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input BackupPolicyInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.UpdateBackupPolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("POST /api/v1/system/backup/verify", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+		var input BackupVerifyInput
+		if body := requestBody(w, r); len(bytes.TrimSpace(body)) > 0 {
+			decode(body, &input)
+		}
+		jsonResponse(w, 200, c.VerifyBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
 	auth("POST /api/v1/system/storage/retention", func(w http.ResponseWriter, r *http.Request, a M) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))

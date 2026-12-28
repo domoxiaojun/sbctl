@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { Modal, Tag } from 'antd'
-import { Activity, ArrowDownUp, Bell, BellRing, HardDriveDownload, LayoutDashboard, ListChecks, Moon, Plus, Search, Server, Settings2, ShieldCheck, Sun, Users } from 'lucide-react'
+import { Activity, ArrowDownUp, Bell, BellRing, HardDriveDownload, LayoutDashboard, ListChecks, Moon, Plus, Radio, Search, Server, Settings2, ShieldCheck, Sun, UserPlus, Users } from 'lucide-react'
 import { api } from '@/api/client'
+import type { Schema } from '@/api/types'
 import { useTheme } from '@/lib/theme'
+import { toast } from '@/lib/toast'
 
 type PaletteItem = {
   id: string
@@ -23,10 +25,12 @@ function matchesQuery(keywords: string, tokens: string[]): boolean {
 
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate()
+  const client = useQueryClient()
   const { resolvedTheme, setTheme } = useTheme()
   const [search, setSearch] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const session = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false })
 
   useEffect(() => {
     if (!open) return
@@ -72,7 +76,39 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       { id: 'nav-backup', group: '快速跳转', keywords: '备份与恢复 backup', label: <span className="flex items-center gap-2"><HardDriveDownload size={15} />备份与恢复</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'backup' } }) }) },
       { id: 'nav-security', group: '快速跳转', keywords: '账号安全 totp 密码 security', label: <span className="flex items-center gap-2"><ShieldCheck size={15} />账号安全与两步验证</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'security' } }) }) },
       { id: 'nav-health', group: '快速跳转', keywords: '系统运行状态 health settings', label: <span className="flex items-center gap-2"><Settings2 size={15} />系统运行状态</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'health' } }) }) },
+      { id: 'act-add-user', group: '常用操作', keywords: '添加用户 新建用户 create user 订阅', label: <span className="flex items-center gap-2"><UserPlus size={15} />添加新用户</span>, meta: <span className="text-xs text-muted-foreground">快捷创建</span>, onSelect: run(() => {
+        void navigate({ to: '/users', search: {} }).then(() => {
+          window.setTimeout(() => window.dispatchEvent(new Event('sbctl:open-create-user')), 60)
+        })
+      }) },
       { id: 'act-add-node', group: '常用操作', keywords: '添加节点 新建节点 enroll node', label: <span className="flex items-center gap-2"><Plus size={15} />添加新节点</span>, meta: <span className="text-xs text-muted-foreground">接入引导</span>, onSelect: run(() => { void navigate({ to: '/nodes/new', search: {} }) }) },
+      { id: 'act-probe-all', group: '常用操作', keywords: '一键全节点延迟巡检 测延迟 probe latency 节点测速', label: <span className="flex items-center gap-2"><Radio size={15} />一键全节点延迟巡检</span>, meta: <span className="text-xs text-muted-foreground">在线节点</span>, onSelect: run(() => {
+        const onlineNodes = (nodesQuery.data?.items ?? []).filter(n => n.enabled !== false && n.status !== 'offline')
+        if (!onlineNodes.length) { toast.info('当前没有可巡检的在线节点'); return }
+        toast.info(`已开始对 ${onlineNodes.length} 台在线节点执行延迟巡检…`)
+        void Promise.allSettled(onlineNodes.map(n => api.probeNodeEndpoints(n.id, crypto.randomUUID()))).then(async results => {
+          const ok = results.filter(r => r.status === 'fulfilled').length
+          await Promise.all([client.invalidateQueries({ queryKey: ['nodes'] }), ...onlineNodes.map(n => client.invalidateQueries({ queryKey: ['node', n.id] }))])
+          if (ok === onlineNodes.length) toast.success(`已完成全部 ${ok} 台节点延迟巡检`)
+          else toast.warning(`完成 ${ok}/${onlineNodes.length} 台节点延迟巡检`)
+        })
+      }) },
+      { id: 'act-backup-now', group: '常用操作', keywords: '立即创建备份 backup 快照', label: <span className="flex items-center gap-2"><HardDriveDownload size={15} />立即创建主控备份</span>, meta: <span className="text-xs text-muted-foreground">免 SSH</span>, onSelect: run(() => {
+        const adminId = session.data?.admin_id
+        if (!adminId) { void navigate({ to: '/settings', search: { settings_view: 'backup' } }); return }
+        toast.info('正在创建主控一致性备份…')
+        void api.triggerBackup(crypto.randomUUID(), adminId).then(async () => {
+          toast.success('主控一致性备份创建完成')
+          await client.invalidateQueries({ queryKey: ['system-health'] })
+        }).catch(err => toast.error(err instanceof Error ? err.message : '备份创建失败'))
+      }) },
+      { id: 'act-verify-backup', group: '常用操作', keywords: '一键验证恢复点 隔离恢复 verify backup', label: <span className="flex items-center gap-2"><ShieldCheck size={15} />一键验证主控恢复点</span>, meta: <span className="text-xs text-muted-foreground">免 SSH 校验</span>, onSelect: run(() => {
+        toast.info('正在执行主控隔离恢复验证…')
+        void api.verifyBackup({}, crypto.randomUUID()).then(async res => {
+          toast.success(`隔离恢复验证通过（${res.snapshot}，${res.duration_millis} ms）`)
+          await Promise.all([client.invalidateQueries({ queryKey: ['system-health'] }), client.invalidateQueries({ queryKey: ['overview'] })])
+        }).catch(err => toast.error(err instanceof Error ? err.message : '隔离恢复验证失败'))
+      }) },
       { id: 'act-theme', group: '常用操作', keywords: '切换主题 深色 浅色 dark light theme', label: <span className="flex items-center gap-2">{resolvedTheme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}切换为{resolvedTheme === 'dark' ? '浅色' : '深色'}主题</span>, meta: <span className="text-xs text-muted-foreground">界面外观</span>, onSelect: run(() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')) },
     ]
     const nodes = nodesQuery.data?.items ?? []
@@ -104,7 +140,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       }
     }
     return items
-  }, [navigate, onOpenChange, resolvedTheme, setTheme, nodesQuery.data?.items, usersQuery.data?.items])
+  }, [navigate, client, session.data?.admin_id, onOpenChange, resolvedTheme, setTheme, nodesQuery.data?.items, usersQuery.data?.items])
 
   const filtered = useMemo(() => {
     const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean)
