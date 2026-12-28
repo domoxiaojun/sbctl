@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	geoip2 "github.com/oschwald/geoip2-golang/v2"
 )
 
 const testCityMMDB = "testdata/ip-geo/GeoIP2-City-Test.mmdb"
@@ -197,5 +199,104 @@ func TestOfflineConnectionGeoOnlyOnAuthorizedReport(t *testing.T) {
 	}
 	if raw := (Views{c.Settings}).TrafficConnections(nil); mapping(array(raw["items"])[0])["source_geo"] != nil {
 		t.Fatal("enrichment must not be stored on the record")
+	}
+}
+
+func TestMMDBAnycastFallbackCountryTypesAndMunicipalityDedup(t *testing.T) {
+	t.Parallel()
+
+	// 1. RegisteredCountry fallback (e.g. Cloudflare 1.1.1.1 / Quad9 9.9.9.9 in GeoLite2-City.mmdb)
+	anycastReg := &geoip2.City{}
+	anycastReg.RegisteredCountry.ISOCode = "AU"
+	anycastReg.RegisteredCountry.Names.SimplifiedChinese = "澳大利亚"
+	anycastReg.City.Names.SimplifiedChinese = "不应该出现的城市"
+	anycastReg.Location.AccuracyRadius = 20
+	got := mmdbCityToLocation(anycastReg, "2026-12-25")
+	if got.countryCode != "AU" || got.country != "澳大利亚" || got.subdivision != "" || got.city != "" {
+		t.Fatalf("RegisteredCountry fallback must resolve country without city: %+v", got)
+	}
+
+	// 2. RepresentedCountry fallback when Country and RegisteredCountry are both empty
+	rep := &geoip2.City{}
+	rep.RepresentedCountry.ISOCode = "US"
+	rep.RepresentedCountry.Names.SimplifiedChinese = "美国"
+	got = mmdbCityToLocation(rep, "2026-12-25")
+	if got.countryCode != "US" || got.country != "美国" || got.city != "" {
+		t.Fatalf("RepresentedCountry fallback failed: %+v", got)
+	}
+
+	// 3. Primary country with Traits.IsAnycast must never attach subdivision or city
+	anycastFlag := &geoip2.City{}
+	anycastFlag.Country.ISOCode = "US"
+	anycastFlag.Country.Names.SimplifiedChinese = "美国"
+	anycastFlag.Subdivisions = []geoip2.CitySubdivision{{Names: geoip2.Names{SimplifiedChinese: "加利福尼亚州"}}}
+	anycastFlag.City.Names.SimplifiedChinese = "洛杉矶"
+	anycastFlag.Location.AccuracyRadius = 10
+	anycastFlag.Traits.IsAnycast = true
+	got = mmdbCityToLocation(anycastFlag, "2026-12-25")
+	if got.countryCode != "US" || got.subdivision != "" || got.city != "" {
+		t.Fatalf("Anycast record must never expose subdivision/city: %+v", got)
+	}
+
+	// 4. Community MMDB pseudo-codes: ignore PRIVATE/LAN, preserve service tags like CLOUDFLARE
+	priv := &geoip2.City{}
+	priv.Country.ISOCode = "PRIVATE"
+	if got = mmdbCityToLocation(priv, "2026-12-25"); got.countryCode != "" {
+		t.Fatalf("PRIVATE pseudo-code must be ignored: %+v", got)
+	}
+	cf := &geoip2.City{}
+	cf.Country.ISOCode = "CLOUDFLARE"
+	got = mmdbCityToLocation(cf, "2026-12-25")
+	if got.countryCode != "CLOUDFLARE" || got.response()["country"] != "CLOUDFLARE" {
+		t.Fatalf("community service code handling failed: %+v", got)
+	}
+
+	// 5. Supported world MMDB database types (City, Country, Enterprise, DB-IP)
+	for _, okType := range []string{
+		"GeoIP2-City", "GeoLite2-City", "GeoIP2-Country", "GeoLite2-Country",
+		"GeoIP2-Enterprise", "DBIP-City-Lite", "DBIP-Country-Lite", "DBIP-Country", "DBIP-Location (compat=City)",
+	} {
+		if !supportedWorldMMDBType(okType) {
+			t.Errorf("expected %q to be supported", okType)
+		}
+	}
+	for _, badType := range []string{"", "GeoLite2-ASN", "GeoIP2-ISP", "GeoIP2-Anonymous-IP", "GeoIP2-Domain"} {
+		if supportedWorldMMDBType(badType) {
+			t.Errorf("expected %q to be rejected", badType)
+		}
+	}
+
+	// 6. Municipality and city-state deduplication without falsely collapsing 吉林省/吉林市
+	cases := []struct {
+		loc       ipLocation
+		wantLabel string
+		wantSub   any
+		wantCity  any
+	}{
+		{
+			ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "上海", city: "上海市"},
+			"中国 · 上海", "上海", nil,
+		},
+		{
+			ipLocation{provider: "maxmind", countryCode: "HK", country: "香港", subdivision: "香港特别行政区"},
+			"香港", nil, nil,
+		},
+		{
+			ipLocation{provider: "maxmind", countryCode: "SG", country: "新加坡", city: "新加坡"},
+			"新加坡", nil, nil,
+		},
+		{
+			ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "吉林省", city: "吉林市"},
+			"中国 · 吉林省 · 吉林市", "吉林省", "吉林市",
+		},
+	}
+	for _, tc := range cases {
+		if gotLabel := tc.loc.label(); gotLabel != tc.wantLabel {
+			t.Errorf("label(%+v) = %q, want %q", tc.loc, gotLabel, tc.wantLabel)
+		}
+		resp := tc.loc.response()
+		if resp["subdivision"] != tc.wantSub || resp["city"] != tc.wantCity {
+			t.Errorf("response(%+v) = %v, want sub=%v city=%v", tc.loc, resp, tc.wantSub, tc.wantCity)
+		}
 	}
 }

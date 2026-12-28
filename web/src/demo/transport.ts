@@ -322,8 +322,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -502,7 +502,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.24.0',
+        version: '0.24.1',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -540,8 +540,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.24.0',
-        latest_version: '0.24.0',
+        current_version: '0.24.1',
+        latest_version: '0.24.1',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
         published_at: new Date(now() - 7200_000).toISOString(),
@@ -569,7 +569,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -728,7 +728,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -1031,7 +1031,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.24.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)

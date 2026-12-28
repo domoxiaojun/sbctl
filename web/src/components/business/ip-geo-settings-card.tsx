@@ -134,7 +134,7 @@ export function IpGeoSettingsCard() {
             role="status"
             showIcon
             title="当前未挂载离线 IP 归属地库（内网/CGNAT 仍会自动识别）"
-            description="如需全站自动展示公网 IP 国家/省/市归属，将 MaxMind GeoLite2-City.mmdb 或 IPIP .ipdb 放入 $SBCTL_ROOT/data/ip-geo 并附加 -f ops/controller/compose.ip-geolocation.yaml 挂载，更新库文件后点右上角「热重载 IP 库」即可免重启生效。"
+            description="如需全站自动展示公网 IP 国家/省/市归属，将 MaxMind GeoLite2-City.mmdb / GeoLite2-Country.mmdb（兼容 Country.mmdb 与 DB-IP）或 IPIP .ipdb 放入 $SBCTL_ROOT/data/ip-geo 并附加 -f ops/controller/compose.ip-geolocation.yaml 挂载，更新库文件后点右上角「热重载 IP 库」即可免重启生效。"
           />
         )}
       </div>

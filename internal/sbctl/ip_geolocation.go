@@ -125,26 +125,53 @@ func geoNames(n geoip2.Names) string {
 	return geoText(n.English)
 }
 
+func mmdbCityToLocation(row *geoip2.City, dbDate string) ipLocation {
+	if row == nil {
+		return ipLocation{}
+	}
+	code := strings.ToUpper(geoText(row.Country.ISOCode))
+	country := geoNames(row.Country.Names)
+	fromPrimary := code != ""
+	if code == "" {
+		// Global Anycast ranges (e.g. Cloudflare 1.1.1.1, Quad9 9.9.9.9) often leave
+		// Country empty in MaxMind MMDBs and populate RegisteredCountry instead.
+		if reg := strings.ToUpper(geoText(row.RegisteredCountry.ISOCode)); reg != "" {
+			code = reg
+			country = geoNames(row.RegisteredCountry.Names)
+		} else if rep := strings.ToUpper(geoText(row.RepresentedCountry.ISOCode)); rep != "" {
+			code = rep
+			country = geoNames(row.RepresentedCountry.Names)
+		}
+	}
+	if code == "" || code == "PRIVATE" || code == "LAN" {
+		return ipLocation{}
+	}
+	loc := ipLocation{
+		provider: "maxmind", countryCode: code, country: country,
+		radius: row.Location.AccuracyRadius, databaseDate: dbDate,
+	}
+	// Never attach subdivision/city for Anycast records or RegisteredCountry-only fallbacks.
+	if fromPrimary && !row.Traits.IsAnycast {
+		if len(row.Subdivisions) > 0 {
+			loc.subdivision = geoNames(row.Subdivisions[0].Names)
+		}
+		// Without a reasonably narrow radius, avoid presenting a city as meaningful.
+		if loc.radius > 0 && loc.radius <= 100 {
+			loc.city = geoNames(row.City.Names)
+		}
+	}
+	return loc
+}
+
 func readMMDB(db *geoip2.Reader, addr netip.Addr) ipLocation {
 	if db == nil {
 		return ipLocation{}
 	}
 	row, err := db.City(addr)
-	if err != nil || row == nil || row.Country.ISOCode == "" {
+	if err != nil || row == nil {
 		return ipLocation{}
 	}
-	loc := ipLocation{
-		provider: "maxmind", countryCode: strings.ToUpper(row.Country.ISOCode), country: geoNames(row.Country.Names),
-		radius: row.Location.AccuracyRadius, databaseDate: geoDate(time.Unix(int64(db.Metadata().BuildEpoch), 0)),
-	}
-	if len(row.Subdivisions) > 0 {
-		loc.subdivision = geoNames(row.Subdivisions[0].Names)
-	}
-	// Without a reasonably narrow radius, avoid presenting a city as meaningful.
-	if loc.radius > 0 && loc.radius <= 100 {
-		loc.city = geoNames(row.City.Names)
-	}
-	return loc
+	return mmdbCityToLocation(row, geoDate(time.Unix(int64(db.Metadata().BuildEpoch), 0)))
 }
 
 func mainlandName(country string) bool {
@@ -210,6 +237,44 @@ func chooseIPLocation(addr netip.Addr, world, mainland ipLookup) ipLocation {
 	return outside
 }
 
+func sameAdminDivision(a, b string) bool {
+	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
+	if a == "" || b == "" {
+		return false
+	}
+	if strings.EqualFold(a, b) {
+		return true
+	}
+	strip := func(s string) string {
+		if trimmed := strings.TrimSuffix(s, "市"); trimmed != s && trimmed != "" {
+			return trimmed
+		}
+		if trimmed := strings.TrimSuffix(s, "特别行政区"); trimmed != s && trimmed != "" {
+			return trimmed
+		}
+		return s
+	}
+	return strings.EqualFold(strip(a), strip(b))
+}
+
+func (l ipLocation) label() string {
+	if l.countryCode == "" {
+		return ""
+	}
+	country := l.country
+	if country == "" {
+		country = l.countryCode
+	}
+	parts := []string{country}
+	if l.subdivision != "" && !sameAdminDivision(l.subdivision, country) {
+		parts = append(parts, l.subdivision)
+	}
+	if l.city != "" && !sameAdminDivision(l.city, l.subdivision) && !sameAdminDivision(l.city, country) {
+		parts = append(parts, l.city)
+	}
+	return strings.Join(parts, " · ")
+}
+
 func (l ipLocation) response() M {
 	if l.countryCode == "" {
 		return nil
@@ -219,10 +284,10 @@ func (l ipLocation) response() M {
 		country = l.countryCode
 	}
 	out := M{"source": l.provider, "country_code": l.countryCode, "country": country}
-	if l.subdivision != "" {
+	if l.subdivision != "" && !sameAdminDivision(l.subdivision, country) {
 		out["subdivision"] = l.subdivision
 	}
-	if l.city != "" && l.city != l.subdivision {
+	if l.city != "" && !sameAdminDivision(l.city, l.subdivision) && !sameAdminDivision(l.city, country) {
 		out["city"] = l.city
 	}
 	if l.radius > 0 {
@@ -269,6 +334,18 @@ func readGeoIPDB(path string, limit int64) (db *ipdb.City, size int64, err error
 	return db, int64(len(data)), nil
 }
 
+func supportedWorldMMDBType(dbType string) bool {
+	switch dbType {
+	case "GeoIP2-City", "GeoLite2-City",
+		"GeoIP2-Country", "GeoLite2-Country",
+		"GeoIP2-Enterprise",
+		"DBIP-City-Lite", "DBIP-Country-Lite", "DBIP-Country", "DBIP-Location (compat=City)":
+		return true
+	default:
+		return false
+	}
+}
+
 func openGeoWorld(path string) (*geoip2.Reader, string) {
 	if path == "" {
 		return nil, "not_configured"
@@ -282,7 +359,7 @@ func openGeoWorld(path string) (*geoip2.Reader, string) {
 		return nil, "unavailable"
 	}
 	meta := db.Metadata()
-	if meta.IPVersion != 6 || (meta.DatabaseType != "GeoIP2-City" && meta.DatabaseType != "GeoLite2-City") {
+	if meta.IPVersion != 6 || !supportedWorldMMDBType(meta.DatabaseType) {
 		_ = db.Close()
 		return nil, "unsupported"
 	}
@@ -363,22 +440,7 @@ func (g *connectionGeo) lookupLabel(raw string) string {
 		return readIPDB(g.china6, a)
 	})
 	g.mu.RUnlock()
-	if loc.countryCode == "" {
-		return ""
-	}
-	parts := []string{}
-	country := loc.country
-	if country == "" {
-		country = loc.countryCode
-	}
-	parts = append(parts, country)
-	if loc.subdivision != "" && loc.subdivision != country {
-		parts = append(parts, loc.subdivision)
-	}
-	if loc.city != "" && loc.city != loc.subdivision && loc.city != country {
-		parts = append(parts, loc.city)
-	}
-	return strings.Join(parts, " · ")
+	return loc.label()
 }
 
 func (g *connectionGeo) annotate(report M) {
@@ -664,19 +726,7 @@ func (c *Control) LookupIPGeo(raw string) M {
 			loc := g.lookupLocation(addr.String())
 			if resp := loc.response(); resp != nil {
 				geoResp = resp
-				parts := []string{}
-				country := loc.country
-				if country == "" {
-					country = loc.countryCode
-				}
-				parts = append(parts, country)
-				if loc.subdivision != "" && loc.subdivision != country {
-					parts = append(parts, loc.subdivision)
-				}
-				if loc.city != "" && loc.city != loc.subdivision && loc.city != country {
-					parts = append(parts, loc.city)
-				}
-				label = strings.Join(parts, " · ")
+				label = loc.label()
 			}
 		}
 	}

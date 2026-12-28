@@ -6,6 +6,14 @@
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-28
+
+### Fixed
+- **离线 IP 归属地识别准确率与主流数据库兼容性修复（基于 39 组真实 IPv4/IPv6/Anycast 样本实测）**：
+  - 修复 MaxMind `GeoLite2-City.mmdb` / `GeoIP2-City.mmdb` 查询全球 Anycast 段（如 Cloudflare `1.1.1.1` / `1.0.0.1` / `2606:4700:4700::1111`、Quad9 `9.9.9.9`）返回空白的问题：`readMMDB` 在 `Country` 为空时安全回退至 `RegisteredCountry` / `RepresentedCountry`，并对 `IsAnycast` 及回退记录严格只展示国家/地区、绝不编造城市（Anycast 命中率由 33.3% 提升至 100%）。
+  - 扩展全球双栈 MMDB 格式支持：`openGeoWorld` 新增兼容 `GeoLite2-Country` / `GeoIP2-Country`（含社区常见 `Country.mmdb`）、`GeoIP2-Enterprise` 以及 `DBIP-City-Lite` / `DBIP-Country-Lite` / `DBIP-Country`；同步忽略社区库可能返回的 `PRIVATE`/`LAN` 伪代码，并放宽 `source_country` / `destination_country` 筛选校验以支持点击下钻社区库服务商标签（如 `CLOUDFLARE` / `GOOGLE` / `FASTLY`）。
+  - 优化直辖市与城邦去重逻辑（如 `上海`/`上海市`、`香港`/`香港特别行政区`、`新加坡`/`新加坡`），同时避免误合并 `吉林省`/`吉林市` 等同名省市。
+
 ## [0.24.0] - 2026-12-28
 
 ### Added

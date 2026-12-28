@@ -191,13 +191,13 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 		}
 	}
 	if val := strings.ToUpper(strings.TrimSpace(q.Get("source_country"))); val != "" {
-		if val != "PRIVATE" && !match(`^[A-Z]{2}$`, val) {
+		if !match(`^[A-Z][A-Z0-9_-]{1,23}$`, val) {
 			fail("INVALID_REQUEST", "来源国家/地区代码无效", 422)
 		}
 		f.sourceCountry = val
 	}
 	if val := strings.ToUpper(strings.TrimSpace(q.Get("destination_country"))); val != "" {
-		if val != "PRIVATE" && !match(`^[A-Z]{2}$`, val) {
+		if !match(`^[A-Z][A-Z0-9_-]{1,23}$`, val) {
 			fail("INVALID_REQUEST", "目标国家/地区代码无效", 422)
 		}
 		f.destinationCountry = val

@@ -32,9 +32,9 @@ ip_geo_china_ipv4_ipdb = "/data/ip-geo/city.ipv4.ipdb"
 ip_geo_china_ipv6_ipdb = "/data/ip-geo/city.ipv6.ipdb"
 ```
 
-- 全球使用 **MaxMind GeoIP2-City 或 GeoLite2-City 的双栈 MMDB**。国内使用 **IPIP IPDB**，可以分成 IPv4 和 IPv6 两份，也可以将两个配置指向同一份已授权的双栈 IPDB。分别列出三个加载状态；IPv4 文件挂到 IPv6 配置会被识别为不符。没有库、打不开或格式不符，不阻断连接列表。
+- 全球使用 **MaxMind GeoIP2-City / GeoLite2-City / GeoIP2-Country / GeoLite2-Country / GeoIP2-Enterprise 或 DB-IP City/Country Lite 的双栈 MMDB**（同时兼容社区常见的 `Country.mmdb`）。国内使用 **IPIP IPDB**，可以分成 IPv4 和 IPv6 两份，也可以将两个配置指向同一份已授权的双栈 IPDB（内存中只加载一次）。分别列出三个加载状态；IPv4 文件挂到 IPv6 配置会被识别为不符。没有库、打不开或格式不符，不阻断连接列表。
 - 单机 Compose 将授权文件放在 `$SBCTL_ROOT/data/ip-geo`（可改用 `SBCTL_IP_GEO_DIR`），容器内配置写上述路径。追加 `-f ops/controller/compose.ip-geolocation.yaml` 到现有 `docker compose -f ops/controller/compose.yaml` 命令，并沿用现有部署参数。覆盖文件只给 API 挂载只读目录；不要把授权文件存入仓库、镜像或公开附件。先检查 `docker compose … config`，再重建 API 容器，不必重启订阅容器或节点。
-- 更新用供应商的授权渠道下载到同目录临时文件，留一份上版，校验后以原子重命名替换，不要原地覆盖运行中的 MMDB；然后重启 API，查看连接明细的加载状态。错误时回退文件再重启。订阅、流量账本、Agent 协议和备份数据不依赖这些文件；恢复后的库文件仍需单独挂载。
-- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充。不会把两份记录拼接成一处地址。MaxMind 参考半径大于 100 km 或未知时不显示城市；IPIP 给出的城市显示为估计和来源，不暗示它有 MaxMind 的半径字段。缺少城市则只显示已有上级区域。仅查已返回的连接明细页，且同页相同 IP 只查一次。
+- 更新用供应商的授权渠道下载到同目录临时文件，留一份上版，校验后以原子重命名替换，不要原地覆盖运行中的 MMDB；随后点击控制台「热重载 IP 库」即可免重启生效，并在设置页查看加载状态与即时查询结果。错误时回退文件再重载。订阅、流量账本、Agent 协议和备份数据不依赖这些文件；恢复后的库文件仍需单独挂载。
+- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充。不会把两份记录拼接成一处地址。MaxMind Anycast 或仅含 `RegisteredCountry` 的记录只展示国家/地区而不编造城市；参考半径大于 100 km 或未知时不显示城市；IPIP 给出的城市显示为估计和来源，不暗示它有 MaxMind 的半径字段。缺少城市则只显示已有上级区域。仅查已返回的连接明细页，且同页相同 IP 只查一次。
 
 本轮未部署商业库、开账号、购买许可证或提交任何 IP 样本给供应商。测试库仅用于确认解析和优先级，不是实际准确率证明。
