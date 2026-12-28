@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -768,4 +770,69 @@ func (v Views) Overview() M {
 	}
 	r["alerts"] = openAlerts
 	return r
+}
+
+func (v Views) AuditPage(q url.Values) M {
+	query := strings.TrimSpace(q.Get("q"))
+	action := strings.TrimSpace(q.Get("action"))
+	actor := strings.TrimSpace(q.Get("actor"))
+	page := 1
+	pageSize := 20
+	if raw := strings.TrimSpace(q.Get("page")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100000 {
+			fail("INVALID_REQUEST", "页码参数无效", 422)
+		}
+		page = n
+	}
+	if raw := strings.TrimSpace(q.Get("page_size")); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 100 {
+			fail("INVALID_REQUEST", "每页条数须在 1 至 100 之间", 422)
+		}
+		pageSize = n
+	}
+	if len(query) > 120 || len(action) > 80 || len(actor) > 80 {
+		fail("INVALID_REQUEST", "筛选参数过长", 422)
+	}
+	clauses := []string{"1=1"}
+	args := []any{}
+	if action != "" {
+		clauses = append(clauses, "action=?")
+		args = append(args, action)
+	}
+	if actor != "" {
+		clauses = append(clauses, "actor=?")
+		args = append(args, actor)
+	}
+	if query != "" {
+		like := "%" + strings.ToLower(query) + "%"
+		clauses = append(clauses, "(lower(action) LIKE ? OR lower(target_id) LIKE ? OR lower(summary) LIKE ? OR lower(actor) LIKE ?)")
+		args = append(args, like, like, like, like)
+	}
+	where := strings.Join(clauses, " AND ")
+	var total int64
+	var rows []M
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		total = integer(d.Value("SELECT count(*) FROM audit WHERE "+where, args...))
+		pageArgs := append(append([]any{}, args...), pageSize, (page-1)*pageSize)
+		rows = d.Rows("SELECT id,actor,action,target_id,summary,created_at FROM audit WHERE "+where+" ORDER BY id DESC LIMIT ? OFFSET ?", pageArgs...)
+	})
+	items := make([]M, 0, len(rows))
+	for _, r := range rows {
+		items = append(items, M{
+			"id":         integer(r["id"]),
+			"actor":      str(r["actor"]),
+			"action":     str(r["action"]),
+			"target_id":  str(r["target_id"]),
+			"summary":    str(r["summary"]),
+			"created_at": str(r["created_at"]),
+		})
+	}
+	return M{
+		"items":     items,
+		"total":     total,
+		"page":      page,
+		"page_size": pageSize,
+	}
 }

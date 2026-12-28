@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -148,7 +149,39 @@ func ControllerMain(args []string) int {
 			emit(M{"version": Version, "go": runtime.Version()})
 			return
 		case "help", "--help", "-h":
-			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | healthcheck URL | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | rotate-key (--new-key PATH | --generate | --recover) | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | compact [--db all|control|traffic] | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			fmt.Println("sbctl serve [--listen :8080] [--agent-listen ADDR] [--parallel 4] | subscriptions [--listen :8080] | updater [--listen 127.0.0.1:18109] --compose-file PATH --env-file PATH --ready-url URL | healthcheck URL | initialize --password-stdin | initialize --password-file PATH | reset-password --password-stdin | reset-password --password-file PATH | reset-totp [--login-name admin] | rotate-key (--new-key PATH | --generate | --recover) | register | import-user NAME GROUP REQUEST_KEY | create-user NAME GROUP | disable-user ID REVISION REASON | enable-user ID REVISION REASON REQUEST_KEY | preview-grants ID REVISION GROUPS | update-grants ID REVISION GROUPS REASON PREVIEW_HASH REQUEST_KEY | worker [--parallel N] | sync [--parallel N] | doctor | compact [--db all|control|traffic] | backup --directory PARENT [--keep N] | restore --from BACKUP --to NEW_DIR --key-file KEY | export-openapi PATH | acceptance --base-url URL --password-file PATH --group GROUP")
+			return
+		case "updater":
+			f := argsFor(cmd, rest)
+			listen := f.String("listen", "127.0.0.1:18109", "")
+			composeFile := f.String("compose-file", "/opt/sbctl/ops/controller/compose.yaml", "")
+			envFile := f.String("env-file", "/opt/sbctl/ops/controller/.env", "")
+			readyURL := f.String("ready-url", "http://127.0.0.1:18100/readyz", "")
+			projectDir := f.String("project-dir", "", "")
+			parsed(f, rest, 0)
+			host, _, err := net.SplitHostPort(strings.TrimSpace(*listen))
+			if err != nil {
+				fail("CLI_USAGE", "--listen 必须为有效的 host:port 回环地址")
+			}
+			if !strings.EqualFold(host, "localhost") {
+				addr, parseErr := netip.ParseAddr(host)
+				if parseErr != nil || !addr.Unmap().IsLoopback() {
+					fail("CONFIG_INVALID", "安全策略要求 sbctl updater 仅监听回环地址 (127.0.0.1 / ::1)")
+				}
+			}
+			secret := strings.TrimSpace(os.Getenv("SBCTL_UPDATER_SECRET"))
+			if len(secret) < 24 {
+				fail("CONFIG_INVALID", "请设置至少 24 字符的 SBCTL_UPDATER_SECRET 环境变量")
+			}
+			cfg := UpdaterDaemonConfig{
+				ListenAddr:  strings.TrimSpace(*listen),
+				Secret:      secret,
+				ComposeFile: strings.TrimSpace(*composeFile),
+				EnvFile:     strings.TrimSpace(*envFile),
+				ReadyURL:    strings.TrimSpace(*readyURL),
+				ProjectDir:  strings.TrimSpace(*projectDir),
+			}
+			serving(ctx, cfg.ListenAddr, NewUpdaterHandler(cfg, nil))
 			return
 		case "healthcheck":
 			parsed(argsFor(cmd, rest), rest, 1)

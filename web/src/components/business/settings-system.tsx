@@ -1,11 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { Alert, Button, Collapse, Segmented, Space } from 'antd'
+import { Alert, Button, Collapse, Popconfirm, Segmented, Space } from 'antd'
 import { useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Clock, Database, HardDriveDownload, Info, RefreshCw, ShieldCheck } from 'lucide-react'
+import { Clock, Database, Download, HardDriveDownload, Info, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
+import { SystemUpgradePanel } from '@/components/business/system-upgrade-panel'
 import { formatBytes, formatTime } from '@/lib/format'
 import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
@@ -110,6 +111,26 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     },
     onError: err => toast.error(err.message),
   })
+  const [downloadingName, setDownloadingName] = useState('')
+  const deleteBackupMutation = useMutation({
+    mutationFn: (name: string) => api.deleteBackup(name),
+    onSuccess: async res => {
+      toast.success(`已删除备份快照 ${res.name}`)
+      await client.invalidateQueries({ queryKey: ['system-health'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+  const handleDownloadBackup = async (name: string) => {
+    setDownloadingName(name)
+    try {
+      await api.downloadBackup(name)
+      toast.success(`已开始下载 ${name}.tar.gz`)
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '下载备份失败')
+    } finally {
+      setDownloadingName('')
+    }
+  }
   const operational = h?.operational
   const available = operational?.disk_available_bytes?.backup
   const expired = pending && !canRetryBackup(pending.startedAt, Math.max(health.dataUpdatedAt, health.errorUpdatedAt))
@@ -125,7 +146,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   const startupError = !h && <DataState loading={health.isPending} error={health.error} retry={refresh} />
   return <>
     {h && health.error && <StaleErrorBanner error={health.error} onRetry={refresh} />}
-    {view === 'health' ? <section className="panel" aria-label="系统健康">
+    {view === 'health' ? <><section className="panel" aria-label="系统健康">
       <SettingsHeader title="系统健康" description="检查数据库、后台任务和 Agent 通道。每 15 秒刷新。" action={refreshAction} />
       {startupError}
       {h && <div className="grid divide-y xl:grid-cols-2 xl:divide-x xl:divide-y-0">
@@ -240,7 +261,9 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           {storageNotice && <Alert type="success" role="status" showIcon title={storageNotice} />}
         </div>
       )}
-    </section> : <section className="panel" aria-label="主控一致性备份">
+    </section>
+    {view === 'health' && <SystemUpgradePanel />}
+    </> : <section className="panel" aria-label="主控一致性备份">
       <SettingsHeader title="主控一致性备份" description="只创建双库快照和加密清单，不执行恢复验证。"
         action={<Button type="primary" icon={<HardDriveDownload size={15} />} disabled={locked || busy} loading={busy}
           onClick={() => { if (!locked && !busy) backup.mutate() }}>
@@ -377,13 +400,39 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
         {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">未读取到备份记录。若已有备份，请核对目录挂载、权限和主密钥。</p> : <>
           <p className="text-xs text-muted-foreground">最近 {Math.min(6, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
           <ul className="divide-y rounded-md border">
-            {h.backups.slice(0, 6).map(item => <li key={item.name} className="flex flex-wrap items-start justify-between gap-2 px-3 py-2.5 text-xs">
+            {h.backups.slice(0, 10).map(item => <li key={item.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
               <div className="min-w-0">
                 <strong className="break-all font-mono text-foreground">{item.name}</strong>
-                <p className="mt-1 text-muted-foreground">审计序 #{item.audit_sequence} · v{item.version}</p>
+                <p className="mt-1 text-muted-foreground">审计序 #{item.audit_sequence} · v{item.version} · {formatBytes(String(item.size_bytes))} · {formatTime(item.created_at, true)}</p>
                 {item.incomplete && <p className="mt-1 font-medium text-destructive">文件不完整，无法恢复</p>}
               </div>
-              <div className="text-muted-foreground tabular-nums">{formatBytes(String(item.size_bytes))} · {formatTime(item.created_at, true)}</div>
+              <Space size={6} className="shrink-0">
+                <Button
+                  size="small"
+                  icon={<Download size={12} />}
+                  disabled={item.incomplete || !!downloadingName}
+                  loading={downloadingName === item.name}
+                  onClick={() => { void handleDownloadBackup(item.name) }}
+                >
+                  下载 .tar.gz
+                </Button>
+                <Popconfirm
+                  title={`删除备份快照 ${item.name}？`}
+                  description="删除后无法恢复；当前已验证的恢复点受主控保护，不可误删。"
+                  okText="确认删除"
+                  cancelText="取消"
+                  onConfirm={() => deleteBackupMutation.mutate(item.name)}
+                >
+                  <Button
+                    size="small"
+                    danger
+                    icon={<Trash2 size={12} />}
+                    loading={deleteBackupMutation.isPending && deleteBackupMutation.variables === item.name}
+                  >
+                    删除
+                  </Button>
+                </Popconfirm>
+              </Space>
             </li>)}
           </ul>
         </>}

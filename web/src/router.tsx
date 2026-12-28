@@ -7,6 +7,7 @@ import { searchText } from './lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
 const NODES_LIST_VIEWS = ['directory', 'matrix'] as const
 const USER_VIEWS = ['overview', 'access', 'audit'] as const
+const OPS_VIEWS = ['operations', 'audit'] as const
 const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
 
 function allowed<T extends string>(value: unknown, choices: readonly T[]): T | undefined {
@@ -17,6 +18,7 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
   node_view?: (typeof NODE_VIEWS)[number]
   nodes_view?: (typeof NODES_LIST_VIEWS)[number]
   user_view?: (typeof USER_VIEWS)[number]
+  ops_view?: (typeof OPS_VIEWS)[number]
   settings_view?: (typeof SETTINGS_VIEWS)[number]
 } {
   const page = Number(raw.page), size = Number(raw.page_size)
@@ -32,6 +34,7 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
     node_view: allowed(raw.node_view, NODE_VIEWS),
     nodes_view: allowed(raw.nodes_view, NODES_LIST_VIEWS),
     user_view: allowed(raw.user_view, USER_VIEWS),
+    ops_view: allowed(raw.ops_view, OPS_VIEWS),
     settings_view: allowed(raw.settings_view, SETTINGS_VIEWS),
   }
 }

@@ -19,6 +19,7 @@ import { StatusBadge } from './status'
 import { SubscriptionExtras } from './subscription-delivery'
 import { SubscriptionLinkCard } from './subscription-link-card'
 import { ExpiryQuickChips, DateTimeField, QuotaQuickChips, QuotaResetDayField } from './user-quota-controls'
+import { UserPlanPresetBar } from './user-plan-presets'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { gibToQuotaBytes } from '@/lib/quota'
@@ -188,6 +189,17 @@ export function CreateUserButton() {
     </> : <>
       <DialogHeader><DialogTitle>添加用户</DialogTitle><DialogDescription>创建新用户并分配可用节点，完成后直接生成订阅链接。{isDemo ? '（演示数据）' : ''}</DialogDescription></DialogHeader>
       <form onSubmit={handleSubmit} className="space-y-5">
+        <UserPlanPresetBar
+          groups={groups.data ?? []}
+          onApply={plan => {
+            if (plan.group_ids.length > 0) setGroupIds(plan.group_ids)
+            setExpiresLocal(plan.expires_local)
+            setQuotaGib(plan.quota_gib)
+            setQuotaResetDay(plan.quota_reset_day)
+            if (plan.note_template) setNote(plan.note_template)
+            setErrors(prev => ({ ...prev, group_ids: undefined }))
+          }}
+        />
         <div className="field"><Label htmlFor="display-name">显示名称</Label><Input id="display-name" autoComplete="off" placeholder="例如：陈同学" aria-invalid={!!errors.display_name} aria-describedby="name-error" value={displayName} onChange={e => { setDisplayName(e.target.value); if (errors.display_name) setErrors(prev => ({ ...prev, display_name: undefined })) }} /><p id="name-error" className="field-error" role="alert">{errors.display_name}</p></div>
         <fieldset><legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>{groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="group-options">{groups.data?.map(group => <label key={group.id} htmlFor={`grant-${group.id}`}><Checkbox id={`grant-${group.id}`} checked={selectedGroupIds.includes(group.id)} onCheckedChange={checked => { const next = checked ? [...selectedGroupIds, group.id] : selectedGroupIds.filter(id => id !== group.id); setGroupIds(next); if (errors.group_ids && (next.length > 0 || endpoints.length > 0)) setErrors(prev => ({ ...prev, group_ids: undefined })) }} /><span>{group.name}<small>{group.node_ids.length} 个节点</small></span></label>)}</div>}<p className="field-error" role="alert">{errors.group_ids}</p></fieldset>
         {nodesQuery.data && nodesQuery.data.length > 0 && (

@@ -6,6 +6,24 @@
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-28
+
+### Added
+- **版本雷达与主控全自动升级（零 SSH · 自动备份校验 · 异常自动回滚）**：
+  - 新增 `GET /api/v1/system/releases` 版本雷达（6 小时缓存，支持 `?refresh=1`），自动检测 GitHub Releases 最新稳定版并提取官方固定摘要 `ghcr.io/domoxiaojun/sbctl@sha256:...` 与配套节点 `sing-box@sha256:...` 镜像。
+  - 新增 `POST /api/v1/system/upgrade/policy` 与 `POST /api/v1/system/upgrade`：支持面板一键升级及后台 `Worker` 无人值守定时自动升级；每次升级前强制创建一致性双库备份并可选执行隔离恢复验证，随后通过回环 HMAC-SHA256 双向签名通道调用独立 `sbctl updater` 守护进程（新增 `ops/controller/compose.updater.yaml` 与 `ops/controller/sbctl-updater.service`），主控容器保持只读无 `docker.sock` 挂载；升级后自动等待 `/readyz` 就绪（45 秒超时），若异常则自动还原 `.env` 并回滚至旧版本。
+  - 节点镜像升级弹窗同步接入实时官方配套 `sing-box` 固定摘要，并新增「无人值守自动更新（Watchtower Opt-in）」配置引导。
+- **已有节点协议本地密码一键升级为面板用户级托管**：
+  - `GET /api/v1/nodes/{id}/config` 的 `ProtocolItem` 新增 `local_entries`（结构化识别 `users[]` 具名用户、未命名 `#1/#2` 密码以及旧式顶层单密码 `password`，全程不暴露明文密钥）与 `upgrade_capability`（`ready_to_promote` / `auto_join_and_promote` / `needs_multiuser_config` / `none`）。
+  - 新增 `POST /api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users` 与协议管理页 `InboundUpgradeModal`：支持将已有节点的本地密码平滑升级为独立面板用户（`create_user`）或绑定到已有面板用户（`attach_user`），自动签发不冲突的独立用户密码、立刻解锁分用户实时流量统计、流量配额、有效期与自助订阅门户，并支持一键复制全部链接及导出 CSV；对尚未托管的可授权协议支持向导内一步先加入订阅托管，对传统非 2022 单密码 Shadowsocks 提供 Shadowsocks-2022 多用户迁移指引。
+- **零 SSH 运维闭环：动态 Agent 白名单、备份在线下载/删除、全局审计日志与卡住任务重推**：
+  - 新增 `GET/POST /api/v1/settings/agent-access`：支持在「系统与安全 → 账号安全」开启「自动放行已登记启用节点的管理 IP」及动态维护附加 IP/CIDR 白名单（依然严格禁止 `0.0.0.0/0` 与 `::/0`），热更新即时生效，无需 SSH 修改 `server.toml`。
+  - 新增 `GET /api/v1/system/backup/{name}/download`（流式导出 `.tar.gz`）与 `DELETE /api/v1/system/backup/{name}`（自动保护当前已验证恢复点，返回 `409 BACKUP_PROTECTED` 防误删）。
+  - 新增 `GET /api/v1/audit` 全局审计日志分页检索与 CSV 导出（集成至「操作记录与审计 → 全局审计日志」标签页），以及 `POST /api/v1/operations/{id}/retry` 失败/部分完成操作一键立即重推未完成节点。
+- **可复用用户套餐模板（`UserPlan`）与自助门户原生扫码二维码**：
+  - 新增 `GET/POST /api/v1/user-plans` 与 `DELETE /api/v1/user-plans/{id}`，在「添加用户」「批量添加用户」与「本地密码升级为用户级」弹窗中提供一键套用套餐芯片与模板管理弹窗。
+  - 公开订阅门户新增零外部依赖纯 Go ISO/IEC 18004 二维码接口 `GET /s/{token}/qr.svg`（经标准矩阵逐比特校验），并在 `/s/{token}/portal` 各订阅卡片内置按当前筛选参数动态生成的「扫码二维码」展开面板。
+
 ## [0.21.0] - 2026-12-28
 
 ### Added

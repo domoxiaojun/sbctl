@@ -22,6 +22,7 @@ function requestTimeoutMs(path: string): number {
   if (
     path === '/system/backup' ||
     path === '/system/backup/verify' ||
+    path === '/system/upgrade' ||
     path === '/node-jobs' ||
     path.endsWith('/tls-check') ||
     path.endsWith('/probe') ||
@@ -177,14 +178,44 @@ export const api = {
   enableTotp: (body: Schema['TOTPEnableInput'], key: string) => request<Schema['TOTPEnableResult']>('/session/totp/enable', 'POST', body, key),
   disableTotp: (body: Schema['TOTPDisableInput'], key: string) => request<Schema['TOTPDisableResult']>('/session/totp/disable', 'POST', body, key),
   systemHealth: (signal?: AbortSignal) => request<Schema['SystemHealth']>('/system/health', 'GET', undefined, undefined, signal),
+  systemReleases: (refresh = false, signal?: AbortSignal) => request<Schema['SystemReleaseStatus']>(`/system/releases${refresh ? '?refresh=1' : ''}`, 'GET', undefined, undefined, signal),
+  updateUpgradePolicy: (body: Schema['UpgradePolicyInput'], key: string) => request<Schema['UpgradePolicy']>('/system/upgrade/policy', 'POST', body, key),
+  triggerUpgrade: (body: Schema['TriggerUpgradeInput'], key: string) => request<Schema['TriggerUpgradeResult']>('/system/upgrade', 'POST', body, key),
   triggerBackup: (key: string, adminId: string) => request<Schema['SystemBackupResult']>('/system/backup', 'POST', undefined, key, undefined, false, adminId),
   updateBackupPolicy: (body: Schema['BackupPolicyInput'], key: string) => request<Schema['BackupPolicy']>('/system/backup/policy', 'POST', body, key),
   verifyBackup: (body: Schema['BackupVerifyInput'], key: string) => request<Schema['BackupVerifyResult']>('/system/backup/verify', 'POST', body, key),
+  deleteBackup: (name: string) => request<Schema['DeleteBackupResult']>(`/system/backup/${encodeURIComponent(name)}`, 'DELETE'),
+  downloadBackup: async (name: string) => {
+    const res = await transport(new Request(new URL(`/api/v1/system/backup/${encodeURIComponent(name)}/download`, location.origin), {
+      method: 'GET',
+      credentials: 'same-origin',
+      cache: 'no-store',
+    }))
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({})) as { code?: string; message?: string }
+      throw new ApiError(data.code ?? 'DOWNLOAD_FAILED', data.message ?? '下载备份压缩包失败', res.status)
+    }
+    const blob = await res.blob()
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${name}.tar.gz`
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  },
   updateStorageRetention: (body: Schema['StorageRetentionInput'], key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/retention', 'POST', body, key),
   compactStorage: (key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/compact', 'POST', undefined, key),
   notificationSettings: (signal?: AbortSignal) => request<Schema['NotificationSettings']>('/settings/notifications', 'GET', undefined, undefined, signal),
   saveNotificationSettings: (body: Schema['NotificationSettingsInput'], key: string) => request<Schema['NotificationSettings']>('/settings/notifications', 'POST', body, key),
   testNotificationSettings: (key: string) => request<Schema['NotificationTestResult']>('/settings/notifications/test', 'POST', undefined, key),
+  agentAccessSettings: (signal?: AbortSignal) => request<Schema['AgentAccessSettings']>('/settings/agent-access', 'GET', undefined, undefined, signal),
+  saveAgentAccessSettings: (body: Schema['AgentAccessSettingsInput'], key: string) => request<Schema['AgentAccessSettings']>('/settings/agent-access', 'POST', body, key),
+  auditLog: (f: { q?: string; action?: string; actor?: string; page?: number; page_size?: number } = {}, signal?: AbortSignal) => request<Schema['AuditPage']>(`/audit${query(f)}`, 'GET', undefined, undefined, signal),
+  userPlans: (signal?: AbortSignal) => request<Schema['UserPlan'][]>('/user-plans', 'GET', undefined, undefined, signal),
+  saveUserPlan: (body: Schema['UserPlanInput'], key: string) => request<Schema['UserPlan']>('/user-plans', 'POST', body, key),
+  deleteUserPlan: (id: string) => request<Schema['DeleteUserPlanResult']>(`/user-plans/${encodeURIComponent(id)}`, 'DELETE'),
   overview: (signal?: AbortSignal) => request<Schema['Overview']>('/overview', 'GET', undefined, undefined, signal),
   nodes: (f?: Filters, signal?: AbortSignal) => request<Schema['NodePage']>(`/nodes${query(f)}`, 'GET', undefined, undefined, signal),
   node: (id: string, signal?: AbortSignal) => request<Schema['Node']>(`/nodes/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
@@ -212,6 +243,7 @@ export const api = {
   nodeProbeHistory: (id: string, signal?: AbortSignal) => request<Schema['NodeProbeHistory']>(`/nodes/${encodeURIComponent(id)}/probe/history`, 'GET', undefined, undefined, signal),
   nodeConfigHistory: (id: string, signal?: AbortSignal) => request<Schema['NodeConfigHistory']>(`/nodes/${encodeURIComponent(id)}/config/history`, 'GET', undefined, undefined, signal),
   updateInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpdateInboundUsersInput'], key: string) => request<Schema['UpdateInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/users`, 'POST', body, key),
+  upgradeInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpgradeInboundUsersInput'], key: string) => request<Schema['UpgradeInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/upgrade-users`, 'POST', body, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['UserMetadataSaveResult']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
@@ -233,6 +265,7 @@ export const api = {
   trafficConnections: (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal) => request<Schema['TrafficConnectionReport']>(`/traffic/connections${query(f)}`, 'GET', undefined, undefined, signal),
   operations: (f?: Filters, signal?: AbortSignal) => request<Schema['OperationPage']>(`/operations${query(f)}`, 'GET', undefined, undefined, signal),
   operation: (id: string, signal?: AbortSignal) => request<Schema['Operation']>(`/operations/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
+  retryOperation: (id: string, key: string) => request<Schema['OperationRetryResult']>(`/operations/${encodeURIComponent(id)}/retry`, 'POST', {}, key),
   createUser: (body: Schema['CreateUser'], key: string) => request<Schema['Accepted']>('/users', 'POST', body, key),
   batchCreateUsers: (body: Schema['BatchCreateUsersInput'], key: string) => request<Schema['BatchCreateUsersResult']>('/users/batch', 'POST', body, key),
   disableUser: (id: string, body: Schema['DisableUser'], key: string) => request<Schema['Accepted']>(`/users/${encodeURIComponent(id)}/disable`, 'POST', body, key),

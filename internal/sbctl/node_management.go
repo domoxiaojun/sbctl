@@ -330,6 +330,8 @@ func (c *Control) NodeConfig(id string) M {
 		raw := d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id)
 		if raw != nil {
 			localUsersByTag := map[string][]string{}
+			localEntriesByTag := map[string][]M{}
+			rawInboundsByTag := map[string]M{}
 			if snapRaw := d.Value("SELECT config_ciphertext FROM node_config_snapshots WHERE node_id=?", id); snapRaw != nil {
 				_ = Attempt(func() {
 					cfg := mapping(c.Vault.Decrypt(str(snapRaw)))
@@ -339,22 +341,13 @@ func (c *Control) NodeConfig(id string) M {
 						if tag == "" {
 							continue
 						}
-						var locals []string
-						unnamed := 0
-						for _, rawUser := range array(in["users"]) {
-							u := mapping(rawUser)
-							name := strings.TrimSpace(str(u["name"]))
-							if strings.HasPrefix(name, "usr_") || name == "sys_probe" {
-								continue
-							}
-							if name == "" {
-								unnamed++
-								name = fmt.Sprintf("未命名 #%d", unnamed)
-							}
-							locals = append(locals, name)
-						}
+						rawInboundsByTag[tag] = in
+						locals, entries := extractInboundLocalEntries(in)
 						if len(locals) > 0 {
 							localUsersByTag[tag] = locals
+						}
+						if len(entries) > 0 {
+							localEntriesByTag[tag] = entries
 						}
 					}
 				})
@@ -378,6 +371,11 @@ func (c *Control) NodeConfig(id string) M {
 					locals = []string{}
 				}
 				item["local_users"] = locals
+				entries := localEntriesByTag[tag]
+				if entries == nil {
+					entries = []M{}
+				}
+				item["local_entries"] = entries
 				managed := managedByInbound[inbID]
 				if managed == nil {
 					managed = []M{}
@@ -392,6 +390,7 @@ func (c *Control) NodeConfig(id string) M {
 				if retiring := d.One("SELECT j.created_at,t.state,t.message FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id JOIN operation_targets t ON t.operation_id=r.operation_id WHERE j.node_id=? AND r.inbound_id=? AND j.state<>'completed' ORDER BY j.created_at DESC LIMIT 1", id, item["inbound_id"]); retiring != nil {
 					item["retirement"] = retiring
 				}
+				item["upgrade_capability"] = inboundUpgradeCapability(item, rawInboundsByTag[tag], len(entries))
 			}
 			catalog = view
 		}
@@ -513,6 +512,7 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 		c.remember(d, actor, key, path, reqBody, out, 201, true)
 		audit(d, actor, "enroll_node", draft.ID, "登记单容器节点并签发注册码")
 	})
+	c.invalidateAgentAllowlist()
 	NewWorker(c, nil).ExportInventory()
 	return out
 }
@@ -628,6 +628,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 	})
 	c.hub().invalidateAgentAuth(id)
 	if addressChanged {
+		c.invalidateAgentAllowlist()
 		NewWorker(c, nil).ExportInventory()
 	}
 	if subAddressChanged {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -92,6 +93,12 @@ type pollSession struct {
 	cancel context.CancelFunc
 }
 
+type agentAllowlistSnapshot struct {
+	autoAllowNodes bool
+	extraPrefixes  []netip.Prefix
+	nodeIPs        map[netip.Addr]bool
+}
+
 // AgentHub coordinates zero-polling in-memory command wakeup, receipt delivery,
 // and real-time live traffic streaming across goroutines.
 type AgentHub struct {
@@ -113,6 +120,9 @@ type AgentHub struct {
 	authGen               uint64
 	liveSeq               uint64
 	liveFrames            map[string]cachedLiveFrame
+	allowlistMu           sync.RWMutex
+	allowlistValid        bool
+	allowlistSnap         agentAllowlistSnapshot
 	startedAt             time.Time
 	workerRunning         atomic.Bool
 	liveMinuteFlushActive atomic.Bool
@@ -152,6 +162,35 @@ func (h *AgentHub) beatWorker() {
 
 func (h *AgentHub) stopWorker() {
 	h.workerRunning.Store(false)
+}
+
+func (h *AgentHub) getAgentAllowlist(loader func() agentAllowlistSnapshot) agentAllowlistSnapshot {
+	if h == nil {
+		return loader()
+	}
+	h.allowlistMu.RLock()
+	if h.allowlistValid {
+		snap := h.allowlistSnap
+		h.allowlistMu.RUnlock()
+		return snap
+	}
+	h.allowlistMu.RUnlock()
+	snap := loader()
+	h.allowlistMu.Lock()
+	h.allowlistSnap = snap
+	h.allowlistValid = true
+	h.allowlistMu.Unlock()
+	return snap
+}
+
+func (h *AgentHub) invalidateAgentAllowlist() {
+	if h == nil {
+		return
+	}
+	h.allowlistMu.Lock()
+	h.allowlistValid = false
+	h.allowlistSnap = agentAllowlistSnapshot{}
+	h.allowlistMu.Unlock()
 }
 
 func (h *AgentHub) NotifyWork() {

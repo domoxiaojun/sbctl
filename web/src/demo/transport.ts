@@ -17,7 +17,7 @@ type DemoNotificationState = {
   updated_at: string | null
 }
 type DemoSecurityState = { password: string; totpEnabled: boolean; totpPendingSecret?: string; recoveryCodes: string[]; updatedAt: string | null; otherSessions: number }
-type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; backupPolicy?: Schema['BackupPolicy']; verifiedRecovery?: { backup_at: string; verified_at: string; snapshot: string } | null; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
+type State = { publications?: Record<string, Schema['PublicationVersion'][]>; managementRequests?: Record<string, { signature: string; result: unknown; status?: number }>; userAudits?: Record<string, Schema['UserAudit']>; nodeRoutes?: Record<string, Schema['NodeRouteItem'][]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]>; nodeProbeHistory?: Record<string, Schema['NodeProbeHistoryItem'][]>; security?: DemoSecurityState; notifications?: DemoNotificationState; backups?: Schema['SystemBackupItem'][]; backupPolicy?: Schema['BackupPolicy']; verifiedRecovery?: { backup_at: string; verified_at: string; snapshot: string } | null; nodeLedgers?: Record<string, Schema['NodeLedgerStatus']>; batchUserIds?: Record<string, string[]>; connectionRetentionDays?: number; demoTrafficDbBytes?: number; demoTrafficConnCount?: number; upgradePolicy?: Schema['UpgradePolicy']; agentAccess?: { auto_allow_registered_nodes: boolean; extra_cidrs: string[]; updated_at: string | null }; userPlans?: Schema['UserPlan'][]; globalAudit?: Schema['AuditEntry'][] } & ReturnType<typeof fixtures> & { requests: Record<string, { signature: string; operation_id: string }>; signedIn: boolean; operationRevisions?: Record<string, number>; authorizedNodes?: Record<string, string[]>; linkRevisions?: Record<string, number> }
 const storageKey = 'sbctl-f0-synthetic-state-v1'
 function rowTotalBytes(r: { quota_used_bytes?: string; inbound_upload_bytes?: string; inbound_download_bytes?: string; upload_bytes?: string; download_bytes?: string }) {
   if (r.quota_used_bytes !== undefined) return BigInt(r.quota_used_bytes || 0)
@@ -180,8 +180,28 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   const recordPublication = (user: Schema['User']) => recordDemoPublication(state, user, new Date(now()).toISOString())
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
-  state.backups ??= [{ name: 'sbctl-20261206T030000Z-0001', path: '/data/backups/sbctl-20261206T030000Z-0001', created_at: new Date(now() - 86400_000).toISOString(), version: '0.21.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 }]
+  state.backups ??= [
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+  ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
+  state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
+  state.agentAccess ??= { auto_allow_registered_nodes: true, extra_cidrs: ['100.64.0.0/10'], updated_at: new Date(now() - 3600_000).toISOString() }
+  state.userPlans ??= [
+    { id: 'plan_monthly_200g', name: '月付 200GB 标准', description: '30 天有效 · 每月 1 日重置', group_ids: [state.groups[0]?.id ?? 'grp-hk'], duration_days: 30, quota_limit_bytes: String(200 * 1024 ** 3), quota_reset_day: 1, note_template: '标准月付', updated_at: new Date(now() - 86400_000).toISOString() },
+    { id: 'plan_annual_1t', name: '年付 1TB 尊享', description: '365 天有效 · 全区节点', group_ids: state.groups.map(g => g.id), duration_days: 365, quota_limit_bytes: String(1024 * 1024 ** 3), quota_reset_day: 1, note_template: '尊享年付', updated_at: new Date(now() - 86400_000).toISOString() },
+  ]
+  state.globalAudit ??= [
+    { id: 105, actor: 'admin', action: 'upgrade_inbound_users', target_id: state.nodes[0]?.id ?? 'hk-01', summary: '将节点本地密码升级为面板用户级托管', created_at: new Date(now() - 600_000).toISOString() },
+    { id: 104, actor: 'admin', action: 'update_agent_access', target_id: 'controller', summary: '开启自动放行已登记节点 IP（动态白名单 1 条）', created_at: new Date(now() - 3600_000).toISOString() },
+    { id: 103, actor: 'system', action: 'auto_controller_backup', target_id: 'controller', summary: '定时自动创建主控一致性备份 sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString() },
+    { id: 102, actor: 'admin', action: 'create_user', target_id: state.users[0]?.id ?? 'usr-01', summary: '创建独立身份并提交节点授权', created_at: new Date(now() - 2 * 86400_000).toISOString() },
+    { id: 101, actor: 'admin', action: 'save_user_plan', target_id: 'plan_monthly_200g', summary: '保存用户套餐模板「月付 200GB 标准」', created_at: new Date(now() - 3 * 86400_000).toISOString() },
+  ]
+  const pushDemoAudit = (actor: string, action: string, target_id: string, summary: string) => {
+    const nextId = (state.globalAudit?.[0]?.id ?? 100) + 1
+    state.globalAudit = [{ id: nextId, actor, action, target_id, summary, created_at: new Date(now()).toISOString() }, ...(state.globalAudit ?? [])].slice(0, 200)
+  }
   state.nodeLedgers ??= {
     'jp-05': {
       node_id: 'jp-05',
@@ -341,7 +361,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.21.0',
+        version: '0.22.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -377,6 +397,170 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       return json(result)
     }
+    if (p === '/system/releases' && method === 'GET') {
+      const result: Schema['SystemReleaseStatus'] = {
+        current_version: '0.22.0',
+        latest_version: '0.22.0',
+        update_available: false,
+        release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
+        published_at: new Date(now() - 7200_000).toISOString(),
+        controller_image: 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f',
+        agent_image: 'ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8',
+        checked_at: new Date(now()).toISOString(),
+        source: url.searchParams.get('refresh') === '1' ? 'github' : 'cached',
+        updater_configured: true,
+        policy: state.upgradePolicy!,
+      }
+      return json(result)
+    }
+    if (p === '/system/upgrade/policy' && method === 'POST') {
+      const interval = Number(body?.check_interval_hours)
+      if (![6, 12, 24, 168].includes(interval)) return fail('INVALID_REQUEST', '检查间隔仅支持 6、12、24 或 168 小时', 422)
+      state.upgradePolicy = {
+        ...state.upgradePolicy!,
+        enabled: Boolean(body?.enabled),
+        check_interval_hours: interval as 6 | 12 | 24 | 168,
+        auto_verify_backup: body?.auto_verify_backup !== false,
+      }
+      pushDemoAudit('admin', 'update_upgrade_policy', 'controller', `更新自动升级策略（启用=${state.upgradePolicy.enabled}）`)
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result: state.upgradePolicy }; save(); return json(state.upgradePolicy)
+    }
+    if (p === '/system/upgrade' && method === 'POST') {
+      const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
+      const snapName = `sbctl-${ts}-9999`
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      state.backups = [snap, ...(state.backups ?? [])]
+      const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
+      const targetVersion = body?.target_version || '0.22.0'
+      const verified = body?.verify_backup !== false
+      const result: Schema['TriggerUpgradeResult'] = {
+        accepted: true,
+        target_image: targetImage,
+        target_version: targetVersion,
+        backup_snapshot: snapName,
+        verified,
+        message: `已创建升级前备份 ${snapName} 并向更新守护进程下发升级指令（演示模式）`,
+        started_at: new Date(now()).toISOString(),
+      }
+      state.upgradePolicy = { ...state.upgradePolicy!, last_upgrade_at: result.started_at, last_upgrade_target: targetVersion, last_upgrade_status: 'accepted', last_upgrade_error: '' }
+      pushDemoAudit('admin', 'trigger_controller_upgrade', 'controller', `触发主控自动升级至 ${targetVersion}`)
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'GET' && /^\/system\/backup\/[^/]+\/download$/.test(p)) {
+      const name = p.split('/')[3]
+      const found = (state.backups ?? []).find(b => b.name === name)
+      if (!found) return fail('NOT_FOUND', '指定的备份快照不存在', 404)
+      return new Response(new Blob([`demo-backup-archive:${name}`]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/gzip', 'Content-Disposition': `attachment; filename="${name}.tar.gz"` },
+      })
+    }
+    if (method === 'DELETE' && /^\/system\/backup\/[^/]+$/.test(p)) {
+      const name = p.split('/')[3]
+      const idx = (state.backups ?? []).findIndex(b => b.name === name)
+      if (idx < 0) return fail('NOT_FOUND', '指定的备份快照不存在', 404)
+      if (state.verifiedRecovery?.snapshot === name) return fail('BACKUP_PROTECTED', '当前已验证的恢复点受保护，不可直接删除；请先验证更新的备份后再删除旧快照', 409)
+      state.backups!.splice(idx, 1)
+      pushDemoAudit('admin', 'delete_controller_backup', 'controller', `删除旧主控备份快照 ${name}`)
+      save()
+      return json({ deleted: true, name } satisfies Schema['DeleteBackupResult'])
+    }
+    if (p === '/settings/agent-access' && method === 'GET') {
+      const cur = state.agentAccess!
+      const result: Schema['AgentAccessSettings'] = {
+        auto_allow_registered_nodes: cur.auto_allow_registered_nodes,
+        extra_cidrs: [...cur.extra_cidrs],
+        static_cidrs: ['127.0.0.0/8', '::1/128'],
+        registered_node_ips: [...new Set(state.nodes.filter(n => n.enabled !== false).map(n => n.management_address))].sort(),
+        updated_at: cur.updated_at,
+      }
+      return json(result)
+    }
+    if (p === '/settings/agent-access' && method === 'POST') {
+      const cidrs: string[] = Array.isArray(body?.extra_cidrs) ? body.extra_cidrs.map((s: string) => String(s).trim()).filter(Boolean) : []
+      if (cidrs.some(c => c === '0.0.0.0/0' || c === '::/0')) {
+        return fail('INVALID_REQUEST', '安全策略禁止将全网段 (0.0.0.0/0 或 ::/0) 加入 Agent 白名单', 422)
+      }
+      state.agentAccess = {
+        auto_allow_registered_nodes: Boolean(body?.auto_allow_registered_nodes),
+        extra_cidrs: [...new Set(cidrs)].sort(),
+        updated_at: new Date(now()).toISOString(),
+      }
+      pushDemoAudit('admin', 'update_agent_access', 'controller', `更新动态 Agent 白名单（自动放行=${state.agentAccess.auto_allow_registered_nodes}，额外 ${state.agentAccess.extra_cidrs.length} 条）`)
+      const result: Schema['AgentAccessSettings'] = {
+        auto_allow_registered_nodes: state.agentAccess.auto_allow_registered_nodes,
+        extra_cidrs: [...state.agentAccess.extra_cidrs],
+        static_cidrs: ['127.0.0.0/8', '::1/128'],
+        registered_node_ips: [...new Set(state.nodes.filter(n => n.enabled !== false).map(n => n.management_address))].sort(),
+        updated_at: state.agentAccess.updated_at,
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/audit' && method === 'GET') {
+      const qStr = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+      const action = (url.searchParams.get('action') ?? '').trim()
+      const actor = (url.searchParams.get('actor') ?? '').trim()
+      const page = Math.max(1, Number(url.searchParams.get('page') ?? 1) || 1)
+      const pageSize = Math.min(100, Math.max(1, Number(url.searchParams.get('page_size') ?? 20) || 20))
+      const filtered = (state.globalAudit ?? []).filter(r =>
+        (!action || r.action === action) &&
+        (!actor || r.actor === actor) &&
+        (!qStr || `${r.action} ${r.target_id} ${r.summary} ${r.actor}`.toLowerCase().includes(qStr)),
+      )
+      return json({ items: filtered.slice((page - 1) * pageSize, page * pageSize), total: filtered.length, page, page_size: pageSize } satisfies Schema['AuditPage'])
+    }
+    if (p === '/user-plans' && method === 'GET') {
+      return json(state.userPlans ?? [])
+    }
+    if (p === '/user-plans' && method === 'POST') {
+      const name = String(body?.name ?? '').trim()
+      if (!name) return fail('INVALID_REQUEST', '套餐名称必填', 422)
+      const id = String(body?.id ?? '').trim() || `plan_${crypto.randomUUID().replaceAll('-', '').slice(0, 12)}`
+      const plan: Schema['UserPlan'] = {
+        id,
+        name,
+        description: String(body?.description ?? '').trim(),
+        group_ids: Array.isArray(body?.group_ids) ? body.group_ids : [],
+        duration_days: Number(body?.duration_days ?? 0) || 0,
+        quota_limit_bytes: String(body?.quota_limit_bytes || '0'),
+        quota_reset_day: Number(body?.quota_reset_day ?? 0) || 0,
+        note_template: String(body?.note_template ?? '').trim(),
+        updated_at: new Date(now()).toISOString(),
+      }
+      state.userPlans = [plan, ...(state.userPlans ?? []).filter(x => x.id !== id)]
+      pushDemoAudit('admin', 'save_user_plan', id, `保存用户套餐模板「${name}」`)
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result: plan }; save(); return json(plan)
+    }
+    if (method === 'DELETE' && /^\/user-plans\/[^/]+$/.test(p)) {
+      const id = p.split('/')[2]
+      const before = state.userPlans?.length ?? 0
+      state.userPlans = (state.userPlans ?? []).filter(x => x.id !== id)
+      if (state.userPlans.length === before) return fail('NOT_FOUND', '套餐模板不存在', 404)
+      pushDemoAudit('admin', 'delete_user_plan', id, `删除用户套餐模板 ${id}`)
+      save()
+      return json({ deleted: true, id } satisfies Schema['DeleteUserPlanResult'])
+    }
+    if (method === 'POST' && /^\/operations\/[^/]+\/retry$/.test(p)) {
+      const opId = p.split('/')[2]
+      const op = state.operations.find(o => o.id === opId)
+      if (!op) return fail('NOT_FOUND', '变更任务不存在', 404)
+      if (op.state === 'completed' || op.state === 'superseded') return fail('OP_ALREADY_FINISHED', '该任务已结束，无需重新下发', 409)
+      let retried = 0
+      for (const t of op.targets) {
+        if (t.state !== 'verified' && t.state !== 'superseded') {
+          t.state = 'queued'
+          t.message = '管理员手动触发立即重推'
+          retried++
+        }
+      }
+      if (retried > 0) {
+        op.state = 'queued'
+        op.created_at = new Date(now()).toISOString()
+      }
+      pushDemoAudit('admin', 'retry_operation', opId, `手动立即重推未完成变更任务（目标节点 ${retried} 台）`)
+      const result: Schema['OperationRetryResult'] = { operation_id: opId, retried_targets: retried, subscription_refreshed: Boolean(op.user_id) }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
     if (p === '/system/backup/policy' && method === 'POST') {
       const interval = Number(body?.interval_hours)
       const keep = Number(body?.keep_count)
@@ -403,7 +587,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.21.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -521,7 +705,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.21.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.22.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -1173,6 +1357,102 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       refreshDemoNodeCounts()
       const result: Schema['UpdateInboundUsersResult'] = { node_id: nodeId, inbound_id: inboundId, added_users: addedUsers, removed_users: removedUsers, operation_ids: opIDs }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/inbounds\/[^/]+\/upgrade-users$/.test(p)) {
+      const parts = p.split('/')
+      const nodeId = parts[2], inboundId = parts[4]
+      const node = state.nodes.find(n => n.id === nodeId)
+      if (!node) return fail('NOT_FOUND', '节点不存在', 404)
+      if (node.enabled === false) return fail('NODE_DISABLED', '节点已暂停，请先恢复启用再升级协议用户', 409)
+      const targetEp = (node.managed_endpoints ?? []).find(ep => ep.inbound_id === inboundId && !ep.retiring)
+      if (!targetEp) return fail('INBOUND_NOT_GRANTABLE', '该协议入口尚未加入订阅托管、不存在或正在退役', 409)
+      const items = Array.isArray(body?.items) ? body.items as Schema['UpgradeInboundUserItem'][] : []
+      if (items.length < 1) return fail('INVALID_REQUEST', '请至少选择一条本地密码进行升级', 422)
+      const created_users: Schema['UpgradeInboundCreatedUser'][] = []
+      const attached_users: Schema['UpgradeInboundAttachedUser'][] = []
+      const operation_ids: string[] = []
+      for (const item of items) {
+        if (item.action === 'create_user') {
+          const displayName = String(item.display_name ?? '').trim()
+          if (!displayName) return fail('INVALID_REQUEST', '请输入新用户显示名称', 422)
+          const groupIDs = Array.isArray(item.group_ids) ? [...new Set<string>(item.group_ids)] : []
+          const directGrants = normalizeDemoEndpoints([{ node_id: nodeId, inbound_id: inboundId }])
+          const resolved = resolveDemoEndpoints(groupIDs, directGrants)
+          const targets = new Set(resolved.map(ep => ep.node_id))
+          const uid = `usr-${crypto.randomUUID()}`
+          const note = (item.note ?? '').trim() || (item.local_name ? `升级自本地入口 ${targetEp.tag} (${item.local_name})` : '')
+          const newUser: Schema['User'] = {
+            ...state.users[0],
+            id: uid,
+            display_name: displayName,
+            note,
+            metadata_version: 0,
+            archived: false,
+            archived_at: null,
+            expires_at: item.expires_at ?? null,
+            quota_limit_bytes: item.quota_limit_bytes || '0',
+            quota_reset_day: item.quota_reset_day ?? 0,
+            quota_upload_bytes: '0',
+            quota_download_bytes: '0',
+            quota_used_bytes: '0',
+            quota_used_percent: 0,
+            quota_state: 'unconfigured',
+            subscription_generation: 1,
+            status: 'active',
+            revision: 1,
+            group_ids: groupIDs,
+            direct_grants: directGrants,
+            active_endpoints: resolved,
+            node_count: targets.size,
+            subscription_state: 'published',
+            created_at: new Date(now()).toISOString(),
+          }
+          recomputeUserQuota(newUser)
+          state.users.unshift(newUser)
+          state.authorizedNodes ??= {}; state.authorizedNodes[uid] = [...targets]
+          const opId = `op-${crypto.randomUUID()}`
+          state.operations.unshift({
+            id: opId,
+            kind: 'create_user',
+            subject: displayName,
+            user_id: uid,
+            state: 'completed',
+            created_at: new Date(now()).toISOString(),
+            targets: state.nodes.filter(n => targets.has(n.id)).map(n => ({ node_id: n.id, name: n.name, state: 'verified', message: '演示升级验证完成' })),
+            subscription_state: 'published',
+          })
+          recordPublication(newUser)
+          created_users.push({ id: uid, display_name: displayName, note, operation_id: opId })
+          operation_ids.push(opId)
+        } else if (item.action === 'attach_user') {
+          const u = state.users.find(x => x.id === item.target_user_id)
+          if (!u) return fail('NOT_FOUND', '目标用户不存在', 404)
+          u.direct_grants = normalizeDemoEndpoints([...(u.direct_grants ?? []), { node_id: nodeId, inbound_id: inboundId }])
+          u.active_endpoints = resolveDemoEndpoints(u.group_ids, u.direct_grants)
+          const uniqueNodes = [...new Set(u.active_endpoints.map(e => e.node_id))]
+          state.authorizedNodes ??= {}; state.authorizedNodes[u.id] = uniqueNodes
+          u.node_count = uniqueNodes.length
+          u.revision++
+          const opId = `op-${crypto.randomUUID()}`
+          state.operations.unshift({
+            id: opId,
+            kind: 'update_grants',
+            subject: u.display_name,
+            user_id: u.id,
+            state: 'completed',
+            created_at: new Date(now()).toISOString(),
+            targets: [{ node_id: node.id, name: node.name, state: 'verified', message: '演示绑定验证完成' }],
+            subscription_state: 'published',
+          })
+          recordPublication(u)
+          attached_users.push({ id: u.id, display_name: u.display_name, operation_id: opId })
+          operation_ids.push(opId)
+        }
+      }
+      refreshDemoNodeCounts()
+      pushDemoAudit('admin', 'upgrade_inbound_users', nodeId, `将入口 ${targetEp.tag} 的本地密码升级为用户级托管（新建 ${created_users.length} 位，绑定 ${attached_users.length} 位）`)
+      const result: Schema['UpgradeInboundUsersResult'] = { node_id: nodeId, inbound_id: inboundId, created_users, attached_users, operation_ids }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
     if (method === 'POST' && /^\/users\/[^/]+\/grants(?:\/preview)?$/.test(p)) {

@@ -46,7 +46,21 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
             .filter(u => u.status !== 'disabled' && (u.active_endpoints ?? []).some(ep => ep.node_id === nodeId && ep.inbound_id === iid))
             .map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
           : []
-        return { ...item, managed_users }
+        const localEntries: Schema['ProtocolLocalEntry'][] = item.local_entries ?? (item.local_users ?? []).map((name, idx) => ({
+          index: idx,
+          name,
+          kind: name.startsWith('未命名') ? 'unnamed' : name === '单密码入口' ? 'single_password' : 'named',
+          has_password: true,
+          has_uuid: item.protocol === 'vless' || item.protocol === 'vmess' || item.protocol === 'tuic',
+        }))
+        const upgrade_capability: Schema['ProtocolItem']['upgrade_capability'] = item.upgrade_capability ?? (
+          !item.enabled || item.protocol === 'direct' || item.retirement
+            ? 'none'
+            : item.managed
+              ? (localEntries.length > 0 ? 'ready_to_promote' : 'none')
+              : (item.protocol === 'shadowsocks' && item.method && !item.method.startsWith('2022-') ? 'needs_multiuser_config' : 'auto_join_and_promote')
+        )
+        return { ...item, managed_users, local_entries: localEntries, upgrade_capability }
       }),
     }
   }
@@ -281,7 +295,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       if (['protocols','protocol_change','config_change','restart'].includes(submission.kind)) {
         const saved=config(d.id), n=state().nodes.find(n=>n.id===d.id)
         if(!saved || !n)return failure('节点不存在')
-        const catalog: Schema['ProtocolCatalog']=saved.protocol_catalog ?? {node_id:d.id,hash:'b'.repeat(64),checked_at:stamp,items:n.inbounds.filter(i=>i.active).map(i=>({inbound_id:i.inbound_id||`inb_${d.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,listen:'::',port:i.port,enabled:true,managed:['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol),user_count:1,tls:i.protocol!=='direct',method:i.protocol==='shadowsocks'?'aes-128-gcm':'',target_host:i.protocol==='direct'?'example.test':'',target_port:i.protocol==='direct'?443:0,local_users:i.protocol==='direct'?[]:['local_user'],managed_users:[]}))}
+        const catalog: Schema['ProtocolCatalog']=saved.protocol_catalog ?? {node_id:d.id,hash:'b'.repeat(64),checked_at:stamp,items:n.inbounds.filter(i=>i.active).map(i=>({inbound_id:i.inbound_id||`inb_${d.id.replaceAll('-','_')}_${i.protocol}`,tag:i.tag,protocol:i.protocol,listen:'::',port:i.port,enabled:true,managed:['anytls','tuic','vless','vmess','trojan','hysteria2','shadowsocks'].includes(i.protocol),user_count:1,tls:i.protocol!=='direct',method:i.protocol==='shadowsocks'?'2022-blake3-aes-128-gcm':'',target_host:i.protocol==='direct'?'example.test':'',target_port:i.protocol==='direct'?443:0,local_users:i.protocol==='direct'?[]:['legacy_alice','未命名 #1'],managed_users:[]}))}
         if(submission.kind==='protocol_change') {
           const change=submission.protocol_change!, existing=catalog.items.find(i=>i.tag===change.tag)
           if(catalog.hash!==change.base_hash || saved.version!==submission.expected_version)return failure('协议配置已变化，请重新读取')

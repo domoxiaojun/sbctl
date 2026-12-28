@@ -1,7 +1,11 @@
 package sbctl
 
 import (
+	"archive/tar"
+	"compress/gzip"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -263,4 +267,110 @@ func (c *Control) runScheduledBackup() {
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key='controller-backup:auto'")
 		audit(d, "system", "auto_controller_backup", "controller", "定时自动创建主控一致性备份 "+filepath.Base(dir))
 	})
+}
+
+func (c *Control) StreamBackupArchive(w http.ResponseWriter, name string) {
+	name = strings.TrimSpace(name)
+	if !match(backupSnapshotName, name) || filepath.Base(name) != name {
+		fail("INVALID_REQUEST", "备份快照名称格式无效", 422)
+	}
+	parent, err := filepath.Abs(c.Settings.backupDir())
+	check(err)
+	dir := filepath.Join(parent, name)
+	info, statErr := os.Lstat(dir)
+	if statErr != nil || !info.IsDir() {
+		fail("NOT_FOUND", "指定的备份快照不存在", 404)
+	}
+	manifest, _ := readBackupManifest(dir, c.Vault)
+	if _, incomplete := backupFileStatus(dir, manifest); incomplete {
+		fail("BACKUP_INVALID", "该备份快照不完整或已损坏，无法下载", 409)
+	}
+
+	files := []string{"manifest.enc", "control.db", "traffic.db"}
+	type entryMeta struct {
+		name string
+		path string
+		info os.FileInfo
+	}
+	entries := make([]entryMeta, 0, len(files))
+	for _, fn := range files {
+		p := filepath.Join(dir, fn)
+		st, err := os.Lstat(p)
+		if err != nil || !st.Mode().IsRegular() {
+			fail("BACKUP_INVALID", "备份文件缺失或无效: "+fn, 409)
+		}
+		entries = append(entries, entryMeta{name: fn, path: p, info: st})
+	}
+
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tar.gz"`, name))
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+
+	gz := gzip.NewWriter(w)
+	defer gz.Close()
+	tw := tar.NewWriter(gz)
+	defer tw.Close()
+	for _, item := range entries {
+		hdr := &tar.Header{
+			Name:    name + "/" + item.name,
+			Mode:    0600,
+			Size:    item.info.Size(),
+			ModTime: item.info.ModTime().UTC(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return
+		}
+		f, err := os.Open(item.path)
+		if err != nil {
+			return
+		}
+		_, copyErr := io.Copy(tw, f)
+		_ = f.Close()
+		if copyErr != nil {
+			return
+		}
+	}
+}
+
+func (c *Control) DeleteBackup(actor, name string) M {
+	name = strings.TrimSpace(name)
+	if !match(backupSnapshotName, name) || filepath.Base(name) != name {
+		fail("INVALID_REQUEST", "备份快照名称格式无效", 422)
+	}
+	parent, err := filepath.Abs(c.Settings.backupDir())
+	check(err)
+	if !exists(parent) {
+		fail("NOT_FOUND", "备份目录不存在", 404)
+	}
+	unlock := fileLock(filepath.Join(parent, ".backup.lock"), 5*time.Second)
+	defer unlock()
+
+	dir := filepath.Join(parent, name)
+	info, statErr := os.Lstat(dir)
+	if statErr != nil || !info.IsDir() {
+		fail("NOT_FOUND", "指定的备份快照不存在", 404)
+	}
+	// Protect the active verified recovery point from accidental deletion.
+	verifiedPath := filepath.Join(parent, backupVerificationFile)
+	if st, err := os.Lstat(verifiedPath); err == nil && st.Mode().IsRegular() {
+		var recorded recordedBackupVerification
+		if Attempt(func() {
+			decode(canonical(c.Vault.Decrypt(string(readLimited(verifiedPath, 4096)))), &recorded)
+		}) == nil && recorded.Snapshot == name {
+			fail("BACKUP_PROTECTED", "当前已验证的恢复点受保护，不可直接删除；请先验证更新的备份后再删除旧快照", 409)
+		}
+	}
+	for _, fn := range []string{"manifest.enc", "traffic.db", "control.db"} {
+		p := filepath.Join(dir, fn)
+		if exists(p) {
+			check(os.Remove(p))
+		}
+	}
+	check(os.Remove(dir))
+	syncBackupDir(parent)
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		audit(d, actor, "delete_controller_backup", "controller", "删除旧主控备份快照 "+name)
+	})
+	return M{"deleted": true, "name": name}
 }

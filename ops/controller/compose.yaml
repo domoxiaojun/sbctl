@@ -29,6 +29,8 @@ services:
       SBCTL_CONFIG: /opt/sbctl/config/server.toml
       SBCTL_ACCESS_DIR: /data/subscription-access
       SBCTL_AGENT_ALLOWED_CIDRS: ${SBCTL_AGENT_ALLOWED_CIDRS:-}
+      SBCTL_UPDATER_URL: ${SBCTL_UPDATER_URL:-}
+      SBCTL_UPDATER_SECRET: ${SBCTL_UPDATER_SECRET:-}
     healthcheck:
       test: ["CMD", "/opt/sbctl/bin/sbctl", "healthcheck", "http://${SBCTL_LISTEN:-127.0.0.1:18100}/readyz"]
       interval: 30s

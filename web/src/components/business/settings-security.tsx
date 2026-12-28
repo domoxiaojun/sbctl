@@ -8,6 +8,7 @@ import type { Schema } from '@/api/types'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
+import { AgentAccessCard } from '@/components/business/agent-access-card'
 import { SettingsHeader } from '@/components/business/settings-system'
 import { StatusBadge } from '@/components/business/status'
 import { copyText, formatTime } from '@/lib/format'
@@ -188,6 +189,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
         </div>
       </section>
     </div>}
+    <AgentAccessCard />
     <Modal open={confirmRevoke} title="注销其他活动会话？" width={425} okText="注销其他会话" cancelText="取消"
       mask={{ closable: false }} keyboard={!revokeOthers.isPending} closable={!revokeOthers.isPending} confirmLoading={revokeOthers.isPending}
       okButtonProps={{ danger: true, disabled: locked || sec?.other_sessions === 0 }} cancelButtonProps={{ disabled: revokeOthers.isPending }}

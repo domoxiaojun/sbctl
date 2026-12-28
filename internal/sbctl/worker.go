@@ -16,6 +16,7 @@ type Worker struct {
 	tlsCheckRunning atomic.Bool
 	probeRunning    atomic.Bool
 	backupRunning   atomic.Bool
+	upgradeRunning  atomic.Bool
 }
 
 func NewWorker(c *Control, t Transport) *Worker {
@@ -357,6 +358,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	nextEndpointProbeAt := time.Now().Add(3 * time.Minute)
 	nextLeakCheckAt := time.Now().Add(2 * time.Minute)
 	nextBackupCheckAt := time.Now().Add(1 * time.Minute)
+	nextUpgradeCheckAt := time.Now().Add(3 * time.Minute)
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -426,6 +428,16 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 						defer w.backupRunning.Store(false)
 						defer recoverRuntimePanic("worker_auto_backup")
 						w.Control.runScheduledBackup()
+					}()
+				}
+			}
+			if !time.Now().Before(nextUpgradeCheckAt) {
+				nextUpgradeCheckAt = time.Now().Add(15 * time.Minute)
+				if w.Control.updaterConfigured() && !w.upgradeRunning.Swap(true) {
+					go func() {
+						defer w.upgradeRunning.Store(false)
+						defer recoverRuntimePanic("worker_auto_upgrade")
+						w.Control.maybeRunScheduledUpgrade()
 					}()
 				}
 			}

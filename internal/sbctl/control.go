@@ -840,7 +840,68 @@ func (c *Control) Register(v M) {
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", g, id)
 	})
 	c.hub().invalidateAgentAuth(id)
+	c.invalidateAgentAllowlist()
 	NewWorker(c, nil).ExportInventory()
+}
+
+func (c *Control) RetryOperation(actor, key, opID string) M {
+	validIdentity(opID)
+	path := "/operations/" + opID + "/retry"
+	var out M
+	var userID string
+	var userDisabled bool
+	replayed := false
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if out = c.replay(d, actor, key, path, M{}); out != nil {
+			replayed = true
+			return
+		}
+		op := d.One("SELECT * FROM operations WHERE id=?", opID)
+		if op == nil {
+			fail("NOT_FOUND", "变更任务不存在", 404)
+		}
+		state := str(op["state"])
+		if state == "completed" || state == "superseded" {
+			fail("OP_ALREADY_FINISHED", "该任务已结束，无需重新下发", 409)
+		}
+		userID = str(op["user_id"])
+		if userID != "" {
+			userDisabled = str(d.Value("SELECT status FROM users WHERE id=?", userID)) == "disabled"
+		}
+		ts := timestamp()
+		targets := d.Rows("SELECT node_id,state FROM operation_targets WHERE operation_id=? AND state NOT IN ('verified','superseded') ORDER BY node_id", opID)
+		retried := 0
+		for _, t := range targets {
+			nid := str(t["node_id"])
+			changed := d.Exec("UPDATE outbox SET state='queued',next_attempt_at=?,lease_owner=NULL,lease_until=0 WHERE operation_id=? AND node_id=? AND state<>'done'", ts, opID, nid)
+			if changed == 0 {
+				d.Exec("INSERT INTO outbox(id,operation_id,node_id,priority,state,next_attempt_at) VALUES (?,?,?,?,'queued',?)", identifier("task"), opID, nid, integer(op["priority"]), ts)
+			}
+			d.Exec("UPDATE operation_targets SET state='queued',message='管理员手动触发立即重推' WHERE operation_id=? AND node_id=?", opID, nid)
+			retried++
+		}
+		if retried > 0 {
+			d.Exec("UPDATE operations SET state='queued' WHERE id=?", opID)
+		}
+		out = M{
+			"operation_id":           opID,
+			"retried_targets":        retried,
+			"subscription_refreshed": userID != "",
+		}
+		c.remember(d, actor, key, path, M{}, out, 200, false)
+		audit(d, actor, "retry_operation", opID, fmt.Sprintf("手动立即重推未完成变更任务（目标节点 %d 台）", retried))
+	})
+	if !replayed {
+		if userID != "" {
+			if userDisabled {
+				c.RevokeSubscription(userID)
+			} else {
+				c.RefreshSubscription(userID)
+			}
+		}
+		c.hub().NotifyWork()
+	}
+	return out
 }
 func (c *Control) Doctor() M {
 	r := M{"language": "go", "version": Version}

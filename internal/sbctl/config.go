@@ -69,6 +69,9 @@ type Settings struct {
 	IPGeoWorldMMDB            string   `toml:"ip_geo_world_mmdb,omitempty"`
 	IPGeoChinaIPv4            string   `toml:"ip_geo_china_ipv4_ipdb,omitempty"`
 	IPGeoChinaIPv6            string   `toml:"ip_geo_china_ipv6_ipdb,omitempty"`
+	UpdaterURL                string   `toml:"updater_url,omitempty"`
+	UpdaterSecret             string   `toml:"updater_secret,omitempty"`
+	ReleaseAPIURL             string   `toml:"release_api_url,omitempty"`
 }
 
 func DefaultSettings() Settings {
@@ -195,6 +198,32 @@ func LoadSettings() Settings {
 	}
 	if raw := strings.TrimSpace(os.Getenv("SBCTL_AGENT_ALLOWED_CIDRS")); raw != "" {
 		s.AgentAllowedCIDRs = parseCommaList(raw)
+	}
+	if raw := strings.TrimSpace(os.Getenv("SBCTL_UPDATER_URL")); raw != "" {
+		s.UpdaterURL = raw
+	}
+	if raw := strings.TrimSpace(os.Getenv("SBCTL_UPDATER_SECRET")); raw != "" {
+		s.UpdaterSecret = raw
+	}
+	if raw := strings.TrimSpace(os.Getenv("SBCTL_RELEASE_API_URL")); raw != "" {
+		s.ReleaseAPIURL = raw
+	}
+	s.UpdaterURL = strings.TrimRight(strings.TrimSpace(s.UpdaterURL), "/")
+	if s.UpdaterURL != "" {
+		uu, err := url.Parse(s.UpdaterURL)
+		if err != nil || (uu.Scheme != "http" && uu.Scheme != "https") || uu.Hostname() == "" || uu.User != nil {
+			fail("CONFIG_INVALID", "updater_url 必须是有效的本机 HTTP/HTTPS 地址")
+		}
+		h := uu.Hostname()
+		if !strings.EqualFold(h, "localhost") {
+			addr, parseErr := netip.ParseAddr(h)
+			if parseErr != nil || !addr.Unmap().IsLoopback() {
+				fail("CONFIG_INVALID", "安全策略要求 updater_url 仅指向本机回环地址 (127.0.0.1 / ::1 / localhost)")
+			}
+		}
+	}
+	if strings.ContainsAny(s.UpdaterSecret, "\r\n\x00") || len(s.UpdaterSecret) > 512 {
+		fail("CONFIG_INVALID", "updater_secret 格式无效")
 	}
 	if s.AgentControlURL = strings.TrimRight(strings.TrimSpace(s.AgentControlURL), "/"); s.AgentControlURL != "" {
 		validateAgentControlURL(s.AgentControlURL)

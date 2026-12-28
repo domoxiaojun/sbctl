@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.21.0",
+    "version": "0.22.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -4584,6 +4584,573 @@
           }
         }
       }
+    },
+    "/api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users": {
+      "post": {
+        "summary": "Upgrade Local Inbound Credentials to Managed Panel Users",
+        "operationId": "post__nodes__id__inbounds__inboundId__upgrade_users",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "inboundId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpgradeInboundUsersInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradeInboundUsersResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/releases": {
+      "get": {
+        "summary": "Check Controller & Node Release Status",
+        "operationId": "get__system__releases",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SystemReleaseStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/upgrade/policy": {
+      "post": {
+        "summary": "Update Automated Controller Upgrade Policy",
+        "operationId": "post__system__upgrade__policy",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpgradePolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UpgradePolicy"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/upgrade": {
+      "post": {
+        "summary": "Trigger Automated Controller Upgrade via Authenticated Updater Sidecar",
+        "operationId": "post__system__upgrade",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriggerUpgradeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriggerUpgradeResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/settings/agent-access": {
+      "get": {
+        "summary": "Get Dynamic Agent Access Allowlist",
+        "operationId": "get__settings__agent_access",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Update Dynamic Agent Access Allowlist",
+        "operationId": "post__settings__agent_access",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentAccessSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentAccessSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/{name}/download": {
+      "get": {
+        "summary": "Download Controller Backup Snapshot Archive",
+        "operationId": "get__system__backup__name__download",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Gzipped tar archive",
+            "content": {
+              "application/gzip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/{name}": {
+      "delete": {
+        "summary": "Delete Controller Backup Snapshot",
+        "operationId": "delete__system__backup__name",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteBackupResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          }
+        }
+      }
+    },
+    "/api/v1/audit": {
+      "get": {
+        "summary": "List Global Controller Audit Logs",
+        "operationId": "get__audit",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "action",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "actor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/v1/operations/{id}/retry": {
+      "post": {
+        "summary": "Retry Pending Targets for an Operation Immediately",
+        "operationId": "post__operations__id__retry",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OperationRetryResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          }
+        }
+      }
+    },
+    "/api/v1/user-plans": {
+      "get": {
+        "summary": "List Reusable User Plan Presets",
+        "operationId": "get__user_plans",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/UserPlan"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Create or Update a User Plan Preset",
+        "operationId": "post__user_plans",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserPlanInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPlan"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/user-plans/{id}": {
+      "delete": {
+        "summary": "Delete a User Plan Preset",
+        "operationId": "delete__user_plans__id",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteUserPlanResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7411,6 +7978,21 @@
               ],
               "additionalProperties": false
             }
+          },
+          "local_entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProtocolLocalEntry"
+            }
+          },
+          "upgrade_capability": {
+            "type": "string",
+            "enum": [
+              "ready_to_promote",
+              "auto_join_and_promote",
+              "needs_multiuser_config",
+              "none"
+            ]
           }
         },
         "required": [
@@ -11975,6 +12557,697 @@
           "duration_millis",
           "recorded",
           "created_new"
+        ],
+        "additionalProperties": false
+      },
+      "ProtocolLocalEntry": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "named",
+              "unnamed",
+              "single_password"
+            ]
+          },
+          "has_password": {
+            "type": "boolean"
+          },
+          "has_uuid": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "index",
+          "name",
+          "kind",
+          "has_password",
+          "has_uuid"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradeInboundUserItem": {
+        "type": "object",
+        "properties": {
+          "local_name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "create_user",
+              "attach_user"
+            ]
+          },
+          "display_name": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "group_ids": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{2,79}$"
+            }
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          },
+          "target_user_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_-]{2,79}$"
+          }
+        },
+        "required": [
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradeInboundUsersInput": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/UpgradeInboundUserItem"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradeInboundCreatedUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "note",
+          "operation_id"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradeInboundAttachedUser": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "operation_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "display_name",
+          "operation_id"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradeInboundUsersResult": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "inbound_id": {
+            "type": "string"
+          },
+          "created_users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpgradeInboundCreatedUser"
+            }
+          },
+          "attached_users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UpgradeInboundAttachedUser"
+            }
+          },
+          "operation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "inbound_id",
+          "created_users",
+          "attached_users",
+          "operation_ids"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradePolicy": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "check_interval_hours": {
+            "type": "integer",
+            "enum": [
+              6,
+              12,
+              24,
+              168
+            ]
+          },
+          "auto_verify_backup": {
+            "type": "boolean"
+          },
+          "last_upgrade_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_upgrade_target": {
+            "type": "string"
+          },
+          "last_upgrade_status": {
+            "type": "string"
+          },
+          "last_upgrade_error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled",
+          "check_interval_hours",
+          "auto_verify_backup"
+        ],
+        "additionalProperties": false
+      },
+      "UpgradePolicyInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "check_interval_hours": {
+            "type": "integer",
+            "enum": [
+              6,
+              12,
+              24,
+              168
+            ]
+          },
+          "auto_verify_backup": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "check_interval_hours",
+          "auto_verify_backup"
+        ],
+        "additionalProperties": false
+      },
+      "SystemReleaseStatus": {
+        "type": "object",
+        "properties": {
+          "current_version": {
+            "type": "string"
+          },
+          "latest_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "update_available": {
+            "type": "boolean"
+          },
+          "release_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "published_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "controller_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "agent_image": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "github",
+              "cached",
+              "unavailable"
+            ]
+          },
+          "error": {
+            "type": "string"
+          },
+          "updater_configured": {
+            "type": "boolean"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/UpgradePolicy"
+          }
+        },
+        "required": [
+          "current_version",
+          "latest_version",
+          "update_available",
+          "release_url",
+          "published_at",
+          "controller_image",
+          "agent_image",
+          "checked_at",
+          "source",
+          "updater_configured",
+          "policy"
+        ],
+        "additionalProperties": false
+      },
+      "TriggerUpgradeInput": {
+        "type": "object",
+        "properties": {
+          "target_image": {
+            "type": "string"
+          },
+          "target_version": {
+            "type": "string"
+          },
+          "verify_backup": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TriggerUpgradeResult": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "type": "boolean"
+          },
+          "target_image": {
+            "type": "string"
+          },
+          "target_version": {
+            "type": "string"
+          },
+          "backup_snapshot": {
+            "type": "string"
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "target_image",
+          "target_version",
+          "backup_snapshot",
+          "verified",
+          "message",
+          "started_at"
+        ],
+        "additionalProperties": false
+      },
+      "AgentAccessSettings": {
+        "type": "object",
+        "properties": {
+          "auto_allow_registered_nodes": {
+            "type": "boolean"
+          },
+          "extra_cidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "static_cidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "registered_node_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "auto_allow_registered_nodes",
+          "extra_cidrs",
+          "static_cidrs",
+          "registered_node_ips",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "AgentAccessSettingsInput": {
+        "type": "object",
+        "properties": {
+          "auto_allow_registered_nodes": {
+            "type": "boolean"
+          },
+          "extra_cidrs": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "auto_allow_registered_nodes",
+          "extra_cidrs"
+        ],
+        "additionalProperties": false
+      },
+      "DeleteBackupResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "AuditEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "target_id": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "actor",
+          "action",
+          "target_id",
+          "summary",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "AuditPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuditEntry"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1
+          }
+        },
+        "required": [
+          "items",
+          "total",
+          "page",
+          "page_size"
+        ],
+        "additionalProperties": false
+      },
+      "OperationRetryResult": {
+        "type": "object",
+        "properties": {
+          "operation_id": {
+            "type": "string"
+          },
+          "retried_targets": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "subscription_refreshed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "operation_id",
+          "retried_targets",
+          "subscription_refreshed"
+        ],
+        "additionalProperties": false
+      },
+      "UserPlan": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "group_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "duration_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          },
+          "note_template": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "group_ids",
+          "duration_days",
+          "quota_limit_bytes",
+          "quota_reset_day",
+          "note_template",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "UserPlanInput": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "group_ids": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{2,79}$"
+            }
+          },
+          "duration_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3650
+          },
+          "quota_limit_bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "quota_reset_day": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 31
+          },
+          "note_template": {
+            "type": "string",
+            "maxLength": 160
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "DeleteUserPlanResult": {
+        "type": "object",
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted",
+          "id"
         ],
         "additionalProperties": false
       }

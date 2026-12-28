@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -186,6 +187,8 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,B
 .btn:hover{border-color:var(--primary);color:var(--primary)}
 .btn-p{background:var(--primary);border-color:var(--primary);color:#fff}
 .btn-p:hover{opacity:.92;color:#fff}
+.qr-panel{margin-top:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card);display:flex;flex-direction:column;align-items:center;gap:6px}
+.qr-panel img{width:184px;height:184px;border-radius:8px;background:#fff;padding:6px;display:block}
 .imports{display:grid;gap:8px;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));margin-top:14px}
 select{height:34px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg);padding:0 10px;font-size:12px}
 .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
@@ -324,15 +327,15 @@ function render() {
   });
 
   const formats = [
-    ['Clash / Mihomo 完整配置', clashUrl],
-    ['sing-box 完整配置', sbUrl],
-    ['自适应订阅（自动识别客户端）', adaptiveUrl],
-    ['Surge Proxy List', surgeUrl],
-    ['V2Ray / Shadowrocket (Base64)', v2Url],
+    ['Clash / Mihomo 完整配置', clashUrl, 'clash.yaml'],
+    ['sing-box 完整配置', sbUrl, 'sing-box-profile.json'],
+    ['自适应订阅（自动识别客户端）', adaptiveUrl, 'adaptive'],
+    ['Surge Proxy List', surgeUrl, 'surge.conf'],
+    ['V2Ray / Shadowrocket (Base64)', v2Url, 'v2ray.txt'],
   ];
   const linkWrap = document.getElementById('sub-links');
   linkWrap.innerHTML = '';
-  formats.forEach(([label, url]) => {
+  formats.forEach(([label, url, fmtKey]) => {
     const box = document.createElement('div');
     box.className = 'link-box';
     const top = document.createElement('div');
@@ -344,13 +347,46 @@ function render() {
     cd.textContent = url;
     top.appendChild(st);
     top.appendChild(cd);
+    const actions = document.createElement('div');
+    actions.className = 'row';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'btn';
+    btn.style.flex = '1';
     btn.textContent = '复制链接';
     btn.onclick = () => copyStr(url, label);
+    const qrBtn = document.createElement('button');
+    qrBtn.type = 'button';
+    qrBtn.className = 'btn';
+    qrBtn.textContent = '扫码二维码';
+    const qrWrap = document.createElement('div');
+    qrWrap.className = 'qr-panel';
+    qrWrap.style.display = 'none';
+    qrBtn.onclick = () => {
+      if (qrWrap.style.display === 'none') {
+        const qp = new URLSearchParams(qs ? qs.slice(1) : '');
+        qp.set('format', fmtKey);
+        const img = document.createElement('img');
+        img.alt = label + ' 二维码';
+        img.src = DATA.basePath + '/qr.svg?' + qp.toString();
+        const cap = document.createElement('span');
+        cap.className = 'k';
+        cap.textContent = '使用手机代理客户端扫码导入';
+        qrWrap.innerHTML = '';
+        qrWrap.appendChild(img);
+        qrWrap.appendChild(cap);
+        qrWrap.style.display = 'flex';
+        qrBtn.textContent = '隐藏二维码';
+      } else {
+        qrWrap.style.display = 'none';
+        qrBtn.textContent = '扫码二维码';
+      }
+    };
+    actions.appendChild(btn);
+    actions.appendChild(qrBtn);
     box.appendChild(top);
-    box.appendChild(btn);
+    box.appendChild(actions);
+    box.appendChild(qrWrap);
     linkWrap.appendChild(box);
   });
 
@@ -384,4 +420,38 @@ render();
 		safeJSON,
 	)
 	return []byte(htmlDoc)
+}
+
+func renderPortalQRSVG(r *http.Request, tok string, store PublicStore) []byte {
+	// Verify token exists & is not revoked.
+	_, _ = store.ReadPortalInfo(tok)
+	scheme := "https"
+	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "http"
+	}
+	host := r.Host
+	if host == "" {
+		host = "localhost"
+	}
+	fmtParam := strings.TrimSpace(r.URL.Query().Get("format"))
+	pathSuffix := ""
+	switch fmtParam {
+	case "", "adaptive":
+		pathSuffix = ""
+	case "clash.yaml", "mihomo.yaml", "proxies.yaml", "sing-box.json", "sing-box-profile.json", "surge.conf", "v2ray.txt":
+		pathSuffix = "/" + fmtParam
+	default:
+		fail("INVALID_REQUEST", "不支持的二维码订阅格式", 422)
+	}
+	q := url.Values{}
+	for _, k := range []string{"region", "protocol", "stack"} {
+		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" {
+			q.Set(k, v)
+		}
+	}
+	target := scheme + "://" + host + "/s/" + tok + pathSuffix
+	if encoded := q.Encode(); encoded != "" {
+		target += "?" + encoded
+	}
+	return []byte(renderQRCodeSVG(target))
 }

@@ -210,6 +210,7 @@ func (c *Control) DisableNode(actor, key, id string, req NodeDisableInput) M {
 	})
 	if !replayed {
 		c.hub().invalidateAgentAuth(id)
+		c.invalidateAgentAllowlist()
 		c.refreshAffectedUsers(affected)
 		NewWorker(c, nil).ExportInventory()
 	}
@@ -260,6 +261,7 @@ func (c *Control) EnableNode(actor, key, id string, req NodeEnableInput) M {
 	})
 	if !replayed {
 		c.hub().invalidateAgentAuth(id)
+		c.invalidateAgentAllowlist()
 		c.refreshAffectedUsers(affected)
 		c.hub().QueueNodeHealthCheck(id)
 		NewWorker(c, nil).ExportInventory()
@@ -364,6 +366,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 	})
 	if !replayed {
 		c.hub().removeNode(id)
+		c.invalidateAgentAllowlist()
 		c.hub().invalidatePublish("")
 		_ = os.Remove(c.Settings.ControlDB + ".node-" + hash([]byte(id)) + ".lock")
 		Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.PurgeNodeRuntime(id)

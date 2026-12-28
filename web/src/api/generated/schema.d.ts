@@ -1354,6 +1354,195 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Upgrade Local Inbound Credentials to Managed Panel Users */
+        post: operations["post__nodes__id__inbounds__inboundId__upgrade_users"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/releases": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check Controller & Node Release Status */
+        get: operations["get__system__releases"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/upgrade/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Automated Controller Upgrade Policy */
+        post: operations["post__system__upgrade__policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/upgrade": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Trigger Automated Controller Upgrade via Authenticated Updater Sidecar */
+        post: operations["post__system__upgrade"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/agent-access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Dynamic Agent Access Allowlist */
+        get: operations["get__settings__agent_access"];
+        put?: never;
+        /** Update Dynamic Agent Access Allowlist */
+        post: operations["post__settings__agent_access"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/{name}/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Download Controller Backup Snapshot Archive */
+        get: operations["get__system__backup__name__download"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Controller Backup Snapshot */
+        delete: operations["delete__system__backup__name"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Global Controller Audit Logs */
+        get: operations["get__audit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/operations/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Retry Pending Targets for an Operation Immediately */
+        post: operations["post__operations__id__retry"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user-plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Reusable User Plan Presets */
+        get: operations["get__user_plans"];
+        put?: never;
+        /** Create or Update a User Plan Preset */
+        post: operations["post__user_plans"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user-plans/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a User Plan Preset */
+        delete: operations["delete__user_plans__id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2131,6 +2320,9 @@ export interface components {
                 display_name: string;
                 status: string;
             }[];
+            local_entries?: components["schemas"]["ProtocolLocalEntry"][];
+            /** @enum {string} */
+            upgrade_capability?: "ready_to_promote" | "auto_join_and_promote" | "needs_multiuser_config" | "none";
         };
         ProtocolCatalog: {
             node_id: string;
@@ -3148,6 +3340,152 @@ export interface components {
             duration_millis: number;
             recorded: boolean;
             created_new: boolean;
+        };
+        ProtocolLocalEntry: {
+            index: number;
+            name: string;
+            /** @enum {string} */
+            kind: "named" | "unnamed" | "single_password";
+            has_password: boolean;
+            has_uuid: boolean;
+        };
+        UpgradeInboundUserItem: {
+            local_name?: string;
+            /** @enum {string} */
+            action: "create_user" | "attach_user";
+            display_name?: string;
+            note?: string;
+            group_ids?: string[];
+            expires_at?: string | null;
+            quota_limit_bytes?: string;
+            quota_reset_day?: number;
+            target_user_id?: string;
+        };
+        UpgradeInboundUsersInput: {
+            items: components["schemas"]["UpgradeInboundUserItem"][];
+            reason?: string;
+        };
+        UpgradeInboundCreatedUser: {
+            id: string;
+            display_name: string;
+            note: string;
+            operation_id: string;
+        };
+        UpgradeInboundAttachedUser: {
+            id: string;
+            display_name: string;
+            operation_id: string;
+        };
+        UpgradeInboundUsersResult: {
+            node_id: string;
+            inbound_id: string;
+            created_users: components["schemas"]["UpgradeInboundCreatedUser"][];
+            attached_users: components["schemas"]["UpgradeInboundAttachedUser"][];
+            operation_ids: string[];
+        };
+        UpgradePolicy: {
+            enabled: boolean;
+            /** @enum {integer} */
+            check_interval_hours: 6 | 12 | 24 | 168;
+            auto_verify_backup: boolean;
+            last_upgrade_at?: string | null;
+            last_upgrade_target?: string;
+            last_upgrade_status?: string;
+            last_upgrade_error?: string;
+        };
+        UpgradePolicyInput: {
+            enabled: boolean;
+            /** @enum {integer} */
+            check_interval_hours: 6 | 12 | 24 | 168;
+            auto_verify_backup: boolean;
+        };
+        SystemReleaseStatus: {
+            current_version: string;
+            latest_version: string | null;
+            update_available: boolean;
+            release_url: string | null;
+            published_at: string | null;
+            controller_image: string | null;
+            agent_image: string | null;
+            checked_at: string;
+            /** @enum {string} */
+            source: "github" | "cached" | "unavailable";
+            error?: string;
+            updater_configured: boolean;
+            policy: components["schemas"]["UpgradePolicy"];
+        };
+        TriggerUpgradeInput: {
+            target_image?: string;
+            target_version?: string;
+            verify_backup?: boolean;
+        };
+        TriggerUpgradeResult: {
+            accepted: boolean;
+            target_image: string;
+            target_version: string;
+            backup_snapshot: string;
+            verified: boolean;
+            message: string;
+            started_at: string;
+        };
+        AgentAccessSettings: {
+            auto_allow_registered_nodes: boolean;
+            extra_cidrs: string[];
+            static_cidrs: string[];
+            registered_node_ips: string[];
+            updated_at: string | null;
+        };
+        AgentAccessSettingsInput: {
+            auto_allow_registered_nodes: boolean;
+            extra_cidrs: string[];
+        };
+        DeleteBackupResult: {
+            deleted: boolean;
+            name: string;
+        };
+        AuditEntry: {
+            id: number;
+            actor: string;
+            action: string;
+            target_id: string;
+            summary: string;
+            created_at: string;
+        };
+        AuditPage: {
+            items: components["schemas"]["AuditEntry"][];
+            total: number;
+            page: number;
+            page_size: number;
+        };
+        OperationRetryResult: {
+            operation_id: string;
+            retried_targets: number;
+            subscription_refreshed: boolean;
+        };
+        UserPlan: {
+            id: string;
+            name: string;
+            description: string;
+            group_ids: string[];
+            duration_days: number;
+            quota_limit_bytes: string;
+            quota_reset_day: number;
+            note_template: string;
+            updated_at: string;
+        };
+        UserPlanInput: {
+            id?: string;
+            name: string;
+            description?: string;
+            group_ids?: string[];
+            duration_days?: number;
+            quota_limit_bytes?: string;
+            quota_reset_day?: number;
+            note_template?: string;
+        };
+        DeleteUserPlanResult: {
+            deleted: boolean;
+            id: string;
         };
     };
     responses: {
@@ -6367,6 +6705,352 @@ export interface operations {
             403: components["responses"]["ForbiddenError"];
             409: components["responses"]["ConflictError"];
             422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    post__nodes__id__inbounds__inboundId__upgrade_users: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+                inboundId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpgradeInboundUsersInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradeInboundUsersResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    get__system__releases: {
+        parameters: {
+            query?: {
+                refresh?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SystemReleaseStatus"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__system__upgrade__policy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpgradePolicyInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpgradePolicy"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    post__system__upgrade: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TriggerUpgradeInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerUpgradeResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    get__settings__agent_access: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAccessSettings"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__settings__agent_access: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentAccessSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentAccessSettings"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    get__system__backup__name__download: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Gzipped tar archive */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/gzip": string;
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            404: components["responses"]["NotFoundError"];
+        };
+    };
+    delete__system__backup__name: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteBackupResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+        };
+    };
+    get__audit: {
+        parameters: {
+            query?: {
+                q?: string;
+                action?: string;
+                actor?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditPage"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__operations__id__retry: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OperationRetryResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+        };
+    };
+    get__user_plans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPlan"][];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__user_plans: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UserPlanInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserPlan"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    delete__user_plans__id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteUserPlanResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            404: components["responses"]["NotFoundError"];
         };
     };
 }

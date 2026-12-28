@@ -36,7 +36,7 @@ func shouldGzipRequest(r *http.Request) bool {
 	}
 	p := r.URL.Path
 	// Never compress SSE streams, auth/token endpoints (BREACH defense), agent polling, or already-compressed binaries.
-	if strings.HasSuffix(p, "/stream") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
+	if strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
 		return false
 	}
 	for _, ext := range []string{".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".gz", ".br", ".zip"} {
@@ -422,9 +422,33 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/system/health", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.SystemHealth())
 	})
+	auth("GET /api/v1/system/releases", func(w http.ResponseWriter, r *http.Request, a M) {
+		refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
+		jsonResponse(w, 200, c.ReleaseStatus(refresh))
+	})
+	auth("POST /api/v1/system/upgrade/policy", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input UpgradePolicyInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.UpdateUpgradePolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("POST /api/v1/system/upgrade", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+		var input TriggerUpgradeInput
+		if body := requestBody(w, r); len(bytes.TrimSpace(body)) > 0 {
+			decode(body, &input)
+		}
+		jsonResponse(w, 200, c.TriggerUpgrade(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
 	auth("POST /api/v1/system/backup", func(w http.ResponseWriter, r *http.Request, a M) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 		jsonResponse(w, 201, c.TriggerBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("GET /api/v1/system/backup/{name}/download", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+		c.StreamBackupArchive(w, r.PathValue("name"))
+	})
+	auth("DELETE /api/v1/system/backup/{name}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.DeleteBackup(str(a["admin_id"]), r.PathValue("name")))
 	})
 	auth("POST /api/v1/system/backup/policy", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input BackupPolicyInput
@@ -461,6 +485,28 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	})
 	auth("POST /api/v1/settings/notifications/test", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.TestNotificationSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("GET /api/v1/settings/agent-access", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.AgentAccessSettings())
+	})
+	auth("POST /api/v1/settings/agent-access", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input AgentAccessSettingsInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveAgentAccessSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.AuditPage(r.URL.Query()))
+	})
+	auth("GET /api/v1/user-plans", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.UserPlans())
+	})
+	auth("POST /api/v1/user-plans", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input UserPlanInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveUserPlan(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("DELETE /api/v1/user-plans/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.DeleteUserPlan(str(a["admin_id"]), r.PathValue("id")))
 	})
 	auth("DELETE /api/v1/session", func(w http.ResponseWriter, r *http.Request, a M) {
 		c.clearEphemeralForActor(str(a["admin_id"]))
@@ -632,6 +678,9 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/operations/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.Operation(r.PathValue("id")))
 	})
+	auth("POST /api/v1/operations/{id}/retry", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.RetryOperation(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
+	})
 	auth("POST /api/v1/nodes/{id}/disable", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input NodeDisableInput
 		decode(requestBody(w, r), &input)
@@ -700,6 +749,11 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		var input UpdateInboundUsersInput
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 200, c.UpdateInboundUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), r.PathValue("inboundId"), input))
+	})
+	auth("POST /api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input UpgradeInboundUsersInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.UpgradeInboundUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), r.PathValue("inboundId"), input))
 	})
 	auth("GET /api/v1/groups", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Groups()) })
 	auth("POST /api/v1/groups", func(w http.ResponseWriter, r *http.Request, a M) {
@@ -850,7 +904,8 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	return protectWithSettings(mux, &s)
 }
 
-func agentPeerCheck(s Settings, r *http.Request, directOnly bool) string {
+func agentPeerCheck(c *Control, r *http.Request, directOnly bool) string {
+	s := c.Settings
 	host := strings.TrimSpace(r.RemoteAddr)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -865,7 +920,7 @@ func agentPeerCheck(s Settings, r *http.Request, directOnly bool) string {
 		if hasProxyHeaders {
 			fail("AGENT_ORIGIN_REJECTED", "禁止经反向代理访问专用 Agent 控制通道", 403)
 		}
-		if !s.allowsAgentPeer(peerAddr.String()) {
+		if !c.allowsAgentPeer(peerAddr.String()) {
 			fail("AGENT_ORIGIN_REJECTED", "仅允许受控管理网络接入 Agent", 403)
 		}
 		return peerAddr.String()
@@ -880,7 +935,7 @@ func agentPeerCheck(s Settings, r *http.Request, directOnly bool) string {
 			fail("AGENT_ORIGIN_REJECTED", "仅允许受控管理网络接入 Agent", 403)
 		}
 		realAddr = realAddr.Unmap()
-		if realAddr == peerAddr || s.trustsProxy(realAddr) || realAddr.IsLoopback() || !s.allowsAgentPeer(realAddr.String()) {
+		if realAddr == peerAddr || s.trustsProxy(realAddr) || realAddr.IsLoopback() || !c.allowsAgentPeer(realAddr.String()) {
 			fail("AGENT_ORIGIN_REJECTED", "仅允许受控管理网络接入 Agent", 403)
 		}
 		return realAddr.String()
@@ -888,15 +943,14 @@ func agentPeerCheck(s Settings, r *http.Request, directOnly bool) string {
 	if peerAddr.IsLoopback() && hasProxyHeaders {
 		fail("AGENT_ORIGIN_REJECTED", "禁止经未受信任代理访问 Agent 控制通道", 403)
 	}
-	if !s.allowsAgentPeer(peerAddr.String()) {
+	if !c.allowsAgentPeer(peerAddr.String()) {
 		fail("AGENT_ORIGIN_REJECTED", "仅允许受控管理网络接入 Agent", 403)
 	}
 	return peerAddr.String()
 }
 
 func registerAgentRoutes(mux *http.ServeMux, c *Control, directOnly bool) {
-	s := c.Settings
-	agentPeer := func(r *http.Request) string { return agentPeerCheck(s, r, directOnly) }
+	agentPeer := func(r *http.Request) string { return agentPeerCheck(c, r, directOnly) }
 	mux.HandleFunc("POST /api/v1/agent/register", func(w http.ResponseWriter, r *http.Request) {
 		client := agentPeer(r)
 		var input M
@@ -1087,8 +1141,21 @@ func PublicAPIWithOptions(store PublicStore, trustedProxies []string) http.Handl
 		meta, entries := store.ReadPortalInfo(tok)
 		recordAccessSafe(tok, ip, ua, "portal", "delivered")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
 		_, _ = w.Write(renderSubscriptionPortalHTML(r, tok, meta, entries))
+	})
+	mux.HandleFunc("GET /s/{token}/qr.svg", func(w http.ResponseWriter, r *http.Request) {
+		tok := r.PathValue("token")
+		ua := r.UserAgent()
+		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		if isCrawlerUA(ua) {
+			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
+			return
+		}
+		svg := renderPortalQRSVG(r, tok, store)
+		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write(svg)
 	})
 	mux.HandleFunc("GET /s/{token}/{filename}", func(w http.ResponseWriter, r *http.Request) {
 		serveSub(w, r, r.PathValue("token"), r.PathValue("filename"))

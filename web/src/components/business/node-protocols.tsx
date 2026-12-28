@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Popconfirm } from 'antd'
-import { Activity, CheckCircle2, ChevronDown, ChevronRight, Layers, LoaderCircle, Plus, RefreshCw, Search, UserMinus, UserPlus, Users } from 'lucide-react'
+import { Activity, CheckCircle2, ChevronDown, ChevronRight, Layers, LoaderCircle, Plus, RefreshCw, Search, Sparkles, UserMinus, UserPlus, Users } from 'lucide-react'
 import type { Node, Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
@@ -13,6 +13,7 @@ import { formatTime } from '@/lib/format'
 import { useNodeCommand } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 import { InboundUsersModal } from './inbound-users-modal'
+import { InboundUpgradeModal } from './inbound-upgrade-modal'
 import { ProtocolEditor } from './protocol-editor'
 import { BatchJoinProtocolsModal } from './batch-join-protocols-modal'
 import { EndpointLatencyBadge } from './latency-badge'
@@ -26,6 +27,7 @@ export function NodeProtocols({ node }: { node: Node }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item; initialJoinSubscription?: boolean } | null>(null)
   const [usersModalItem, setUsersModalItem] = useState<Item | null>(null)
+  const [upgradeModalKey, setUpgradeModalKey] = useState<string | null>(null)
   const [batchJoinOpen, setBatchJoinOpen] = useState(false)
   const config = useQuery({ queryKey: ['node-config', node.id], queryFn: ({ signal }) => api.nodeConfig(node.id, signal) }), { submit, job, busy, unreadId } = useNodeCommand(node.id)
   const probeMutation = useMutation({
@@ -81,8 +83,15 @@ export function NodeProtocols({ node }: { node: Node }) {
   const canJoinSubscription = (i: Item) => i.enabled && !i.managed && !i.retirement &&
     (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(i.protocol) ? i.tls : ['vmess', 'shadowsocks'].includes(i.protocol))
   const canManageUsers = (i: Item) => !!catalog && i.enabled && i.managed && !!i.inbound_id && !i.retirement
+  const canUpgradeLocal = (i: Item) => !!catalog && i.enabled && !i.retirement && (
+    (i.upgrade_capability && i.upgrade_capability !== 'none') ||
+    (i.local_entries?.length ?? i.local_users?.length ?? 0) > 0
+  )
+  const localUpgradeCount = (i: Item) => i.local_entries?.length ?? i.local_users?.length ?? 0
+  const upgradeModalItem = upgradeModalKey ? items.find(i => itemKey(i) === upgradeModalKey) ?? null : null
   const joinableItems = catalog ? items.filter(canJoinSubscription) : []
   const joinableCount = joinableItems.length
+  const localUpgradeItems = catalog ? items.filter(i => canUpgradeLocal(i) && localUpgradeCount(i) > 0) : []
   const stale = !!editor && (!!config.error || editor.config.version !== config.data?.version ||
     editor.config.protocol_catalog?.hash !== catalog?.hash)
   const loadProtocols = () => submit.mutate(
@@ -100,6 +109,7 @@ export function NodeProtocols({ node }: { node: Node }) {
   }
   const actions = (i: Item) => <div className="flex flex-wrap gap-2" onClick={e => e.stopPropagation()}>
     {canManageUsers(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}><UserPlus size={14} />管理用户{(i.managed_users?.length ?? 0) > 0 ? ` (${i.managed_users!.length})` : ''}</Button>}
+    {canUpgradeLocal(i) && localUpgradeCount(i) > 0 && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(i))}><Sparkles size={14} />升级为用户级 ({localUpgradeCount(i)})</Button>}
     {catalog && canJoinSubscription(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy} onClick={() => begin('edit', i, true)}>加入订阅</Button>}
     <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
@@ -137,6 +147,17 @@ export function NodeProtocols({ node }: { node: Node }) {
       {!catalog && <div className="notice flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm">在线节点会自动同步协议清单；如当前尚未同步，可点击「读取协议配置」立即拉取。</p>
       </div>}
+      {catalog && localUpgradeItems.length > 0 && (
+        <div className="notice flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-0.5 text-sm">
+            <p className="font-medium text-foreground">检测到 {localUpgradeItems.length} 个入口包含节点本地密码，可一键升级为用户级托管</p>
+            <p className="text-xs text-muted-foreground">升级后每条本地密码将转为独立面板用户（或绑定已有用户），获得分用户实时流量统计、配额/有效期控制与自助订阅门户，且不中断原有连接。</p>
+          </div>
+          <AntButton size="small" type="primary" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(localUpgradeItems[0]))}>
+            立即升级首个入口
+          </AntButton>
+        </div>
+      )}
       {catalog && joinableCount > 0 && (
         <Alert
           type="info"
@@ -231,9 +252,15 @@ export function NodeProtocols({ node }: { node: Node }) {
             </ul> : <p className="text-xs text-muted-foreground">{selected.managed ? '暂无用户授权到此入口，点击右上角「管理用户」可直接勾选分配用户。' : '尚未加入用户订阅；点击「开启托管并分配用户」后即可直接向用户分发独立密码。'}</p>}
           </div>
           <div className="rounded-lg border bg-background p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />节点本地用户 ({selected.local_users?.length ?? 0})</div>
-              <span className="text-[11px] text-muted-foreground">来自节点 config.json</span>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />节点本地用户 ({localUpgradeCount(selected)})</div>
+              {canUpgradeLocal(selected) && localUpgradeCount(selected) > 0 ? (
+                <Button size="sm" variant="secondary" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(selected))}>
+                  <Sparkles size={13} />升级为用户级
+                </Button>
+              ) : (
+                <span className="text-[11px] text-muted-foreground">来自节点 config.json</span>
+              )}
             </div>
             {selected.local_users && selected.local_users.length > 0 ? <div className="flex flex-wrap gap-1.5">
               {selected.local_users.map(name => <code key={name} className="rounded border bg-muted/40 px-2 py-1 text-xs">{name}</code>)}
@@ -263,6 +290,16 @@ export function NodeProtocols({ node }: { node: Node }) {
         item={usersModalItem}
         open={!!usersModalItem}
         onClose={() => setUsersModalItem(null)}
+      />
+    )}
+    {upgradeModalItem && config.data && (
+      <InboundUpgradeModal
+        key={`upgrade:${node.id}:${itemKey(upgradeModalItem)}:${upgradeModalItem.managed ? 'm' : 'u'}`}
+        node={node}
+        config={config.data}
+        item={upgradeModalItem}
+        open={!!upgradeModalItem}
+        onClose={() => setUpgradeModalKey(null)}
       />
     )}
   </section>

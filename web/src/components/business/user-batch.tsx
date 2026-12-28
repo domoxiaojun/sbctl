@@ -15,6 +15,7 @@ import { DataState } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { NodeEndpointPicker } from '@/components/business/user-grants'
 import { DateTimeField, ExpiryQuickChips, QuotaQuickChips, QuotaResetDayField } from '@/components/business/user-quota-controls'
+import { UserPlanPresetBar } from '@/components/business/user-plan-presets'
 import { copyText } from '@/lib/format'
 import { useAllNodesForGrants } from '@/lib/grants'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
@@ -342,6 +343,15 @@ export function BatchCreateUsersButton() {
             <DialogDescription>同一节点合并下发，完成后直接在弹窗内汇总所有订阅与自助门户链接。{isDemo ? '当前操作仅作用于演示数据。' : ''}</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
+            <UserPlanPresetBar
+              groups={groups.data ?? []}
+              onApply={plan => {
+                if (plan.group_ids.length > 0) setGroupIDs(plan.group_ids)
+                setExpiresLocal(plan.expires_local)
+                setQuotaGib(plan.quota_gib)
+                setQuotaResetDay(plan.quota_reset_day)
+              }}
+            />
             <div className="field">
               <Label htmlFor="batch-users-lines">用户列表（每行一位，可用 <code>名称 | 备注</code>）</Label>
               <Textarea id="batch-users-lines" rows={5} placeholder={'陈同学 | 手机+电脑\n小林 | 测试设备\nAlex'} value={lines} onChange={e => setLines(e.target.value)} />
