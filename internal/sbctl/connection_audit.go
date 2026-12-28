@@ -637,10 +637,11 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
 		"建立时间", "结束时间", "持续秒数", "节点", "节点 ID", "入站标签", "入站协议", "传输层",
-		"来源 IP", "来源归属地", "目标域名", "目标 IP", "目标归属地", "目标端口", "端口服务",
+		"来源 IP", "来源归属地", "来源运营商/ASN", "目标域名", "目标 IP", "目标归属地", "目标运营商/ASN", "目标端口", "端口服务",
 		"出站标签", "出站类型", "路由规则", "上传字节", "下载字节", "合计字节",
 	})
 	geoLabelCache := map[string]string{}
+	geoNetCache := map[string]string{}
 	cachedGeo := func(raw string) string {
 		if raw == "" {
 			return ""
@@ -650,6 +651,17 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 		}
 		v := formatGeoLabelForCSV(geo, raw)
 		geoLabelCache[raw] = v
+		return v
+	}
+	cachedNet := func(raw string) string {
+		if raw == "" || geo == nil {
+			return ""
+		}
+		if v, ok := geoNetCache[raw]; ok {
+			return v
+		}
+		v := geo.lookupNetworkLabel(raw)
+		geoNetCache[raw] = v
 		return v
 	}
 	for _, r := range rows {
@@ -686,9 +698,11 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 			csvSafeCell(str(r["network"])),
 			csvSafeCell(srcIP),
 			csvSafeCell(cachedGeo(srcIP)),
+			csvSafeCell(cachedNet(srcIP)),
 			csvSafeCell(str(r["domain"])),
 			csvSafeCell(dstIP),
 			csvSafeCell(cachedGeo(dstIP)),
+			csvSafeCell(cachedNet(dstIP)),
 			portStr,
 			portServiceName(port),
 			csvSafeCell(str(r["outbound"])),

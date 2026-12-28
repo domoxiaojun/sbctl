@@ -1698,6 +1698,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/ip-geo/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 配置高精度离线 IP 库源与定时自动更新策略 */
+        post: operations["post__settings_ip_geo_config"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/settings/ip-geo/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 立即拉取、校验并热重载高精度离线 IP 数据库（免 SSH） */
+        post: operations["post__settings_ip_geo_update"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2546,14 +2580,19 @@ export interface components {
             }[];
             inbound_tags: string[];
         };
-        /** @description 可选的离线 IP 归属地估计，仅用于连接明细展示。 */
+        /** @description 可选的高精度离线 IP 归属地与 ASN/运营商估计（本地内存查询，绝不外发连接 IP）。 */
         IPGeolocation: {
             /** @enum {string} */
-            source: "ipip" | "maxmind";
+            source: "ipip" | "maxmind" | "dbip" | "ipinfo";
             country_code: string;
             country: string;
             subdivision?: string;
             city?: string;
+            district?: string;
+            isp?: string;
+            asn?: number;
+            as_org?: string;
+            is_anycast?: boolean;
             accuracy_radius_km?: number;
             /** Format: date */
             database_date?: string;
@@ -2561,6 +2600,8 @@ export interface components {
         IPGeolocationStatus: {
             /** @enum {string} */
             world: "ready" | "not_configured" | "unavailable" | "unsupported";
+            /** @enum {string} */
+            asn?: "ready" | "not_configured" | "unavailable" | "unsupported";
             /** @enum {string} */
             china_ipv4: "ready" | "not_configured" | "unavailable" | "unsupported";
             /** @enum {string} */
@@ -3803,13 +3844,20 @@ export interface components {
             status: "ready" | "not_configured" | "unavailable" | "unsupported";
             configured: boolean;
             database_date: string;
+            database_type: string;
+            /** @enum {string} */
+            precision: "high" | "asn" | "country_only" | "none";
+            managed: boolean;
+            file_size_bytes: number;
         };
         IPGeoSettingsStatus: {
             enabled: boolean;
             world: components["schemas"]["IPGeoDatabaseInfo"];
+            asn: components["schemas"]["IPGeoDatabaseInfo"];
             china_ipv4: components["schemas"]["IPGeoDatabaseInfo"];
             china_ipv6: components["schemas"]["IPGeoDatabaseInfo"];
             reloaded_at: string | null;
+            updater: components["schemas"]["IPGeoUpdaterConfig"];
         };
         IPGeoLookupInput: {
             ip: string;
@@ -3823,6 +3871,58 @@ export interface components {
             classification: "public" | "private" | "cgnat" | "loopback" | "reserved";
             geo: components["schemas"]["IPGeolocation"] | null;
             label: string;
+        };
+        IPGeoUpdaterConfig: {
+            /** @enum {string} */
+            preset: "high_precision_bundle" | "dbip_high_precision" | "maxmind_official" | "custom_urls";
+            /** @enum {string} */
+            maxmind_edition: "geolite2" | "geoip2_city" | "geoip2_enterprise";
+            maxmind_account_id: string;
+            has_maxmind_license_key: boolean;
+            world_url: string;
+            asn_url: string;
+            china_ipv4_url: string;
+            china_ipv6_url: string;
+            has_auth_header: boolean;
+            auto_update: boolean;
+            update_interval_days: number;
+            last_update_at: string | null;
+            last_update_status: string;
+            last_update_error: string;
+            updated_at: string | null;
+        };
+        IPGeoUpdaterConfigInput: {
+            /** @enum {string} */
+            preset?: "high_precision_bundle" | "dbip_high_precision" | "maxmind_official" | "custom_urls";
+            /** @enum {string} */
+            maxmind_edition?: "geolite2" | "geoip2_city" | "geoip2_enterprise";
+            maxmind_account_id?: string;
+            maxmind_license_key?: string;
+            clear_maxmind_key?: boolean;
+            world_url?: string;
+            asn_url?: string;
+            china_ipv4_url?: string;
+            china_ipv6_url?: string;
+            auth_header?: string;
+            clear_auth_header?: boolean;
+            auto_update?: boolean;
+            update_interval_days?: number;
+        };
+        IPGeoUpdateSlotResult: {
+            /** @enum {string} */
+            slot: "world" | "asn" | "china_ipv4" | "china_ipv6";
+            /** @enum {string} */
+            status: "updated" | "skipped" | "failed";
+            database_type: string;
+            database_date: string;
+            file_size_bytes: number;
+            message: string;
+        };
+        IPGeoUpdateResponse: {
+            /** @enum {string} */
+            status: "ok" | "partial" | "failed";
+            results: components["schemas"]["IPGeoUpdateSlotResult"][];
+            settings: components["schemas"]["IPGeoSettingsStatus"];
         };
     };
     responses: {
@@ -7739,6 +7839,113 @@ export interface operations {
             };
             /** @description Error */
             401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings_ip_geo_config: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IPGeoUpdaterConfigInput"];
+            };
+        };
+        responses: {
+            /** @description 更新后的离线 IP 库状态与更新配置 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IPGeoSettingsStatus"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings_ip_geo_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 各槽位同步结果与最新状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["IPGeoUpdateResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

@@ -273,6 +273,8 @@ export const api = {
   trafficConnections: (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal) => request<Schema['TrafficConnectionReport']>(`/traffic/connections${query(f)}`, 'GET', undefined, undefined, signal),
   trafficConnectionsCsvUrl: (f: Record<string, string | number | undefined> = {}) => `/api/v1/traffic/connections/export.csv${query(f)}`,
   ipGeoSettings: (signal?: AbortSignal) => request<Schema['IPGeoSettingsStatus']>('/settings/ip-geo', 'GET', undefined, undefined, signal),
+  saveIpGeoConfig: (body: Schema['IPGeoUpdaterConfigInput'], key: string) => request<Schema['IPGeoSettingsStatus']>('/settings/ip-geo/config', 'POST', body, key),
+  updateIpGeoNow: (key: string) => request<Schema['IPGeoUpdateResponse']>('/settings/ip-geo/update', 'POST', undefined, key),
   reloadIpGeo: (key: string) => request<Schema['IPGeoSettingsStatus']>('/settings/ip-geo/reload', 'POST', undefined, key),
   lookupIpGeo: (ip: string, key: string) => request<Schema['IPGeoLookupResult']>('/settings/ip-geo/lookup', 'POST', { ip }, key),
   operations: (f?: Filters, signal?: AbortSignal) => request<Schema['OperationPage']>(`/operations${query(f)}`, 'GET', undefined, undefined, signal),

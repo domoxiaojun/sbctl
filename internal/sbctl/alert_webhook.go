@@ -622,7 +622,7 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 	}
 	// Allowlist fields before they cross the operator-configured delivery boundary.
 	kind := str(event["category"])
-	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade"}, kind) {
+	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade", "controller-ip-geo"}, kind) {
 		kind = "other"
 	}
 	severity := str(event["severity"])

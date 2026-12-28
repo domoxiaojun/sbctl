@@ -67,6 +67,7 @@ type Settings struct {
 	MaxConnectionRows         int      `toml:"max_connection_rows,omitempty"`
 	TLSAutoCheckHours         int      `toml:"tls_auto_check_hours,omitempty"`
 	IPGeoWorldMMDB            string   `toml:"ip_geo_world_mmdb,omitempty"`
+	IPGeoASNMMDB              string   `toml:"ip_geo_asn_mmdb,omitempty"`
 	IPGeoChinaIPv4            string   `toml:"ip_geo_china_ipv4_ipdb,omitempty"`
 	IPGeoChinaIPv6            string   `toml:"ip_geo_china_ipv6_ipdb,omitempty"`
 	UpdaterURL                string   `toml:"updater_url,omitempty"`
@@ -173,7 +174,7 @@ func LoadSettings() Settings {
 			fail("CONFIG_INVALID", "allowed_agent_image_prefixes 须为合法的镜像仓库前缀（不含 tag 或 digest）")
 		}
 	}
-	for _, dbPath := range []string{s.IPGeoWorldMMDB, s.IPGeoChinaIPv4, s.IPGeoChinaIPv6} {
+	for _, dbPath := range []string{s.IPGeoWorldMMDB, s.IPGeoASNMMDB, s.IPGeoChinaIPv4, s.IPGeoChinaIPv6} {
 		if strings.ContainsAny(dbPath, "\r\n\x00") || len(dbPath) > 4096 {
 			fail("CONFIG_INVALID", "离线 IP 库路径无效")
 		}

@@ -1,7 +1,9 @@
 package sbctl
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/binary"
 	"encoding/json"
 	"net/http"
@@ -9,6 +11,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -298,5 +301,217 @@ func TestMMDBAnycastFallbackCountryTypesAndMunicipalityDedup(t *testing.T) {
 		if resp["subdivision"] != tc.wantSub || resp["city"] != tc.wantCity {
 			t.Errorf("response(%+v) = %v, want sub=%v city=%v", tc.loc, resp, tc.wantSub, tc.wantCity)
 		}
+	}
+}
+
+func writeRichTestCityIPDB(t *testing.T, version int, region, city, district, isp string) string {
+	t.Helper()
+	record := []byte("中国\t" + region + "\t" + city + "\t" + district + "\t" + isp + "\tCN")
+	body := make([]byte, 11+len(record))
+	binary.BigEndian.PutUint32(body[:4], 2)
+	binary.BigEndian.PutUint32(body[4:8], 2)
+	binary.BigEndian.PutUint16(body[9:11], uint16(len(record)))
+	copy(body[11:], record)
+	meta, err := json.Marshal(M{
+		"build": 1767225600, "ip_version": version, "node_count": 1, "total_size": len(body),
+		"languages": M{"CN": 0},
+		"fields":    []string{"country_name", "region_name", "city_name", "district_name", "isp_domain", "country_code"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	binary.BigEndian.PutUint32(buf, uint32(len(meta)))
+	path := filepath.Join(t.TempDir(), "rich-synthetic.ipdb")
+	if err := os.WriteFile(path, append(append(buf, meta...), body...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestHighPrecisionDBIPEnterpriseIPinfoAndASNFusion(t *testing.T) {
+	t.Parallel()
+
+	// 1. DB-IP City MMDB reports AccuracyRadius=0; must preserve city with provider="dbip"
+	dbipRow := &geoip2.City{}
+	dbipRow.Country.ISOCode = "GB"
+	dbipRow.Country.Names.English = "United Kingdom"
+	dbipRow.Subdivisions = []geoip2.CitySubdivision{{Names: geoip2.Names{English: "England"}}}
+	dbipRow.City.Names.English = "London"
+	dbipRow.Location.AccuracyRadius = 0
+	gotDBIP := mmdbCityToLocationWithOptions(dbipRow, "dbip", true, "2026-12-01")
+	if gotDBIP.provider != "dbip" || gotDBIP.city != "London" || gotDBIP.subdivision != "England" {
+		t.Fatalf("DB-IP City must keep city when radius=0: %+v", gotDBIP)
+	}
+	// Whereas MaxMind City with radius=0 must suppress city
+	gotMM := mmdbCityToLocationWithOptions(dbipRow, "maxmind", false, "2026-12-01")
+	if gotMM.city != "" {
+		t.Fatalf("MaxMind City must suppress city when radius=0: %+v", gotMM)
+	}
+
+	// 2. GeoIP2-Enterprise extracts City + ASN + ASOrg + ISP in one lookup
+	ent := &geoip2.Enterprise{}
+	ent.Country.ISOCode = "DE"
+	ent.Country.Names.SimplifiedChinese = "德国"
+	ent.Subdivisions = []geoip2.EnterpriseSubdivision{{Names: geoip2.Names{SimplifiedChinese: "萨克森自由州"}}}
+	ent.City.Names.English = "Falkenstein"
+	ent.Location.AccuracyRadius = 20
+	ent.Traits.AutonomousSystemNumber = 24940
+	ent.Traits.AutonomousSystemOrganization = "Hetzner Online GmbH"
+	ent.Traits.ISP = "Hetzner"
+	gotEnt := mmdbEnterpriseToLocation(ent, "maxmind", false, "2026-12-25")
+	if gotEnt.city != "Falkenstein" || gotEnt.asn != 24940 || gotEnt.asOrg != "Hetzner Online GmbH" || gotEnt.isp != "Hetzner" {
+		t.Fatalf("Enterprise lookup missing fields: %+v", gotEnt)
+	}
+
+	// 3. IPinfo flat MMDB schema extracts City + ASN + respects Anycast
+	gotInfo := ipinfoToLocation(ipinfoRecord{
+		CountryCode: "US", Country: "United States", Region: "California", City: "Fremont",
+		ASN: "AS63949", ASName: "Akamai Connected Cloud", Anycast: false,
+	}, "2026-12-25")
+	if gotInfo.provider != "ipinfo" || gotInfo.city != "Fremont" || gotInfo.asn != 63949 || gotInfo.asOrg != "Akamai Connected Cloud" {
+		t.Fatalf("IPinfo lookup failed: %+v", gotInfo)
+	}
+	gotInfoAnycast := ipinfoToLocation(ipinfoRecord{
+		CountryCode: "US", Country: "United States", Region: "California", City: "San Jose",
+		ASN: "AS13335", ASName: "Cloudflare, Inc.", Anycast: true,
+	}, "2026-12-25")
+	if !gotInfoAnycast.isAnycast || gotInfoAnycast.city != "" || gotInfoAnycast.subdivision != "" || gotInfoAnycast.asn != 13335 {
+		t.Fatalf("IPinfo Anycast must drop city/region while keeping ASN: %+v", gotInfoAnycast)
+	}
+
+	// 4. Rich China IPDB (district + ISP) fused with ASN reader
+	richPath := writeRichTestCityIPDB(t, 3, "广东", "深圳", "南山区", "电信")
+	g := loadConnectionGeo(Settings{IPGeoChinaIPv4: richPath, IPGeoChinaIPv6: richPath})
+	defer g.close()
+	loc := chooseIPLocationWithASN(netip.MustParseAddr("113.108.81.189"),
+		func(netip.Addr) ipLocation { return ipLocation{provider: "maxmind", countryCode: "CN", country: "中国"} },
+		func(a netip.Addr) ipLocation { return readIPDB(g.china4, a) },
+		func(netip.Addr) (uint, string, string) { return 4134, "Chinanet", "" },
+	)
+	if loc.district != "南山区" || loc.isp != "电信" || loc.asn != 4134 || loc.asOrg != "Chinanet" {
+		t.Fatalf("rich China IPDB + ASN fusion failed: %+v", loc)
+	}
+	if lbl := loc.label(); lbl != "中国 · 广东 · 深圳 · 南山区" {
+		t.Fatalf("unexpected label: %q", lbl)
+	}
+	if netLbl := loc.networkLabel(); netLbl != "电信 · AS4134 Chinanet" {
+		t.Fatalf("unexpected networkLabel: %q", netLbl)
+	}
+}
+
+func TestV25HighPrecisionIPGeoUpdaterAndAPI(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+
+	// Prepare a tar.gz containing GeoIP2-City-Test.mmdb and a .gz containing a rich dual-stack IPDB.
+	mmdbBytes, err := os.ReadFile(testCityMMDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tarGzBuf bytes.Buffer
+	gzw := gzip.NewWriter(&tarGzBuf)
+	tw := tar.NewWriter(gzw)
+	if err := tw.WriteHeader(&tar.Header{Name: "GeoLite2-City_20261225/GeoLite2-City.mmdb", Mode: 0644, Size: int64(len(mmdbBytes))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(mmdbBytes); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = gzw.Close()
+
+	richIPDBPath := writeRichTestCityIPDB(t, 3, "广东", "深圳", "南山区", "电信")
+	ipdbBytes, err := os.ReadFile(richIPDBPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ipdbGzBuf bytes.Buffer
+	gz2 := gzip.NewWriter(&ipdbGzBuf)
+	_, _ = gz2.Write(ipdbBytes)
+	_ = gz2.Close()
+
+	var seenAuth string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenAuth = r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/world.tar.gz":
+			w.WriteHeader(200)
+			_, _ = w.Write(tarGzBuf.Bytes())
+		case "/china.ipdb.gz":
+			w.WriteHeader(200)
+			_, _ = w.Write(ipdbGzBuf.Bytes())
+		case "/bad.mmdb":
+			w.WriteHeader(200)
+			_, _ = w.Write([]byte("not-a-valid-mmdb-binary-payload-at-all"))
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	c.alertWebhookTransport = srv.Client().Transport
+
+	h := AdminOnlyAPI(c)
+	callAPI, validateOpenAPI := newV22APITestHelper(t, c, h)
+
+	// 1. Save custom high-precision URLs (tar.gz world + gzipped dual-stack China IPDB)
+	cfgObj := validateOpenAPI("/api/v1/settings/ip-geo/config", "post", callAPI("POST", "/api/v1/settings/ip-geo/config", M{
+		"preset":               "custom_urls",
+		"world_url":            srv.URL + "/world.tar.gz",
+		"china_ipv4_url":       srv.URL + "/china.ipdb.gz",
+		"auth_header":          "Bearer test-commercial-token",
+		"auto_update":          true,
+		"update_interval_days": 7,
+	}, "v25-ipgeo-config-0001"))
+	if !boolean(mapping(cfgObj["updater"])["has_auth_header"]) || !boolean(mapping(cfgObj["updater"])["auto_update"]) {
+		t.Fatalf("updater config not persisted: %v", cfgObj["updater"])
+	}
+
+	// 2. Trigger one-click update -> downloads, unpacks tar.gz & gz, validates, atomically installs, hot-reloads!
+	updObj := validateOpenAPI("/api/v1/settings/ip-geo/update", "post", callAPI("POST", "/api/v1/settings/ip-geo/update", M{}, "v25-ipgeo-update-0001"))
+	if str(updObj["status"]) != "ok" {
+		t.Fatalf("expected status=ok, got %v", updObj)
+	}
+	if seenAuth != "Bearer test-commercial-token" {
+		t.Fatalf("expected auth header forwarded, got %q", seenAuth)
+	}
+	settings := mapping(updObj["settings"])
+	if !boolean(settings["enabled"]) ||
+		str(mapping(settings["world"])["status"]) != "ready" ||
+		str(mapping(settings["world"])["precision"]) != "high" ||
+		!boolean(mapping(settings["world"])["managed"]) ||
+		str(mapping(settings["china_ipv4"])["status"]) != "ready" ||
+		str(mapping(settings["china_ipv6"])["status"]) != "ready" {
+		t.Fatalf("unexpected managed settings after update: %v", settings)
+	}
+
+	// 3. Lookup verifies hot-reloaded high-precision world + rich China district/ISP!
+	lkObj := validateOpenAPI("/api/v1/settings/ip-geo/lookup", "post", callAPI("POST", "/api/v1/settings/ip-geo/lookup", M{"ip": "11.0.0.3"}, "v25-ipgeo-lookup-0001"))
+	geo := mapping(lkObj["geo"])
+	if str(geo["district"]) != "南山区" || str(geo["isp"]) != "电信" || !strings.Contains(str(lkObj["label"]), "南山区") {
+		t.Fatalf("expected rich district & ISP from managed dual-stack IPDB, got %v", lkObj)
+	}
+
+	// 4. Fail-soft test: point world_url to corrupted payload -> must fail validation and KEEP existing world DB!
+	validateOpenAPI("/api/v1/settings/ip-geo/config", "post", callAPI("POST", "/api/v1/settings/ip-geo/config", M{
+		"preset": "custom_urls", "world_url": srv.URL + "/bad.mmdb", "china_ipv4_url": "",
+	}, "v25-ipgeo-badcfg-0001"))
+	badObj := validateOpenAPI("/api/v1/settings/ip-geo/update", "post", callAPI("POST", "/api/v1/settings/ip-geo/update", M{}, "v25-ipgeo-badupd-0001"))
+	if str(badObj["status"]) != "failed" {
+		t.Fatalf("expected status=failed for corrupted file, got %v", badObj)
+	}
+	// Existing working GB record from previous valid world.mmdb must still be intact!
+	lkGB := validateOpenAPI("/api/v1/settings/ip-geo/lookup", "post", callAPI("POST", "/api/v1/settings/ip-geo/lookup", M{"ip": "81.2.69.142"}, "v25-ipgeo-lookup-0002"))
+	if str(mapping(lkGB["geo"])["country_code"]) != "GB" {
+		t.Fatalf("corrupted download must NOT wipe existing valid DB: %v", lkGB)
+	}
+	defer c.geo().close()
+
+	// 5. Scheduled auto-update cadence check
+	if c.shouldRunScheduledIPGeoUpdate(time.Now()) {
+		t.Fatal("should not immediately re-run right after an update")
+	}
+	if !c.shouldRunScheduledIPGeoUpdate(time.Now().Add(7 * time.Hour)) {
+		t.Fatal("failed scheduled update should retry after 6 hours")
 	}
 }

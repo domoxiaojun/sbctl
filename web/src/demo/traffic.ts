@@ -5,20 +5,20 @@ import { calendarDate, dateError, hourlyAllowed, sortTraffic, trafficTotals, tra
 type State = { nodes: Schema['Node'][] }
 
 const DEMO_GEO_BY_IP: Record<string, Schema['IPGeolocation']> = {
- '198.51.100.10': { source: 'ipip', country_code: 'CN', country: '中国', subdivision: '广东省', city: '深圳市', database_date: '2026-12-01' },
- '198.51.100.11': { source: 'ipip', country_code: 'CN', country: '中国', subdivision: '上海市', city: '上海市', database_date: '2026-12-01' },
- '198.51.100.12': { source: 'ipip', country_code: 'CN', country: '中国', subdivision: '北京市', city: '北京市', database_date: '2026-12-01' },
- '2001:db8:1::2': { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', accuracy_radius_km: 20, database_date: '2026-12-01' },
- '192.0.2.10': { source: 'maxmind', country_code: 'US', country: '美国', subdivision: '加利福尼亚州', city: '圣何塞', accuracy_radius_km: 25, database_date: '2026-12-01' },
- '2001:db8::2': { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', accuracy_radius_km: 20, database_date: '2026-12-01' },
- '104.18.1.10': { source: 'maxmind', country_code: 'US', country: '美国', subdivision: '加利福尼亚州', city: '旧金山', accuracy_radius_km: 15, database_date: '2026-12-01' },
- '104.18.2.10': { source: 'maxmind', country_code: 'SG', country: '新加坡', accuracy_radius_km: 10, database_date: '2026-12-01' },
- '104.18.3.10': { source: 'maxmind', country_code: 'HK', country: '中国香港', accuracy_radius_km: 10, database_date: '2026-12-01' },
- '104.18.4.10': { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', accuracy_radius_km: 20, database_date: '2026-12-01' },
- '104.18.5.10': { source: 'maxmind', country_code: 'GB', country: '英国', city: '伦敦', accuracy_radius_km: 20, database_date: '2026-12-01' },
- '104.18.6.10': { source: 'maxmind', country_code: 'DE', country: '德国', city: '法兰克福', accuracy_radius_km: 20, database_date: '2026-12-01' },
- '8.8.8.8': { source: 'maxmind', country_code: 'US', country: '美国', accuracy_radius_km: 50, database_date: '2026-12-01' },
- '1.1.1.1': { source: 'maxmind', country_code: 'AU', country: '澳大利亚', city: '悉尼', accuracy_radius_km: 20, database_date: '2026-12-01' },
+ '198.51.100.10': { source: 'ipip', country_code: 'CN', country: '中国', subdivision: '广东省', city: '深圳市', district: '南山区', isp: '电信', asn: 4134, as_org: 'Chinanet', database_date: '2026-12-23' },
+ '198.51.100.11': { source: 'ipip', country_code: 'CN', country: '中国', subdivision: '上海市', isp: '电信', asn: 4812, as_org: 'China Telecom (Group)', database_date: '2026-12-23' },
+ '198.51.100.12': { source: 'ipip', country_code: 'CN', country: '中国', subdivision: '北京市', isp: '联通', asn: 4808, as_org: 'China Unicom Beijing', database_date: '2026-12-23' },
+ '2001:db8:1::2': { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', asn: 2497, as_org: 'Internet Initiative Japan Inc.', accuracy_radius_km: 20, database_date: '2026-12-25' },
+ '192.0.2.10': { source: 'maxmind', country_code: 'US', country: '美国', subdivision: '加利福尼亚州', city: '圣何塞', asn: 15169, as_org: 'Google LLC', accuracy_radius_km: 25, database_date: '2026-12-25' },
+ '2001:db8::2': { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', asn: 2516, as_org: 'KDDI CORPORATION', accuracy_radius_km: 20, database_date: '2026-12-25' },
+ '104.18.1.10': { source: 'maxmind', country_code: 'US', country: '美国', subdivision: '加利福尼亚州', city: '旧金山', asn: 13335, as_org: 'Cloudflare, Inc.', accuracy_radius_km: 15, database_date: '2026-12-25' },
+ '104.18.2.10': { source: 'maxmind', country_code: 'SG', country: '新加坡', asn: 3758, as_org: 'SingNet', accuracy_radius_km: 10, database_date: '2026-12-25' },
+ '104.18.3.10': { source: 'maxmind', country_code: 'HK', country: '香港', asn: 9269, as_org: 'Hong Kong Broadband Network Ltd.', accuracy_radius_km: 10, database_date: '2026-12-25' },
+ '104.18.4.10': { source: 'maxmind', country_code: 'JP', country: '日本', subdivision: '东京都', city: '东京', asn: 7500, as_org: 'WIDE Project', accuracy_radius_km: 20, database_date: '2026-12-25' },
+ '104.18.5.10': { source: 'maxmind', country_code: 'GB', country: '英国', city: '伦敦', asn: 2818, as_org: 'BBC', accuracy_radius_km: 20, database_date: '2026-12-25' },
+ '104.18.6.10': { source: 'maxmind', country_code: 'DE', country: '德国', subdivision: '萨克森自由州', city: 'Falkenstein', asn: 24940, as_org: 'Hetzner Online GmbH', accuracy_radius_km: 20, database_date: '2026-12-25' },
+ '8.8.8.8': { source: 'maxmind', country_code: 'US', country: '美国', asn: 15169, as_org: 'Google LLC', is_anycast: true, accuracy_radius_km: 1000, database_date: '2026-12-25' },
+ '1.1.1.1': { source: 'maxmind', country_code: 'AU', country: '澳大利亚', asn: 13335, as_org: 'Cloudflare, Inc.', is_anycast: true, database_date: '2026-12-25' },
 }
 
 export function demoGeoLookup(raw?: string): Schema['IPGeolocation'] | undefined {
@@ -165,7 +165,7 @@ export function demoTrafficLive(state: State, params: URLSearchParams, now: numb
   history: points,
   active_items,
   rankings: liveRankingFixtures(reporting),
-  ip_geolocation: { world: 'ready', china_ipv4: 'ready', china_ipv6: 'ready' },
+  ip_geolocation: { world: 'ready', asn: 'ready', china_ipv4: 'ready', china_ipv6: 'ready' },
  }
 }
 
@@ -362,7 +362,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
     as_of: new Date(now).toISOString(),
     summary,
     audit_insights,
-    ip_geolocation: { world: 'ready', china_ipv4: 'ready', china_ipv6: 'ready' },
+    ip_geolocation: { world: 'ready', asn: 'ready', china_ipv4: 'ready', china_ipv6: 'ready' },
     ...(interval && { trend: [...buckets.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)) }),
   }
 }

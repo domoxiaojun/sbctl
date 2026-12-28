@@ -15,8 +15,9 @@ type Worker struct {
 	Owner           string
 	tlsCheckRunning atomic.Bool
 	probeRunning    atomic.Bool
-	backupRunning   atomic.Bool
-	upgradeRunning  atomic.Bool
+	backupRunning      atomic.Bool
+	upgradeRunning     atomic.Bool
+	ipGeoUpdateRunning atomic.Bool
 }
 
 func NewWorker(c *Control, t Transport) *Worker {
@@ -360,6 +361,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	nextBackupCheckAt := time.Now().Add(1 * time.Minute)
 	nextUpgradeCheckAt := time.Now().Add(3 * time.Minute)
 	nextDigestCheckAt := time.Now().Add(2 * time.Minute)
+	nextIPGeoCheckAt := time.Now().Add(4 * time.Minute)
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -448,6 +450,16 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 					defer recoverRuntimePanic("worker_daily_digest")
 					w.Control.maybeSendScheduledDigest(time.Now())
 				}()
+			}
+			if !time.Now().Before(nextIPGeoCheckAt) {
+				nextIPGeoCheckAt = time.Now().Add(30 * time.Minute)
+				if w.Control.shouldRunScheduledIPGeoUpdate(time.Now()) && !w.ipGeoUpdateRunning.Swap(true) {
+					go func() {
+						defer w.ipGeoUpdateRunning.Store(false)
+						defer recoverRuntimePanic("worker_ip_geo_update")
+						w.Control.runScheduledIPGeoUpdate()
+					}()
+				}
 			}
 			if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
 				start(false, func() {

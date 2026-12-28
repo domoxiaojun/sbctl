@@ -28,13 +28,17 @@
 
 ```toml
 ip_geo_world_mmdb = "/data/ip-geo/GeoIP2-City.mmdb"
+ip_geo_asn_mmdb = "/data/ip-geo/GeoLite2-ASN.mmdb"
 ip_geo_china_ipv4_ipdb = "/data/ip-geo/city.ipv4.ipdb"
 ip_geo_china_ipv6_ipdb = "/data/ip-geo/city.ipv6.ipdb"
 ```
 
-- 全球使用 **MaxMind GeoIP2-City / GeoLite2-City / GeoIP2-Country / GeoLite2-Country / GeoIP2-Enterprise 或 DB-IP City/Country Lite 的双栈 MMDB**（同时兼容社区常见的 `Country.mmdb`）。国内使用 **IPIP IPDB**，可以分成 IPv4 和 IPv6 两份，也可以将两个配置指向同一份已授权的双栈 IPDB（内存中只加载一次）。分别列出三个加载状态；IPv4 文件挂到 IPv6 配置会被识别为不符。没有库、打不开或格式不符，不阻断连接列表。
-- 单机 Compose 将授权文件放在 `$SBCTL_ROOT/data/ip-geo`（可改用 `SBCTL_IP_GEO_DIR`），容器内配置写上述路径。追加 `-f ops/controller/compose.ip-geolocation.yaml` 到现有 `docker compose -f ops/controller/compose.yaml` 命令，并沿用现有部署参数。覆盖文件只给 API 挂载只读目录；不要把授权文件存入仓库、镜像或公开附件。先检查 `docker compose … config`，再重建 API 容器，不必重启订阅容器或节点。
-- 更新用供应商的授权渠道下载到同目录临时文件，留一份上版，校验后以原子重命名替换，不要原地覆盖运行中的 MMDB；随后点击控制台「热重载 IP 库」即可免重启生效，并在设置页查看加载状态与即时查询结果。错误时回退文件再重载。订阅、流量账本、Agent 协议和备份数据不依赖这些文件；恢复后的库文件仍需单独挂载。
-- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充。不会把两份记录拼接成一处地址。MaxMind Anycast 或仅含 `RegisteredCountry` 的记录只展示国家/地区而不编造城市；参考半径大于 100 km 或未知时不显示城市；IPIP 给出的城市显示为估计和来源，不暗示它有 MaxMind 的半径字段。缺少城市则只显示已有上级区域。仅查已返回的连接明细页，且同页相同 IP 只查一次。
+- **四槽高精度离线引擎**：
+  - **全球高精度城市/企业库 (`world`)**：优先使用 **MaxMind GeoIP2-Enterprise / GeoIP2-City / GeoLite2-City**、**DB-IP City / Location-ISP** 或 **IPinfo Core / City** 双栈 MMDB（输出国家、省州、城市，企业版与 IPinfo 同时输出 ASN/ISP；DB-IP 城市库无 `accuracy_radius` 字段时直接保留城市；MaxMind 仍坚守参考半径 ≤100 km 才展示城市）。虽仍兼容社区 `Country.mmdb`，但界面会明确标记「仅国家·非高精」并提醒升级高精度城市库。
+  - **全球双栈 ASN / 运营商 / 机房库 (`asn`)**：支持 **MaxMind GeoLite2-ASN / GeoIP2-ISP / GeoIP2-Enterprise**、**DB-IP ASN / ISP** 与 **IPinfo ASN / Core / Lite** 双栈 MMDB，为境内外所有公网 IPv4/IPv6 统一标注 `AS 号`、`组织/云厂商/CDN` 与 `ISP`。
+  - **国内高精度 IPv4 / IPv6 IPDB (`china_ipv4` / `china_ipv6`)**：提取国家、省、地级市、**区县 (`district`)** 与 **运营商 (`isp`)**，支持双栈单库同时复用（内存中只加载一次）。
+- **免 SSH 控制台一键拉取与定时更新**：可在「系统与安全 → 运行状态 → 高精度离线 IP 归属地与 ASN 情报库」直接选择「免 Key 高精全套」「官方 DB-IP 海外高细度全套」「MaxMind 官方商业/免费 Key」或「IPinfo / DB-IP / IPIP 商业直链」，一键下载至控制器持久化目录（支持 `.mmdb` / `.gz` / `.tar.gz` / `.ipdb` 自动解压、256 MiB 上限防炸弹、先解析校验再原子替换、失败不覆盖旧库），并可开启每 1–30 天自动巡检更新；**运行期仍 100% 本地内存查询，绝不外发连接 IP**。
+- **手动挂载（可选）**：如偏好只读卷手动管理，可将授权文件放入 `$SBCTL_ROOT/data/ip-geo` 并追加 `-f ops/controller/compose.ip-geolocation.yaml`，更新文件后点击控制台「热重载」免重启生效。
+- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充；ASN/运营商与地理位置正交融合，绝不把两库城市拼凑成一处地址。MaxMind/IPinfo 的 Anycast 或仅含 `RegisteredCountry` 记录严格只展示国家/地区与 ASN 组织、绝不编造城市。
 
 本轮未部署商业库、开账号、购买许可证或提交任何 IP 样本给供应商。测试库仅用于确认解析和优先级，不是实际准确率证明。

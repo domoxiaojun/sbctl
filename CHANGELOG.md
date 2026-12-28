@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-28
+
+### Added
+- **四槽高精度离线 IP 归属地与 ASN / 运营商情报引擎（零新增依赖）**：
+  - 全面升级 [ip_geolocation.go](internal/sbctl/ip_geolocation.go) 为 **全球高精城市/企业库 (`world`) + 全球双栈 ASN/机房库 (`asn`) + 国内 IPv4/IPv6 高精库 (`china_ipv4`/`china_ipv6`)** 四槽融合架构：
+    - 全球库支持 **MaxMind `GeoIP2-Enterprise` / `GeoIP2-City` / `GeoLite2-City`**、**DB-IP `DBIP-City-Lite` / `DBIP-City` / `DBIP-Location-ISP`**（修复 DB-IP 半径为 `0` 时误丢城市的问题）以及基于 `maxminddb-golang/v2` 原生解析的 **IPinfo `ipinfo_core` / `ipinfo_city` / `ipinfo_lite` MMDB**；企业版与 IPinfo 单库即可同步提取城市与 ASN/ISP，国家粗粒度库将在界面明确标示「仅国家·非高精」。
+    - 新增 `ip_geo_asn_mmdb` 独立槽位，支持 **MaxMind `GeoLite2-ASN` / `GeoIP2-ISP`**、**DB-IP `DBIP-ASN-Lite` / `DBIP-ISP`** 与 **IPinfo ASN**，为境内外所有公网 IPv4/IPv6 标注 `AS 号` 与组织/云厂商/CDN（如 `AS13335 Cloudflare, Inc.`、`AS24940 Hetzner Online GmbH`、`AS54113 Fastly, Inc.`）。
+    - 国内 IPDB 完整提取 **区县 (`district`)** 与 **运营商 (`isp`)**，并与 ASN 情报正交融合；流量审计 CSV 导出同步新增「来源运营商/ASN」与「目标运营商/ASN」两列。
+- **免 SSH 控制台高精度 IP 库一键拉取与定时自动更新**：
+  - 新增 `POST /api/v1/settings/ip-geo/config` 与 `POST /api/v1/settings/ip-geo/update`，内置 4 套高精度方案（无轻量国家库预设）：**免 Key 高精全套（GeoLite2-City + GeoLite2-ASN + 国内双栈城商库）**、**DB-IP 海外高细度全套（~119 MB City + ASN + 国内双栈）**、**MaxMind 官方直连（商业 GeoIP2-Enterprise / GeoIP2-City+ISP / GeoLite2）**、**商业高精度直链（IPinfo Core/City / DB-IP / IPIP 商业版）**。
+  - 支持 `.mmdb` / `.gz` / `.tar.gz` / `.ipdb` 流式安全解压（256 MiB 上限防炸弹 + HTTPS/SSRF 校验 + 跨源重定向自动剥离 Authorization）、先加载解析校验再原子重命名替换（校验失败保留旧库不中断）、自动热重载并支持后台 Worker 按 1–30 天周期自动刷新。
+  - 升级前端 `IPGeoBadge`（展示省市区县 + 运营商/ASN 微标签与完整悬停明细）及「系统与安全 → 运行状态 → 高精度离线 IP 归属地与 ASN 情报库」四槽状态与一键拉取面板。
+
 ## [0.24.1] - 2026-12-28
 
 ### Fixed

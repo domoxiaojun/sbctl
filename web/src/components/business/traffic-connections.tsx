@@ -14,7 +14,7 @@ import {
 } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
-import { formatGeoLocation, geoLoadLabel, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
+import { formatGeoLocation, formatGeoNetwork, formatGeoSource, geoLoadLabel, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { SortableTh, SortButton } from './sortable-header'
 import type { ConnectionBarPoint } from './analysis-chart'
 
@@ -73,13 +73,16 @@ function ConnectionTrend({ report, metric, interval }: { report: Schema['Traffic
   </Suspense>
 }
 
-const geoSourceLabel = { ipip: 'IPIP', maxmind: 'MaxMind' } as const
 function GeoHint({ label, geo, compact = false }: { label: string; geo: Schema['IPGeolocation']; compact?: boolean }) {
   const location = formatGeoLocation(geo)
-  if (compact) return <span className="text-[11px] text-muted-foreground">{location}</span>
-  const source = [geoSourceLabel[geo.source], geo.database_date, geo.accuracy_radius_km && `参考半径 ${geo.accuracy_radius_km} km`].filter(Boolean).join(' · ')
+  const network = formatGeoNetwork(geo, compact)
+  if (compact) {
+    return <span className="text-[11px] text-muted-foreground">{[location, network].filter(Boolean).join(' · ')}</span>
+  }
+  const source = formatGeoSource(geo)
   return <span className="text-xs text-muted-foreground"><span className="text-foreground">{label}归属</span> {location}
-    <span className="ml-1 inline-block text-[11px]">（{source}）</span>
+    {network && <span className="ml-1 inline-block text-[11px] text-foreground/80">[{network}]</span>}
+    {source && <span className="ml-1 inline-block text-[11px]">（{source}）</span>}
   </span>
 }
 
@@ -885,7 +888,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
             </div>
           </div>
 
-          {report.ip_geolocation && <p className="text-xs text-muted-foreground">归属为离线库估计，不代表实际位置。全球双栈 {geoLoadLabel[report.ip_geolocation.world]} · 国内 IPv4 {geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 {geoLoadLabel[report.ip_geolocation.china_ipv6]}</p>}
+          {report.ip_geolocation && <p className="text-xs text-muted-foreground">归属为离线库估计，不代表实际位置。全球高精 {geoLoadLabel[report.ip_geolocation.world]}{report.ip_geolocation.asn ? ` · ASN ${geoLoadLabel[report.ip_geolocation.asn]}` : ''} · 国内 IPv4 {geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 {geoLoadLabel[report.ip_geolocation.china_ipv6]}</p>}
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             <h3 className="text-sm font-medium">连接明细</h3>

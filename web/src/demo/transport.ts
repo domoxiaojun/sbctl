@@ -236,13 +236,32 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (n.public_ipv6 && !n.public_ipv6_geo) n.public_ipv6_geo = demoGeoLookup(n.public_ipv6) ?? demoRegionGeo(n.region)
   }
   let demoIpGeoReloadedAt = new Date(now() - 3600_000).toISOString()
+  let demoIpGeoUpdater: Schema['IPGeoUpdaterConfig'] = {
+    preset: 'high_precision_bundle',
+    maxmind_edition: 'geolite2',
+    maxmind_account_id: '',
+    has_maxmind_license_key: false,
+    world_url: '',
+    asn_url: '',
+    china_ipv4_url: '',
+    china_ipv6_url: '',
+    has_auth_header: false,
+    auto_update: true,
+    update_interval_days: 7,
+    last_update_at: new Date(now() - 3600_000).toISOString(),
+    last_update_status: 'ok',
+    last_update_error: '',
+    updated_at: new Date(now() - 3600_000).toISOString(),
+  }
   syncDemoFailoverFlags()
   const demoIpGeoStatus = (): Schema['IPGeoSettingsStatus'] => ({
     enabled: true,
-    world: { status: 'ready', configured: true, database_date: '2026-12-01' },
-    china_ipv4: { status: 'ready', configured: true, database_date: '2026-12-01' },
-    china_ipv6: { status: 'ready', configured: true, database_date: '2026-12-01' },
+    world: { status: 'ready', configured: true, database_date: '2026-12-25', database_type: 'GeoLite2-City', precision: 'high', managed: true, file_size_bytes: 50331648 },
+    asn: { status: 'ready', configured: true, database_date: '2026-12-25', database_type: 'GeoLite2-ASN', precision: 'asn', managed: true, file_size_bytes: 9122611 },
+    china_ipv4: { status: 'ready', configured: true, database_date: '2026-12-23', database_type: 'IPDB-DualStack', precision: 'high', managed: true, file_size_bytes: 44040192 },
+    china_ipv6: { status: 'ready', configured: true, database_date: '2026-12-23', database_type: 'IPDB-DualStack', precision: 'high', managed: true, file_size_bytes: 44040192 },
     reloaded_at: demoIpGeoReloadedAt,
+    updater: demoIpGeoUpdater,
   })
   const remoteBackupView = (): Schema['RemoteBackupSettings'] => {
     const r = state.remoteBackup!
@@ -322,8 +341,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -502,7 +521,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.24.1',
+        version: '0.25.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -540,8 +559,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.24.1',
-        latest_version: '0.24.1',
+        current_version: '0.25.0',
+        latest_version: '0.25.0',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
         published_at: new Date(now() - 7200_000).toISOString(),
@@ -569,7 +588,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -728,7 +747,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -1005,6 +1024,43 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/settings/ip-geo' && method === 'GET') {
       return json(demoIpGeoStatus())
     }
+    if (p === '/settings/ip-geo/config' && method === 'POST') {
+      const next = { ...demoIpGeoUpdater }
+      if (body?.preset) next.preset = body.preset as Schema['IPGeoUpdaterConfig']['preset']
+      if (body?.maxmind_edition) next.maxmind_edition = body.maxmind_edition as Schema['IPGeoUpdaterConfig']['maxmind_edition']
+      if (typeof body?.maxmind_account_id === 'string') next.maxmind_account_id = body.maxmind_account_id
+      if (body?.clear_maxmind_key) next.has_maxmind_license_key = false
+      else if (typeof body?.maxmind_license_key === 'string' && body.maxmind_license_key) next.has_maxmind_license_key = true
+      if (typeof body?.world_url === 'string') next.world_url = body.world_url
+      if (typeof body?.asn_url === 'string') next.asn_url = body.asn_url
+      if (typeof body?.china_ipv4_url === 'string') next.china_ipv4_url = body.china_ipv4_url
+      if (typeof body?.china_ipv6_url === 'string') next.china_ipv6_url = body.china_ipv6_url
+      if (body?.clear_auth_header) next.has_auth_header = false
+      else if (typeof body?.auth_header === 'string' && body.auth_header) next.has_auth_header = true
+      if (typeof body?.auto_update === 'boolean') next.auto_update = body.auto_update
+      if (typeof body?.update_interval_days === 'number') next.update_interval_days = body.update_interval_days
+      next.updated_at = new Date(now()).toISOString()
+      demoIpGeoUpdater = next
+      pushDemoAudit('admin', 'update_ip_geo_config', 'controller', `更新高精度离线 IP 库更新配置（preset=${next.preset}，演示模式）`)
+      const result = demoIpGeoStatus()
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/settings/ip-geo/update' && method === 'POST') {
+      const ts = new Date(now()).toISOString()
+      demoIpGeoReloadedAt = ts
+      demoIpGeoUpdater = { ...demoIpGeoUpdater, last_update_at: ts, last_update_status: 'ok', last_update_error: '' }
+      pushDemoAudit('admin', 'update_ip_geo_db', 'controller', '同步高精度离线 IP 库并热重载（演示模式）')
+      const result: Schema['IPGeoUpdateResponse'] = {
+        status: 'ok',
+        results: [
+          { slot: 'world', status: 'updated', database_type: 'GeoLite2-City', database_date: '2026-12-25', file_size_bytes: 50331648, message: '已更新 GeoLite2-City' },
+          { slot: 'asn', status: 'updated', database_type: 'GeoLite2-ASN', database_date: '2026-12-25', file_size_bytes: 9122611, message: '已更新 GeoLite2-ASN' },
+          { slot: 'china_ipv4', status: 'updated', database_type: 'IPDB-DualStack', database_date: '2026-12-23', file_size_bytes: 44040192, message: '已更新 IPDB-DualStack' },
+        ],
+        settings: demoIpGeoStatus(),
+      }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
     if (p === '/settings/ip-geo/reload' && method === 'POST') {
       demoIpGeoReloadedAt = new Date(now()).toISOString()
       pushDemoAudit('admin', 'reload_ip_geo', 'controller', '热重载本地离线 IP 归属地数据库（演示模式）')
@@ -1031,7 +1087,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.24.1', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)

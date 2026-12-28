@@ -3,6 +3,8 @@ import type { Schema } from '@/api/types'
 export const geoSourceLabel: Record<Schema['IPGeolocation']['source'], string> = {
   ipip: 'IPIP',
   maxmind: 'MaxMind',
+  dbip: 'DB-IP',
+  ipinfo: 'IPinfo',
 }
 
 export const geoLoadLabel: Record<Schema['IPGeolocationStatus']['world'], string> = {
@@ -10,6 +12,13 @@ export const geoLoadLabel: Record<Schema['IPGeolocationStatus']['world'], string
   not_configured: '未配置',
   unavailable: '无法读取',
   unsupported: '版本或地址族不符',
+}
+
+export const geoPrecisionLabel: Record<Schema['IPGeoDatabaseInfo']['precision'], { text: string; color: string }> = {
+  high: { text: '高精度城市', color: 'cyan' },
+  asn: { text: 'ASN 机房', color: 'purple' },
+  country_only: { text: '仅国家·非高精', color: 'warning' },
+  none: { text: '未就绪', color: 'default' },
 }
 
 export function normalizeIpLiteral(raw?: string | null): string {
@@ -48,13 +57,31 @@ export function classifyLocalIp(raw?: string | null): 'loopback' | 'cgnat' | 'pr
 
 export function formatGeoLocation(geo?: Schema['IPGeolocation'] | null): string {
   if (!geo) return ''
-  return [...new Set([geo.country, geo.subdivision, geo.city].filter(Boolean))].join(' · ')
+  return [...new Set([geo.country, geo.subdivision, geo.city, geo.district].filter(Boolean))].join(' · ')
+}
+
+export function formatGeoNetwork(geo?: Schema['IPGeolocation'] | null, compact = false): string {
+  if (!geo) return ''
+  const parts: string[] = []
+  if (geo.isp) parts.push(geo.isp)
+  if (geo.asn) {
+    const asnTag = `AS${geo.asn}`
+    if (geo.as_org && geo.as_org.toLowerCase() !== geo.isp?.toLowerCase()) {
+      parts.push(compact ? (geo.isp ? asnTag : `${asnTag} ${geo.as_org}`) : `${asnTag} ${geo.as_org}`)
+    } else {
+      parts.push(asnTag)
+    }
+  } else if (geo.as_org && geo.as_org.toLowerCase() !== geo.isp?.toLowerCase()) {
+    parts.push(geo.as_org)
+  }
+  return parts.join(' · ')
 }
 
 export function formatGeoSource(geo?: Schema['IPGeolocation'] | null): string {
   if (!geo) return ''
   return [
     geoSourceLabel[geo.source] ?? geo.source,
+    geo.is_anycast ? 'Anycast' : '',
     geo.database_date,
     geo.accuracy_radius_km ? `参考半径 ${geo.accuracy_radius_km} km` : '',
   ].filter(Boolean).join(' · ')

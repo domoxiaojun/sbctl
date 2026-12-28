@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.24.1",
+    "version": "0.25.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -5814,6 +5814,122 @@
           }
         }
       }
+    },
+    "/api/v1/settings/ip-geo/config": {
+      "post": {
+        "operationId": "post__settings_ip_geo_config",
+        "summary": "配置高精度离线 IP 库源与定时自动更新策略",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IPGeoUpdaterConfigInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的离线 IP 库状态与更新配置",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IPGeoSettingsStatus"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/ip-geo/update": {
+      "post": {
+        "operationId": "post__settings_ip_geo_update",
+        "summary": "立即拉取、校验并热重载高精度离线 IP 数据库（免 SSH）",
+        "responses": {
+          "200": {
+            "description": "各槽位同步结果与最新状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IPGeoUpdateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8934,7 +9050,9 @@
             "type": "string",
             "enum": [
               "ipip",
-              "maxmind"
+              "maxmind",
+              "dbip",
+              "ipinfo"
             ]
           },
           "country_code": {
@@ -8948,6 +9066,22 @@
           },
           "city": {
             "type": "string"
+          },
+          "district": {
+            "type": "string"
+          },
+          "isp": {
+            "type": "string"
+          },
+          "asn": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "as_org": {
+            "type": "string"
+          },
+          "is_anycast": {
+            "type": "boolean"
           },
           "accuracy_radius_km": {
             "type": "integer",
@@ -8963,13 +9097,22 @@
           "country_code",
           "country"
         ],
-        "description": "可选的离线 IP 归属地估计，仅用于连接明细展示。"
+        "description": "可选的高精度离线 IP 归属地与 ASN/运营商估计（本地内存查询，绝不外发连接 IP）。"
       },
       "IPGeolocationStatus": {
         "type": "object",
         "additionalProperties": false,
         "properties": {
           "world": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "not_configured",
+              "unavailable",
+              "unsupported"
+            ]
+          },
+          "asn": {
             "type": "string",
             "enum": [
               "ready",
@@ -14638,12 +14781,35 @@
           },
           "database_date": {
             "type": "string"
+          },
+          "database_type": {
+            "type": "string"
+          },
+          "precision": {
+            "type": "string",
+            "enum": [
+              "high",
+              "asn",
+              "country_only",
+              "none"
+            ]
+          },
+          "managed": {
+            "type": "boolean"
+          },
+          "file_size_bytes": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
           "status",
           "configured",
-          "database_date"
+          "database_date",
+          "database_type",
+          "precision",
+          "managed",
+          "file_size_bytes"
         ]
       },
       "IPGeoSettingsStatus": {
@@ -14654,6 +14820,9 @@
             "type": "boolean"
           },
           "world": {
+            "$ref": "#/components/schemas/IPGeoDatabaseInfo"
+          },
+          "asn": {
             "$ref": "#/components/schemas/IPGeoDatabaseInfo"
           },
           "china_ipv4": {
@@ -14672,14 +14841,19 @@
                 "type": "null"
               }
             ]
+          },
+          "updater": {
+            "$ref": "#/components/schemas/IPGeoUpdaterConfig"
           }
         },
         "required": [
           "enabled",
           "world",
+          "asn",
           "china_ipv4",
           "china_ipv6",
-          "reloaded_at"
+          "reloaded_at",
+          "updater"
         ]
       },
       "IPGeoLookupInput": {
@@ -14744,6 +14918,233 @@
           "classification",
           "geo",
           "label"
+        ]
+      },
+      "IPGeoUpdaterConfig": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "high_precision_bundle",
+              "dbip_high_precision",
+              "maxmind_official",
+              "custom_urls"
+            ]
+          },
+          "maxmind_edition": {
+            "type": "string",
+            "enum": [
+              "geolite2",
+              "geoip2_city",
+              "geoip2_enterprise"
+            ]
+          },
+          "maxmind_account_id": {
+            "type": "string"
+          },
+          "has_maxmind_license_key": {
+            "type": "boolean"
+          },
+          "world_url": {
+            "type": "string"
+          },
+          "asn_url": {
+            "type": "string"
+          },
+          "china_ipv4_url": {
+            "type": "string"
+          },
+          "china_ipv6_url": {
+            "type": "string"
+          },
+          "has_auth_header": {
+            "type": "boolean"
+          },
+          "auto_update": {
+            "type": "boolean"
+          },
+          "update_interval_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          },
+          "last_update_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_update_status": {
+            "type": "string"
+          },
+          "last_update_error": {
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "preset",
+          "maxmind_edition",
+          "maxmind_account_id",
+          "has_maxmind_license_key",
+          "world_url",
+          "asn_url",
+          "china_ipv4_url",
+          "china_ipv6_url",
+          "has_auth_header",
+          "auto_update",
+          "update_interval_days",
+          "last_update_at",
+          "last_update_status",
+          "last_update_error",
+          "updated_at"
+        ]
+      },
+      "IPGeoUpdaterConfigInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "high_precision_bundle",
+              "dbip_high_precision",
+              "maxmind_official",
+              "custom_urls"
+            ]
+          },
+          "maxmind_edition": {
+            "type": "string",
+            "enum": [
+              "geolite2",
+              "geoip2_city",
+              "geoip2_enterprise"
+            ]
+          },
+          "maxmind_account_id": {
+            "type": "string"
+          },
+          "maxmind_license_key": {
+            "type": "string"
+          },
+          "clear_maxmind_key": {
+            "type": "boolean"
+          },
+          "world_url": {
+            "type": "string"
+          },
+          "asn_url": {
+            "type": "string"
+          },
+          "china_ipv4_url": {
+            "type": "string"
+          },
+          "china_ipv6_url": {
+            "type": "string"
+          },
+          "auth_header": {
+            "type": "string"
+          },
+          "clear_auth_header": {
+            "type": "boolean"
+          },
+          "auto_update": {
+            "type": "boolean"
+          },
+          "update_interval_days": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 30
+          }
+        }
+      },
+      "IPGeoUpdateSlotResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "slot": {
+            "type": "string",
+            "enum": [
+              "world",
+              "asn",
+              "china_ipv4",
+              "china_ipv6"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "skipped",
+              "failed"
+            ]
+          },
+          "database_type": {
+            "type": "string"
+          },
+          "database_date": {
+            "type": "string"
+          },
+          "file_size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slot",
+          "status",
+          "database_type",
+          "database_date",
+          "file_size_bytes",
+          "message"
+        ]
+      },
+      "IPGeoUpdateResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "partial",
+              "failed"
+            ]
+          },
+          "results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IPGeoUpdateSlotResult"
+            }
+          },
+          "settings": {
+            "$ref": "#/components/schemas/IPGeoSettingsStatus"
+          }
+        },
+        "required": [
+          "status",
+          "results",
+          "settings"
         ]
       }
     },

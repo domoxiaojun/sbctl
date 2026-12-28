@@ -551,6 +551,14 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/settings/ip-geo", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.IPGeoSettings())
 	})
+	auth("POST /api/v1/settings/ip-geo/config", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input IPGeoUpdaterConfigInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.UpdateIPGeoUpdaterConfig(input, str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
+	auth("POST /api/v1/settings/ip-geo/update", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.UpdateIPGeoNow(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
+	})
 	auth("POST /api/v1/settings/ip-geo/reload", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.ReloadIPGeo(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
 	})

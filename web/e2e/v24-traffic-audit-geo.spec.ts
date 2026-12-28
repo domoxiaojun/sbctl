@@ -76,20 +76,30 @@ test('授权用户流量排行支持搜索、配额展示、展开各节点流�
   await expect(panel.getByText('当前范围暂无可归属的授权用户流量记录。')).toBeVisible()
 })
 
-test('系统运行状态页支持离线 IP 归属地库状态查看、热重载与即时 IP 查询自测', async ({ page }) => {
+test('系统运行状态页支持高精度离线 IP 归属地与 ASN 库状态查看、免 SSH 一键拉取、热重载与即时验证', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/settings?settings_view=health')
 
   const geoCard = page.getByRole('region', { name: '离线 IP 归属地库' })
   await expect(geoCard).toBeVisible()
-  await expect(geoCard.getByText('全球双栈 MMDB')).toBeVisible()
+  await expect(geoCard.getByText('全球高精城市库')).toBeVisible()
+  await expect(geoCard.getByText('全球 ASN / 机房库')).toBeVisible()
+  await expect(geoCard.getByText('GeoLite2-City', { exact: true })).toBeVisible()
+  await expect(geoCard.getByText('GeoLite2-ASN', { exact: true })).toBeVisible()
 
-  await geoCard.getByRole('button', { name: '热重载 IP 库' }).click()
+  await geoCard.getByRole('button', { name: '热重载' }).click()
   await expect(page.getByText(/离线 IP 归属地库已热重载并立即生效/)).toBeVisible()
+
+  await geoCard.getByRole('button', { name: '保存配置' }).click()
+  await expect(page.getByText(/高精度离线 IP 库源与更新策略已保存/)).toBeVisible()
+
+  await geoCard.getByRole('button', { name: '立即拉取高精度库' }).click()
+  await expect(page.getByText(/高精度离线 IP 库已全部校验替换并热重载生效/)).toBeVisible()
 
   await geoCard.getByLabel('验证 IP 归属地输入框').fill('198.51.100.10')
   await geoCard.getByRole('button', { name: '测试查询' }).click()
-  await expect(geoCard.getByText(/中国 · 广东省 · 深圳市/)).toBeVisible()
+  await expect(geoCard.getByText(/中国 · 广东省 · 深圳市 · 南山区/)).toBeVisible()
+  await expect(geoCard.getByText(/AS4134/)).toBeVisible()
 
   await geoCard.getByLabel('验证 IP 归属地输入框').fill('100.64.1.9')
   await geoCard.getByRole('button', { name: '测试查询' }).click()
