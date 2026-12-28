@@ -1,6 +1,8 @@
 import { useId, useMemo, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Segmented, Space, Tag } from 'antd'
-import { Check, Copy, RefreshCw, Sparkles } from 'lucide-react'
+import { BookmarkPlus, Check, Copy, KeyRound, RefreshCw, Sparkles, Trash2 } from 'lucide-react'
+import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -10,6 +12,7 @@ import { Label } from '@/components/ui/label'
 import { FilterSelect } from './common'
 import { useNodeCommand } from '@/lib/node-jobs'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { toast } from '@/lib/toast'
 import {
   buildScratchInboundSnippet,
   SCRATCH_PROTOCOL_OPTIONS,
@@ -20,6 +23,7 @@ type Item = Schema['ProtocolItem']
 
 function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: string; onClose: () => void }) {
   const id = useId()
+  const client = useQueryClient()
   const [kind, setKind] = useState<ScratchProtocolKind>('vless_reality')
   const [tag, setTag] = useState('vless-reality-in')
   const [listen, setListen] = useState('::')
@@ -37,7 +41,65 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
   const [upMbps, setUpMbps] = useState(100)
   const [downMbps, setDownMbps] = useState(100)
   const [nonce, setNonce] = useState(0)
+  const [overrideKeys, setOverrideKeys] = useState<Schema['ProtocolKeygenResult'] | null>(null)
+  const [templateName, setTemplateName] = useState('')
+  const [selectedTemplateJson, setSelectedTemplateJson] = useState<string | null>(null)
   const { copied, copy } = useCopyFeedback()
+
+  const templatesQuery = useQuery({
+    queryKey: ['protocol-templates'],
+    queryFn: ({ signal }) => api.protocolTemplates(signal),
+    staleTime: 30_000,
+  })
+  const inboundTemplates = useMemo(
+    () => (templatesQuery.data?.items ?? []).filter(t => t.category === 'inbound'),
+    [templatesQuery.data],
+  )
+
+  const keygenMutation = useMutation({
+    mutationFn: () => {
+      const k: Schema['ProtocolKeygenInput']['kind'] =
+        kind === 'vless_reality'
+          ? 'reality'
+          : kind === 'shadowsocks_2022'
+            ? (ssMethod.includes('128') ? 'ss2022_128' : 'ss2022_256')
+            : kind === 'vmess' || kind === 'tuic'
+              ? 'uuid'
+              : 'password'
+      return api.protocolKeygen({ kind: k })
+    },
+    onSuccess: res => {
+      setSelectedTemplateJson(null)
+      setOverrideKeys(res)
+      toast.success(res.public_key ? '已由后端安全生成真实 X25519 Reality 公私钥对' : '已由后端生成安全随机凭据')
+    },
+    onError: err => toast.error(err.message),
+  })
+
+  const saveTplMutation = useMutation({
+    mutationFn: () => api.saveProtocolTemplate({
+      name: templateName.trim(),
+      category: 'inbound',
+      protocol: String(snippet.object.type || kind),
+      description: `入站模板 · ${tag}:${port}`,
+      config: snippet.object,
+    }, crypto.randomUUID()),
+    onSuccess: async res => {
+      setTemplateName('')
+      toast.success(`已保存协议模板「${res.item.name}」`)
+      await client.invalidateQueries({ queryKey: ['protocol-templates'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+
+  const deleteTplMutation = useMutation({
+    mutationFn: (tplId: string) => api.deleteProtocolTemplate(tplId),
+    onSuccess: async () => {
+      toast.success('已删除自定义模板')
+      await client.invalidateQueries({ queryKey: ['protocol-templates'] })
+    },
+    onError: err => toast.error(err.message),
+  })
 
   const option = SCRATCH_PROTOCOL_OPTIONS.find(o => o.value === kind) ?? SCRATCH_PROTOCOL_OPTIONS[0]
 
@@ -60,12 +122,17 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
       wsPath,
       upMbps,
       downMbps,
+      overrideKeys: overrideKeys ?? undefined,
     })
-  }, [kind, tag, listen, port, handshakeServer, handshakePort, ssMethod, tlsMode, certPath, keyPath, acmeEmail, acmeDataDir, sni, wsPath, upMbps, downMbps, nonce])
+  }, [kind, tag, listen, port, handshakeServer, handshakePort, ssMethod, tlsMode, certPath, keyPath, acmeEmail, acmeDataDir, sni, wsPath, upMbps, downMbps, nonce, overrideKeys])
+
+  const activeJson = selectedTemplateJson ?? snippet.json
 
   const handleKindChange = (next: string) => {
     const k = next as ScratchProtocolKind
     setKind(k)
+    setSelectedTemplateJson(null)
+    setOverrideKeys(null)
     const meta = SCRATCH_PROTOCOL_OPTIONS.find(o => o.value === k)
     if (meta) {
       setTag(meta.defaultTag)
@@ -73,17 +140,51 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
     }
   }
 
-  const handleCopy = () => copy(snippet.json, '已复制 sing-box 入站 JSON 片段')
+  const handleCopy = () => copy(activeJson, '已复制 sing-box 入站 JSON 片段')
 
   return (
     <div className="space-y-4">
       <div className="rounded-lg border bg-muted/20 p-3 text-xs leading-relaxed text-muted-foreground">
         <div className="mb-1 flex items-center gap-1.5 font-medium text-foreground">
           <Sparkles size={14} className="text-primary" />
-          <span>从零生成全新协议入站配置（支持 VLESS Reality / SS2022 / Hysteria2 / TUIC / AnyTLS / Trojan / VMess）</span>
+          <span>从零生成全新协议入站配置 & 模板库（支持后端真实 X25519 Reality / SS2022 密钥对）</span>
         </div>
-        <p>当节点上尚未存在该类协议模板时，可在此一键生成包含安全密钥的标准 sing-box <code>inbound</code> JSON，粘贴到节点 <code>config.json</code> 的 <code>inbounds</code> 数组并重载后，主控将在 5 秒内自动发现该入口。</p>
+        <p>当节点上尚未存在该类协议时，可在此调用主控后端生成真实 X25519 / Blake3 密钥的标准 <code>inbound</code> JSON，写入节点 <code>config.json</code> 并重载后，主控将在 5 秒内自动发现并接管用户授权。</p>
       </div>
+
+      {inboundTemplates.length > 0 && (
+        <div className="space-y-1.5 rounded-lg border bg-muted/10 p-2.5">
+          <div className="text-[11px] font-medium text-muted-foreground">协议模板库（点击套用预设或已保存模板）</div>
+          <div className="flex flex-wrap gap-1.5">
+            {inboundTemplates.map(tpl => (
+              <span key={tpl.id} className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-[11px]">
+                <button
+                  type="button"
+                  className="hover:text-primary"
+                  onClick={() => setSelectedTemplateJson(JSON.stringify(tpl.config, null, 2))}
+                >
+                  {tpl.name}
+                </button>
+                {!tpl.built_in && (
+                  <button
+                    type="button"
+                    aria-label={`删除模板 ${tpl.name}`}
+                    className="text-muted-foreground hover:text-destructive"
+                    onClick={() => deleteTplMutation.mutate(tpl.id)}
+                  >
+                    <Trash2 size={10} />
+                  </button>
+                )}
+              </span>
+            ))}
+            {selectedTemplateJson && (
+              <AntButton size="small" type="link" className="!h-5 !px-1 text-[11px]" onClick={() => setSelectedTemplateJson(null)}>
+                返回表单生成
+              </AntButton>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div className="field sm:col-span-2">
@@ -206,20 +307,50 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium">生成的 sing-box inbound JSON</span>
-            <Tag color="blue" className="!m-0">自动随机凭据</Tag>
+            <Tag color={overrideKeys ? 'success' : 'blue'} className="!m-0">
+              {overrideKeys ? '后端真加密密钥' : '自动随机凭据'}
+            </Tag>
           </div>
-          <Space size={6}>
-            <AntButton size="small" icon={<RefreshCw size={12} />} onClick={() => setNonce(n => n + 1)}>
-              重新生成密钥
+          <Space size={6} wrap>
+            <AntButton size="small" icon={<KeyRound size={12} />} loading={keygenMutation.isPending} onClick={() => keygenMutation.mutate()}>
+              真密钥生成
+            </AntButton>
+            <AntButton size="small" icon={<RefreshCw size={12} />} onClick={() => { setSelectedTemplateJson(null); setOverrideKeys(null); setNonce(n => n + 1) }}>
+              重置
             </AntButton>
             <AntButton size="small" type="primary" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={handleCopy}>
               {copied ? '已复制' : '复制 JSON 配置'}
             </AntButton>
           </Space>
         </div>
-        <pre aria-label="生成的协议 JSON 片段" className="max-h-60 overflow-auto rounded-lg border bg-muted/35 p-3 font-mono text-xs leading-relaxed select-all">
-          {snippet.json}
+        {snippet.publicKey && !selectedTemplateJson && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-1.5 text-[11px]">
+            <span>Reality 客户端公钥 (public_key)：<code className="font-mono text-foreground">{snippet.publicKey}</code></span>
+            <AntButton size="small" type="link" className="!h-5 !px-1 text-[11px]" onClick={() => copy(snippet.publicKey!, '已复制 Reality 公钥')}>复制公钥</AntButton>
+          </div>
+        )}
+        <pre aria-label="生成的协议 JSON 片段" className="max-h-56 overflow-auto rounded-lg border bg-muted/35 p-3 font-mono text-xs leading-relaxed select-all">
+          {activeJson}
         </pre>
+        {!selectedTemplateJson && (
+          <div className="flex flex-wrap items-center gap-2">
+            <Input
+              className="h-8 max-w-xs text-xs"
+              placeholder="输入模板名称，例如：常用 Reality-443"
+              value={templateName}
+              onChange={e => setTemplateName(e.target.value)}
+            />
+            <AntButton
+              size="small"
+              icon={<BookmarkPlus size={12} />}
+              disabled={!templateName.trim()}
+              loading={saveTplMutation.isPending}
+              onClick={() => saveTplMutation.mutate()}
+            >
+              保存到模板库
+            </AntButton>
+          </div>
+        )}
         {snippet.notes.map((note, idx) => (
           <p key={idx} className="text-xs text-muted-foreground">{note}</p>
         ))}
@@ -235,7 +366,23 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
 export function ProtocolEditor({ config, item, action, stale, initialJoinSubscription = false, onClose }: { stale: boolean; config: Schema['NodeConfiguration']; item?: Item; action: Schema['ProtocolChange']['action']; initialJoinSubscription?: boolean; onClose: () => void }) {
   const id = useId(), catalog = config.protocol_catalog!, sources = catalog.items.filter(i => i.enabled && ['anytls', 'tuic', 'vless', 'vmess', 'trojan', 'hysteria2', 'shadowsocks', 'direct'].includes(i.protocol))
   const [createMode, setCreateMode] = useState<'template' | 'scratch'>(() => (action === 'create' && sources.length === 0 ? 'scratch' : 'template'))
-  const [sourceTag, setSourceTag] = useState(item?.tag ?? sources[0]?.tag ?? ''), [tag, setTag] = useState(action === 'create' ? '' : item!.tag), [listen, setListen] = useState(item?.listen || '::'), [port, setPort] = useState(item?.port ?? 0)
+  const usedPorts = new Set(catalog.items.map(i => i.port))
+  const suggestedPort = (() => {
+    const base = (sources[0]?.port || 10000) + 1
+    for (let p = Math.min(65535, Math.max(1024, base)); p <= 65535; p++) {
+      if (!usedPorts.has(p)) return p
+    }
+    return 10443
+  })()
+  const suggestedTag = (() => {
+    const base = sources[0]?.tag || 'inbound'
+    for (let idx = 2; idx < 99; idx++) {
+      const candidate = `${base}-${idx}`
+      if (!catalog.items.some(i => i.tag === candidate)) return candidate
+    }
+    return `${base}-new`
+  })()
+  const [sourceTag, setSourceTag] = useState(item?.tag ?? sources[0]?.tag ?? ''), [tag, setTag] = useState(action === 'create' ? suggestedTag : item!.tag), [listen, setListen] = useState(item?.listen || '::'), [port, setPort] = useState(action === 'create' ? suggestedPort : (item?.port ?? 0))
   const [targetHost, setTargetHost] = useState(item?.target_host ?? ''), [targetPort, setTargetPort] = useState(item?.target_port ?? 443), [username, setUsername] = useState('local_user'), [password, setPassword] = useState(''), [uuid, setUUID] = useState<string>(() => crypto.randomUUID()), [show, setShow] = useState(false), [submitted, setSubmitted] = useState(false)
   const defaultSubHost = config.draft.public_host || config.draft.public_ipv4 || config.draft.connection.address || ''
   const [joinSubscription, setJoinSubscription] = useState(!!item?.managed || initialJoinSubscription)

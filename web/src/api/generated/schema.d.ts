@@ -1732,6 +1732,93 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/settings/audit-policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 读取全局流量审计封禁策略与各节点同步状态 */
+        get: operations["get__settings_audit_policy"];
+        put?: never;
+        /** 更新全局流量审计封禁策略并可选批量热同步至节点 */
+        post: operations["post__settings_audit_policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/traffic/connections/block": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 从流量审查或实时连接一键封禁指定域名/IP/端口并热同步节点路由 */
+        post: operations["post__traffic_connections_block"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tools/protocol-keygen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 生成符合 sing-box 标准的真实加密密钥对（Reality X25519 / WireGuard / SS2022 / UUID） */
+        post: operations["post__tools_protocol_keygen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/protocol-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出内置精选与自定义保存的协议/出站模板库 */
+        get: operations["get__protocol_templates"];
+        put?: never;
+        /** 保存或更新自定义协议/出站模板 */
+        post: operations["post__protocol_templates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/protocol-templates/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除自定义协议/出站模板 */
+        delete: operations["delete__protocol_templates_id"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2666,6 +2753,8 @@ export interface components {
                 ip_versions?: components["schemas"]["TrafficConnectionSummary"][];
                 source_countries?: components["schemas"]["TrafficConnectionSummary"][];
                 destination_countries?: components["schemas"]["TrafficConnectionSummary"][];
+                source_asns?: components["schemas"]["TrafficConnectionSummary"][];
+                destination_asns?: components["schemas"]["TrafficConnectionSummary"][];
             };
             history_gap: boolean;
             history_gap_nodes?: string[];
@@ -3464,6 +3553,7 @@ export interface components {
             last_digest_at?: string | null;
             /** @enum {string} */
             subscription_node_order?: "default" | "region" | "latency";
+            telegram_bot_enabled?: boolean;
         };
         NotificationSettingsInput: {
             enabled?: boolean;
@@ -3485,6 +3575,7 @@ export interface components {
             digest_timezone?: string;
             /** @enum {string} */
             subscription_node_order?: "default" | "region" | "latency";
+            telegram_bot_enabled?: boolean;
         };
         NotificationTestResult: {
             delivered: boolean;
@@ -3923,6 +4014,118 @@ export interface components {
             status: "ok" | "partial" | "failed";
             results: components["schemas"]["IPGeoUpdateSlotResult"][];
             settings: components["schemas"]["IPGeoSettingsStatus"];
+        };
+        TrafficAuditPolicy: {
+            block_bittorrent: boolean;
+            block_smtp: boolean;
+            block_private_ip: boolean;
+            block_sensitive_ports: boolean;
+            blocked_domains: string[];
+            blocked_domain_suffixes: string[];
+            blocked_ip_cidrs: string[];
+            blocked_ports: number[];
+            alert_blocked_threshold: number;
+            updated_at?: string;
+        };
+        TrafficAuditPolicyInput: {
+            block_bittorrent?: boolean;
+            block_smtp?: boolean;
+            block_private_ip?: boolean;
+            block_sensitive_ports?: boolean;
+            blocked_domains?: string[];
+            blocked_domain_suffixes?: string[];
+            blocked_ip_cidrs?: string[];
+            blocked_ports?: number[];
+            alert_blocked_threshold?: number;
+            /** @enum {string} */
+            apply_scope?: "" | "none" | "all" | "selected";
+            node_ids?: string[];
+        };
+        TrafficAuditNodeStatus: {
+            node_id: string;
+            node_name: string;
+            online: boolean;
+            has_snapshot: boolean;
+            /** @enum {string} */
+            sync_state: "synced" | "outdated" | "pending" | "no_snapshot";
+            applied_at: string | null;
+        };
+        TrafficAuditJobReceipt: {
+            node_id: string;
+            job_id: string;
+            /** @enum {string} */
+            status: "queued" | "skipped" | "failed";
+            message: string;
+        };
+        TrafficAuditPolicyView: {
+            policy: components["schemas"]["TrafficAuditPolicy"];
+            managed_rules_count: number;
+            policy_hash: string;
+            nodes: components["schemas"]["TrafficAuditNodeStatus"][];
+            submitted_jobs?: components["schemas"]["TrafficAuditJobReceipt"][];
+        };
+        TrafficQuickBlockInput: {
+            /** @enum {string} */
+            kind: "domain" | "domain_suffix" | "ip_cidr" | "port";
+            value: string;
+            /** @enum {string} */
+            scope?: "all" | "node" | "policy_only";
+            node_id?: string;
+        };
+        TrafficQuickBlockResponse: {
+            policy: components["schemas"]["TrafficAuditPolicy"];
+            managed_rules_count: number;
+            policy_hash: string;
+            nodes: components["schemas"]["TrafficAuditNodeStatus"][];
+            submitted_jobs: components["schemas"]["TrafficAuditJobReceipt"][];
+            blocked_kind: string;
+            blocked_value: string;
+        };
+        ProtocolKeygenInput: {
+            /** @enum {string} */
+            kind?: "reality" | "wireguard" | "ss2022_128" | "ss2022_256" | "uuid" | "password";
+        };
+        ProtocolKeygenResult: {
+            kind: string;
+            private_key?: string;
+            public_key?: string;
+            short_id?: string;
+            uuid?: string;
+            password?: string;
+        };
+        ProtocolTemplate: {
+            id: string;
+            name: string;
+            /** @enum {string} */
+            category: "inbound" | "outbound";
+            protocol: string;
+            description: string;
+            config: {
+                [key: string]: unknown;
+            };
+            built_in: boolean;
+            created_at?: string;
+        };
+        SaveProtocolTemplateInput: {
+            id?: string;
+            name: string;
+            /** @enum {string} */
+            category: "inbound" | "outbound";
+            protocol: string;
+            description?: string;
+            config: {
+                [key: string]: unknown;
+            };
+        };
+        ProtocolTemplateListResponse: {
+            items: components["schemas"]["ProtocolTemplate"][];
+        };
+        ProtocolTemplateSaveResponse: {
+            item: components["schemas"]["ProtocolTemplate"];
+        };
+        DeleteProtocolTemplateResponse: {
+            id: string;
+            deleted: boolean;
         };
     };
     responses: {
@@ -5549,6 +5752,10 @@ export interface operations {
                 source_country?: string;
                 /** @description 按目标 IP 归属国家/地区代码筛选（如 CN/US/JP） */
                 destination_country?: string;
+                /** @description 按来源 IP 归属 ASN 筛选（如 AS4134 或 4134） */
+                source_asn?: string;
+                /** @description 按目标 IP 归属 ASN 筛选（如 AS13335 或 13335） */
+                destination_asn?: string;
             };
             header?: never;
             path?: never;
@@ -7712,6 +7919,10 @@ export interface operations {
                 source_country?: string;
                 /** @description 按目标 IP 归属国家/地区代码筛选（如 CN/US/JP） */
                 destination_country?: string;
+                /** @description 按来源 IP 归属 ASN 筛选（如 AS4134 或 4134） */
+                source_asn?: string;
+                /** @description 按目标 IP 归属 ASN 筛选（如 AS13335 或 13335） */
+                destination_asn?: string;
             };
             header?: never;
             path?: never;
@@ -7946,6 +8157,317 @@ export interface operations {
             };
             /** @description Error */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__settings_audit_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 审计策略与同步状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficAuditPolicyView"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__settings_audit_policy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrafficAuditPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description 更新后的审计策略与下发任务回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficAuditPolicyView"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__traffic_connections_block: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrafficQuickBlockInput"];
+            };
+        };
+        responses: {
+            /** @description 一键封禁结果与下发任务回执 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficQuickBlockResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__tools_protocol_keygen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProtocolKeygenInput"];
+            };
+        };
+        responses: {
+            /** @description 生成的密钥结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProtocolKeygenResult"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    get__protocol_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 模板列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProtocolTemplateListResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__protocol_templates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveProtocolTemplateInput"];
+            };
+        };
+        responses: {
+            /** @description 已保存的模板 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProtocolTemplateSaveResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete__protocol_templates_id: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 删除结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteProtocolTemplateResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

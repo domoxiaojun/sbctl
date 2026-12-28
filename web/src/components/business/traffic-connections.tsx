@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Tag } from 'antd'
-import { ArrowUpRight, Download, Filter, Globe, Search, ShieldAlert } from 'lucide-react'
+import { ArrowUpRight, Download, Filter, Globe, Search, ShieldAlert, ShieldBan } from 'lucide-react'
 import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -16,6 +16,7 @@ import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, geoLoadLabel, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { SortableTh, SortButton } from './sortable-header'
+import { QuickBlockTrigger, TrafficAuditPolicyModal } from './traffic-audit-policy-modal'
 import type { ConnectionBarPoint } from './analysis-chart'
 
 const ConnectionBarChart = lazy(() => import('./analysis-chart').then(m => ({ default: m.ConnectionBarChart })))
@@ -150,6 +151,7 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
           <span className="text-muted-foreground">未记录目标</span>
         )}
         {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+        {!blocked && <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />}
       </div>
       {targetMeta && <small className="block break-all text-muted-foreground">{targetMeta}</small>}
       {row.destination_geo ? (
@@ -347,7 +349,7 @@ function MultiDimAuditMatrix({
   report: Schema['TrafficConnectionReport']
   onFilter: (patch: TrafficFilters) => void
 }) {
-  const [geoSide, setGeoSide] = useState<'source_countries' | 'destination_countries'>('destination_countries')
+  const [geoSide, setGeoSide] = useState<'source_countries' | 'destination_countries' | 'destination_asns'>('destination_countries')
   const insights = report.audit_insights
   const tcpBytes = BigInt(insights?.tcp_bytes ?? '0')
   const udpBytes = BigInt(insights?.udp_bytes ?? '0')
@@ -461,21 +463,28 @@ function MultiDimAuditMatrix({
 
       <div className="rounded-md border bg-muted/15 p-3 space-y-2 text-xs">
         <div className="flex items-center justify-between gap-2">
-          <span className="inline-flex items-center gap-1 font-medium text-foreground"><Globe size={13} className="text-primary" />地理分布</span>
+          <span className="inline-flex items-center gap-1 font-medium text-foreground"><Globe size={13} className="text-primary" />地理分布 & ASN</span>
           <div className="inline-flex rounded border bg-background p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setGeoSide('destination_countries')}
               className={`rounded px-1.5 py-0.5 ${geoSide === 'destination_countries' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground'}`}
             >
-              目标
+              目标国
             </button>
             <button
               type="button"
               onClick={() => setGeoSide('source_countries')}
               className={`rounded px-1.5 py-0.5 ${geoSide === 'source_countries' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground'}`}
             >
-              来源
+              来源国
+            </button>
+            <button
+              type="button"
+              onClick={() => setGeoSide('destination_asns')}
+              className={`rounded px-1.5 py-0.5 ${geoSide === 'destination_asns' ? 'bg-primary/15 text-primary font-medium' : 'text-muted-foreground'}`}
+            >
+              目标 ASN
             </button>
           </div>
         </div>
@@ -484,12 +493,16 @@ function MultiDimAuditMatrix({
             {countries.slice(0, 4).map(row => {
               const tot = BigInt(totalBytes(row))
               const pct = sharePercent(tot, countryTotal)
-              const filterKey = geoSide === 'source_countries' ? 'conn_source_country' : 'conn_destination_country'
+              const filterKey = geoSide === 'source_countries'
+                ? 'conn_source_country'
+                : geoSide === 'destination_asns'
+                  ? 'conn_destination_asn'
+                  : 'conn_destination_country'
               return (
                 <li key={row.name}>
                   <button type="button" className="w-full text-left hover:text-primary" onClick={() => onFilter({ [filterKey]: row.name })}>
                     <div className="flex items-center justify-between gap-2 tabular-nums">
-                      <span className="truncate font-medium">{row.label || row.name} <code className="text-[10px] text-muted-foreground">{row.name}</code></span>
+                      <span className="truncate font-medium">{row.label || row.name} {geoSide !== 'destination_asns' && <code className="text-[10px] text-muted-foreground">{row.name}</code>}</span>
                       <span className="text-muted-foreground shrink-0">{formatBytes(tot.toString())} ({pct}%)</span>
                     </div>
                     <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted">
@@ -500,7 +513,7 @@ function MultiDimAuditMatrix({
               )
             })}
           </ul>
-        ) : <p className="text-muted-foreground">未命中离线 IP 库地理分布（可在「系统与安全 → 运行状态」核对离线 IP 库）。</p>}
+        ) : <p className="text-muted-foreground">{geoSide === 'destination_asns' ? '未命中 ASN 分布（请在「系统与安全 → 运行状态」拉取高精度 ASN 库）。' : '未命中离线 IP 库地理分布（可在「系统与安全 → 运行状态」核对离线 IP 库）。'}</p>}
       </div>
     </section>
   )
@@ -522,6 +535,12 @@ function demoConnectionsDetailCsv(report: Schema['TrafficConnectionReport'], nod
 }
 
 export function TrafficConnections({ search, update, nodes = [] }: Props) {
+  const [auditPolicyOpen, setAuditPolicyOpen] = useState(false)
+  const auditPolicyQuery = useQuery({
+    queryKey: ['audit-policy'],
+    queryFn: ({ signal }) => api.auditPolicy(signal),
+    staleTime: 60_000,
+  })
   const dimension: Dimension = search.conn_dimension ?? 'source_ips'
   const metric = search.conn_metric ?? 'bytes', page = search.conn_page ?? 1
   const days = search.from && search.to ? (Date.parse(search.to) - Date.parse(search.from)) / 86_400_000 + 1 : 1
@@ -644,19 +663,34 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <h2>历史连接与流量审查</h2>
-          <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">已结束连接 · 15 维透视与风险排查</span>
+          <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">已结束连接 · 17 维透视与风险排查</span>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">跨时段长连接会在结束后计入其建立时段；排行、多维透视、趋势与明细共用筛选条件。</p>
       </div>
-      <Button
-        type="button"
-        size="sm"
-        variant="ghost"
-        className="text-xs text-primary"
-        onClick={() => update({ traffic_view: 'ledger' })}
-      >
-        查看分时真实吞吐（用量账本）<ArrowUpRight size={13} />
-      </Button>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="text-xs text-primary"
+          onClick={() => update({ traffic_view: 'ledger' })}
+        >
+          查看分时真实吞吐（用量账本）<ArrowUpRight size={13} />
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="h-8 gap-1.5 text-xs"
+          onClick={() => setAuditPolicyOpen(true)}
+        >
+          <ShieldBan size={13} className="text-primary" />
+          <span>审查封禁规则</span>
+          {(auditPolicyQuery.data?.managed_rules_count ?? 0) > 0 && (
+            <Tag color="blue" className="!m-0 !px-1.5 text-[10px] leading-4">{auditPolicyQuery.data?.managed_rules_count}</Tag>
+          )}
+        </Button>
+      </div>
     </header>
 
     <div className="min-w-0 space-y-4 p-3 sm:p-4">
@@ -963,5 +997,6 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
         </> : <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />}
       </>}
     </div>
+    <TrafficAuditPolicyModal open={auditPolicyOpen} onClose={() => setAuditPolicyOpen(false)} />
   </section>
 }

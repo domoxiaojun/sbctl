@@ -14,6 +14,7 @@ type DemoNotificationState = {
   notify_events: Schema['NotificationEventPreferences']
   digest_hour: number
   digest_timezone: string
+  telegram_bot_enabled?: boolean
   last_digest_at: string | null
   subscription_naming: 'node_id' | 'node_name'
   subscription_rule_preset: 'balanced' | 'global' | 'minimal'
@@ -254,6 +255,56 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     updated_at: new Date(now() - 3600_000).toISOString(),
   }
   syncDemoFailoverFlags()
+  let demoAuditPolicy: Schema['TrafficAuditPolicy'] = {
+    block_bittorrent: true,
+    block_smtp: true,
+    block_private_ip: false,
+    block_sensitive_ports: false,
+    blocked_domains: [],
+    blocked_domain_suffixes: ['ads.example.test'],
+    blocked_ip_cidrs: [],
+    blocked_ports: [],
+    alert_blocked_threshold: 50,
+    updated_at: new Date(now() - 1800_000).toISOString(),
+  }
+  const demoCustomTemplates: Schema['ProtocolTemplate'][] = []
+  const demoBuiltInTemplates: Schema['ProtocolTemplate'][] = [
+    {
+      id: 'builtin-vless-reality', name: 'VLESS + Vision + Reality（免证书主力）', category: 'inbound', protocol: 'vless',
+      description: '无需域名证书，强伪装抗主动探测，适合作为主节点 TCP 入口。', built_in: true,
+      config: { type: 'vless', tag: 'vless-reality-in', listen: '::', listen_port: 443, users: [{ name: 'default', uuid: '<UUID>', flow: 'xtls-rprx-vision' }], tls: { enabled: true, server_name: 'www.microsoft.com', reality: { enabled: true, handshake: { server: 'www.microsoft.com', server_port: 443 }, private_key: '<REALITY_PRIVATE_KEY>', short_id: ['<REALITY_SHORT_ID>'] } } },
+    },
+    {
+      id: 'builtin-hysteria2-acme', name: 'Hysteria2（QUIC 高吞吐 · 原生 ACME）', category: 'inbound', protocol: 'hysteria2',
+      description: 'UDP/QUIC 拥塞控制，弱网高丢包链路加速首选。', built_in: true,
+      config: { type: 'hysteria2', tag: 'hy2-in', listen: '::', listen_port: 8443, up_mbps: 100, down_mbps: 100, users: [{ name: 'default', password: '<PASSWORD>' }], tls: { enabled: true, server_name: 'example.com', acme: { domain: ['example.com'], data_directory: '/etc/sing-box/acme' } } },
+    },
+    {
+      id: 'builtin-outbound-socks5', name: 'SOCKS5 住宅代理落地出站', category: 'outbound', protocol: 'socks',
+      description: '将 AI / 流媒体等敏感流量转发至独立住宅 SOCKS5 落地出口。', built_in: true,
+      config: { type: 'socks', tag: 'residential-socks-out', server: '127.0.0.1', server_port: 1080, version: '5', username: '<USERNAME>', password: '<PASSWORD>' },
+    },
+    {
+      id: 'builtin-outbound-wireguard', name: 'WireGuard / WARP 落地出站', category: 'outbound', protocol: 'wireguard',
+      description: '通过 WireGuard 或 Cloudflare WARP 隧道清洗出口 IP。', built_in: true,
+      config: { type: 'wireguard', tag: 'warp-out', server: 'engage.cloudflareclient.com', server_port: 2408, local_address: ['172.16.0.2/32'], private_key: '<WG_PRIVATE_KEY>', peer_public_key: '<WG_PEER_PUBLIC_KEY>', mtu: 1280 },
+    },
+  ]
+  const demoAuditPolicyView = (): Schema['TrafficAuditPolicyView'] => {
+    const count = (demoAuditPolicy.block_bittorrent ? 1 : 0) + (demoAuditPolicy.block_private_ip ? 1 : 0) +
+      ((demoAuditPolicy.block_smtp || demoAuditPolicy.block_sensitive_ports || demoAuditPolicy.blocked_ports.length > 0) ? 1 : 0) +
+      (demoAuditPolicy.blocked_domains.length > 0 ? 1 : 0) + (demoAuditPolicy.blocked_domain_suffixes.length > 0 ? 1 : 0) +
+      (demoAuditPolicy.blocked_ip_cidrs.length > 0 ? 1 : 0)
+    return {
+      policy: demoAuditPolicy,
+      managed_rules_count: count,
+      policy_hash: 'demo-audit-' + count,
+      nodes: state.nodes.filter(n => n.enabled !== false).map(n => ({
+        node_id: n.id, node_name: n.name, online: n.status === 'online', has_snapshot: true,
+        sync_state: 'synced' as const, applied_at: demoAuditPolicy.updated_at ?? null,
+      })),
+    }
+  }
   const demoIpGeoStatus = (): Schema['IPGeoSettingsStatus'] => ({
     enabled: true,
     world: { status: 'ready', configured: true, database_date: '2026-12-25', database_type: 'GeoLite2-City', precision: 'high', managed: true, file_size_bytes: 50331648 },
@@ -329,6 +380,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       notify_events: n.notify_events ?? { alerts: true, failover: true, backups: true, upgrades: true, digest: false },
       digest_hour: n.digest_hour ?? 9,
       digest_timezone: n.digest_timezone || 'Asia/Shanghai',
+      telegram_bot_enabled: Boolean(n.telegram_bot_enabled),
       last_digest_at: n.last_digest_at ?? null,
       subscription_naming: n.subscription_naming,
       subscription_rule_preset: n.subscription_rule_preset,
@@ -341,8 +393,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -448,7 +500,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     const managed = await nodeManagement(nodeRequest, p)
     if (managed) { save(); return managed }
     const key = req.headers.get('Idempotency-Key')
-    if (method === 'POST' && !p.endsWith('/grants/preview') && !key) return fail('KEY_REQUIRED', '缺少请求标识。')
+    if (method === 'POST' && !p.endsWith('/grants/preview') && !p.endsWith('/tools/protocol-keygen') && !key) return fail('KEY_REQUIRED', '缺少请求标识。')
     const signature = JSON.stringify({ method, path: p, body })
     if(key && state.managementRequests?.[key]){const previous=state.managementRequests[key];return previous.signature===signature ? json(previous.result, previous.status ?? 200) : fail('HASH_CONFLICT','请求标识对应其他内容',409)}
     if (key && state.requests[key]) return state.requests[key].signature === signature ? json({ operation_id: state.requests[key].operation_id }, 202) : fail('HASH_CONFLICT', '同一请求标识不能用于不同操作。', 409)
@@ -521,7 +573,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.25.0',
+        version: '0.26.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -559,8 +611,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.25.0',
-        latest_version: '0.25.0',
+        current_version: '0.26.0',
+        latest_version: '0.26.0',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
         published_at: new Date(now() - 7200_000).toISOString(),
@@ -588,7 +640,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -747,7 +799,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -840,6 +892,9 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       if (typeof body?.digest_timezone === 'string' && body.digest_timezone.trim()) {
         next.digest_timezone = body.digest_timezone.trim()
+      }
+      if (typeof body?.telegram_bot_enabled === 'boolean') {
+        next.telegram_bot_enabled = body.telegram_bot_enabled
       }
       if (typeof body?.enabled === 'boolean') next.enabled = body.enabled
       else if (body?.clear_url) next.enabled = false
@@ -1021,6 +1076,90 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const result: Schema['ClearNodeFailoverResult'] = { node_id: id, cleared: had, refreshed_users: refreshed }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
+    if (p === '/settings/audit-policy' && method === 'GET') {
+      return json(demoAuditPolicyView())
+    }
+    if (p === '/settings/audit-policy' && method === 'POST') {
+      const next: Schema['TrafficAuditPolicy'] = {
+        ...demoAuditPolicy,
+        ...(typeof body?.block_bittorrent === 'boolean' ? { block_bittorrent: body.block_bittorrent } : {}),
+        ...(typeof body?.block_smtp === 'boolean' ? { block_smtp: body.block_smtp } : {}),
+        ...(typeof body?.block_private_ip === 'boolean' ? { block_private_ip: body.block_private_ip } : {}),
+        ...(typeof body?.block_sensitive_ports === 'boolean' ? { block_sensitive_ports: body.block_sensitive_ports } : {}),
+        ...(Array.isArray(body?.blocked_domains) ? { blocked_domains: body.blocked_domains.map(String) } : {}),
+        ...(Array.isArray(body?.blocked_domain_suffixes) ? { blocked_domain_suffixes: body.blocked_domain_suffixes.map(String) } : {}),
+        ...(Array.isArray(body?.blocked_ip_cidrs) ? { blocked_ip_cidrs: body.blocked_ip_cidrs.map(String) } : {}),
+        ...(Array.isArray(body?.blocked_ports) ? { blocked_ports: body.blocked_ports.map(Number) } : {}),
+        ...(typeof body?.alert_blocked_threshold === 'number' ? { alert_blocked_threshold: body.alert_blocked_threshold } : {}),
+        updated_at: new Date(now()).toISOString(),
+      }
+      demoAuditPolicy = next
+      const scope = String(body?.apply_scope ?? '')
+      const submitted: Schema['TrafficAuditJobReceipt'][] = scope === 'all'
+        ? state.nodes.filter(n => n.enabled !== false).map(n => ({ node_id: n.id, job_id: `job-audit-${n.id}`, status: 'queued' as const, message: `已提交路由封禁规则热更新至节点 ${n.name}` }))
+        : []
+      pushDemoAudit('admin', 'update_audit_policy', 'controller', '更新全局流量审计封禁策略（演示模式）')
+      const result: Schema['TrafficAuditPolicyView'] = { ...demoAuditPolicyView(), submitted_jobs: submitted }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/traffic/connections/block' && method === 'POST') {
+      const kind = String(body?.kind ?? '')
+      const val = String(body?.value ?? '').trim()
+      if (!val) return fail('INVALID_REQUEST', '封禁目标不能为空', 422)
+      if (kind === 'domain' && !demoAuditPolicy.blocked_domains.includes(val)) demoAuditPolicy = { ...demoAuditPolicy, blocked_domains: [...demoAuditPolicy.blocked_domains, val] }
+      if (kind === 'domain_suffix' && !demoAuditPolicy.blocked_domain_suffixes.includes(val)) demoAuditPolicy = { ...demoAuditPolicy, blocked_domain_suffixes: [...demoAuditPolicy.blocked_domain_suffixes, val] }
+      if (kind === 'ip_cidr' && !demoAuditPolicy.blocked_ip_cidrs.includes(val)) demoAuditPolicy = { ...demoAuditPolicy, blocked_ip_cidrs: [...demoAuditPolicy.blocked_ip_cidrs, val] }
+      if (kind === 'port' && !demoAuditPolicy.blocked_ports.includes(Number(val))) demoAuditPolicy = { ...demoAuditPolicy, blocked_ports: [...demoAuditPolicy.blocked_ports, Number(val)] }
+      demoAuditPolicy.updated_at = new Date(now()).toISOString()
+      const scope = String(body?.scope ?? 'all')
+      const targetNodes = scope === 'node' ? state.nodes.filter(n => n.id === body?.node_id) : scope === 'all' ? state.nodes.filter(n => n.enabled !== false) : []
+      const submitted: Schema['TrafficAuditJobReceipt'][] = targetNodes.map(n => ({ node_id: n.id, job_id: `job-blk-${n.id}`, status: 'queued' as const, message: `已下发至节点 ${n.name}` }))
+      pushDemoAudit('admin', 'quick_block_traffic', 'controller', `流量审查一键封禁 ${kind}=${val}（演示模式）`)
+      const result: Schema['TrafficQuickBlockResponse'] = { ...demoAuditPolicyView(), submitted_jobs: submitted, blocked_kind: kind, blocked_value: val }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (p === '/tools/protocol-keygen' && method === 'POST') {
+      const kind = String(body?.kind ?? 'reality')
+      const randB64 = (n: number, urlSafe: boolean) => {
+        const bytes = crypto.getRandomValues(new Uint8Array(n))
+        const raw = btoa(String.fromCharCode(...bytes))
+        return urlSafe ? raw.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '') : raw
+      }
+      if (kind === 'reality') {
+        const shortId = Array.from(crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join('')
+        return json({ kind, private_key: randB64(32, true), public_key: randB64(32, true), short_id: shortId, uuid: crypto.randomUUID() })
+      }
+      if (kind === 'wireguard') return json({ kind, private_key: randB64(32, false), public_key: randB64(32, false) })
+      if (kind === 'ss2022_128') return json({ kind, password: randB64(16, false) })
+      if (kind === 'ss2022_256') return json({ kind, password: randB64(32, false) })
+      if (kind === 'uuid') return json({ kind, uuid: crypto.randomUUID() })
+      return json({ kind: 'password', password: randB64(18, true) })
+    }
+    if (p === '/protocol-templates' && method === 'GET') {
+      return json({ items: [...demoBuiltInTemplates, ...demoCustomTemplates] })
+    }
+    if (p === '/protocol-templates' && method === 'POST') {
+      const item: Schema['ProtocolTemplate'] = {
+        id: `tpl-${Date.now()}`,
+        name: String(body?.name ?? '自定义模板'),
+        category: (body?.category === 'outbound' ? 'outbound' : 'inbound'),
+        protocol: String(body?.protocol ?? 'vless'),
+        description: String(body?.description ?? ''),
+        config: (body?.config as Record<string, unknown>) ?? {},
+        built_in: false,
+        created_at: new Date(now()).toISOString(),
+      }
+      demoCustomTemplates.unshift(item)
+      const result: Schema['ProtocolTemplateSaveResponse'] = { item }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
+    }
+    if (method === 'DELETE' && /^\/protocol-templates\/[^/]+$/.test(p)) {
+      const id = decodeURIComponent(p.split('/')[2])
+      const idx = demoCustomTemplates.findIndex(t => t.id === id)
+      if (idx < 0) return fail('NOT_FOUND', '指定的自定义模板不存在', 404)
+      demoCustomTemplates.splice(idx, 1)
+      return json({ id, deleted: true })
+    }
     if (p === '/settings/ip-geo' && method === 'GET') {
       return json(demoIpGeoStatus())
     }
@@ -1087,7 +1226,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.25.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)

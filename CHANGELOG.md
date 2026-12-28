@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-28
+
+### Added
+- **流量审查「发现 → 封禁处置」闭环与 ASN/运营商维度透视（17 维）**：
+  - `GET /api/v1/traffic/connections` 聚合与筛选引擎新增 `source_asns` / `destination_asns` 两个维度及 `source_asn` / `destination_asn` 下钻筛选参数（共 17 维）；多维结构透视地理卡片升级为 **目标国 / 来源国 / 目标 ASN** 三切视图，一眼洞察去往 Cloudflare、Google、AWS、Hetzner、国内运营商的流量占比。
+  - 新增全局流量审计封禁策略接口 `GET/POST /api/v1/settings/audit-policy` 与审查行一键封禁接口 `POST /api/v1/traffic/connections/block`：内置一键防滥用模板（拦 BT/P2P、拦 SMTP 25/465/587 防垃圾邮件、拦私网回环防 SSRF、拦高危端口）及自定义域名/主域后缀/IP CIDR/端口黑名单，智能插入各节点 `route.rules` 的 `sniff`/`hijack-dns` 之后并保留自定义分流规则，通过 `sing-box check` 预检热生效；后台 `Worker` 支持配置 1 小时拦截激增自动告警并推送 Telegram。
+  - 实时活跃连接与历史连接明细每行新增「屏蔽」快捷菜单，支持一键全网或单节点屏蔽域名、主域后缀、目标 IP 或端口。
+- **Telegram 双向运维机器人（纯 Go 长轮询 · 免开公网端口）**：
+  - `NotificationSettings` 新增 `telegram_bot_enabled` 开关，后台 `Worker` 通过 `getUpdates` 长轮询实时响应运维指令，严格校验仅放行已绑定 `chat_id` 并跳过重启前历史积压消息。
+  - 支持 `/status`（舰队在线率、实时速率、活跃连接、告警与高精 IP 库状态）、`/nodes`（各节点健康与延迟）、`/users`（活跃用户与用量 Top 5）、`/alerts`、`/ackall`（一键确认全部告警）、`/probe`（手机触发全节点即时延迟巡检）、`/backup`（远程创建双库快照并联动异地推送）、`/ip <地址>`（直接调用主控四槽高精度离线库查询归属地与 ASN）。
+- **s-ui 风格一体化协议 / 用户 / 中转落地出站工作台（sbctl 原生视觉风格）**：
+  - 新增真实加密密钥生成接口 `POST /api/v1/tools/protocol-keygen`（纯 Go `crypto/ecdh.X25519()` 真实派生 Reality / WireGuard 公私钥对、ShortID、SS2022 16B/32B PSK 与 UUID）及协议/出站模板库 `GET/POST /api/v1/protocol-templates`、`DELETE /api/v1/protocol-templates/{id}`（内置 6 套精选入站与落地模板，支持自定义保存复用）。
+  - 节点协议「管理协议授权用户」弹窗新增「现场新建用户并直接绑定」内联表单，免切页面在协议下直接加用户并自动下发凭据与订阅；「新增协议入口」自动推荐不冲突空闲端口与标签，并在「从零生成」模式接入真实 X25519 公私钥与模板库。
+  - 节点可视化分流编辑器升级内置「新建中转 / 落地出站」构建器，支持直接下拉选择本面板其他托管节点一键生成中转落地出站（含链式 `detour`）或构建 SOCKS5 / HTTP / WireGuard (WARP) / VLESS Reality / SS2022 / Hysteria2 外部落地并保存至模板库。
+
 ## [0.25.0] - 2026-12-28
 
 ### Added

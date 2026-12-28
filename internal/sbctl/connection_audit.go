@@ -323,6 +323,76 @@ func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank 
 	return out
 }
 
+func asnBucketForIP(geo *connectionGeo, raw string) (code, label string) {
+	if geo == nil {
+		return "", ""
+	}
+	addr := connectionIP(raw)
+	if !publicGeoIP(addr) {
+		return "", ""
+	}
+	loc := geo.lookupLocation(addr.String())
+	if loc.asn == 0 {
+		return "", ""
+	}
+	code = fmt.Sprintf("AS%d", loc.asn)
+	if loc.asOrg != "" {
+		return code, code + " " + loc.asOrg
+	}
+	if loc.isp != "" {
+		return code, code + " " + loc.isp
+	}
+	return code, code
+}
+
+func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank string) []M {
+	if len(ipGroups) == 0 || geo == nil {
+		return []M{}
+	}
+	type asnAgg struct {
+		group connectionGroup
+		label string
+	}
+	byCode := map[string]*asnAgg{}
+	for _, g := range ipGroups {
+		code, label := asnBucketForIP(geo, g.name)
+		if code == "" {
+			continue
+		}
+		cur := byCode[code]
+		if cur == nil {
+			cur = &asnAgg{
+				group: connectionGroup{name: code, up: new(big.Int), down: new(big.Int), total: new(big.Int)},
+				label: label,
+			}
+			byCode[code] = cur
+		}
+		cur.group.count += g.count
+		cur.group.up.Add(cur.group.up, g.up)
+		cur.group.down.Add(cur.group.down, g.down)
+		cur.group.total.Add(cur.group.total, g.total)
+	}
+	list := make([]*asnAgg, 0, len(byCode))
+	for _, agg := range byCode {
+		list = append(list, agg)
+	}
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].group.better(list[j].group, rank)
+	})
+	if len(list) > 20 {
+		list = list[:20]
+	}
+	out := make([]M, 0, len(list))
+	for _, agg := range list {
+		item := agg.group.item()
+		if agg.label != "" {
+			item["label"] = agg.label
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, result M, summary M) {
 	rows := d.Rows("SELECT *"+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
 	geoCache := map[string][2]string{}
@@ -334,6 +404,15 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		geoCache[raw] = [2]string{code, label}
 		return code, label
 	}
+	asnCache := map[string][2]string{}
+	lookupASN := func(raw string) (string, string) {
+		if cached, ok := asnCache[raw]; ok {
+			return cached[0], cached[1]
+		}
+		code, label := asnBucketForIP(geo, raw)
+		asnCache[raw] = [2]string{code, label}
+		return code, label
+	}
 
 	var matched []M
 	var total int64
@@ -342,8 +421,9 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	trendAcc := map[string]*connectionGroup{}
 	dimAcc := map[string]map[string]*connectionGroup{}
 	countryLabels := map[string]string{}
+	asnLabels := map[string]string{}
 	if len(f.dimensions) > 0 {
-		for _, extraDim := range []string{"outbound_types", "destination_ports", "source_countries", "destination_countries"} {
+		for _, extraDim := range []string{"outbound_types", "destination_ports", "source_countries", "destination_countries", "source_asns", "destination_asns"} {
 			if !slices.Contains(f.dimensions, extraDim) {
 				f.dimensions = append(f.dimensions, extraDim)
 				summary[extraDim] = []M{}
@@ -384,10 +464,18 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		}
 		srcCode, srcLabel := lookupBucket(srcIP)
 		dstCode, dstLabel := lookupBucket(dstIP)
+		srcASN, srcASNLabel := lookupASN(srcIP)
+		dstASN, dstASNLabel := lookupASN(dstIP)
 		if f.sourceCountry != "" && srcCode != f.sourceCountry {
 			continue
 		}
 		if f.destinationCountry != "" && dstCode != f.destinationCountry {
+			continue
+		}
+		if f.sourceASN != "" && srcASN != f.sourceASN {
+			continue
+		}
+		if f.destinationASN != "" && dstASN != f.destinationASN {
 			continue
 		}
 		if srcCode != "" && srcLabel != "" {
@@ -395,6 +483,12 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		}
 		if dstCode != "" && dstLabel != "" {
 			countryLabels[dstCode] = dstLabel
+		}
+		if srcASN != "" && srcASNLabel != "" {
+			asnLabels[srcASN] = srcASNLabel
+		}
+		if dstASN != "" && dstASNLabel != "" {
+			asnLabels[dstASN] = dstASNLabel
 		}
 
 		matched = append(matched, r)
@@ -430,6 +524,10 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 				addGroup(dimAcc[dim], srcCode, up, down)
 			case "destination_countries":
 				addGroup(dimAcc[dim], dstCode, up, down)
+			case "source_asns":
+				addGroup(dimAcc[dim], srcASN, up, down)
+			case "destination_asns":
+				addGroup(dimAcc[dim], dstASN, up, down)
 			case "ip_versions":
 				if dip := str(r["destination_ip"]); dip != "" {
 					if strings.Contains(dip, ":") {
@@ -489,6 +587,8 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 			entry := g.item()
 			if (dim == "source_countries" || dim == "destination_countries") && countryLabels[g.name] != "" {
 				entry["label"] = countryLabels[g.name]
+			} else if (dim == "source_asns" || dim == "destination_asns") && asnLabels[g.name] != "" {
+				entry["label"] = asnLabels[g.name]
 			}
 			items = append(items, entry)
 		}
@@ -595,7 +695,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	var rows []M
 	if exists(v.Settings.TrafficDB) {
 		readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
-			if f.sourceCountry != "" || f.destinationCountry != "" {
+			if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
 				all := d.Rows("SELECT *"+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
 				for _, r := range all {
 					src := str(r["source_ip"])
@@ -615,6 +715,18 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 					if f.destinationCountry != "" {
 						c, _ := countryBucketForIP(geo, dst)
 						if c != f.destinationCountry {
+							continue
+						}
+					}
+					if f.sourceASN != "" {
+						a, _ := asnBucketForIP(geo, src)
+						if a != f.sourceASN {
+							continue
+						}
+					}
+					if f.destinationASN != "" {
+						a, _ := asnBucketForIP(geo, dst)
+						if a != f.destinationASN {
 							continue
 						}
 					}

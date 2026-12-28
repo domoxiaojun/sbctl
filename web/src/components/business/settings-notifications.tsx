@@ -44,6 +44,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const [clearSecret, setClearSecret] = useState(false)
   const [events, setEvents] = useState<Schema['NotificationEventPreferences']>(data.notify_events ?? DEFAULT_EVENTS)
   const [digestHour, setDigestHour] = useState<number>(data.digest_hour ?? 9)
+  const [telegramBotEnabled, setTelegramBotEnabled] = useState<boolean>(data.telegram_bot_enabled ?? false)
   const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
   const [rulePreset, setRulePreset] = useState<RulePreset>(data.subscription_rule_preset ?? 'balanced')
   const [nodeOrder, setNodeOrder] = useState<NodeOrder>(data.subscription_node_order ?? 'default')
@@ -60,6 +61,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       ...(clearSecret ? { clear_secret: true } : secretInput ? { secret: secretInput } : {}),
       notify_events: events,
       digest_hour: digestHour,
+      telegram_bot_enabled: telegramBotEnabled,
       subscription_naming: naming,
       subscription_rule_preset: rulePreset,
       subscription_node_order: nodeOrder,
@@ -76,6 +78,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       setChatId(saved.chat_id)
       setEvents(saved.notify_events ?? DEFAULT_EVENTS)
       setDigestHour(saved.digest_hour ?? 9)
+      setTelegramBotEnabled(saved.telegram_bot_enabled ?? false)
       setNaming(saved.subscription_naming)
       setRulePreset(saved.subscription_rule_preset ?? 'balanced')
       setNodeOrder(saved.subscription_node_order ?? 'default')
@@ -210,6 +213,29 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
               value={chatId}
               onChange={e => { setChatId(e.target.value); setSaveNotice('') }}
             />
+          </div>
+        )}
+
+        {format === 'telegram' && (
+          <div className="rounded-lg border bg-muted/15 p-3.5 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-foreground">Telegram 双向运维机器人（长轮询）</div>
+                <p className="text-[11px] text-muted-foreground">免开放任何公网端口，严格仅响应上方已绑定的 Chat ID 指令。</p>
+              </div>
+              <Switch
+                size="small"
+                aria-label="启用 Telegram 双向运维机器人"
+                checked={telegramBotEnabled}
+                disabled={busy || !enabled}
+                onChange={checked => { setTelegramBotEnabled(checked); setSaveNotice('') }}
+              />
+            </div>
+            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
+              {['/status', '/nodes', '/users', '/alerts', '/ackall', '/probe', '/backup', '/ip <地址>'].map(c => (
+                <Tag key={c} className="!m-0 font-mono text-[10px]">{c}</Tag>
+              ))}
+            </div>
           </div>
         )}
 

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, Modal, Space, Tag } from 'antd'
-import { Search, UserPlus } from 'lucide-react'
+import { Alert, Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, InputNumber, Modal, Space, Tag } from 'antd'
+import { Plus, Search, UserPlus } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Node, Schema, User } from '@/api/types'
 import { toast } from '@/lib/toast'
@@ -36,6 +36,39 @@ export function InboundUsersModal({
   const [searchText, setSearchText] = useState('')
   const [reason, setReason] = useState('')
   const [idemKey, setIdemKey] = useState(() => crypto.randomUUID())
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [quickName, setQuickName] = useState('')
+  const [quickQuotaGb, setQuickQuotaGb] = useState<number | null>(null)
+  const [quickNote, setQuickNote] = useState('')
+  const [createdBanner, setCreatedBanner] = useState<{ name: string; opId: string } | null>(null)
+
+  const quickCreateMutation = useMutation({
+    mutationFn: () => {
+      const quotaBytes = quickQuotaGb && quickQuotaGb > 0 ? String(Math.round(quickQuotaGb * 1024 * 1024 * 1024)) : '0'
+      return api.createUser({
+        display_name: quickName.trim(),
+        note: quickNote.trim() || `从协议 ${item!.tag} 快捷创建`,
+        group_ids: [],
+        endpoints: [{ node_id: node.id, inbound_id: item!.inbound_id! }],
+        quota_limit_bytes: quotaBytes,
+      }, crypto.randomUUID())
+    },
+    onSuccess: async res => {
+      const name = quickName.trim()
+      setCreatedBanner({ name, opId: res.operation_id })
+      setQuickName('')
+      setQuickQuotaGb(null)
+      setQuickNote('')
+      setQuickOpen(false)
+      toast.success(`已新建用户「${name}」并直接授权至协议 ${item!.tag}`)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['users'] }),
+        client.invalidateQueries({ queryKey: ['node-config', node.id] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+      ])
+    },
+    onError: err => toast.error(err.message),
+  })
 
   const usersQuery = useQuery({
     queryKey: ['users', 'all-for-inbound'],
@@ -193,6 +226,78 @@ export function InboundUsersModal({
 
         {node.enabled === false && (
           <Alert type="warning" showIcon title="该节点已暂停，请先恢复启用节点再管理协议用户。" />
+        )}
+
+        {createdBanner && (
+          <Alert
+            type="success"
+            showIcon
+            closable={{ onClose: () => setCreatedBanner(null) }}
+            title={`已直接新建用户「${createdBanner.name}」并绑定到当前协议，正在自动下发凭据与生成订阅`}
+            description="可在「用户与授权」查看该用户的独立订阅链接与自助门户二维码。"
+          />
+        )}
+
+        {item.inbound_id && node.enabled !== false && (
+          <div className="rounded-lg border bg-muted/15 p-3 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-medium text-foreground">直接在当前协议下新建用户（免切页面）</span>
+              <AntButton
+                size="small"
+                type={quickOpen ? 'default' : 'primary'}
+                ghost={!quickOpen}
+                icon={<Plus size={12} />}
+                onClick={() => setQuickOpen(v => !v)}
+              >
+                {quickOpen ? '收起新建' : '现场新建用户'}
+              </AntButton>
+            </div>
+            {quickOpen && (
+              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px_minmax(0,1fr)_auto] items-end pt-1">
+                <div>
+                  <div className="mb-1 text-[11px] text-muted-foreground">用户名</div>
+                  <AntInput
+                    size="small"
+                    placeholder="例如：alice-hk"
+                    value={quickName}
+                    onChange={e => setQuickName(e.target.value)}
+                    aria-label="快捷新建用户名"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 text-[11px] text-muted-foreground">月配额 (GiB)</div>
+                  <InputNumber
+                    size="small"
+                    min={0}
+                    max={102400}
+                    style={{ width: '100%' }}
+                    placeholder="不限"
+                    value={quickQuotaGb}
+                    onChange={v => setQuickQuotaGb(v === null ? null : Number(v))}
+                    aria-label="快捷新建月配额"
+                  />
+                </div>
+                <div>
+                  <div className="mb-1 text-[11px] text-muted-foreground">备注（可选）</div>
+                  <AntInput
+                    size="small"
+                    placeholder="可选备注"
+                    value={quickNote}
+                    onChange={e => setQuickNote(e.target.value)}
+                  />
+                </div>
+                <AntButton
+                  size="small"
+                  type="primary"
+                  loading={quickCreateMutation.isPending}
+                  disabled={!quickName.trim()}
+                  onClick={() => quickCreateMutation.mutate()}
+                >
+                  创建并绑定
+                </AntButton>
+              </div>
+            )}
+          </div>
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-2">

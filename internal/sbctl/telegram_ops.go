@@ -34,9 +34,10 @@ type NotificationEventPreferences struct {
 }
 
 type storedNotificationOpsPrefs struct {
-	Events         NotificationEventPreferences `json:"events"`
-	DigestHour     int                          `json:"digest_hour"`
-	DigestTimezone string                       `json:"digest_timezone"`
+	Events             NotificationEventPreferences `json:"events"`
+	DigestHour         int                          `json:"digest_hour"`
+	DigestTimezone     string                       `json:"digest_timezone"`
+	TelegramBotEnabled bool                         `json:"telegram_bot_enabled"`
 }
 
 type storedDigestReceipt struct {
@@ -137,7 +138,10 @@ func (c *Control) deliverNotificationMessage(cfg alertWebhookConfig, title, html
 	var body M
 	switch cfg.Format {
 	case "telegram":
-		text := "<b>" + html.EscapeString(title) + "</b>\n" + htmlBody
+		text := htmlBody
+		if title != "" {
+			text = "<b>" + html.EscapeString(title) + "</b>\n" + htmlBody
+		}
 		body = M{
 			"chat_id":                  cfg.ChatID,
 			"text":                     text,

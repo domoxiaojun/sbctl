@@ -18,7 +18,9 @@ var connectionDimensions = map[string]string{
 	"domains": "domain", "destinations": "destination", "outbounds": "outbound", "outbound_types": "outbound_type",
 	"rules": "rule", "inbounds": "inbound_tag", "protocols": "inbound_type", "networks": "network",
 	"nodes": "node_id", "destination_ips": "destination_ip", "source_ips": "source_ip",
-	"destination_ports": "destination_port", "ip_versions": "", "source_countries": "", "destination_countries": "",
+	"destination_ports": "destination_port", "ip_versions": "",
+	"source_countries": "", "destination_countries": "",
+	"source_asns": "", "destination_asns": "",
 }
 var defaultConnectionDimensions = []string{"domains", "destinations", "outbounds", "rules"}
 
@@ -34,6 +36,8 @@ type connectionQuery struct {
 	args                 []any
 	sourceCountry        string
 	destinationCountry   string
+	sourceASN            string
+	destinationASN       string
 }
 
 func connectionChoice(q url.Values, key, fallback string, allowed ...string) string {
@@ -201,6 +205,24 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 			fail("INVALID_REQUEST", "目标国家/地区代码无效", 422)
 		}
 		f.destinationCountry = val
+	}
+	if val := strings.ToUpper(strings.TrimSpace(q.Get("source_asn"))); val != "" {
+		if !strings.HasPrefix(val, "AS") {
+			val = "AS" + val
+		}
+		if !match(`^AS[0-9]{1,10}$`, val) {
+			fail("INVALID_REQUEST", "来源 ASN 参数无效", 422)
+		}
+		f.sourceASN = val
+	}
+	if val := strings.ToUpper(strings.TrimSpace(q.Get("destination_asn"))); val != "" {
+		if !strings.HasPrefix(val, "AS") {
+			val = "AS" + val
+		}
+		if !match(`^AS[0-9]{1,10}$`, val) {
+			fail("INVALID_REQUEST", "目标 ASN 参数无效", 422)
+		}
+		f.destinationASN = val
 	}
 
 	return f
@@ -737,7 +759,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		result["history_gap"] = len(gapNodes) > 0
 		result["history_gap_nodes"] = gapNodes
 
-		if f.sourceCountry != "" || f.destinationCountry != "" {
+		if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
 			v.trafficConnectionsCountryFiltered(d, f, geo, result, summary)
 			return
 		}
@@ -755,7 +777,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		allDims = append(allDims, f.trend)
 		effectiveDims := append([]string(nil), f.dimensions...)
 		if len(effectiveDims) > 0 {
-			for _, extraDim := range []string{"outbound_types", "destination_ports", "source_countries", "destination_countries"} {
+			for _, extraDim := range []string{"outbound_types", "destination_ports", "source_countries", "destination_countries", "source_asns", "destination_asns"} {
 				if !slices.Contains(effectiveDims, extraDim) {
 					effectiveDims = append(effectiveDims, extraDim)
 					summary[extraDim] = []M{}
@@ -764,6 +786,8 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		}
 		wantSrcCountries := false
 		wantDstCountries := false
+		wantSrcASNs := false
+		wantDstASNs := false
 		for _, dim := range effectiveDims {
 			switch dim {
 			case "source_countries":
@@ -773,6 +797,16 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 				}
 			case "destination_countries":
 				wantDstCountries = true
+				if !slices.Contains(allDims, "destination_ips") {
+					allDims = append(allDims, "destination_ips")
+				}
+			case "source_asns":
+				wantSrcASNs = true
+				if !slices.Contains(allDims, "source_ips") {
+					allDims = append(allDims, "source_ips")
+				}
+			case "destination_asns":
+				wantDstASNs = true
 				if !slices.Contains(allDims, "destination_ips") {
 					allDims = append(allDims, "destination_ips")
 				}
@@ -809,7 +843,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			result["trend"] = trend
 		}
 		for _, dim := range effectiveDims {
-			if dim == "source_countries" || dim == "destination_countries" {
+			if dim == "source_countries" || dim == "destination_countries" || dim == "source_asns" || dim == "destination_asns" {
 				continue
 			}
 			top := make([]connectionGroup, 0, 20)
@@ -837,6 +871,12 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		}
 		if wantDstCountries {
 			summary["destination_countries"] = foldIPGroupsByCountry(geo, grouped["destination_ips"], f.rank)
+		}
+		if wantSrcASNs {
+			summary["source_asns"] = foldIPGroupsByASN(geo, grouped["source_ips"], f.rank)
+		}
+		if wantDstASNs {
+			summary["destination_asns"] = foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank)
 		}
 		if hasUnattributed {
 			for _, g := range grouped["source_ips_unattributed"] {

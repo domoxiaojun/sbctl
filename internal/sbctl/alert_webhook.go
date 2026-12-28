@@ -45,6 +45,7 @@ type NotificationSettingsInput struct {
 	NotifyEvents            *NotificationEventPreferences `json:"notify_events,omitempty"`
 	DigestHour              *int                          `json:"digest_hour,omitempty"`
 	DigestTimezone          string                        `json:"digest_timezone,omitempty"`
+	TelegramBotEnabled      *bool                         `json:"telegram_bot_enabled,omitempty"`
 }
 
 type alertWebhook struct {
@@ -274,6 +275,7 @@ func formatNotificationSettingsView(cfg alertWebhookConfig, source, naming, rule
 		"notify_events":             prefs.Events,
 		"digest_hour":               prefs.DigestHour,
 		"digest_timezone":           prefs.DigestTimezone,
+		"telegram_bot_enabled":      prefs.TelegramBotEnabled,
 		"last_digest_at":            lastDigest,
 		"updated_at":                updatedAt,
 	}
@@ -442,6 +444,9 @@ func (c *Control) SaveNotificationSettings(actor, key string, req NotificationSe
 		}
 		if tz := strings.TrimSpace(req.DigestTimezone); tz != "" {
 			nextPrefs.DigestTimezone = tz
+		}
+		if req.TelegramBotEnabled != nil {
+			nextPrefs.TelegramBotEnabled = *req.TelegramBotEnabled
 		}
 		putMeta(d, notifyPrefsMetaKey, string(canonical(nextPrefs)))
 		if nextNaming != prevNaming || nextRulePreset != prevRulePreset || nextCustomRules != prevCustomRules || nextNodeOrder != prevNodeOrder {
@@ -622,7 +627,7 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 	}
 	// Allowlist fields before they cross the operator-configured delivery boundary.
 	kind := str(event["category"])
-	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade", "controller-ip-geo"}, kind) {
+	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade", "controller-ip-geo", "audit-policy"}, kind) {
 		kind = "other"
 	}
 	severity := str(event["severity"])

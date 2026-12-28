@@ -7,6 +7,8 @@ export const dimensions = {
   destination_ports: { label: '目标端口', field: 'destination_port', key: 'conn_port' },
   source_countries: { label: '来源国家/地区', field: 'source_country', key: 'conn_source_country' },
   destination_countries: { label: '目标国家/地区', field: 'destination_country', key: 'conn_destination_country' },
+  source_asns: { label: '来源 ASN/运营商', field: 'source_asn', key: 'conn_source_asn' },
+  destination_asns: { label: '目标 ASN/运营商', field: 'destination_asn', key: 'conn_destination_asn' },
   networks: { label: '传输层', field: 'network', key: 'conn_network' },
   ip_versions: { label: 'IP 地址族', field: 'ip_version', key: 'conn_ip_version' },
   protocols: { label: '入站协议', field: 'protocol', key: 'protocol' },

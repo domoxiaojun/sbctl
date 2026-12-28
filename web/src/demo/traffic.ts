@@ -224,6 +224,13 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
   const ipVersion = params.get('ip_version') || ''
   const srcCountry = (params.get('source_country') || '').toUpperCase()
   const dstCountry = (params.get('destination_country') || '').toUpperCase()
+  const normAsn = (v: string | null) => {
+    const s = (v || '').trim().toUpperCase()
+    if (!s) return ''
+    return s.startsWith('AS') ? s : `AS${s}`
+  }
+  const srcAsn = normAsn(params.get('source_asn'))
+  const dstAsn = normAsn(params.get('destination_asn'))
 
   const items: Schema['TrafficConnection'][] = []
   for (const [nodeIdx, node] of selected.entries()) for (const [index, inbound] of node.inbounds.filter(i => i.active).slice(0, 4).entries()) {
@@ -250,7 +257,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
       upload_bytes: String(uploadBytes), download_bytes: String(downloadBytes), started_at: new Date(started).toISOString(), closed_at: new Date(started + durationMs).toISOString(),
     }
     const baseMatch = started >= start && started < end && Object.entries(filterDimensions).every(([id, def]) => {
-      if (id === 'ip_versions' || id === 'source_countries' || id === 'destination_countries') return true
+      if (id === 'ip_versions' || id === 'source_countries' || id === 'destination_countries' || id === 'source_asns' || id === 'destination_asns') return true
       const value = params.get(def.field); if (!value) return true
       const observed = String(row[columns[id as keyof typeof columns]] ?? '')
       return params.get('match') === 'exact' || ['node', 'protocol', 'source_ip', 'destination_ip', 'destination_port', 'network', 'outbound_type'].includes(def.field) ? observed === value : observed.includes(value)
@@ -266,6 +273,8 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
     if (ipVersion === 'ipv6' && !ip.includes(':')) continue
     if (srcCountry && (row.source_geo?.country_code ?? '') !== srcCountry) continue
     if (dstCountry && (row.destination_geo?.country_code ?? '') !== dstCountry) continue
+    if (srcAsn && (row.source_geo?.asn ? `AS${row.source_geo.asn}` : '') !== srcAsn) continue
+    if (dstAsn && (row.destination_geo?.asn ? `AS${row.destination_geo.asn}` : '') !== dstAsn) continue
     items.push(row)
   }
 
@@ -275,7 +284,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
     ? []
     : [...new Set([
       ...(rawSummaryBy ?? 'domains,destinations,rules,outbounds').split(','),
-      'outbound_types', 'destination_ports', 'source_countries', 'destination_countries',
+      'outbound_types', 'destination_ports', 'source_countries', 'destination_countries', 'source_asns', 'destination_asns',
     ])]
   const summary: Schema['TrafficConnectionReport']['summary'] = { domains: [], destinations: [], rules: [], outbounds: [] }
   for (const id of requested) {
@@ -293,6 +302,12 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
       } else if (dimension === 'destination_countries') {
         name = item.destination_geo?.country_code ?? ''
         label = item.destination_geo?.country
+      } else if (dimension === 'source_asns') {
+        name = item.source_geo?.asn ? `AS${item.source_geo.asn}` : ''
+        label = name && item.source_geo?.as_org ? `${name} ${item.source_geo.as_org}` : name
+      } else if (dimension === 'destination_asns') {
+        name = item.destination_geo?.asn ? `AS${item.destination_geo.asn}` : ''
+        label = name && item.destination_geo?.as_org ? `${name} ${item.destination_geo.as_org}` : name
       } else {
         name = String(item[columns[dimension as keyof typeof columns]] ?? '')
         if (dimension === 'source_ips') geo = item.source_geo

@@ -551,6 +551,35 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/settings/ip-geo", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.IPGeoSettings())
 	})
+	auth("GET /api/v1/settings/audit-policy", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.TrafficAuditPolicyView())
+	})
+	auth("POST /api/v1/settings/audit-policy", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input TrafficAuditPolicyInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveTrafficAuditPolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("POST /api/v1/traffic/connections/block", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input TrafficQuickBlockInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.QuickBlockTrafficTarget(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("POST /api/v1/tools/protocol-keygen", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input ProtocolKeygenInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.GenerateProtocolKeypair(input))
+	})
+	auth("GET /api/v1/protocol-templates", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.ListProtocolTemplates())
+	})
+	auth("POST /api/v1/protocol-templates", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input SaveProtocolTemplateInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveProtocolTemplate(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
+	auth("DELETE /api/v1/protocol-templates/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.DeleteProtocolTemplate(str(a["admin_id"]), r.PathValue("id")))
+	})
 	auth("POST /api/v1/settings/ip-geo/config", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input IPGeoUpdaterConfigInput
 		decode(requestBody(w, r), &input)

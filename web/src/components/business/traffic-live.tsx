@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { FilterSelect } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
+import { QuickBlockTrigger } from './traffic-audit-policy-modal'
 import { normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
@@ -330,7 +331,10 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                         <div className="mt-0.5 text-[11px] text-muted-foreground">{item.inbound_type || ''}{item.network ? ` · ${item.network.toUpperCase()}` : ''}</div>
                       </td>
                       <td className="py-2 pr-3 max-w-64 break-all">
-                        <div>{item.domain ? <button type="button" className="text-primary hover:underline font-medium text-left" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : '域名未知'}</div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {item.domain ? <button type="button" className="text-primary hover:underline font-medium text-left" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : <span>域名未知</span>}
+                          <QuickBlockTrigger domain={item.domain} destinationIp={dstIp} destinationPort={item.destination_port} nodeId={item.node_id} />
+                        </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
                           <span>目标 IP {dstIp ? <button type="button" className="font-mono text-primary hover:underline" onClick={() => onDrill('destination_ips', dstIp)}>{dstIp}</button> : '未知'}</span>
                           <span>:{item.destination_port ?? '?'}</span>

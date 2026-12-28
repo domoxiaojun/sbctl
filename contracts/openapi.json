@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.25.0",
+    "version": "0.26.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -2455,6 +2455,22 @@
               "type": "string"
             },
             "description": "按目标 IP 归属国家/地区代码筛选（如 CN/US/JP）"
+          },
+          {
+            "name": "source_asn",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按来源 IP 归属 ASN 筛选（如 AS4134 或 4134）"
+          },
+          {
+            "name": "destination_asn",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按目标 IP 归属 ASN 筛选（如 AS13335 或 13335）"
           }
         ],
         "responses": {
@@ -5665,6 +5681,22 @@
               "type": "string"
             },
             "description": "按目标 IP 归属国家/地区代码筛选（如 CN/US/JP）"
+          },
+          {
+            "name": "source_asn",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按来源 IP 归属 ASN 筛选（如 AS4134 或 4134）"
+          },
+          {
+            "name": "destination_asn",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "按目标 IP 归属 ASN 筛选（如 AS13335 或 13335）"
           }
         ],
         "responses": {
@@ -5909,6 +5941,348 @@
             }
           },
           "409": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/settings/audit-policy": {
+      "get": {
+        "operationId": "get__settings_audit_policy",
+        "summary": "读取全局流量审计封禁策略与各节点同步状态",
+        "responses": {
+          "200": {
+            "description": "审计策略与同步状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficAuditPolicyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post__settings_audit_policy",
+        "summary": "更新全局流量审计封禁策略并可选批量热同步至节点",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrafficAuditPolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "更新后的审计策略与下发任务回执",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficAuditPolicyView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/traffic/connections/block": {
+      "post": {
+        "operationId": "post__traffic_connections_block",
+        "summary": "从流量审查或实时连接一键封禁指定域名/IP/端口并热同步节点路由",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrafficQuickBlockInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "一键封禁结果与下发任务回执",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficQuickBlockResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tools/protocol-keygen": {
+      "post": {
+        "operationId": "post__tools_protocol_keygen",
+        "summary": "生成符合 sing-box 标准的真实加密密钥对（Reality X25519 / WireGuard / SS2022 / UUID）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProtocolKeygenInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "生成的密钥结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolKeygenResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/protocol-templates": {
+      "get": {
+        "operationId": "get__protocol_templates",
+        "summary": "列出内置精选与自定义保存的协议/出站模板库",
+        "responses": {
+          "200": {
+            "description": "模板列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolTemplateListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post__protocol_templates",
+        "summary": "保存或更新自定义协议/出站模板",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveProtocolTemplateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "已保存的模板",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProtocolTemplateSaveResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/protocol-templates/{id}": {
+      "delete": {
+        "operationId": "delete__protocol_templates_id",
+        "summary": "删除自定义协议/出站模板",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "删除结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteProtocolTemplateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
             "description": "Error",
             "content": {
               "application/json": {
@@ -9386,6 +9760,18 @@
                 }
               },
               "destination_countries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "source_asns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "destination_asns": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/TrafficConnectionSummary"
@@ -13046,6 +13432,9 @@
               "region",
               "latency"
             ]
+          },
+          "telegram_bot_enabled": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -13136,6 +13525,9 @@
               "region",
               "latency"
             ]
+          },
+          "telegram_bot_enabled": {
+            "type": "boolean"
           }
         },
         "additionalProperties": false
@@ -15145,6 +15537,478 @@
           "status",
           "results",
           "settings"
+        ]
+      },
+      "TrafficAuditPolicy": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "block_bittorrent": {
+            "type": "boolean"
+          },
+          "block_smtp": {
+            "type": "boolean"
+          },
+          "block_private_ip": {
+            "type": "boolean"
+          },
+          "block_sensitive_ports": {
+            "type": "boolean"
+          },
+          "blocked_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_domain_suffixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_ip_cidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_ports": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "alert_blocked_threshold": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "block_bittorrent",
+          "block_smtp",
+          "block_private_ip",
+          "block_sensitive_ports",
+          "blocked_domains",
+          "blocked_domain_suffixes",
+          "blocked_ip_cidrs",
+          "blocked_ports",
+          "alert_blocked_threshold"
+        ]
+      },
+      "TrafficAuditPolicyInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "block_bittorrent": {
+            "type": "boolean"
+          },
+          "block_smtp": {
+            "type": "boolean"
+          },
+          "block_private_ip": {
+            "type": "boolean"
+          },
+          "block_sensitive_ports": {
+            "type": "boolean"
+          },
+          "blocked_domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_domain_suffixes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_ip_cidrs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "blocked_ports": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "alert_blocked_threshold": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100000
+          },
+          "apply_scope": {
+            "type": "string",
+            "enum": [
+              "",
+              "none",
+              "all",
+              "selected"
+            ]
+          },
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "TrafficAuditNodeStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "online": {
+            "type": "boolean"
+          },
+          "has_snapshot": {
+            "type": "boolean"
+          },
+          "sync_state": {
+            "type": "string",
+            "enum": [
+              "synced",
+              "outdated",
+              "pending",
+              "no_snapshot"
+            ]
+          },
+          "applied_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "online",
+          "has_snapshot",
+          "sync_state",
+          "applied_at"
+        ]
+      },
+      "TrafficAuditJobReceipt": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "skipped",
+              "failed"
+            ]
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "job_id",
+          "status",
+          "message"
+        ]
+      },
+      "TrafficAuditPolicyView": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/TrafficAuditPolicy"
+          },
+          "managed_rules_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "policy_hash": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficAuditNodeStatus"
+            }
+          },
+          "submitted_jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficAuditJobReceipt"
+            }
+          }
+        },
+        "required": [
+          "policy",
+          "managed_rules_count",
+          "policy_hash",
+          "nodes"
+        ]
+      },
+      "TrafficQuickBlockInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "domain",
+              "domain_suffix",
+              "ip_cidr",
+              "port"
+            ]
+          },
+          "value": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "node",
+              "policy_only"
+            ]
+          },
+          "node_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "value"
+        ]
+      },
+      "TrafficQuickBlockResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "policy": {
+            "$ref": "#/components/schemas/TrafficAuditPolicy"
+          },
+          "managed_rules_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "policy_hash": {
+            "type": "string"
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficAuditNodeStatus"
+            }
+          },
+          "submitted_jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficAuditJobReceipt"
+            }
+          },
+          "blocked_kind": {
+            "type": "string"
+          },
+          "blocked_value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "policy",
+          "managed_rules_count",
+          "policy_hash",
+          "nodes",
+          "submitted_jobs",
+          "blocked_kind",
+          "blocked_value"
+        ]
+      },
+      "ProtocolKeygenInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "reality",
+              "wireguard",
+              "ss2022_128",
+              "ss2022_256",
+              "uuid",
+              "password"
+            ]
+          }
+        }
+      },
+      "ProtocolKeygenResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "private_key": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string"
+          },
+          "short_id": {
+            "type": "string"
+          },
+          "uuid": {
+            "type": "string"
+          },
+          "password": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ]
+      },
+      "ProtocolTemplate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ]
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "built_in": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "category",
+          "protocol",
+          "description",
+          "config",
+          "built_in"
+        ]
+      },
+      "SaveProtocolTemplateInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "inbound",
+              "outbound"
+            ]
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "config": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "name",
+          "category",
+          "protocol",
+          "config"
+        ]
+      },
+      "ProtocolTemplateListResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProtocolTemplate"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ProtocolTemplateSaveResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "item": {
+            "$ref": "#/components/schemas/ProtocolTemplate"
+          }
+        },
+        "required": [
+          "item"
+        ]
+      },
+      "DeleteProtocolTemplateResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "deleted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "deleted"
         ]
       }
     },

@@ -24,6 +24,13 @@ export type ScratchProtocolParams = {
   wsPath: string
   upMbps: number
   downMbps: number
+  overrideKeys?: {
+    private_key?: string
+    public_key?: string
+    short_id?: string
+    uuid?: string
+    password?: string
+  }
 }
 
 function randomBytes(len: number): Uint8Array {
@@ -58,12 +65,13 @@ export const SCRATCH_PROTOCOL_OPTIONS: { value: ScratchProtocolKind; label: stri
   { value: 'vmess', label: 'VMess + WS/TLS (TCP)', defaultTag: 'vmess-ws-in', defaultPort: 10443, needsCert: true, summary: '适合 CDN 中转与 WebSocket 场景' },
 ]
 
-export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; notes: string[] } {
+export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; object: Record<string, unknown>; publicKey?: string; notes: string[] } {
   const tag = params.tag.trim() || 'custom-in'
   const listen = params.listen.trim() || '::'
   const port = Math.min(65535, Math.max(1, Math.trunc(params.port || 443)))
   const notes: string[] = []
   let inbound: Record<string, unknown>
+  let publicKey: string | undefined
 
   const buildTlsObject = (alpn?: string[]) => {
     const domain = params.sni.trim() || 'node.example.com'
@@ -91,13 +99,17 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
 
   switch (params.kind) {
     case 'vless_reality': {
-      const priv = randomBytes(32)
-      priv[0] &= 248
-      priv[31] &= 127
-      priv[31] |= 64
-      const privateKey = toBase64Url(priv)
-      const shortId = toHex(randomBytes(8))
-      const uuid = crypto.randomUUID()
+      let privateKey = params.overrideKeys?.private_key || ''
+      if (!privateKey) {
+        const priv = randomBytes(32)
+        priv[0] &= 248
+        priv[31] &= 127
+        priv[31] |= 64
+        privateKey = toBase64Url(priv)
+      }
+      publicKey = params.overrideKeys?.public_key || undefined
+      const shortId = params.overrideKeys?.short_id || toHex(randomBytes(8))
+      const uuid = params.overrideKeys?.uuid || crypto.randomUUID()
       const server = params.handshakeServer.trim() || 'www.microsoft.com'
       const handshakePort = Math.min(65535, Math.max(1, Math.trunc(params.handshakePort || 443)))
       inbound = {
@@ -117,7 +129,9 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
           },
         },
       }
-      notes.push('已自动生成符合 X25519 规范的 Reality 私钥、ShortID 与初始 UUID；写入节点 config.json 并重启后，主控将在 5 秒内自动发现该入口。')
+      notes.push(publicKey
+        ? `已由主控后端加密生成真实 X25519 Reality 密钥对（对应客户端公钥 ${publicKey}）；写入节点 config.json 并重载后，主控将在 5 秒内自动发现该入口。`
+        : '已生成符合 X25519 规范的 Reality 私钥、ShortID 与初始 UUID；点击「真密钥生成」可同时派生客户端公钥。')
       break
     }
     case 'shadowsocks_2022': {
@@ -128,7 +142,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen,
         listen_port: port,
         method: params.ssMethod,
-        password: toBase64(randomBytes(keyBytes)),
+        password: params.overrideKeys?.password || toBase64(randomBytes(keyBytes)),
         users: [{ name: 'local_user', password: toBase64(randomBytes(keyBytes)) }],
       }
       notes.push(`已生成 ${params.ssMethod} 所需的 ${keyBytes} 字节 Base64 服务端密钥与初始用户密钥。`)
@@ -202,5 +216,94 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
     }
   }
 
-  return { json: JSON.stringify(inbound, null, 2), notes }
+  return { json: JSON.stringify(inbound, null, 2), object: inbound, publicKey, notes }
+}
+
+export type OutboundBuilderKind = 'socks' | 'http' | 'wireguard' | 'vless_reality' | 'shadowsocks' | 'hysteria2'
+
+export function buildOutboundSnippet(params: {
+  kind: OutboundBuilderKind
+  tag: string
+  server: string
+  port: number
+  username?: string
+  password?: string
+  uuid?: string
+  sni?: string
+  realityPublicKey?: string
+  realityShortId?: string
+  ssMethod?: string
+  wgPrivateKey?: string
+  wgPeerPublicKey?: string
+  wgLocalAddress?: string
+  detour?: string
+}): { json: string; object: Record<string, unknown> } {
+  const tag = params.tag.trim() || `${params.kind}-out`
+  const server = params.server.trim() || '127.0.0.1'
+  const port = Math.min(65535, Math.max(1, Math.trunc(params.port || 443)))
+  const detour = params.detour?.trim() ? { detour: params.detour.trim() } : {}
+  let obj: Record<string, unknown>
+  switch (params.kind) {
+    case 'socks':
+      obj = {
+        type: 'socks', tag, server, server_port: port, version: '5',
+        ...(params.username?.trim() ? { username: params.username.trim() } : {}),
+        ...(params.password?.trim() ? { password: params.password.trim() } : {}),
+        ...detour,
+      }
+      break
+    case 'http':
+      obj = {
+        type: 'http', tag, server, server_port: port,
+        ...(params.username?.trim() ? { username: params.username.trim() } : {}),
+        ...(params.password?.trim() ? { password: params.password.trim() } : {}),
+        ...detour,
+      }
+      break
+    case 'wireguard':
+      obj = {
+        type: 'wireguard', tag, server, server_port: port,
+        local_address: (params.wgLocalAddress || '172.16.0.2/32').split(/[,\s]+/).filter(Boolean),
+        private_key: params.wgPrivateKey?.trim() || '<WG_PRIVATE_KEY>',
+        peer_public_key: params.wgPeerPublicKey?.trim() || '<WG_PEER_PUBLIC_KEY>',
+        mtu: 1280,
+        ...detour,
+      }
+      break
+    case 'vless_reality':
+      obj = {
+        type: 'vless', tag, server, server_port: port,
+        uuid: params.uuid?.trim() || '<USER_UUID>',
+        flow: 'xtls-rprx-vision',
+        tls: {
+          enabled: true,
+          server_name: params.sni?.trim() || 'www.microsoft.com',
+          utls: { enabled: true, fingerprint: 'chrome' },
+          reality: {
+            enabled: true,
+            public_key: params.realityPublicKey?.trim() || '<REALITY_PUBLIC_KEY>',
+            short_id: params.realityShortId?.trim() || '',
+          },
+        },
+        ...detour,
+      }
+      break
+    case 'shadowsocks':
+      obj = {
+        type: 'shadowsocks', tag, server, server_port: port,
+        method: params.ssMethod?.trim() || '2022-blake3-aes-128-gcm',
+        password: params.password?.trim() || '<SS_PASSWORD>',
+        ...detour,
+      }
+      break
+    case 'hysteria2':
+      obj = {
+        type: 'hysteria2', tag, server, server_port: port,
+        password: params.password?.trim() || '<HY2_PASSWORD>',
+        tls: { enabled: true, server_name: params.sni?.trim() || server },
+        ...detour,
+      }
+      break
+  }
+  return { json: JSON.stringify(obj, null, 2), object: obj }
 }

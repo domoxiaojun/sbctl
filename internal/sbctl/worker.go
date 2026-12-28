@@ -319,6 +319,13 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 		}()
 		defer func() { cancel(); <-done }()
 	}
+	botCtx, botCancel := context.WithCancel(ctx)
+	botDone := make(chan struct{})
+	go func() {
+		defer close(botDone)
+		w.Control.runTelegramBotLoop(botCtx)
+	}()
+	defer func() { botCancel(); <-botDone }()
 	if parallel < 1 {
 		parallel = 1
 	}
@@ -362,6 +369,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	nextUpgradeCheckAt := time.Now().Add(3 * time.Minute)
 	nextDigestCheckAt := time.Now().Add(2 * time.Minute)
 	nextIPGeoCheckAt := time.Now().Add(4 * time.Minute)
+	nextAuditAlertAt := time.Now().Add(3 * time.Minute)
 	hub := w.Control.hub()
 	hub.startWorker()
 	defer hub.stopWorker()
@@ -460,6 +468,10 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 						w.Control.runScheduledIPGeoUpdate()
 					}()
 				}
+			}
+			if !time.Now().Before(nextAuditAlertAt) {
+				nextAuditAlertAt = time.Now().Add(5 * time.Minute)
+				w.checkAuditViolationAlerts()
 			}
 			if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
 				start(false, func() {
