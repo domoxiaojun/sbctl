@@ -472,6 +472,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 			if !time.Now().Before(nextAuditAlertAt) {
 				nextAuditAlertAt = time.Now().Add(5 * time.Minute)
 				w.checkAuditViolationAlerts()
+				w.checkNodeResourceAndRenewalAlerts()
 			}
 			if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
 				start(false, func() {
@@ -1273,6 +1274,15 @@ func (w *Worker) checkSubscriptionLeaks() {
 					d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", dk)
 				}
 			}
+		})
+	})
+}
+
+func (w *Worker) checkNodeResourceAndRenewalAlerts() {
+	_ = Attempt(func() {
+		transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
+			evaluateNodeResourceAlertsTx(d, w.Control.hub())
+			reconcileNodeRenewalAlertsTx(d, time.Now())
 		})
 	})
 }

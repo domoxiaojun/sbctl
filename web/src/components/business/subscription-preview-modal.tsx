@@ -10,12 +10,11 @@ type SubFormat = NonNullable<Schema['SubscriptionPreviewInput']['format']>
 type StackOption = '' | NonNullable<Schema['SubscriptionPreviewInput']['stack']>
 
 const FORMAT_OPTIONS: { value: SubFormat; label: string }[] = [
-  { value: 'clash.yaml', label: 'Clash / Mihomo 完整配置 (clash.yaml)' },
-  { value: 'sing-box-profile.json', label: 'sing-box 完整配置 (sing-box-profile.json)' },
-  { value: 'mihomo.yaml', label: 'Mihomo proxy-provider (mihomo.yaml)' },
+  { value: 'mihomo.yaml', label: 'Mihomo / Clash Nodelist (mihomo.yaml)' },
+  { value: 'proxies.yaml', label: 'Sub-Store Proxies (proxies.yaml)' },
   { value: 'sing-box.json', label: 'sing-box Outbounds (sing-box.json)' },
   { value: 'surge.conf', label: 'Surge Proxy List (surge.conf)' },
-  { value: 'v2ray.txt', label: 'V2Ray URI (v2ray.txt)' },
+  { value: 'v2ray.txt', label: 'V2Ray URI List (v2ray.txt)' },
 ]
 
 const PROTOCOL_OPTIONS = [
@@ -59,7 +58,7 @@ export function SubscriptionPreviewModal({
   user: User
   links: Schema['SubscriptionLink'] | null
 }) {
-  const [format, setFormat] = useState<SubFormat>('clash.yaml')
+  const [format, setFormat] = useState<SubFormat>('mihomo.yaml')
   const [region, setRegion] = useState('')
   const [protocols, setProtocols] = useState<string[]>([])
   const [stack, setStack] = useState<StackOption>('')
@@ -86,7 +85,7 @@ export function SubscriptionPreviewModal({
 
   useEffect(() => {
     if (!open) return
-    preview.mutate({ format: 'clash.yaml', redact: true })
+    preview.mutate({ format: 'mihomo.yaml', redact: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, user.id])
 

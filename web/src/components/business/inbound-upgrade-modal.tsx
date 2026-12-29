@@ -26,7 +26,7 @@ type DeliveredRow = {
   kind: 'created' | 'attached'
   portal_url: string
   adaptive_url: string
-  clash_url: string
+  mihomo_url: string
   error?: string
 }
 
@@ -195,7 +195,7 @@ export function InboundUpgradeModal({
           kind: t.kind,
           portal_url: link?.portal_url ?? '',
           adaptive_url: link?.adaptive_url ?? link?.url ?? '',
-          clash_url: link?.clash_url ?? '',
+          mihomo_url: link?.mihomo_url ?? '',
           ...(link ? {} : { error: errMsg }),
         })
       }
@@ -232,8 +232,8 @@ export function InboundUpgradeModal({
   }
 
   const exportCsv = () => {
-    const header = ['用户名称', '用户ID', '方式', '自助门户', '自适应订阅', 'Clash配置']
-    const body = deliveries.map(d => [d.display_name, d.id, d.kind === 'created' ? '新建升级' : '绑定现有', d.portal_url, d.adaptive_url, d.clash_url].map(csvCell).join(','))
+    const header = ['用户名称', '用户ID', '方式', '自助门户', '自适应节点列表', 'Mihomo Nodelist']
+    const body = deliveries.map(d => [d.display_name, d.id, d.kind === 'created' ? '新建升级' : '绑定现有', d.portal_url, d.adaptive_url, d.mihomo_url].map(csvCell).join(','))
     const blob = new Blob(['\uFEFF' + [header.join(','), ...body].join('\n')], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -337,9 +337,9 @@ export function InboundUpgradeModal({
                             复制订阅链接
                           </AntButton>
                         )}
-                        {d.clash_url && (
-                          <AntButton size="small" icon={<Copy size={12} />} onClick={() => { void copyText(d.clash_url).then(ok => ok && toast.success('已复制 Clash 订阅链接')) }}>
-                            复制 Clash 链接
+                        {d.mihomo_url && (
+                          <AntButton size="small" icon={<Copy size={12} />} onClick={() => { void copyText(d.mihomo_url).then(ok => ok && toast.success('已复制 Mihomo 节点列表链接')) }}>
+                            复制 Mihomo Nodelist
                           </AntButton>
                         )}
                       </div>

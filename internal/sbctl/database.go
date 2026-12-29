@@ -542,6 +542,29 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("CREATE INDEX IF NOT EXISTS audit_target_id ON audit(target_id,id DESC)")
 			},
 		},
+		{
+			metaKey: "migration:node-billing-cost-renewal-v27",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='monthly_cost'") == nil {
+					d.Exec("ALTER TABLE node_billing ADD COLUMN monthly_cost REAL NOT NULL DEFAULT 0")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='currency'") == nil {
+					d.Exec("ALTER TABLE node_billing ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD'")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='billing_cycle'") == nil {
+					d.Exec("ALTER TABLE node_billing ADD COLUMN billing_cycle TEXT NOT NULL DEFAULT 'monthly'")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='renew_at'") == nil {
+					d.Exec("ALTER TABLE node_billing ADD COLUMN renew_at TEXT NOT NULL DEFAULT ''")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='auto_renew'") == nil {
+					d.Exec("ALTER TABLE node_billing ADD COLUMN auto_renew INTEGER NOT NULL DEFAULT 0")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('node_billing') WHERE name='renew_remind_days'") == nil {
+					d.Exec("ALTER TABLE node_billing ADD COLUMN renew_remind_days INTEGER NOT NULL DEFAULT 7")
+				}
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {

@@ -393,8 +393,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.27.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.27.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -500,7 +500,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     const managed = await nodeManagement(nodeRequest, p)
     if (managed) { save(); return managed }
     const key = req.headers.get('Idempotency-Key')
-    if (method === 'POST' && !p.endsWith('/grants/preview') && !p.endsWith('/tools/protocol-keygen') && !key) return fail('KEY_REQUIRED', '缺少请求标识。')
+    if (method === 'POST' && !p.endsWith('/grants/preview') && !p.endsWith('/tools/protocol-keygen') && !p.endsWith('/route/simulate') && !key) return fail('KEY_REQUIRED', '缺少请求标识。')
     const signature = JSON.stringify({ method, path: p, body })
     if(key && state.managementRequests?.[key]){const previous=state.managementRequests[key];return previous.signature===signature ? json(previous.result, previous.status ?? 200) : fail('HASH_CONFLICT','请求标识对应其他内容',409)}
     if (key && state.requests[key]) return state.requests[key].signature === signature ? json({ operation_id: state.requests[key].operation_id }, 202) : fail('HASH_CONFLICT', '同一请求标识不能用于不同操作。', 409)
@@ -573,7 +573,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.26.0',
+        version: '0.27.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -611,8 +611,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.26.0',
-        latest_version: '0.26.0',
+        current_version: '0.27.0',
+        latest_version: '0.27.0',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.22.0',
         published_at: new Date(now() - 7200_000).toISOString(),
@@ -640,7 +640,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.27.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -799,7 +799,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.27.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -1160,6 +1160,132 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       demoCustomTemplates.splice(idx, 1)
       return json({ id, deleted: true })
     }
+    if (p === '/overview/costs' && method === 'GET') {
+      const defaults: Record<string, { cost: number; currency: string; cycle: string; daysOffset: number }> = {
+        'sg-01': { cost: 12.5, currency: 'USD', cycle: 'monthly', daysOffset: 5 },
+        'jp-05': { cost: 24, currency: 'USD', cycle: 'quarterly', daysOffset: 14 },
+        'us-01': { cost: 48, currency: 'USD', cycle: 'annual', daysOffset: 26 },
+      }
+      const todayMs = now()
+      const items: Schema['FleetNodeCostItem'][] = []
+      const currencyMap = new Map<string, { total: number; count: number }>()
+      for (const n of state.nodes) {
+        const def = defaults[n.id]
+        const monthlyCost = n.billing.monthly_cost ?? def?.cost ?? 0
+        const currency = n.billing.currency ?? def?.currency ?? 'USD'
+        const cycle = n.billing.billing_cycle ?? def?.cycle ?? 'monthly'
+        const div = cycle === 'quarterly' ? 3 : cycle === 'semiannual' ? 6 : cycle === 'annual' ? 12 : 1
+        const monthlyEq = Math.round((monthlyCost / div) * 100) / 100
+        const renewAt = n.billing.renew_at || (def ? new Date(todayMs + def.daysOffset * 86400_000).toISOString().slice(0, 10) : '')
+        if (monthlyCost <= 0 && !renewAt) continue
+        const usedGib = Math.round((Number(n.billing.used_bytes || '0') / (1024 ** 3)) * 100) / 100
+        const costPerGib = monthlyEq > 0 && usedGib >= 0.01 ? Math.round((monthlyEq / usedGib) * 10000) / 10000 : 0
+        const daysUntil = renewAt ? Math.round((new Date(renewAt + 'T00:00:00Z').getTime() - todayMs) / 86400_000) : undefined
+        if (monthlyEq > 0 && n.enabled !== false) {
+          const cur = currencyMap.get(currency) ?? { total: 0, count: 0 }
+          cur.total = Math.round((cur.total + monthlyEq) * 100) / 100
+          cur.count++
+          currencyMap.set(currency, cur)
+        }
+        items.push({
+          node_id: n.id, name: n.name, region: n.region, enabled: n.enabled !== false,
+          monthly_cost: monthlyCost, monthly_equivalent_cost: monthlyEq, currency, billing_cycle: cycle,
+          used_bytes: n.billing.used_bytes, used_gib: usedGib, cost_per_gib: costPerGib,
+          renew_at: renewAt, auto_renew: n.billing.auto_renew ?? false, renew_remind_days: n.billing.renew_remind_days ?? 7,
+          ...(daysUntil !== undefined ? { days_until_renew: daysUntil } : {}),
+        })
+      }
+      const totals = [...currencyMap.entries()].map(([currency, v]) => ({ currency, monthly_total: v.total, node_count: v.count }))
+      const upcoming = items.filter(i => typeof i.days_until_renew === 'number' && i.days_until_renew <= 30).sort((a, b) => (a.days_until_renew ?? 99) - (b.days_until_renew ?? 99))
+      return json({ as_of: new Date(todayMs).toISOString(), has_configured: items.length > 0, totals_by_currency: totals, nodes: items, upcoming_renewals: upcoming } satisfies Schema['FleetCostSummary'])
+    }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/route\/simulate$/.test(p)) {
+      const nodeId = decodeURIComponent(p.split('/')[2])
+      if (!state.nodes.some(n => n.id === nodeId)) return fail('NOT_FOUND', '节点不存在', 404)
+      const domain = String(body?.domain ?? '').trim().toLowerCase()
+      const ip = String(body?.ip ?? '').trim()
+      const port = Number(body?.port ?? 0)
+      if (!domain && !ip && !port) return fail('INVALID_REQUEST', '请至少输入域名、目标 IP 或端口之一', 422)
+      const blocked = demoAuditPolicy.blocked_domains.includes(domain) ||
+        demoAuditPolicy.blocked_domain_suffixes.some(s => domain === s || domain.endsWith('.' + s)) ||
+        (demoAuditPolicy.block_smtp && [25, 465, 587].includes(port)) ||
+        demoAuditPolicy.blocked_ports.includes(port)
+      const res: Schema['RouteSimulateResult'] = blocked
+        ? {
+            node_id: nodeId, has_snapshot: true, matched: true, rule_index: 2,
+            action: 'reject', outbound: '', outbound_type: 'reject', audit_blocked: true,
+            reason: port && [25, 465, 587].includes(port) ? `port=${port}（全局防垃圾邮件审计策略）` : `domain=${domain || ip}（命中全局审计封禁）`,
+            matched_rule: { action: 'reject', ...(domain ? { domain: [domain] } : { port: [port] }) },
+            final_outbound: 'direct',
+            trace: [
+              { index: 1, action: 'sniff', outbound: '', matched: true, reason: '无条件匹配（继续向下）' },
+              { index: 2, action: 'reject', outbound: '', matched: true, reason: '命中全局审计封禁规则' },
+            ],
+            warnings: [],
+          }
+        : {
+            node_id: nodeId, has_snapshot: true, matched: false, rule_index: -1,
+            action: 'route', outbound: 'direct', outbound_type: 'direct', audit_blocked: false,
+            reason: '未命中拦截或定向规则，走默认出口 final=direct',
+            matched_rule: null,
+            final_outbound: 'direct',
+            trace: [
+              { index: 1, action: 'sniff', outbound: '', matched: true, reason: '无条件匹配（继续向下）' },
+            ],
+            warnings: [],
+            ...(ip === '1.1.1.1' ? { ip_geo: { country_code: 'US', country: '美国', asn: 13335, as_org: 'Cloudflare, Inc.', is_anycast: true, source: 'maxmind' as const } } : {}),
+          }
+      return json(res)
+    }
+    if (method === 'GET' && /^\/nodes\/[^/]+\/logs$/.test(p)) {
+      const nodeId = decodeURIComponent(p.split('/')[2])
+      if (!state.nodes.some(n => n.id === nodeId)) return fail('NOT_FOUND', '节点不存在', 404)
+      const level = (url.searchParams.get('level') ?? '').toLowerCase()
+      const q = (url.searchParams.get('q') ?? '').toLowerCase()
+      const limit = Math.min(500, Math.max(1, Number(url.searchParams.get('limit') ?? 200)))
+      const tNow = now()
+      const sample: Schema['NodeLogLine'][] = [
+        { timestamp: new Date(tNow - 45_000).toISOString(), level: 'info', message: `inbound/anytls[anytls-in]: inbound connection from 198.51.100.24:53120` },
+        { timestamp: new Date(tNow - 38_000).toISOString(), level: 'info', message: `router: [usr_demo] accepted tcp://api.openai.com:443 via outbound/direct` },
+        { timestamp: new Date(tNow - 24_000).toISOString(), level: 'warn', message: `router: rejected tcp://tracker.example.invalid:6881 by audit rule #2 (action=reject)` },
+        { timestamp: new Date(tNow - 12_000).toISOString(), level: 'info', message: `sbctlagent: heartbeat synced (active_connections=42, rss=46MiB)` },
+        { timestamp: new Date(tNow - 4_000).toISOString(), level: 'error', message: `outbound/direct: dial tcp 203.0.113.99:443: i/o timeout` },
+      ]
+      const filtered = sample.filter(l => (!level || l.level === level) && (!q || l.message.toLowerCase().includes(q))).slice(-limit)
+      return json({ node_id: nodeId, supported: true, message: '', lines: filtered, total: filtered.length, fetched_at: new Date(tNow).toISOString() } satisfies Schema['NodeLogsResult'])
+    }
+    if (method === 'GET' && /^\/nodes\/[^/]+\/metrics$/.test(p)) {
+      const nodeId = decodeURIComponent(p.split('/')[2])
+      if (!state.nodes.some(n => n.id === nodeId)) return fail('NOT_FOUND', '节点不存在', 404)
+      const tNow = now()
+      const history: Schema['HostMetricsSample'][] = Array.from({ length: 12 }, (_, idx) => {
+        const ts = new Date(tNow - (11 - idx) * 60_000).toISOString()
+        const cpu = Math.round((14 + (idx % 5) * 3.4) * 10) / 10
+        const memPct = Math.round((38 + (idx % 4) * 1.5) * 10) / 10
+        const memTotal = 2 * 1024 * 1024 * 1024
+        const memUsed = Math.round(memTotal * memPct / 100)
+        const diskTotal = 40 * 1024 * 1024 * 1024
+        const diskUsed = Math.round(diskTotal * 0.34)
+        return {
+          sampled_at: ts, cpu_percent: cpu, load_avg_1: Math.round((0.28 + (idx % 3) * 0.08) * 100) / 100,
+          mem_used_bytes: memUsed, mem_total_bytes: memTotal, mem_percent: memPct,
+          disk_used_bytes: diskUsed, disk_total_bytes: diskTotal, disk_percent: 34.0,
+          process_rss_bytes: (46 + (idx % 3) * 2) * 1024 * 1024,
+          open_fds: 184 + idx * 3, fd_limit: 65536, goroutines: 96 + (idx % 6) * 4,
+          uptime_sec: 86400 * 14 + idx * 60,
+        }
+      })
+      return json({ node_id: nodeId, supported: true, available: true, message: '', latest: history[history.length - 1], history } satisfies Schema['NodeHostMetricsResult'])
+    }
+    if (method === 'POST' && /^\/nodes\/[^/]+\/config\/history\/\d+\/rollback$/.test(p)) {
+      const parts = p.split('/')
+      const nodeId = decodeURIComponent(parts[2])
+      const historyId = Number(parts[5])
+      const section = (String(body?.section ?? 'route') as Schema['ConfigHistoryRollbackResult']['section'])
+      const result: Schema['ConfigHistoryRollbackResult'] = { node_id: nodeId, history_id: historyId, event_seq: historyId, section, job_id: `njob_rb_${Date.now()}` }
+      state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 202 }; save()
+      return json(result, 202)
+    }
     if (p === '/settings/ip-geo' && method === 'GET') {
       return json(demoIpGeoStatus())
     }
@@ -1226,7 +1352,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.26.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.27.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)

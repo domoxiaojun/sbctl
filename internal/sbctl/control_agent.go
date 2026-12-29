@@ -499,6 +499,11 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		strings.TrimSpace(str(input["runtime_epoch"])),
 		boolean(input["config_external"]),
 	)
+	if rawMetrics := mapping(input["host_metrics"]); len(rawMetrics) > 0 {
+		if mSample, ok := parseHostMetricsSample(rawMetrics, received); ok {
+			c.hub().RecordHostMetrics(nodeID, mSample, received)
+		}
+	}
 	if ledgerChangedErr != nil {
 		fail("LEDGER_CHANGED", "节点账本身份发生变化，保留历史并等待维护确认", 409)
 	}

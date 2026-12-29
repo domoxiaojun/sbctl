@@ -1,0 +1,289 @@
+import { useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { Alert, Button as AntButton, Input as AntInput, Progress, Select, Space, Switch, Tag } from 'antd'
+import { Check, Copy, Cpu, HardDrive, MemoryStick, RefreshCw, ScrollText, Terminal } from 'lucide-react'
+import { api } from '@/api/client'
+import type { Schema } from '@/api/types'
+import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { formatBytes, formatTime } from '@/lib/format'
+
+function formatUptime(sec: number): string {
+  if (!sec || sec < 60) return `${Math.max(0, Math.round(sec))} 秒`
+  const days = Math.floor(sec / 86400)
+  const hours = Math.floor((sec % 86400) / 3600)
+  const mins = Math.floor((sec % 3600) / 60)
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+  return `${mins} 分钟`
+}
+
+function progressColor(pct: number): string {
+  if (pct >= 90) return '#ef4444'
+  if (pct >= 75) return '#f59e0b'
+  return '#10b981'
+}
+
+function levelColor(level: string): string {
+  switch (level.toLowerCase()) {
+    case 'error':
+    case 'fatal':
+      return 'error'
+    case 'warn':
+    case 'warning':
+      return 'warning'
+    case 'debug':
+      return 'default'
+    default:
+      return 'processing'
+  }
+}
+
+export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; active: boolean }) {
+  const [refreshTick, setRefreshTick] = useState(0)
+  const [logsExpanded, setLogsExpanded] = useState(false)
+  const [logLevel, setLogLevel] = useState('')
+  const [logQuery, setLogQuery] = useState('')
+  const [logLimit, setLogLimit] = useState(200)
+  const [autoTail, setAutoTail] = useState(false)
+  const { copied, copy } = useCopyFeedback()
+
+  const metricsQuery = useQuery({
+    queryKey: ['node-host-metrics', nodeId, refreshTick],
+    queryFn: ({ signal }) => api.nodeHostMetrics(nodeId, refreshTick > 0, signal),
+    enabled: active,
+    refetchInterval: active ? 15_000 : false,
+    staleTime: 10_000,
+  })
+
+  const logsQuery = useQuery({
+    queryKey: ['node-logs', nodeId, logLevel, logQuery, logLimit],
+    queryFn: ({ signal }) => api.nodeLogs(nodeId, { limit: logLimit, level: logLevel || undefined, q: logQuery.trim() || undefined }, signal),
+    enabled: active && logsExpanded,
+    refetchInterval: active && logsExpanded && autoTail ? 5_000 : false,
+    staleTime: 3_000,
+  })
+
+  const metrics = metricsQuery.data
+  const latest: Schema['HostMetricsSample'] | null | undefined = metrics?.latest
+  const fdPct = latest && latest.fd_limit > 0 ? Math.min(100, Math.round((latest.open_fds * 1000) / latest.fd_limit) / 10) : 0
+  const logLines = logsQuery.data?.lines ?? []
+
+  const copyLogs = () => {
+    const text = logLines.map(l => `${l.timestamp ? `[${l.timestamp}] ` : ''}[${l.level.toUpperCase()}] ${l.message}`).join('\n')
+    copy(text, `已复制 ${logLines.length} 条运行日志`)
+  }
+
+  return (
+    <div className="grid min-w-0 gap-5">
+      <section className="panel min-w-0 p-5 sm:p-6 space-y-4" aria-label="主机与内核资源监控">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <Cpu size={16} className="text-primary" />
+              <span>主机与内核资源监控</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              实时观测 VPS CPU、内存、磁盘、sing-box 进程 RSS 与文件描述符；内存或磁盘超 92% 自动触发告警。
+            </p>
+          </div>
+          <Space size={8}>
+            {latest && (
+              <span className="text-xs text-muted-foreground tabular-nums">
+                采样：{formatTime(latest.sampled_at, true)}
+              </span>
+            )}
+            <AntButton
+              size="small"
+              icon={<RefreshCw size={12} />}
+              loading={metricsQuery.isFetching}
+              onClick={() => setRefreshTick(t => t + 1)}
+            >
+              刷新资源
+            </AntButton>
+          </Space>
+        </div>
+
+        {metricsQuery.error && <Alert type="error" showIcon title={metricsQuery.error.message} />}
+        {metrics && !metrics.available && (
+          <Alert
+            type="info"
+            showIcon
+            title={metrics.supported ? '等待节点上报主机资源' : '当前节点镜像暂未启用主机资源上报'}
+            description={metrics.message || '升级节点配套 sing-box 镜像后将随心跳自动采集 CPU、内存、磁盘与进程 RSS 指标。'}
+          />
+        )}
+        {latest && (
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-lg border bg-muted/15 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1"><Cpu size={13} />CPU 负载</span>
+                <span className="tabular-nums">Load {latest.load_avg_1.toFixed(2)}</span>
+              </div>
+              <div className="text-lg font-semibold tabular-nums">{latest.cpu_percent.toFixed(1)}%</div>
+              <Progress percent={latest.cpu_percent} showInfo={false} size="small" strokeColor={progressColor(latest.cpu_percent)} />
+            </div>
+            <div className="rounded-lg border bg-muted/15 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1"><MemoryStick size={13} />系统内存</span>
+                <span className="tabular-nums">RSS {formatBytes(String(latest.process_rss_bytes))}</span>
+              </div>
+              <div className="text-lg font-semibold tabular-nums">
+                {latest.mem_percent.toFixed(1)}%
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                  {formatBytes(String(latest.mem_used_bytes))} / {formatBytes(String(latest.mem_total_bytes))}
+                </span>
+              </div>
+              <Progress percent={latest.mem_percent} showInfo={false} size="small" strokeColor={progressColor(latest.mem_percent)} />
+            </div>
+            <div className="rounded-lg border bg-muted/15 p-3.5 space-y-2">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1"><HardDrive size={13} />磁盘占用</span>
+                <span className="tabular-nums">{formatBytes(String(latest.disk_total_bytes))}</span>
+              </div>
+              <div className="text-lg font-semibold tabular-nums">
+                {latest.disk_percent.toFixed(1)}%
+                <span className="ml-1.5 text-xs font-normal text-muted-foreground">
+                  已用 {formatBytes(String(latest.disk_used_bytes))}
+                </span>
+              </div>
+              <Progress percent={latest.disk_percent} showInfo={false} size="small" strokeColor={progressColor(latest.disk_percent)} />
+            </div>
+            <div className="rounded-lg border bg-muted/15 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-muted-foreground">
+                <span className="inline-flex items-center gap-1"><Terminal size={13} />内核句柄与运行</span>
+                <span className="tabular-nums">协程 {latest.goroutines}</span>
+              </div>
+              <div className="text-lg font-semibold tabular-nums">
+                {latest.open_fds}
+                <span className="ml-1 text-xs font-normal text-muted-foreground">
+                  / {latest.fd_limit || '—'} FD
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+                <span>占用 {fdPct}%</span>
+                <span>运行 {formatUptime(latest.uptime_sec)}</span>
+              </div>
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section className="panel min-w-0 p-5 sm:p-6 space-y-4" aria-label="节点运行日志">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <ScrollText size={16} className="text-primary" />
+              <span>节点运行日志（零 SSH 排障）</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              直接经加密管理通道拉取最近脱敏 sing-box 运行日志，无需登录 VPS 执行 docker logs。
+            </p>
+          </div>
+          <Space size={8} wrap>
+            {logsExpanded && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                <Switch size="small" checked={autoTail} onChange={setAutoTail} />
+                <span>5s 自动追踪</span>
+              </label>
+            )}
+            <AntButton
+              size="small"
+              type={logsExpanded ? 'default' : 'primary'}
+              icon={<ScrollText size={12} />}
+              loading={logsQuery.isFetching}
+              onClick={() => {
+                if (!logsExpanded) setLogsExpanded(true)
+                else void logsQuery.refetch()
+              }}
+            >
+              {logsExpanded ? '刷新日志' : '拉取运行日志'}
+            </AntButton>
+          </Space>
+        </div>
+
+        {logsExpanded && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                size="small"
+                aria-label="日志级别筛选"
+                style={{ width: 120 }}
+                value={logLevel}
+                onChange={setLogLevel}
+                options={[
+                  { value: '', label: '全部级别' },
+                  { value: 'error', label: 'ERROR' },
+                  { value: 'warn', label: 'WARN' },
+                  { value: 'info', label: 'INFO' },
+                  { value: 'debug', label: 'DEBUG' },
+                ]}
+              />
+              <AntInput
+                size="small"
+                aria-label="日志关键词搜索"
+                style={{ width: 220 }}
+                allowClear
+                placeholder="筛选关键字，如 timeout / reject"
+                value={logQuery}
+                onChange={e => setLogQuery(e.target.value)}
+              />
+              <Select
+                size="small"
+                aria-label="日志行数上限"
+                style={{ width: 110 }}
+                value={logLimit}
+                onChange={setLogLimit}
+                options={[
+                  { value: 100, label: '最近 100 行' },
+                  { value: 200, label: '最近 200 行' },
+                  { value: 500, label: '最近 500 行' },
+                ]}
+              />
+              {logLines.length > 0 && (
+                <AntButton size="small" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={copyLogs}>
+                  {copied ? '已复制' : `复制 (${logLines.length})`}
+                </AntButton>
+              )}
+            </div>
+
+            {logsQuery.error && <Alert type="error" showIcon title={logsQuery.error.message} />}
+            {logsQuery.data && !logsQuery.data.supported && (
+              <Alert
+                type="info"
+                showIcon
+                title="当前节点镜像暂不支持远程日志拉取"
+                description={logsQuery.data.message}
+              />
+            )}
+            {logsQuery.data?.supported && (
+              <div
+                className="max-h-80 overflow-auto rounded-lg border bg-muted/20 p-3 font-mono text-xs leading-5"
+                aria-label="节点运行日志输出"
+              >
+                {logLines.length === 0 ? (
+                  <p className="py-4 text-center text-muted-foreground">当前筛选条件下暂无匹配日志。</p>
+                ) : (
+                  <ul className="space-y-1">
+                    {logLines.map((line, idx) => (
+                      <li key={`${line.timestamp}-${idx}`} className="flex items-start gap-2 break-all">
+                        {line.timestamp && (
+                          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                            {formatTime(line.timestamp, true)}
+                          </span>
+                        )}
+                        <Tag color={levelColor(line.level)} className="!m-0 shrink-0 !text-[10px] !leading-4">
+                          {line.level.toUpperCase()}
+                        </Tag>
+                        <span className="min-w-0 flex-1">{line.message}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
+  )
+}

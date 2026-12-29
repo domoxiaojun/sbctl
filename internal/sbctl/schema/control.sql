@@ -164,7 +164,11 @@ CREATE TABLE IF NOT EXISTS node_billing (
  reset_day INTEGER NOT NULL DEFAULT 1, accounting_mode TEXT NOT NULL DEFAULT 'both',
  warn_percent INTEGER NOT NULL DEFAULT 80, source TEXT NOT NULL DEFAULT 'inbounds',
  cycle_timezone TEXT NOT NULL DEFAULT 'Asia/Singapore', auto_drain_percent INTEGER NOT NULL DEFAULT 0,
- auto_drained INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL
+ auto_drained INTEGER NOT NULL DEFAULT 0,
+ monthly_cost REAL NOT NULL DEFAULT 0, currency TEXT NOT NULL DEFAULT 'USD',
+ billing_cycle TEXT NOT NULL DEFAULT 'monthly', renew_at TEXT NOT NULL DEFAULT '',
+ auto_renew INTEGER NOT NULL DEFAULT 0, renew_remind_days INTEGER NOT NULL DEFAULT 7,
+ updated_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS node_subscription_routes (
  node_id TEXT NOT NULL REFERENCES nodes(id),

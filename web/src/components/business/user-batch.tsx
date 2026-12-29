@@ -31,7 +31,7 @@ type BatchCreatedDelivery = {
   note: string
   portal_url: string
   adaptive_url: string
-  clash_url: string
+  mihomo_url: string
   error?: string
 }
 
@@ -103,7 +103,7 @@ export function BatchCreateUsersButton() {
               note: u.note,
               portal_url: link.portal_url ?? '',
               adaptive_url: link.adaptive_url ?? link.url,
-              clash_url: link.clash_url ?? '',
+              mihomo_url: link.mihomo_url ?? '',
             }
           } catch (err) {
             results[idx] = {
@@ -112,7 +112,7 @@ export function BatchCreateUsersButton() {
               note: u.note,
               portal_url: '',
               adaptive_url: '',
-              clash_url: '',
+              mihomo_url: '',
               error: err instanceof Error ? err.message : '尚未就绪',
             }
           }
@@ -210,8 +210,8 @@ export function BatchCreateUsersButton() {
   const exportCsv = () => {
     const ready = deliveries.filter(d => d.adaptive_url || d.portal_url)
     if (!ready.length) return
-    const header = ['用户名称', '备注', '用户ID', '自助门户链接', '自适应订阅链接', 'Clash配置链接']
-    const rows = [header, ...ready.map(d => [d.display_name, d.note, d.id, d.portal_url, d.adaptive_url, d.clash_url])]
+    const header = ['用户名称', '备注', '用户ID', '自助门户链接', '自适应节点列表', 'Mihomo Nodelist']
+    const rows = [header, ...ready.map(d => [d.display_name, d.note, d.id, d.portal_url, d.adaptive_url, d.mihomo_url])]
     const csv = '\uFEFF' + rows.map(r => r.map(csvEscape).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)

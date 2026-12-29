@@ -35,6 +35,7 @@ type NodeJobInput struct {
 	DesiredImage     string          `json:"desired_image,omitempty"`
 	Change           *ProtocolChange `json:"protocol_change,omitempty"`
 	ConfigChange     *ConfigChange   `json:"config_change,omitempty"`
+	OutboundChange   *OutboundChange `json:"outbound_change,omitempty"`
 	Billing          *NodeBilling    `json:"billing,omitempty"`
 }
 
@@ -179,7 +180,7 @@ func (c *Control) RetryNodeJob(actor, key, id string) M {
 func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 	input.Draft.Validate()
 
-	if !contains([]string{"inspect", "configure", "check", "verify_inbounds", "protocols", "protocol_change", "config", "config_change", "restart"}, input.Kind) {
+	if !contains([]string{"inspect", "configure", "check", "verify_inbounds", "protocols", "protocol_change", "config", "config_change", "outbound_change", "restart"}, input.Kind) {
 		fail("INVALID_REQUEST", "未知节点操作", 422)
 	}
 	if input.Kind != "inspect" {
@@ -203,6 +204,14 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 		input.ConfigChange.Validate()
 	} else if input.ConfigChange != nil {
 		fail("INVALID_REQUEST", "该操作不接受配置变更", 422)
+	}
+	if input.Kind == "outbound_change" {
+		if input.OutboundChange == nil {
+			fail("INVALID_REQUEST", "缺少出站变更", 422)
+		}
+		input.OutboundChange.Validate()
+	} else if input.OutboundChange != nil {
+		fail("INVALID_REQUEST", "该操作不接受出站变更", 422)
 	}
 	var out M
 	affected := []string{}
@@ -241,11 +250,11 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 			if integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
 				fail("NODE_BUSY", "节点仍有授权任务，请等待处理完成", 409)
 			}
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE (node_id=? OR json_extract(input_json,'$.draft.connection.address')=?) AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", input.Draft.ID, input.Draft.Connection.Address)) > 0 {
+			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE (node_id=? OR json_extract(input_json,'$.draft.connection.address')=?) AND kind IN ('configure','protocol_change','config_change','outbound_change','restart') AND state IN ('queued','running')", input.Draft.ID, input.Draft.Connection.Address)) > 0 {
 				fail("NODE_BUSY", "节点配置任务正在执行", 409)
 			}
 		}
-		if contains([]string{"protocol_change", "config_change", "restart"}, input.Kind) {
+		if contains([]string{"protocol_change", "config_change", "outbound_change", "restart"}, input.Kind) {
 			node := d.One("SELECT COALESCE(m.version,0) AS version FROM nodes n LEFT JOIN node_management m ON n.id=m.node_id WHERE n.id=?", input.Draft.ID)
 			if node == nil {
 				fail("NOT_FOUND", "节点不存在", 404)
@@ -253,11 +262,11 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 			if integer(node["version"]) != input.ExpectedVersion {
 				fail("STALE_REVISION", "节点管理版本已变化，请重新读取", 409)
 			}
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", input.Draft.ID)) > 0 || integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
+			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','outbound_change','restart') AND state IN ('queued','running')", input.Draft.ID)) > 0 || integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
 				fail("NODE_BUSY", "节点仍有配置或授权任务，请完成后操作", 409)
 			}
 		}
-		if contains([]string{"check", "verify_inbounds", "protocols", "protocol_change", "config", "config_change", "restart"}, input.Kind) {
+		if contains([]string{"check", "verify_inbounds", "protocols", "protocol_change", "config", "config_change", "outbound_change", "restart"}, input.Kind) {
 			node := d.One("SELECT connection_json FROM nodes WHERE id=?", input.Draft.ID)
 			if node == nil {
 				fail("NOT_FOUND", "节点不存在", 404)
@@ -683,7 +692,7 @@ func (w *Worker) RunNodeJob(job M) {
 			defer unlock()
 		}
 		switch input.Kind {
-		case "protocols", "protocol_change", "config_change", "restart":
+		case "protocols", "protocol_change", "config_change", "outbound_change", "restart":
 			result = w.executeNodeAction(job, input)
 		case "config":
 			result = callNewerAction(w.Transport, draft.Connection, M{"action": "config"})

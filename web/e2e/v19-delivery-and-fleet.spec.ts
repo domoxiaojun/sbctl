@@ -1,16 +1,19 @@
 import { test, expect } from '@playwright/test'
 
-test('用户订阅支持完整客户端配置、在线预览与子订阅筛选及访问归属审计', async ({ page }) => {
+test('用户订阅仅提供纯节点列表（Nodelist）、在线预览与子订阅筛选及访问归属审计', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/users/usr-1?user_view=access')
 
-  // Reveal subscription links and verify full profiles appear alongside existing links.
+  // Reveal subscription links and verify pure nodelist cards appear without full rule-profile cards.
   const delivery = page.getByRole('region', { name: '订阅交付' })
   await delivery.getByRole('button', { name: '获取订阅链接' }).click()
-  await expect(delivery).toContainText('Clash / Mihomo 完整配置')
-  await expect(delivery).toContainText('/clash.yaml')
-  await expect(delivery).toContainText('sing-box 完整配置')
-  await expect(delivery).toContainText('/sing-box-profile.json')
+  await expect(delivery).toContainText('自适应节点列表（自动识别客户端）')
+  await expect(delivery).toContainText('Mihomo proxy-provider')
+  await expect(delivery).toContainText('/mihomo.yaml')
+  await expect(delivery).toContainText('sing-box Outbounds JSON')
+  await expect(delivery).toContainText('/sing-box.json')
+  await expect(delivery).not.toContainText('Clash / Mihomo 完整配置')
+  await expect(delivery).not.toContainText('sing-box 完整配置')
 
   // Open online subscription preview & sub-subscription filter modal.
   await delivery.getByRole('button', { name: '在线预览与筛选子订阅' }).click()
@@ -18,13 +21,13 @@ test('用户订阅支持完整客户端配置、在线预览与子订阅筛选�
   await expect(dialog).toContainText('在线订阅预览与子订阅筛选')
   await expect(dialog).toContainText('语法校验通过')
   const preview = dialog.getByLabel('订阅预览内容')
-  await expect(preview).toContainText('proxy-groups:')
+  await expect(preview).toContainText('proxies:')
   await expect(preview).toContainText('••••••')
 
-  // Switch format to sing-box-profile.json and verify rendered JSON.
+  // Switch format to sing-box.json and verify rendered Outbounds JSON.
   await dialog.getByRole('combobox', { name: '预览订阅格式' }).click()
-  await page.locator('.ant-select-item-option', { hasText: 'sing-box 完整配置' }).click()
-  await expect(preview).toContainText('"selector"')
+  await page.locator('.ant-select-item-option', { hasText: 'sing-box Outbounds' }).click()
+  await expect(preview).toContainText('"outbounds"')
 
   // Apply keyword filter and verify filtered sub-subscription query string.
   await dialog.getByLabel('关键词筛选').fill('anytls')
@@ -44,14 +47,16 @@ test('用户订阅支持完整客户端配置、在线预览与子订阅筛选�
   await expect(audit).not.toContainText('${')
 })
 
-test('通知与订阅设置支持切换完整订阅分流策略', async ({ page }) => {
+test('通知与订阅设置仅提供纯节点列表命名与排序配置', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/settings?settings_view=notifications')
 
   const subSection = page.getByRole('region', { name: '订阅节点命名方式' })
   await expect(subSection).toBeVisible()
-  await subSection.getByText('全局代理', { exact: true }).click()
-  await subSection.getByRole('button', { name: '应用订阅命名方式' }).click()
+  await expect(subSection).toContainText('订阅节点列表设置（Nodelist）')
+  await expect(subSection).not.toContainText('完整订阅分流策略')
+  await subSection.getByText('按实时延迟优先', { exact: true }).click()
+  await subSection.getByRole('button', { name: '应用订阅设置' }).click()
   await expect(page.getByText('通知与订阅设置已保存')).toBeVisible()
 })
 

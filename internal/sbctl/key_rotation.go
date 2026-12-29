@@ -222,11 +222,16 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 			if !changed {
 				input := object([]byte(raw))
 				change := mapping(input["protocol_change"])
-				for _, field := range []string{"password", "uuid"} {
+				for _, field := range []string{"password", "uuid", "raw_inbound_enc"} {
 					if ct, ok := reencryptEncPrefix(str(change[field])); ok {
 						change[field] = ct
 						changed = true
 					}
+				}
+				obChange := mapping(input["outbound_change"])
+				if ct, ok := reencryptEncPrefix(str(obChange["outbound_enc"])); ok {
+					obChange["outbound_enc"] = ct
+					changed = true
 				}
 				if changed {
 					next = string(canonical(input))

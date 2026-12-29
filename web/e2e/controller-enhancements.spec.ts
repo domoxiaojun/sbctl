@@ -25,7 +25,7 @@ test('全局 Cmd/Ctrl+K 命令面板、通知与订阅命名配置、用户快�
 
   const namingRegion = page.getByRole('region', { name: '订阅节点命名方式' })
   await namingRegion.getByText('按友好节点名称').click()
-  await namingRegion.getByRole('button', { name: '应用订阅命名方式' }).click()
+  await namingRegion.getByRole('button', { name: '应用订阅设置' }).click()
   await expect(namingRegion).toContainText('香港 01 · AnyTLS')
 
   // 3. 使用键盘快捷键 Ctrl+K 跳转到用户管理并测试行内快捷编辑（快捷续期/配额/月度重置日）

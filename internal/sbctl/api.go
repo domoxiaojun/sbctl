@@ -542,6 +542,7 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		w.WriteHeader(204)
 	})
 	auth("GET /api/v1/overview", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Overview()) })
+	auth("GET /api/v1/overview/costs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.FleetCostSummary(time.Now())) })
 	auth("GET /api/v1/traffic", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.TrafficReport(r.URL.Query()))
 	})
@@ -840,6 +841,35 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	})
 	auth("GET /api/v1/nodes/{id}/config/history", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.NodeConfigHistory(r.PathValue("id")))
+	})
+	auth("POST /api/v1/nodes/{id}/config/history/{historyId}/rollback", func(w http.ResponseWriter, r *http.Request, a M) {
+		hid, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("historyId")), 10, 64)
+		if err != nil || hid <= 0 {
+			fail("INVALID_REQUEST", "历史快照标识无效", 422)
+		}
+		var input struct {
+			Section string `json:"section"`
+		}
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 202, c.RollbackNodeConfigHistory(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), hid, input.Section))
+	})
+	auth("POST /api/v1/nodes/{id}/route/simulate", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input RouteSimulateInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SimulateNodeRoute(r.PathValue("id"), input))
+	})
+	auth("GET /api/v1/nodes/{id}/logs", func(w http.ResponseWriter, r *http.Request, a M) {
+		limit := defaultNodeLogLines
+		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil {
+				limit = n
+			}
+		}
+		jsonResponse(w, 200, c.NodeLogs(r.PathValue("id"), limit, r.URL.Query().Get("level"), r.URL.Query().Get("q")))
+	})
+	auth("GET /api/v1/nodes/{id}/metrics", func(w http.ResponseWriter, r *http.Request, a M) {
+		refresh := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "1") || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true")
+		jsonResponse(w, 200, c.NodeHostMetrics(r.PathValue("id"), refresh))
 	})
 	auth("POST /api/v1/nodes/{id}/inbounds/{inboundId}/users", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input UpdateInboundUsersInput

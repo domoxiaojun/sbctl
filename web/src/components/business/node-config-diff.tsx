@@ -133,34 +133,54 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
     : null
   const rollbackSectionLabel = SECTION_OPTIONS.find(o => o.value === section)?.label ?? section
 
+  const changedSafeSections = useMemo(() => {
+    if (!baseItem || !targetItem || baseItem.id === targetItem.id) return [] as RollbackSection[]
+    const candidates: RollbackSection[] = ['route', 'dns', 'log', 'ntp']
+    return candidates.filter(sec => {
+      const left = baseItem.config?.[sec]
+      const right = targetItem.config?.[sec]
+      if (!isPlainObject(left)) return false
+      return JSON.stringify(left) !== JSON.stringify(right ?? null)
+    })
+  }, [baseItem, targetItem])
+
   const rollback = useMutation({
-    mutationFn: async () => {
-      if (!rollbackSection || !rollbackContent || !baseItem) {
-        throw new Error('所选快照不包含可回滚的片段配置')
+    mutationFn: async (targets?: RollbackSection[]) => {
+      if (!baseItem) throw new Error('请选择要恢复的基准快照')
+      const list: RollbackSection[] = targets && targets.length > 0
+        ? targets
+        : rollbackSection
+          ? [rollbackSection]
+          : []
+      if (list.length === 0) throw new Error('所选快照不包含可回滚的片段配置')
+      for (const sec of list) {
+        const content = baseItem.config?.[sec]
+        if (!isPlainObject(content)) continue
+        const cfg = await api.nodeConfig(nodeId)
+        const readAccepted = await api.submitNodeJob({
+          kind: 'config',
+          expected_version: cfg.version,
+          inspection_id: '',
+          draft: cfg.draft,
+        }, crypto.randomUUID())
+        const readJob = await waitNodeJob(readAccepted.job_id)
+        const view = readJob.result as unknown as Schema['NodeConfigView'] | null
+        if (!view?.hash) throw new Error('无法读取节点当前配置基线哈希')
+        const applyAccepted = await api.submitNodeJob({
+          kind: 'config_change',
+          expected_version: cfg.version,
+          inspection_id: '',
+          draft: cfg.draft,
+          config_change: {
+            base_hash: view.hash,
+            section: sec,
+            content,
+          },
+        }, crypto.randomUUID())
+        await waitNodeJob(applyAccepted.job_id)
       }
-      const cfg = await api.nodeConfig(nodeId)
-      const readAccepted = await api.submitNodeJob({
-        kind: 'config',
-        expected_version: cfg.version,
-        inspection_id: '',
-        draft: cfg.draft,
-      }, crypto.randomUUID())
-      const readJob = await waitNodeJob(readAccepted.job_id)
-      const view = readJob.result as unknown as Schema['NodeConfigView'] | null
-      if (!view?.hash) throw new Error('无法读取节点当前配置基线哈希')
-      const applyAccepted = await api.submitNodeJob({
-        kind: 'config_change',
-        expected_version: cfg.version,
-        inspection_id: '',
-        draft: cfg.draft,
-        config_change: {
-          base_hash: view.hash,
-          section: rollbackSection,
-          content: rollbackContent,
-        },
-      }, crypto.randomUUID())
-      await waitNodeJob(applyAccepted.job_id)
-      return { section: rollbackSectionLabel, eventSeq: baseItem.event_seq }
+      const labels = list.map(s => SECTION_OPTIONS.find(o => o.value === s)?.label ?? s).join(' / ')
+      return { section: labels, eventSeq: baseItem.event_seq }
     },
     onSuccess: async res => {
       toast.success(`已将「${res.section}」回滚至快照 #${res.eventSeq}（已完成预检并生效）`)
@@ -250,10 +270,23 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
               description="将通过节点预检（sing-box check）并热重载生效；若预检失败节点将自动回滚。"
               okText="确认恢复"
               cancelText="取消"
-              onConfirm={() => rollback.mutate()}
+              onConfirm={() => rollback.mutate([rollbackSection])}
             >
               <AntButton size="small" type="primary" ghost icon={<RotateCcw size={12} />} loading={rollback.isPending}>
                 恢复旧版「{rollbackSectionLabel}」
+              </AntButton>
+            </Popconfirm>
+          )}
+          {section === 'all' && changedSafeSections.length > 0 && baseItem && (
+            <Popconfirm
+              title={`一键回滚基准快照 #${baseItem.event_seq} 的 ${changedSafeSections.length} 个差异片段？`}
+              description={`将依次校验并恢复：${changedSafeSections.map(s => SECTION_OPTIONS.find(o => o.value === s)?.label ?? s).join('、')}。`}
+              okText="确认一键回滚"
+              cancelText="取消"
+              onConfirm={() => rollback.mutate(changedSafeSections)}
+            >
+              <AntButton size="small" type="primary" ghost icon={<RotateCcw size={12} />} loading={rollback.isPending}>
+                一键回滚差异片段 ({changedSafeSections.length})
               </AntButton>
             </Popconfirm>
           )}

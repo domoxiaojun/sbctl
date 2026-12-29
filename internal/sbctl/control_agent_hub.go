@@ -107,6 +107,7 @@ type AgentHub struct {
 	pollSessions          map[string]*pollSession
 	receiptWait           map[string]chan struct{}
 	liveNodes             map[string]*NodeLiveState
+	hostMetrics           map[string]*nodeHostMetricsState
 	liveSubs              map[chan struct{}]string
 	exportSignal          chan struct{}
 	workSignal            chan struct{}
@@ -136,6 +137,7 @@ func NewAgentHub() *AgentHub {
 		pollSessions:        map[string]*pollSession{},
 		receiptWait:         map[string]chan struct{}{},
 		liveNodes:           map[string]*NodeLiveState{},
+		hostMetrics:         map[string]*nodeHostMetricsState{},
 		liveSubs:            map[chan struct{}]string{},
 		workSignal:          make(chan struct{}, 1),
 		pendingHealthNodes:  map[string]bool{},

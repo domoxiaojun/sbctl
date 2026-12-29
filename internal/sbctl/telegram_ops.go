@@ -289,6 +289,31 @@ func (c *Control) buildDailyDigest(nowTime time.Time) (title, htmlBody, plainBod
 		plainLines = append(plainLines, "异地容灾："+remoteSummary)
 		htmlLines = append(htmlLines, "• <b>异地容灾</b>："+html.EscapeString(remoteSummary))
 	}
+	costSummary := v.FleetCostSummary(nowTime)
+	if boolean(costSummary["has_configured"]) {
+		totals, _ := costSummary["totals_by_currency"].([]M)
+		if len(totals) > 0 {
+			parts := make([]string, 0, len(totals))
+			for _, t := range totals {
+				parts = append(parts, fmt.Sprintf("%.2f %s/月(%d台)", floatVal(t["monthly_total"]), str(t["currency"]), integer(t["node_count"])))
+			}
+			line := strings.Join(parts, " + ")
+			plainLines = append(plainLines, "月度成本："+line)
+			htmlLines = append(htmlLines, "• <b>月度成本</b>："+html.EscapeString(line))
+		}
+		upcoming, _ := costSummary["upcoming_renewals"].([]M)
+		soon := []string{}
+		for _, u := range upcoming {
+			d := int(integer(u["days_until_renew"]))
+			if d <= 7 && !boolean(u["auto_renew"]) {
+				soon = append(soon, fmt.Sprintf("%s(%s · %d天)", str(u["name"]), str(u["renew_at"]), d))
+			}
+		}
+		if len(soon) > 0 {
+			plainLines = append(plainLines, "近期续费："+strings.Join(soon, "、"))
+			htmlLines = append(htmlLines, "• <b>近期续费提醒</b>："+html.EscapeString(strings.Join(soon, "、")))
+		}
+	}
 	return title, strings.Join(htmlLines, "\n"), strings.Join(plainLines, "\n")
 }
 

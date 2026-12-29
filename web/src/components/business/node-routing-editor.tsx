@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button as AntButton, Empty, Input as AntInput, InputNumber, Segmented, Select, Space, Tag } from 'antd'
-import { ArrowDown, ArrowUp, BookmarkPlus, Check, Copy, KeyRound, Network, Plus, Route, Sparkles, Trash2 } from 'lucide-react'
+import { Alert, Button as AntButton, Empty, Input as AntInput, InputNumber, Popconfirm, Segmented, Select, Space, Tag } from 'antd'
+import { ArrowDown, ArrowUp, BookmarkPlus, Check, Copy, FlaskConical, KeyRound, Network, Plus, Route, Send, Sparkles, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
+import { IPGeoBadge } from './ip-geo-badge'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 import { buildOutboundSnippet, type OutboundBuilderKind } from '@/lib/protocol-snippet'
 import { toast } from '@/lib/toast'
@@ -58,6 +59,9 @@ export function NodeRoutingEditor({
   routeValue,
   onChangeRoute,
   onSaveRequest,
+  onPushOutbound,
+  onDeleteOutbound,
+  outboundBusy = false,
   dirty,
   busy,
   stale,
@@ -66,6 +70,9 @@ export function NodeRoutingEditor({
   routeValue: Record<string, unknown>
   onChangeRoute: (next: Record<string, unknown>) => void
   onSaveRequest: () => void
+  onPushOutbound?: (tag: string, outbound: Record<string, unknown>) => void
+  onDeleteOutbound?: (tag: string) => void
+  outboundBusy?: boolean
   dirty: boolean
   busy: boolean
   stale: boolean
@@ -103,8 +110,24 @@ export function NodeRoutingEditor({
   const [obWgPeerPub, setObWgPeerPub] = useState('')
   const [obDetour, setObDetour] = useState('')
   const [obTplName, setObTplName] = useState('')
+  const [simTarget, setSimTarget] = useState('')
+  const [simPort, setSimPort] = useState<number>(443)
+  const [simNetwork, setSimNetwork] = useState<'tcp' | 'udp'>('tcp')
   const { copied, copy } = useCopyFeedback()
   const client = useQueryClient()
+
+  const simulateMutation = useMutation({
+    mutationFn: () => {
+      const trimmed = simTarget.trim()
+      const looksLikeIP = /^[0-9.]+$/.test(trimmed) || trimmed.includes(':')
+      return api.simulateNodeRoute(view.node_id, {
+        ...(looksLikeIP ? { ip: trimmed } : { domain: trimmed }),
+        ...(simPort > 0 ? { port: simPort } : {}),
+        network: simNetwork,
+      })
+    },
+    onError: err => toast.error(err.message),
+  })
 
   const nodesQuery = useQuery({
     queryKey: ['nodes', 'relay-targets'],
@@ -293,11 +316,27 @@ export function NodeRoutingEditor({
           </div>
         </div>
         <Space wrap size={[6, 6]}>
-          {outbounds.length ? outbounds.map(ob => (
-            <Tag key={ob.tag || ob.type} color={ob.tag === finalOutbound ? 'blue' : ob.type === 'direct' ? 'success' : ob.type === 'block' ? 'error' : 'geekblue'} className="!m-0">
-              {ob.tag || '未命名'} · {ob.type}{ob.tag === finalOutbound ? ' (默认)' : ''}
-            </Tag>
-          )) : <span className="text-xs text-muted-foreground">未发现可用出站定义。</span>}
+          {outbounds.length ? outbounds.map(ob => {
+            const deletable = !!onDeleteOutbound && !!ob.tag && ob.tag !== 'direct' && ob.tag !== 'block'
+            return (
+              <span key={ob.tag || ob.type} className="inline-flex items-center gap-1">
+                <Tag color={ob.tag === finalOutbound ? 'blue' : ob.type === 'direct' ? 'success' : ob.type === 'block' ? 'error' : 'geekblue'} className="!m-0">
+                  {ob.tag || '未命名'} · {ob.type}{ob.tag === finalOutbound ? ' (默认)' : ''}
+                </Tag>
+                {deletable && (
+                  <Popconfirm
+                    title={`从节点删除出站「${ob.tag}」？`}
+                    description="若仍有分流规则引用该出站，节点预检会自动拒绝并保持原配置不变。"
+                    okText="确认删除"
+                    cancelText="取消"
+                    onConfirm={() => onDeleteOutbound(ob.tag)}
+                  >
+                    <AntButton size="small" type="text" danger icon={<Trash2 size={11} />} aria-label={`删除出站 ${ob.tag}`} disabled={busy || stale} className="!h-5 !w-5 !p-0" />
+                  </Popconfirm>
+                )}
+              </span>
+            )
+          }) : <span className="text-xs text-muted-foreground">未发现可用出站定义。</span>}
         </Space>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
           <span className="text-[11px] text-muted-foreground">需要新增住宅代理、WARP 或跨节点中转落地出站？展开下方生成器一键构造并复用模板。</span>
@@ -481,15 +520,27 @@ export function NodeRoutingEditor({
 
             <div className="space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-foreground">生成的 sing-box outbound JSON（加入节点 outbounds 数组后 5 秒自动发现）</span>
-                <Space size={6}>
-                  <AntInput size="small" style={{ width: 160 }} placeholder="模板名（可选保存）" value={obTplName} onChange={e => setObTplName(e.target.value)} />
+                <span className="font-medium text-foreground">生成的 sing-box outbound JSON（可直接下发节点热重载，或复制使用）</span>
+                <Space size={6} wrap>
+                  <AntInput size="small" style={{ width: 150 }} placeholder="模板名（可选保存）" value={obTplName} onChange={e => setObTplName(e.target.value)} />
                   <AntButton size="small" icon={<BookmarkPlus size={11} />} disabled={!obTplName.trim()} loading={saveObTplMutation.isPending} onClick={() => saveObTplMutation.mutate()}>
                     存模板
                   </AntButton>
-                  <AntButton size="small" type="primary" icon={copied ? <Check size={11} /> : <Copy size={11} />} onClick={() => copy(generatedOutbound.json, '已复制 sing-box 出站 JSON')}>
+                  <AntButton size="small" icon={copied ? <Check size={11} /> : <Copy size={11} />} onClick={() => copy(generatedOutbound.json, '已复制 sing-box 出站 JSON')}>
                     {copied ? '已复制' : '复制 JSON'}
                   </AntButton>
+                  {onPushOutbound && (
+                    <AntButton
+                      size="small"
+                      type="primary"
+                      icon={<Send size={11} />}
+                      loading={outboundBusy}
+                      disabled={busy || stale || !String(generatedOutbound.object.tag ?? '').trim()}
+                      onClick={() => onPushOutbound(String(generatedOutbound.object.tag ?? obTag).trim(), generatedOutbound.object)}
+                    >
+                      直接下发至节点
+                    </AntButton>
+                  )}
                 </Space>
               </div>
               <pre className="max-h-44 overflow-auto rounded-md border bg-muted/30 p-2.5 font-mono text-[11px] leading-relaxed select-all">
@@ -625,6 +676,77 @@ export function NodeRoutingEditor({
           title="可视化编辑与 JSON 源码双向同步"
           description="所有增删改都会保留原有高级字段（如 rule_set / auto_detect_interface），保存时通过 sing-box check 预检后生效，校验失败会自动回滚。"
         />
+      </div>
+
+      <div className="rounded-lg border bg-muted/15 p-4 space-y-3" aria-label="路由命中模拟器">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-sm font-medium">
+            <FlaskConical size={15} className="text-primary" />
+            <span>在线路由命中测试（零 SSH 模拟演算）</span>
+          </div>
+          <span className="text-xs text-muted-foreground">按当前已同步快照顺序演算规则命中、出站去向与审计封禁</span>
+        </div>
+        <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_110px_100px_auto] items-center">
+          <AntInput
+            size="small"
+            aria-label="模拟目标域名或 IP"
+            placeholder="输入域名或 IP，例如 claude.ai、1.1.1.1"
+            value={simTarget}
+            onChange={e => setSimTarget(e.target.value)}
+            onPressEnter={() => { if (simTarget.trim()) simulateMutation.mutate() }}
+          />
+          <InputNumber size="small" aria-label="模拟目标端口" min={0} max={65535} style={{ width: '100%' }} value={simPort} onChange={v => setSimPort(Number(v) || 0)} />
+          <Select
+            size="small"
+            aria-label="模拟传输协议"
+            value={simNetwork}
+            onChange={v => setSimNetwork(v as 'tcp' | 'udp')}
+            options={[{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]}
+          />
+          <AntButton
+            size="small"
+            type="primary"
+            icon={<FlaskConical size={12} />}
+            loading={simulateMutation.isPending}
+            disabled={!simTarget.trim() && simPort <= 0}
+            onClick={() => simulateMutation.mutate()}
+          >
+            模拟命中
+          </AntButton>
+        </div>
+        {simulateMutation.data && (
+          <div className="rounded-md border bg-background p-3 space-y-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Tag color={simulateMutation.data.action === 'reject' ? 'error' : simulateMutation.data.outbound === 'direct' ? 'success' : 'blue'} className="!m-0">
+                {simulateMutation.data.action === 'reject'
+                  ? (simulateMutation.data.audit_blocked ? '全局审计封禁 (reject)' : '拦截 (reject)')
+                  : `出站 → ${simulateMutation.data.outbound || simulateMutation.data.final_outbound}${simulateMutation.data.outbound_type ? ` (${simulateMutation.data.outbound_type})` : ''}`}
+              </Tag>
+              {simulateMutation.data.matched && simulateMutation.data.rule_index > 0 ? (
+                <span className="font-medium">命中规则 #{simulateMutation.data.rule_index}</span>
+              ) : (
+                <span className="text-muted-foreground">走默认出口 final={simulateMutation.data.final_outbound}</span>
+              )}
+              <span className="text-muted-foreground">· {simulateMutation.data.reason}</span>
+              {simulateMutation.data.ip_geo && <IPGeoBadge ip={simTarget.trim()} geo={simulateMutation.data.ip_geo} />}
+            </div>
+            {simulateMutation.data.warnings.length > 0 && (
+              <p className="text-[11px] text-amber-600 dark:text-amber-400">{simulateMutation.data.warnings.join('；')}</p>
+            )}
+            {simulateMutation.data.trace.length > 0 && (
+              <details className="text-[11px] text-muted-foreground">
+                <summary className="cursor-pointer hover:text-foreground">展开逐条演算轨迹（共检查 {simulateMutation.data.trace.length} 条规则）</summary>
+                <ul className="mt-1.5 space-y-0.5 pl-2 font-mono">
+                  {simulateMutation.data.trace.map(step => (
+                    <li key={step.index}>
+                      #{step.index} [{step.matched ? 'HIT' : 'skip'}] {step.action}{step.outbound ? `→${step.outbound}` : ''} · {step.reason}
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        )}
       </div>
     </div>
   )

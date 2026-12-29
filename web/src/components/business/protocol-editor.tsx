@@ -21,7 +21,9 @@ import {
 
 type Item = Schema['ProtocolItem']
 
-function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: string; onClose: () => void }) {
+function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['NodeConfiguration']; stale: boolean; onClose: () => void }) {
+  const defaultHost = config.draft.public_host || ''
+  const defaultSubHost = config.draft.public_host || config.draft.public_ipv4 || config.draft.connection.address || ''
   const id = useId()
   const client = useQueryClient()
   const [kind, setKind] = useState<ScratchProtocolKind>('vless_reality')
@@ -43,6 +45,11 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
   const [overrideKeys, setOverrideKeys] = useState<Schema['ProtocolKeygenResult'] | null>(null)
   const [templateName, setTemplateName] = useState('')
   const [selectedTemplateJson, setSelectedTemplateJson] = useState<string | null>(null)
+  const [joinSub, setJoinSub] = useState(false)
+  const [subHost, setSubHost] = useState(defaultSubHost)
+  const [pushed, setPushed] = useState(false)
+  const [pushKey] = useState(() => crypto.randomUUID())
+  const { submit, busy: nodeBusy } = useNodeCommand(config.draft.id)
   const { copied, copy } = useCopyFeedback()
 
   const templatesQuery = useQuery({
@@ -137,6 +144,42 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
   }
 
   const handleCopy = () => copy(activeJson, '已复制 sing-box 入站 JSON 片段')
+  const activeObject: Record<string, unknown> | null = useMemo(() => {
+    if (!selectedTemplateJson) return snippet.object
+    try {
+      const parsed = JSON.parse(selectedTemplateJson) as unknown
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null
+    } catch {
+      return null
+    }
+  }, [selectedTemplateJson, snippet.object])
+
+  const canDirectPush = !!config.protocol_catalog && !!activeObject && !stale && !nodeBusy && !pushed && (!joinSub || subHost.trim().length > 0)
+  const handleDirectPush = () => {
+    if (!canDirectPush || !config.protocol_catalog || !activeObject) return
+    const rawTag = String(activeObject.tag ?? tag).trim()
+    if (!rawTag) {
+      toast.error('入站配置缺少有效的 tag')
+      return
+    }
+    const change: Schema['ProtocolChange'] = {
+      action: 'create_raw',
+      base_hash: config.protocol_catalog.hash,
+      tag: rawTag,
+      raw_inbound: activeObject,
+      ...(joinSub && subHost.trim() ? { subscription_host: subHost.trim() } : {}),
+      ...(joinSub && sni.trim() ? { server_name: sni.trim() } : {}),
+    }
+    submit.mutate(
+      { key: pushKey, input: { kind: 'protocol_change', draft: config.draft, expected_version: config.version, inspection_id: '', protocol_change: change } },
+      {
+        onSuccess: () => {
+          setPushed(true)
+          toast.success(`全新协议「${rawTag}」直推任务已提交，节点预检通过后将自动热重载`)
+        },
+      },
+    )
+  }
 
   return (
     <div className="space-y-4">
@@ -349,8 +392,38 @@ function ScratchProtocolGenerator({ defaultHost, onClose }: { defaultHost: strin
         ))}
       </div>
 
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>关闭</Button>
+      <div className="space-y-2.5 rounded-lg border bg-muted/15 p-3">
+        <label htmlFor={`${id}-scratch-join-sub`} className="flex items-start gap-2 text-xs font-medium cursor-pointer">
+          <Checkbox
+            id={`${id}-scratch-join-sub`}
+            checked={joinSub}
+            disabled={pushed || submit.isPending}
+            onCheckedChange={v => {
+              const next = v === true
+              setJoinSub(next)
+              if (next && !subHost.trim() && defaultSubHost) setSubHost(defaultSubHost)
+            }}
+            className="mt-0.5"
+          />
+          <span>直接下发后同步加入用户订阅托管（自动为同分组活跃用户签发独立凭据并更新节点列表）</span>
+        </label>
+        {joinSub && (
+          <div className="field">
+            <Label htmlFor={`${id}-scratch-sub-host`}>订阅连接地址（域名或公网 IP）</Label>
+            <Input id={`${id}-scratch-sub-host`} value={subHost} disabled={pushed || submit.isPending} onChange={e => setSubHost(e.target.value)} placeholder="hk.example.com" />
+          </div>
+        )}
+        {submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
+        {pushed && <p role="status" className="notice">全新入站直推任务已提交，请在节点协议列表或管理任务中查看预检与热重载状态。</p>}
+      </div>
+
+      <DialogFooter className="gap-2">
+        <Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>关闭</Button>
+        {!pushed && (
+          <Button type="button" disabled={!canDirectPush} onClick={handleDirectPush}>
+            {submit.isPending ? '正在下发…' : '直接下发至节点并热重载'}
+          </Button>
+        )}
       </DialogFooter>
     </div>
   )
@@ -383,7 +456,7 @@ export function ProtocolEditor({ config, item, action, stale, initialJoinSubscri
   const [serverName, setServerName] = useState('')
   const [key] = useState(() => crypto.randomUUID()), { submit, busy } = useNodeCommand(config.draft.id)
   const source = sources.find(i => i.tag === sourceTag), protocol = action === 'create' ? source?.protocol : item?.protocol
-  const labels = { create: '新增协议入口', edit: '编辑协议入口', enable: '启用协议入口', disable: '停用协议入口', delete: '删除协议入口' }
+  const labels: Record<Schema['ProtocolChange']['action'], string> = { create: '新增协议入口', create_raw: '新增协议入口', edit: '编辑协议入口', enable: '启用协议入口', disable: '停用协议入口', delete: '删除协议入口' }
   const editing = action === 'create' || action === 'edit'
   const requiresPassword = action === 'create' && ['anytls', 'tuic', 'trojan', 'hysteria2', 'shadowsocks'].includes(protocol ?? '')
   const requiresUUID = action === 'create' && ['tuic', 'vmess', 'vless'].includes(protocol ?? '')
@@ -429,7 +502,7 @@ export function ProtocolEditor({ config, item, action, stale, initialJoinSubscri
       </div>
     )}
     {action === 'create' && createMode === 'scratch' ? (
-      <ScratchProtocolGenerator defaultHost={config.draft.public_host || ''} onClose={onClose} />
+      <ScratchProtocolGenerator config={config} stale={stale} onClose={onClose} />
     ) : (
       <form className="space-y-4" onSubmit={e => { e.preventDefault(); confirm() }}>
         {editing && <><div className="grid gap-4 sm:grid-cols-2">{action === 'create' && <div className="field sm:col-span-2"><Label>配置模板</Label>{submitted || submit.isPending ? <p>{source?.protocol.toUpperCase()} · {sourceTag}</p> : <FilterSelect label="配置模板" value={sourceTag} onChange={v => { setSourceTag(v); const s = sources.find(i => i.tag === v); setTargetHost(s?.target_host ?? ''); setTargetPort(s?.target_port || 443); setPassword('') }} options={sources.map(i => ({ value: i.tag, label: `${i.protocol.toUpperCase()} · ${i.tag}` }))} />}</div>}<div className="field"><Label htmlFor={`${id}-tag`}>入口标签</Label><Input id={`${id}-tag`} required maxLength={80} value={tag} readOnly={submitted || submit.isPending} onChange={e => setTag(e.target.value)} /></div><div className="field"><Label htmlFor={`${id}-port`}>监听端口</Label><Input id={`${id}-port`} required type="number" min={1} max={65535} value={port || ''} readOnly={submitted || submit.isPending} onChange={e => setPort(Number(e.target.value))} /></div><div className="field sm:col-span-2"><Label htmlFor={`${id}-listen`}>监听地址</Label><Input id={`${id}-listen`} required value={listen} readOnly={submitted || submit.isPending} onChange={e => setListen(e.target.value)} /><p className="text-xs text-muted-foreground">:: 同时监听 IPv6/IPv4；0.0.0.0 仅监听 IPv4。</p></div>{needsTarget && <><div className="field"><Label htmlFor={`${id}-target`}>转发目标地址</Label><Input id={`${id}-target`} required value={targetHost} readOnly={submitted || submit.isPending} onChange={e => setTargetHost(e.target.value)} /></div><div className="field"><Label htmlFor={`${id}-target-port`}>转发目标端口</Label><Input id={`${id}-target-port`} required type="number" min={1} max={65535} value={targetPort} readOnly={submitted || submit.isPending} onChange={e => setTargetPort(Number(e.target.value))} /></div></>}{action === 'create' && protocol !== 'direct' && <div className="field sm:col-span-2"><Label htmlFor={`${id}-username`}>本地用户名</Label><Input id={`${id}-username`} value={username} readOnly={submitted || submit.isPending} onChange={e => setUsername(e.target.value)} required /></div>}{requiresUUID && <div className="field sm:col-span-2"><Label htmlFor={`${id}-uuid`}>新入口 UUID</Label><Input id={`${id}-uuid`} value={uuid} readOnly={submitted || submit.isPending} onChange={e => setUUID(e.target.value)} required className="font-mono" /></div>}{requiresPassword && <div className="field sm:col-span-2"><Label htmlFor={`${id}-password`}>新入口密码{source?.method && ` · ${source.method}`}</Label><Input id={`${id}-password`} type={show ? 'text' : 'password'} autoComplete="new-password" required minLength={16} value={password} readOnly={submitted || submit.isPending} onChange={e => setPassword(e.target.value)} /><div className="flex gap-2"><Button type="button" variant="ghost" aria-pressed={show} onClick={() => setShow(!show)}>{show ? '隐藏密码' : '显示密码'}</Button><Button type="button" variant="outline" disabled={submitted || submit.isPending} onClick={() => { const size = source?.method.includes('aes-128') ? 16 : 32; setPassword(btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(size))))) }}>生成随机密码</Button></div></div>}</div></>}

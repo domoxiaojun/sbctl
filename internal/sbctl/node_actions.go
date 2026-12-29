@@ -14,7 +14,7 @@ func callNewerAction(t Transport, link NodeConnection, body M) (result M) {
 	return result
 }
 func mutatingNodeJob(kind string) bool {
-	return contains([]string{"configure", "protocol_change", "config_change", "restart"}, kind)
+	return contains([]string{"configure", "protocol_change", "config_change", "outbound_change", "restart"}, kind)
 }
 func (c *Control) NodeJobs(id string) []M {
 	result := []M{}
@@ -63,6 +63,9 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 	if input.Kind == "config_change" {
 		inputHash = digest(input.ConfigChange)
 	}
+	if input.Kind == "outbound_change" {
+		inputHash = digest(input.OutboundChange)
+	}
 	var recovered M
 	if hasAuthorizationWork {
 		// Authorization normally goes first. The exceptions are a maintenance task
@@ -87,12 +90,23 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 	if input.Kind == "config_change" {
 		body = M{"action": "config_change", "request_id": str(job["id"]), "change": input.ConfigChange}
 	}
+	if input.Kind == "outbound_change" {
+		body = M{"action": "outbound_change", "request_id": str(job["id"]), "change": input.OutboundChange}
+	}
 	if input.Kind == "restart" {
 		body = M{"action": "restart", "request_id": str(job["id"])}
 	}
 	result := recovered
-	if result == nil && input.Kind == "config_change" {
+	if result == nil && (input.Kind == "config_change" || input.Kind == "outbound_change") {
 		result = callNewerAction(w.Transport, input.Draft.Connection, body)
+	} else if result == nil && input.Kind == "protocol_change" && input.Change != nil && input.Change.Action == "create_raw" {
+		if err := Attempt(func() { result = w.Transport.Call(input.Draft.Connection, body, false) }); err != nil {
+			pf := PublicFault(err)
+			if pf.Code == "ACTION_REJECTED" || (pf.Code == "INVALID_REQUEST" && strings.Contains(pf.Message, "未知协议变更动作")) {
+				fail("NODE_UPGRADE_REQUIRED", "当前节点 sing-box 镜像尚不支持从零直推新协议，请先升级配套节点镜像，或复制下方 JSON 写入节点后由主控自动发现", 409)
+			}
+			panic(err)
+		}
 	} else if result == nil {
 		result = w.Transport.Call(input.Draft.Connection, body, false)
 	}
@@ -188,7 +202,7 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 	if len(autoReconciledUsers) > 0 {
 		c.refreshAffectedUsers(autoReconciledUsers)
 	}
-	if input.Kind == "protocol_change" && input.Change != nil && contains([]string{"create", "edit", "enable"}, input.Change.Action) {
+	if input.Kind == "protocol_change" && input.Change != nil && contains([]string{"create", "create_raw", "edit", "enable"}, input.Change.Action) {
 		c.hub().QueueNodeHealthCheck(id)
 	}
 	return result
@@ -202,6 +216,18 @@ func encodeNodeInput(c *Control, input NodeJobInput) string {
 		}
 		if change.UUID != "" {
 			change.UUID = "enc:" + c.Vault.Encrypt(change.UUID)
+		}
+		if change.RawInbound != nil {
+			change.RawInboundEnc = "enc:" + c.Vault.Encrypt(change.RawInbound)
+			change.RawInbound = nil
+		}
+	}
+	if input.OutboundChange != nil {
+		ob := *input.OutboundChange
+		input.OutboundChange = &ob
+		if ob.Outbound != nil {
+			ob.OutboundEnc = "enc:" + c.Vault.Encrypt(ob.Outbound)
+			ob.Outbound = nil
 		}
 	}
 	return string(canonical(input))
@@ -221,6 +247,14 @@ func decodeNodeInput(c *Control, raw string) NodeJobInput {
 				*secret = str(c.Vault.Decrypt(strings.TrimPrefix(*secret, "enc:")))
 			}
 		}
+		if strings.HasPrefix(input.Change.RawInboundEnc, "enc:") {
+			input.Change.RawInbound = mapping(c.Vault.Decrypt(strings.TrimPrefix(input.Change.RawInboundEnc, "enc:")))
+			input.Change.RawInboundEnc = ""
+		}
+	}
+	if input.OutboundChange != nil && strings.HasPrefix(input.OutboundChange.OutboundEnc, "enc:") {
+		input.OutboundChange.Outbound = mapping(c.Vault.Decrypt(strings.TrimPrefix(input.OutboundChange.OutboundEnc, "enc:")))
+		input.OutboundChange.OutboundEnc = ""
 	}
 	return input
 }

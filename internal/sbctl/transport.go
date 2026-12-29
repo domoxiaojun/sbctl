@@ -38,7 +38,7 @@ func runCommand(args []string, input []byte, timeout time.Duration) []byte {
 }
 
 func actionTimeout(body M) time.Duration {
-	if contains([]string{"configure", "protocol_change", "config_change", "restart", "adopt_config"}, str(body["action"])) {
+	if contains([]string{"configure", "protocol_change", "config_change", "outbound_change", "restart", "adopt_config"}, str(body["action"])) {
 		return 300 * time.Second
 	}
 	return 20 * time.Second

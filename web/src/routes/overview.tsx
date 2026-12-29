@@ -1,7 +1,7 @@
-import { Button } from 'antd'
+import { Button, Tag } from 'antd'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bell, CircleAlert, Clock3, RefreshCw } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bell, CircleAlert, Clock3, Coins, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { AtlasView } from '@/components/atlas/atlas-view'
@@ -38,6 +38,10 @@ export default function Overview() {
     queryKey: ['system-health'], queryFn: ({ signal }) => api.systemHealth(signal),
     refetchInterval: 60_000, staleTime: 30_000,
   })
+  const costs = useQuery({
+    queryKey: ['overview-costs'], queryFn: ({ signal }) => api.overviewCosts(signal),
+    refetchInterval: 60_000, staleTime: 30_000,
+  })
   const alerts = data?.alerts.filter(alert => alert.state === 'open') ?? []
   const recentAlerts = alerts.slice(0, 3)
   const partialData = hasPending ? partial.data : undefined
@@ -49,7 +53,10 @@ export default function Overview() {
     void query.refetch()
     if (hasPending) void partial.refetch()
     if (hasDegraded) void attentionNodes.refetch()
-    if (data) void health.refetch()
+    if (data) {
+      void health.refetch()
+      void costs.refetch()
+    }
   }
 
   return <div className="atlas-overview">
@@ -173,6 +180,52 @@ export default function Overview() {
           </div>
         </section>
       </div>
+
+      {costs.data?.has_configured && (
+        <section className="panel p-5 space-y-3" aria-label="舰队成本与续费雷达">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold">
+              <Coins size={16} className="text-primary" />
+              <span>舰队成本与续费雷达</span>
+            </h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {costs.data.totals_by_currency.map(t => (
+                <Tag key={t.currency} color="blue" className="!m-0 tabular-nums">
+                  月均 {t.monthly_total.toFixed(2)} {t.currency}（{t.node_count} 台）
+                </Tag>
+              ))}
+            </div>
+          </div>
+          {costs.data.upcoming_renewals.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+              <span className="font-medium text-foreground">30 天内待续费：</span>
+              {costs.data.upcoming_renewals.map(item => (
+                <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="no-underline">
+                  <Tag color={typeof item.days_until_renew === 'number' && item.days_until_renew <= 7 && !item.auto_renew ? 'error' : 'warning'} className="!m-0 tabular-nums">
+                    {item.name} · {item.renew_at}（{typeof item.days_until_renew === 'number' && item.days_until_renew < 0 ? `已超期 ${-item.days_until_renew} 天` : `剩 ${item.days_until_renew} 天`}）
+                  </Tag>
+                </Link>
+              ))}
+            </div>
+          )}
+          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+            {costs.data.nodes.slice(0, 6).map(item => (
+              <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs hover:border-primary/50 transition-colors">
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-foreground">{item.name}</div>
+                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                    已用 {item.used_gib.toFixed(2)} GiB{item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}
+                  </div>
+                </div>
+                <div className="shrink-0 text-right tabular-nums">
+                  {item.monthly_equivalent_cost > 0 && <div className="font-semibold text-foreground">{item.monthly_equivalent_cost.toFixed(2)} {item.currency}/月</div>}
+                  {item.renew_at && <div className="text-[11px] text-muted-foreground">{item.renew_at}</div>}
+                </div>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
 
       <section className="atlas-history" aria-labelledby="atlas-history">
         <header><h2 id="atlas-history"><Clock3 size={16} />最近操作</h2><Link to="/operations" search={{}}>全部记录 <ArrowUpRight size={15} /></Link></header>

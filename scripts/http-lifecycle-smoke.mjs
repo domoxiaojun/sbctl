@@ -123,6 +123,30 @@ function syntheticAgent(agentBase, id, token, endpoints) {
             tls: true,
           })),
         }
+      } else if (command.action === 'outbound_change') {
+        result = {
+          node_id: id,
+          template_hash: template,
+          endpoints,
+          ready: true,
+          catalog: {
+            node_id: id,
+            hash: observed.semantic_hash,
+            items: endpoints.map(ep => ({
+              inbound_id: ep.inbound_id, tag: ep.tag, protocol: ep.protocol, listen: '::', port: ep.port, managed: true, enabled: true, tls: true,
+            })),
+          },
+        }
+      } else if (command.action === 'logs') {
+        result = { lines: [{ timestamp: new Date().toISOString(), level: 'info', message: 'synthetic agent ready' }], total: 1 }
+      } else if (command.action === 'host_metrics') {
+        result = {
+          sampled_at: new Date().toISOString(),
+          cpu_percent: 5.2, load_avg_1: 0.12,
+          mem_used_bytes: 256 * 1024 * 1024, mem_total_bytes: 1024 * 1024 * 1024, mem_percent: 25,
+          disk_used_bytes: 2 * 1024 * 1024 * 1024, disk_total_bytes: 20 * 1024 * 1024 * 1024, disk_percent: 10,
+          process_rss_bytes: 32 * 1024 * 1024, open_fds: 64, fd_limit: 65536, goroutines: 32, uptime_sec: 3600,
+        }
       } else if (command.action === 'submit') {
         const document = req.request
         assert.equal(document.node_id, id)

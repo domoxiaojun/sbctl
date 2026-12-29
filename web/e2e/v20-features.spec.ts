@@ -1,23 +1,23 @@
 import { expect, test } from '@playwright/test'
 
-test('自定义分流规则模板可快捷插入并实时生效于订阅预览', async ({ page }) => {
+test('订阅设置仅保留纯节点列表命名与排序，并在预览中输出纯净 Nodelist', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/settings?settings_view=notifications')
 
   const subCard = page.getByRole('region', { name: '订阅节点命名方式' })
   await expect(subCard).toBeVisible()
+  await expect(subCard).toContainText('订阅节点列表设置（Nodelist）')
+  await expect(subCard.getByLabel('自定义分流规则模板')).toHaveCount(0)
 
-  await subCard.getByRole('button', { name: '+ AI 服务走代理' }).click()
-  const textarea = subCard.getByLabel('自定义分流规则模板')
-  await expect(textarea).toHaveValue(/DOMAIN-SUFFIX,openai\.com,PROXY/)
-
-  await subCard.getByRole('button', { name: '应用订阅命名方式' }).click()
+  await subCard.getByText('按地区分组', { exact: true }).click()
+  await subCard.getByRole('button', { name: '应用订阅设置' }).click()
   await expect(page.getByText('通知与订阅设置已保存')).toBeVisible()
 
   await page.goto('/users/usr-1?user_view=access')
   await page.getByRole('button', { name: '在线预览与筛选子订阅' }).click()
   const modal = page.getByRole('dialog')
-  await expect(modal.getByLabel('订阅预览内容')).toContainText('DOMAIN-SUFFIX,openai.com,🚀 节点选择')
+  await expect(modal.getByLabel('订阅预览内容')).toContainText('proxies:')
+  await expect(modal.getByLabel('订阅预览内容')).not.toContainText('proxy-groups:')
 })
 
 test('用户访问与交付展示只读自助门户链接', async ({ page }) => {

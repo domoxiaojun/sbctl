@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Collapse } from 'antd'
+import { Checkbox, Collapse } from 'antd'
 import { Copy, Terminal } from 'lucide-react'
 import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
@@ -64,6 +64,8 @@ export function BillingEditor({ billing, onChange }: { billing: Billing; onChang
   const [warnInput, setWarnInput] = useState(() => String(billing.warn_percent))
   const [drainInput, setDrainInput] = useState(() => String(billing.auto_drain_percent ?? 0))
   const [resetInput, setResetInput] = useState(() => String(billing.reset_day))
+  const [costInput, setCostInput] = useState(() => String(billing.monthly_cost ?? 0))
+  const [remindInput, setRemindInput] = useState(() => String(billing.renew_remind_days ?? 7))
   return <div className="space-y-4 rounded-xl border p-4">
     <div>
       <h3 className="text-sm font-medium">代理入口月配额（可选）</h3>
@@ -180,6 +182,88 @@ export function BillingEditor({ billing, onChange }: { billing: Billing; onChang
         onBlur={() => setDrainInput(String(billing.auto_drain_percent ?? 0))}
         hint="0 关闭；设 50~100 时达标自动排空凭据，新周期自动恢复"
       />
+    </div>
+    <div className="space-y-3 pt-3 border-t">
+      <div>
+        <h4 className="text-xs font-semibold text-foreground">VPS 费用与续费到期提醒（可选）</h4>
+        <p className="text-xs text-muted-foreground mt-0.5">用于全局总览成本与每 GiB 单价统计，以及到期前自动告警与 Telegram 续费提醒。</p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <Field
+          name="billing-monthly-cost"
+          label="周期费用金额"
+          type="number"
+          value={costInput}
+          onChange={val => {
+            setCostInput(val)
+            const n = Number(val)
+            if (val.trim() !== '' && Number.isFinite(n) && n >= 0) {
+              onChange({ ...billing, monthly_cost: Math.min(1000000, Math.round(n * 100) / 100) })
+            }
+          }}
+          onBlur={() => setCostInput(String(billing.monthly_cost ?? 0))}
+          hint="填 0 关闭成本统计"
+        />
+        <div className="field">
+          <Label>币种</Label>
+          <FilterSelect
+            label="计费币种"
+            value={billing.currency ?? 'USD'}
+            onChange={val => onChange({ ...billing, currency: val as Billing['currency'] })}
+            options={[
+              { value: 'USD', label: 'USD ($)' },
+              { value: 'CNY', label: 'CNY (¥)' },
+              { value: 'EUR', label: 'EUR (€)' },
+              { value: 'HKD', label: 'HKD (HK$)' },
+              { value: 'JPY', label: 'JPY (¥)' },
+              { value: 'GBP', label: 'GBP (£)' },
+            ]}
+          />
+        </div>
+        <div className="field">
+          <Label>付费周期</Label>
+          <FilterSelect
+            label="付费周期"
+            value={billing.billing_cycle ?? 'monthly'}
+            onChange={val => onChange({ ...billing, billing_cycle: val as Billing['billing_cycle'] })}
+            options={[
+              { value: 'monthly', label: '月付 (÷1)' },
+              { value: 'quarterly', label: '季付 (÷3)' },
+              { value: 'semiannual', label: '半年付 (÷6)' },
+              { value: 'annual', label: '年付 (÷12)' },
+            ]}
+          />
+        </div>
+        <Field
+          name="billing-renew-at"
+          label="下次续费日期"
+          type="date"
+          value={billing.renew_at ?? ''}
+          onChange={val => onChange({ ...billing, renew_at: val })}
+          hint="留空关闭续费监控"
+        />
+        <Field
+          name="billing-renew-remind"
+          label="提前提醒天数"
+          type="number"
+          value={remindInput}
+          onChange={val => {
+            setRemindInput(val)
+            const n = Math.trunc(Number(val))
+            if (val.trim() !== '' && Number.isFinite(n)) {
+              onChange({ ...billing, renew_remind_days: Math.min(60, Math.max(0, n)) })
+            }
+          }}
+          onBlur={() => setRemindInput(String(billing.renew_remind_days ?? 7))}
+          hint="默认提前 7 天，0 关闭"
+        />
+      </div>
+      <Checkbox
+        checked={billing.auto_renew ?? false}
+        onChange={e => onChange({ ...billing, auto_renew: e.target.checked })}
+      >
+        <span className="text-xs text-muted-foreground">服务商已开启自动续费（仅展示倒计时，不触发人工到期告警）</span>
+      </Checkbox>
     </div>
   </div>
 }

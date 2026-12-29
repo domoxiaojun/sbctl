@@ -214,3 +214,103 @@ func (c *Control) NodeConfigHistory(nodeID string) M {
 	})
 	return M{"node_id": nodeID, "items": items}
 }
+
+func containsRedactedPlaceholder(v any) bool {
+	switch typed := v.(type) {
+	case string:
+		return typed == "••••••"
+	case map[string]any:
+		for _, child := range typed {
+			if containsRedactedPlaceholder(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, item := range typed {
+			if containsRedactedPlaceholder(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RollbackNodeConfigHistory rolls back one safe configuration section (route/dns/log/ntp)
+// from a stored historical snapshot by submitting a validated config_change node job.
+func (c *Control) RollbackNodeConfigHistory(actor, key, nodeID string, historyID int64, section string) M {
+	validIdentity(nodeID)
+	section = strings.ToLower(strings.TrimSpace(section))
+	if !contains(configSections, section) {
+		fail("INVALID_REQUEST", "仅支持回滚 route、dns、log 或 ntp 配置片段", 422)
+	}
+	if historyID <= 0 {
+		fail("INVALID_REQUEST", "历史快照标识无效", 422)
+	}
+
+	var (
+		eventSeq int64
+		target   M
+		baseHash string
+		draft    NodeDraft
+		version  int64
+	)
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if d.One("SELECT 1 FROM nodes WHERE id=?", nodeID) == nil {
+			fail("NOT_FOUND", "节点不存在", 404)
+		}
+		hRow := d.One("SELECT id,event_seq,config_json FROM node_config_history WHERE node_id=? AND id=?", nodeID, historyID)
+		if hRow == nil {
+			fail("NOT_FOUND", "未找到指定的历史配置快照", 404)
+		}
+		eventSeq = integer(hRow["event_seq"])
+		var histCfg M
+		if raw := str(hRow["config_json"]); raw != "" {
+			if strings.HasPrefix(raw, "enc:") {
+				histCfg = mapping(c.Vault.Decrypt(strings.TrimPrefix(raw, "enc:")))
+			} else {
+				decodeTrusted([]byte(raw), &histCfg)
+			}
+		}
+		secVal := mapping(histCfg[section])
+		if len(secVal) == 0 {
+			fail("INVALID_REQUEST", fmt.Sprintf("快照 #%d 不包含可回滚的 %s 配置片段", eventSeq, section), 422)
+		}
+		if containsRedactedPlaceholder(secVal) {
+			fail("INVALID_REQUEST", fmt.Sprintf("快照 #%d 的 %s 片段包含已脱敏敏感字段，无法直接回滚", eventSeq, section), 422)
+		}
+		target = secVal
+
+		snap := d.One("SELECT config_ciphertext FROM node_config_snapshots WHERE node_id=?", nodeID)
+		if snap == nil || str(snap["config_ciphertext"]) == "" {
+			fail("CONFLICT", "节点当前尚未上报完整配置基线，请先刷新节点配置", 409)
+		}
+		curCfg := mapping(c.Vault.Decrypt(str(snap["config_ciphertext"])))
+		curSections := M{}
+		for _, s := range configSections {
+			curSections[s] = mapping(curCfg[s])
+		}
+		baseHash = digest(curSections)
+	})
+
+	cfgView := c.NodeConfig(nodeID)
+	decode(canonical(cfgView["draft"]), &draft)
+	version = integer(cfgView["version"])
+
+	jobRes := c.SubmitNodeJob(actor, key, NodeJobInput{
+		Kind:            "config_change",
+		Draft:           draft,
+		ExpectedVersion: version,
+		ConfigChange: &ConfigChange{
+			BaseHash: baseHash,
+			Section:  section,
+			Content:  target,
+		},
+	})
+	return M{
+		"node_id":    nodeID,
+		"history_id": historyID,
+		"event_seq":  eventSeq,
+		"section":    section,
+		"job_id":     str(jobRes["job_id"]),
+	}
+}

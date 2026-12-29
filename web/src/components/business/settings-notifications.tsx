@@ -10,7 +10,6 @@ import { SettingsHeader } from '@/components/business/settings-system'
 import { formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
-type RulePreset = NonNullable<Schema['NotificationSettings']['subscription_rule_preset']>
 type NodeOrder = NonNullable<Schema['NotificationSettings']['subscription_node_order']>
 
 const DEFAULT_EVENTS: Schema['NotificationEventPreferences'] = {
@@ -26,12 +25,6 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
   label: `${String(h).padStart(2, '0')}:00`,
 }))
 
-const RULE_PRESET_DESCS: Record<RulePreset, string> = {
-  balanced: '推荐默认：局域网 / 本地域名 / 中国大陆 IP 直连，其余流量走自动测速与节点选择策略组，内置防 DNS 污染配置。',
-  global: '全局代理：所有非私有流量均经代理策略组转发，适合需要完全走海外出口的场景。',
-  minimal: '极简模式：仅私有网段（RFC1918 / 回环）直连，其余流量统一代理，配置最精简、兼容老旧客户端。',
-}
-
 function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettings'] }) {
   const client = useQueryClient()
   const [enabled, setEnabled] = useState(data.enabled)
@@ -46,9 +39,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const [digestHour, setDigestHour] = useState<number>(data.digest_hour ?? 9)
   const [telegramBotEnabled, setTelegramBotEnabled] = useState<boolean>(data.telegram_bot_enabled ?? false)
   const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
-  const [rulePreset, setRulePreset] = useState<RulePreset>(data.subscription_rule_preset ?? 'balanced')
   const [nodeOrder, setNodeOrder] = useState<NodeOrder>(data.subscription_node_order ?? 'default')
-  const [customRules, setCustomRules] = useState(data.subscription_custom_rules ?? '')
   const [saveNotice, setSaveNotice] = useState('')
   const [testResult, setTestResult] = useState<Schema['NotificationTestResult'] | null>(null)
 
@@ -63,9 +54,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       digest_hour: digestHour,
       telegram_bot_enabled: telegramBotEnabled,
       subscription_naming: naming,
-      subscription_rule_preset: rulePreset,
       subscription_node_order: nodeOrder,
-      subscription_custom_rules: customRules,
     }, crypto.randomUUID()),
     onSuccess: async saved => {
       setBotTokenInput('')
@@ -80,10 +69,8 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       setDigestHour(saved.digest_hour ?? 9)
       setTelegramBotEnabled(saved.telegram_bot_enabled ?? false)
       setNaming(saved.subscription_naming)
-      setRulePreset(saved.subscription_rule_preset ?? 'balanced')
       setNodeOrder(saved.subscription_node_order ?? 'default')
-      setCustomRules(saved.subscription_custom_rules ?? '')
-      setSaveNotice('设置已保存；若更改了订阅节点命名、排序或分流策略，活跃用户订阅已在后台自动刷新。')
+      setSaveNotice('设置已保存；若更改了订阅节点命名或排序方式，活跃用户的节点列表订阅已在后台自动刷新。')
       toast.success('通知与订阅设置已保存')
       setTestResult(null)
       await Promise.all([
@@ -123,15 +110,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const sourceLabel = data.source === 'panel' ? '控制台加密保存' : data.source === 'config' ? '来自配置文件' : '尚未配置'
   const busy = saveMutation.isPending || testMutation.isPending || digestMutation.isPending
   const canTest = data.enabled && data.has_url && !urlInput.trim() && !botTokenInput.trim() && !clearUrl
-  const subSettingsChanged = naming !== data.subscription_naming || rulePreset !== (data.subscription_rule_preset ?? 'balanced') || nodeOrder !== (data.subscription_node_order ?? 'default') || customRules.trim() !== (data.subscription_custom_rules ?? '').trim()
-  const appendCustomSnippet = (snippet: string) => {
-    setSaveNotice('')
-    setCustomRules(prev => {
-      const base = prev.trim()
-      return base ? `${base}\n${snippet}` : snippet
-    })
-  }
-  const customRuleCount = customRules.split('\n').map(l => l.trim()).filter(l => l && !l.startsWith('#')).length
+  const subSettingsChanged = naming !== data.subscription_naming || nodeOrder !== (data.subscription_node_order ?? 'default')
 
   return <div className="grid items-stretch gap-5 xl:grid-cols-2">
     <section className="panel flex flex-col" aria-label="告警推送通道">
@@ -232,10 +211,11 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
               />
             </div>
             <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
-              {['/status', '/nodes', '/users', '/alerts', '/ackall', '/probe', '/backup', '/ip <地址>'].map(c => (
+              {['/status', '/nodes', '/users', '/user <名>', '/reset <名>', '/enable', '/disable', '/block <目标>', '/costs', '/alerts', '/ackall', '/probe', '/backup', '/ip <地址>'].map(c => (
                 <Tag key={c} className="!m-0 font-mono text-[10px]">{c}</Tag>
               ))}
             </div>
+            <p className="text-[11px] text-muted-foreground">支持 Inline Keyboard 快捷按钮交互（如状态卡一键巡检/备份、用户卡一键重置流量与启停、告警卡一键确认）。</p>
           </div>
         )}
 
@@ -314,8 +294,8 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
 
     <section className="panel flex flex-col" aria-label="订阅节点命名方式">
       <SettingsHeader
-        title="订阅交付与分流策略"
-        description="控制订阅节点命名与完整配置（clash.yaml / sing-box）分流规则。"
+        title="订阅节点列表设置（Nodelist）"
+        description="订阅仅提供纯净节点列表（Mihomo proxies / Surge / sing-box Outbounds / V2Ray URI），客户端自行管理分流规则。"
       />
       <div className="flex-1 space-y-5 p-5 sm:p-6">
         <div className="space-y-2.5">
@@ -354,57 +334,15 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
               { label: '按实时延迟优先', value: 'latency' },
             ]}
           />
-          <p className="text-xs text-muted-foreground">影响客户端订阅节点顺序，自助门户同步展示每台节点的参考延迟（ms）。</p>
-        </div>
-
-        <div className="space-y-2.5 border-t pt-4">
-          <Label>完整订阅分流策略（Clash / Mihomo &amp; sing-box 完整配置）</Label>
-          <Segmented
-            block
-            aria-label="完整订阅分流策略"
-            disabled={busy}
-            value={rulePreset}
-            onChange={v => { setRulePreset(v as RulePreset); setSaveNotice('') }}
-            options={[
-              { label: '均衡分流（推荐）', value: 'balanced' },
-              { label: '全局代理', value: 'global' },
-              { label: '极简模式', value: 'minimal' },
-            ]}
-          />
-          <p className="rounded-lg border bg-muted/20 p-3 text-xs leading-5 text-muted-foreground">
-            {RULE_PRESET_DESCS[rulePreset]}
-          </p>
-        </div>
-
-        <div className="space-y-2.5 border-t pt-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Label htmlFor="sub-custom-rules">自定义分流规则模板 <span className="font-normal text-muted-foreground">（优先匹配 · 同步生效于 Clash &amp; sing-box）</span></Label>
-            <Tag className="!m-0 tabular-nums">{customRuleCount} 条规则</Tag>
-          </div>
-          <Space wrap size={6}>
-            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# AI 服务走代理\nDOMAIN-SUFFIX,openai.com,PROXY\nDOMAIN-SUFFIX,chatgpt.com,PROXY\nDOMAIN-SUFFIX,claude.ai,PROXY\nDOMAIN-SUFFIX,anthropic.com,PROXY')}>+ AI 服务走代理</Button>
-            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# 流媒体走代理\nDOMAIN-SUFFIX,netflix.com,PROXY\nDOMAIN-SUFFIX,youtube.com,PROXY')}>+ 流媒体走代理</Button>
-            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# 内网域名直连\nDOMAIN-SUFFIX,internal,DIRECT')}>+ 内网直连</Button>
-            <Button size="small" disabled={busy} onClick={() => appendCustomSnippet('# 拦截广告追踪\nDOMAIN-KEYWORD,adservice,REJECT')}>+ 广告拦截</Button>
-          </Space>
-          <AntInput.TextArea
-            id="sub-custom-rules"
-            aria-label="自定义分流规则模板"
-            rows={4}
-            disabled={busy}
-            className="font-mono text-xs"
-            placeholder={'每行一条规则（# 开头为注释），支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / GEOIP\n例如：DOMAIN-SUFFIX,openai.com,PROXY'}
-            value={customRules}
-            onChange={e => { setCustomRules(e.target.value); setSaveNotice('') }}
-          />
+          <p className="text-xs text-muted-foreground">影响客户端节点列表顺序，自助门户同步展示每台节点的参考延迟（ms）。</p>
         </div>
 
         <p className="text-xs leading-5 text-muted-foreground">
-          更改并保存后，系统将自动重新生成所有活跃用户的完整配置（<code>clash.yaml</code> / <code>sing-box-profile.json</code>）与节点列表订阅文件。
+          更改并保存后，系统将自动重新生成所有活跃用户的纯节点列表订阅（<code>mihomo.yaml</code> / <code>surge.conf</code> / <code>sing-box.json</code> / <code>v2ray.txt</code>）。
         </p>
 
         <Button type="primary" loading={saveMutation.isPending} disabled={busy || !subSettingsChanged} onClick={() => { setSaveNotice(''); saveMutation.mutate() }}>
-          应用订阅命名方式
+          应用订阅设置
         </Button>
         {data.updated_at && <p className="text-xs text-muted-foreground">最近保存：{formatTime(data.updated_at, true)}</p>}
       </div>

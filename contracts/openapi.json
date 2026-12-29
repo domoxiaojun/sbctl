@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.26.0",
+    "version": "0.27.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -6304,6 +6304,261 @@
           }
         }
       }
+    },
+    "/api/v1/overview/costs": {
+      "get": {
+        "summary": "Fleet VPS cost and upcoming renewal summary",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetCostSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/config/history/{historyId}/rollback": {
+      "post": {
+        "summary": "Rollback a configuration section to a historical snapshot",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "historyId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigHistoryRollbackInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConfigHistoryRollbackResult"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/route/simulate": {
+      "post": {
+        "summary": "Simulate sing-box route rule matching for a target domain/IP/port",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RouteSimulateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RouteSimulateResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/logs": {
+      "get": {
+        "summary": "Fetch recent sanitized sing-box runtime logs from node Agent",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeLogsResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/metrics": {
+      "get": {
+        "summary": "Fetch node host and sing-box runtime resource metrics",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeHostMetricsResult"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -6336,7 +6591,9 @@
               "endpoint_probe",
               "billing",
               "telemetry",
-              "node_operation"
+              "node_operation",
+              "node_resource",
+              "node_renewal"
             ]
           },
           "id": {
@@ -7840,6 +8097,7 @@
               "protocol_change",
               "config",
               "config_change",
+              "outbound_change",
               "restart"
             ]
           },
@@ -7866,6 +8124,9 @@
           },
           "billing": {
             "$ref": "#/components/schemas/NodeBilling"
+          },
+          "outbound_change": {
+            "$ref": "#/components/schemas/OutboundChange"
           }
         },
         "required": [
@@ -9229,6 +9490,7 @@
             "type": "string",
             "enum": [
               "create",
+              "create_raw",
               "edit",
               "enable",
               "disable",
@@ -9273,6 +9535,10 @@
           },
           "uuid": {
             "type": "string"
+          },
+          "raw_inbound": {
+            "type": "object",
+            "additionalProperties": true
           }
         },
         "required": [
@@ -10108,6 +10374,42 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 100
+          },
+          "monthly_cost": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CNY",
+              "EUR",
+              "HKD",
+              "JPY",
+              "GBP"
+            ]
+          },
+          "billing_cycle": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "quarterly",
+              "semiannual",
+              "annual"
+            ]
+          },
+          "renew_at": {
+            "type": "string"
+          },
+          "auto_renew": {
+            "type": "boolean"
+          },
+          "renew_remind_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
           }
         },
         "required": [
@@ -10215,6 +10517,49 @@
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$",
             "description": "跨账期归属待定的下载字节上界，配额判断只使用已确认用量。"
+          },
+          "monthly_cost": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1000000
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "USD",
+              "CNY",
+              "EUR",
+              "HKD",
+              "JPY",
+              "GBP"
+            ]
+          },
+          "billing_cycle": {
+            "type": "string",
+            "enum": [
+              "monthly",
+              "quarterly",
+              "semiannual",
+              "annual"
+            ]
+          },
+          "renew_at": {
+            "type": "string"
+          },
+          "auto_renew": {
+            "type": "boolean"
+          },
+          "renew_remind_days": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 60
+          },
+          "monthly_equivalent_cost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "days_until_renew": {
+            "type": "integer"
           }
         },
         "required": [
@@ -16010,6 +16355,525 @@
           "id",
           "deleted"
         ]
+      },
+      "OutboundChange": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "upsert",
+              "delete"
+            ]
+          },
+          "base_hash": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "outbound": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "action",
+          "base_hash",
+          "tag"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigHistoryRollbackInput": {
+        "type": "object",
+        "properties": {
+          "section": {
+            "type": "string",
+            "enum": [
+              "route",
+              "dns",
+              "log",
+              "ntp"
+            ]
+          }
+        },
+        "required": [
+          "section"
+        ],
+        "additionalProperties": false
+      },
+      "ConfigHistoryRollbackResult": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "history_id": {
+            "type": "integer"
+          },
+          "event_seq": {
+            "type": "integer"
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "route",
+              "dns",
+              "log",
+              "ntp"
+            ]
+          },
+          "job_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "history_id",
+          "event_seq",
+          "section",
+          "job_id"
+        ],
+        "additionalProperties": false
+      },
+      "RouteSimulateInput": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": "string"
+          },
+          "ip": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 65535
+          },
+          "network": {
+            "type": "string",
+            "enum": [
+              "tcp",
+              "udp"
+            ]
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "inbound": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "RouteSimulateTraceItem": {
+        "type": "object",
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "action": {
+            "type": "string"
+          },
+          "outbound": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "index",
+          "action",
+          "outbound",
+          "matched",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "RouteSimulateResult": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "has_snapshot": {
+            "type": "boolean"
+          },
+          "matched": {
+            "type": "boolean"
+          },
+          "rule_index": {
+            "type": "integer"
+          },
+          "action": {
+            "type": "string"
+          },
+          "outbound": {
+            "type": "string"
+          },
+          "outbound_type": {
+            "type": "string"
+          },
+          "audit_blocked": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "matched_rule": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": true
+          },
+          "final_outbound": {
+            "type": "string"
+          },
+          "trace": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RouteSimulateTraceItem"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ip_geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
+          }
+        },
+        "required": [
+          "node_id",
+          "has_snapshot",
+          "matched",
+          "rule_index",
+          "action",
+          "outbound",
+          "outbound_type",
+          "audit_blocked",
+          "reason",
+          "final_outbound",
+          "trace",
+          "warnings"
+        ],
+        "additionalProperties": false
+      },
+      "NodeLogLine": {
+        "type": "object",
+        "properties": {
+          "timestamp": {
+            "type": "string"
+          },
+          "level": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "timestamp",
+          "level",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "NodeLogsResult": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeLogLine"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fetched_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "supported",
+          "message",
+          "lines",
+          "total",
+          "fetched_at"
+        ],
+        "additionalProperties": false
+      },
+      "HostMetricsSample": {
+        "type": "object",
+        "properties": {
+          "sampled_at": {
+            "type": "string"
+          },
+          "cpu_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "load_avg_1": {
+            "type": "number",
+            "minimum": 0
+          },
+          "mem_used_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mem_total_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "mem_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "disk_used_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disk_total_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "disk_percent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "process_rss_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "open_fds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "fd_limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "goroutines": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "uptime_sec": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "sampled_at",
+          "cpu_percent",
+          "load_avg_1",
+          "mem_used_bytes",
+          "mem_total_bytes",
+          "mem_percent",
+          "disk_used_bytes",
+          "disk_total_bytes",
+          "disk_percent",
+          "process_rss_bytes",
+          "open_fds",
+          "fd_limit",
+          "goroutines",
+          "uptime_sec"
+        ],
+        "additionalProperties": false
+      },
+      "NodeHostMetricsResult": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "supported": {
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "message": {
+            "type": "string"
+          },
+          "latest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HostMetricsSample"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/HostMetricsSample"
+            }
+          }
+        },
+        "required": [
+          "node_id",
+          "supported",
+          "available",
+          "message",
+          "latest",
+          "history"
+        ],
+        "additionalProperties": false
+      },
+      "FleetCostCurrencyTotal": {
+        "type": "object",
+        "properties": {
+          "currency": {
+            "type": "string"
+          },
+          "monthly_total": {
+            "type": "number",
+            "minimum": 0
+          },
+          "node_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "currency",
+          "monthly_total",
+          "node_count"
+        ],
+        "additionalProperties": false
+      },
+      "FleetNodeCostItem": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "monthly_cost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "monthly_equivalent_cost": {
+            "type": "number",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string"
+          },
+          "billing_cycle": {
+            "type": "string"
+          },
+          "used_bytes": {
+            "type": "string"
+          },
+          "used_gib": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cost_per_gib": {
+            "type": "number",
+            "minimum": 0
+          },
+          "renew_at": {
+            "type": "string"
+          },
+          "auto_renew": {
+            "type": "boolean"
+          },
+          "renew_remind_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "days_until_renew": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "node_id",
+          "name",
+          "region",
+          "enabled",
+          "monthly_cost",
+          "monthly_equivalent_cost",
+          "currency",
+          "billing_cycle",
+          "used_bytes",
+          "used_gib",
+          "cost_per_gib",
+          "renew_at",
+          "auto_renew",
+          "renew_remind_days"
+        ],
+        "additionalProperties": false
+      },
+      "FleetCostSummary": {
+        "type": "object",
+        "properties": {
+          "as_of": {
+            "type": "string"
+          },
+          "has_configured": {
+            "type": "boolean"
+          },
+          "totals_by_currency": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetCostCurrencyTotal"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetNodeCostItem"
+            }
+          },
+          "upcoming_renewals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/FleetNodeCostItem"
+            }
+          }
+        },
+        "required": [
+          "as_of",
+          "has_configured",
+          "totals_by_currency",
+          "nodes",
+          "upcoming_renewals"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

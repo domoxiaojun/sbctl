@@ -229,8 +229,8 @@ footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
   </div>
 
   <section class="card sec">
-    <h2>快速导入客户端</h2>
-    <div class="k">推荐直接使用含分流规则的完整配置（Clash / Mihomo 或 sing-box）。</div>
+    <h2>快速导入客户端（纯节点列表）</h2>
+    <div class="k">本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。</div>
     <div class="imports" id="import-btns"></div>
   </section>
 
@@ -308,14 +308,14 @@ function render() {
   });
   document.getElementById('match-count').textContent = '已匹配 ' + matched.length + ' / ' + (DATA.nodes || []).length + ' 个节点';
 
-  const clashUrl = base + '/clash.yaml' + qs;
-  const sbUrl = base + '/sing-box-profile.json' + qs;
+  const mihomoUrl = base + '/mihomo.yaml' + qs;
+  const sbUrl = base + '/sing-box.json' + qs;
   const v2Url = base + '/v2ray.txt' + qs;
   const surgeUrl = base + '/surge.conf' + qs;
   const adaptiveUrl = base + qs;
 
   const imports = [
-    ['一键导入 Clash / Mihomo', 'clash://install-config?url=' + encodeURIComponent(clashUrl) + '&name=' + encodeURIComponent(DATA.name)],
+    ['一键导入 Clash / Mihomo', 'clash://install-config?url=' + encodeURIComponent(mihomoUrl) + '&name=' + encodeURIComponent(DATA.name)],
     ['一键导入 sing-box', 'sing-box://import-remote-profile?url=' + encodeURIComponent(sbUrl) + '#' + encodeURIComponent(DATA.name)],
     ['一键导入 Shadowrocket', 'shadowrocket://add/sub://' + b64(v2Url) + '?remark=' + encodeURIComponent(DATA.name)],
     ['一键导入 Surge', 'surge:///install-config?url=' + encodeURIComponent(surgeUrl)],
@@ -331,11 +331,11 @@ function render() {
   });
 
   const formats = [
-    ['Clash / Mihomo 完整配置', clashUrl, 'clash.yaml'],
-    ['sing-box 完整配置', sbUrl, 'sing-box-profile.json'],
-    ['自适应订阅（自动识别客户端）', adaptiveUrl, 'adaptive'],
+    ['自适应节点列表（自动识别客户端）', adaptiveUrl, 'adaptive'],
+    ['Mihomo / Clash Nodelist (proxies)', mihomoUrl, 'mihomo.yaml'],
     ['Surge Proxy List', surgeUrl, 'surge.conf'],
-    ['V2Ray / Shadowrocket (Base64)', v2Url, 'v2ray.txt'],
+    ['sing-box Outbounds JSON', sbUrl, 'sing-box.json'],
+    ['V2Ray / Shadowrocket URI (Base64)', v2Url, 'v2ray.txt'],
   ];
   const linkWrap = document.getElementById('sub-links');
   linkWrap.innerHTML = '';

@@ -55,7 +55,7 @@ func validateLifecycleVersion(version *int64, reason string) string {
 }
 
 func hasMutatingNodeJob(d *DB, nodeID string) bool {
-	return integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", nodeID)) > 0
+	return integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','outbound_change','restart') AND state IN ('queued','running')", nodeID)) > 0
 }
 
 // reconcileNodeUsers issues missing active credentials on an enabled node for all

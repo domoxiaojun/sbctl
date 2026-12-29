@@ -1,11 +1,13 @@
 package sbctl
 
 import (
+	"fmt"
 	"math"
 	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -32,13 +34,19 @@ func cachedLocation(tz string) (*time.Location, error) {
 }
 
 type NodeBilling struct {
-	QuotaBytes       string `json:"quota_bytes"`
-	ResetDay         int    `json:"reset_day"`
-	AccountingMode   string `json:"accounting_mode"`
-	WarnPercent      int    `json:"warn_percent"`
-	Source           string `json:"source,omitempty"`
-	CycleTimezone    string `json:"cycle_timezone,omitempty"`
-	AutoDrainPercent int    `json:"auto_drain_percent,omitempty"`
+	QuotaBytes       string  `json:"quota_bytes"`
+	ResetDay         int     `json:"reset_day"`
+	AccountingMode   string  `json:"accounting_mode"`
+	WarnPercent      int     `json:"warn_percent"`
+	Source           string  `json:"source,omitempty"`
+	CycleTimezone    string  `json:"cycle_timezone,omitempty"`
+	AutoDrainPercent int     `json:"auto_drain_percent,omitempty"`
+	MonthlyCost      float64 `json:"monthly_cost,omitempty"`
+	Currency         string  `json:"currency,omitempty"`
+	BillingCycle     string  `json:"billing_cycle,omitempty"`
+	RenewAt          string  `json:"renew_at,omitempty"`
+	AutoRenew        bool    `json:"auto_renew,omitempty"`
+	RenewRemindDays  int     `json:"renew_remind_days,omitempty"`
 	autoDrained      bool
 }
 
@@ -51,6 +59,12 @@ func defaultNodeBilling() NodeBilling {
 		Source:           "inbounds",
 		CycleTimezone:    "Asia/Singapore",
 		AutoDrainPercent: 0,
+		MonthlyCost:      0,
+		Currency:         "USD",
+		BillingCycle:     "monthly",
+		RenewAt:          "",
+		AutoRenew:        false,
+		RenewRemindDays:  7,
 	}
 }
 
@@ -95,7 +109,64 @@ func (b *NodeBilling) NormalizeAndValidate() int64 {
 	if b.AutoDrainPercent != 0 && (b.AutoDrainPercent < 50 || b.AutoDrainPercent > 100) {
 		fail("INVALID_REQUEST", "自动熔断阈值须为 0 或 50 到 100 之间", 422)
 	}
+	if math.IsNaN(b.MonthlyCost) || math.IsInf(b.MonthlyCost, 0) || b.MonthlyCost < 0 || b.MonthlyCost > 1000000 {
+		fail("INVALID_REQUEST", "节点费用金额须在 0 到 1000000 之间", 422)
+	}
+	b.MonthlyCost = math.Round(b.MonthlyCost*100) / 100
+	b.Currency = strings.ToUpper(strings.TrimSpace(b.Currency))
+	if b.Currency == "" {
+		b.Currency = "USD"
+	}
+	if !contains([]string{"USD", "CNY", "EUR", "HKD", "JPY", "GBP"}, b.Currency) {
+		fail("INVALID_REQUEST", "计费币种仅支持 USD、CNY、EUR、HKD、JPY 或 GBP", 422)
+	}
+	b.BillingCycle = strings.ToLower(strings.TrimSpace(b.BillingCycle))
+	if b.BillingCycle == "" {
+		b.BillingCycle = "monthly"
+	}
+	if !contains([]string{"monthly", "quarterly", "semiannual", "annual"}, b.BillingCycle) {
+		fail("INVALID_REQUEST", "付费周期仅支持 monthly、quarterly、semiannual 或 annual", 422)
+	}
+	b.RenewAt = strings.TrimSpace(b.RenewAt)
+	if b.RenewAt != "" {
+		if _, err := time.Parse(time.DateOnly, b.RenewAt); err != nil {
+			fail("INVALID_REQUEST", "下次续费日期格式须为 YYYY-MM-DD", 422)
+		}
+	}
+	if b.RenewRemindDays < 0 || b.RenewRemindDays > 60 {
+		fail("INVALID_REQUEST", "续费提前提醒天数须在 0 到 60 之间", 422)
+	}
 	return quota
+}
+
+func monthlyEquivalentCost(cost float64, cycle string) float64 {
+	if cost <= 0 {
+		return 0
+	}
+	divisor := 1.0
+	switch cycle {
+	case "quarterly":
+		divisor = 3.0
+	case "semiannual":
+		divisor = 6.0
+	case "annual":
+		divisor = 12.0
+	}
+	return math.Round((cost/divisor)*100) / 100
+}
+
+func daysUntilRenew(renewAt string, nowTime time.Time) (int, bool) {
+	renewAt = strings.TrimSpace(renewAt)
+	if renewAt == "" {
+		return 0, false
+	}
+	target, err := time.ParseInLocation(time.DateOnly, renewAt, trafficZone)
+	if err != nil {
+		return 0, false
+	}
+	local := nowTime.In(trafficZone)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, trafficZone)
+	return int(target.Sub(today).Hours() / 24), true
 }
 
 func daysInMonth(year int, month time.Month) int {
@@ -136,7 +207,7 @@ func billingCycleWindowIn(nowTime time.Time, resetDay int, loc *time.Location) (
 
 func loadNodeBillingMap(d *DB) map[string]NodeBilling {
 	out := map[string]NodeBilling{}
-	for _, r := range d.Rows("SELECT node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,auto_drained FROM node_billing") {
+	for _, r := range d.Rows("SELECT node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,auto_drained,monthly_cost,currency,billing_cycle,renew_at,auto_renew,renew_remind_days FROM node_billing") {
 		out[str(r["node_id"])] = nodeBillingFromRow(r)
 	}
 	return out
@@ -151,6 +222,14 @@ func nodeBillingFromRow(r M) NodeBilling {
 	if tz == "" {
 		tz = "Asia/Singapore"
 	}
+	cur := strings.ToUpper(strings.TrimSpace(str(r["currency"])))
+	if cur == "" {
+		cur = "USD"
+	}
+	cyc := strings.ToLower(strings.TrimSpace(str(r["billing_cycle"])))
+	if cyc == "" {
+		cyc = "monthly"
+	}
 	return NodeBilling{
 		QuotaBytes:       str(r["quota_bytes"]),
 		ResetDay:         int(integer(r["reset_day"])),
@@ -159,6 +238,12 @@ func nodeBillingFromRow(r M) NodeBilling {
 		Source:           src,
 		CycleTimezone:    tz,
 		AutoDrainPercent: int(integer(r["auto_drain_percent"])),
+		MonthlyCost:      math.Round(floatVal(r["monthly_cost"])*100) / 100,
+		Currency:         cur,
+		BillingCycle:     cyc,
+		RenewAt:          strings.TrimSpace(str(r["renew_at"])),
+		AutoRenew:        integer(r["auto_renew"]) != 0,
+		RenewRemindDays:  int(integer(r["renew_remind_days"])),
 		autoDrained:      integer(r["auto_drained"]) != 0,
 	}
 }
@@ -168,10 +253,14 @@ func saveNodeBilling(d *DB, nodeID string, b *NodeBilling) {
 		return
 	}
 	quota := b.NormalizeAndValidate()
-	d.Exec(`INSERT INTO node_billing(node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,updated_at)
-VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
-quota_bytes=excluded.quota_bytes,reset_day=excluded.reset_day,accounting_mode=excluded.accounting_mode,warn_percent=excluded.warn_percent,source=excluded.source,cycle_timezone=excluded.cycle_timezone,auto_drain_percent=excluded.auto_drain_percent,updated_at=excluded.updated_at`,
-		nodeID, quota, b.ResetDay, b.AccountingMode, b.WarnPercent, b.Source, b.CycleTimezone, b.AutoDrainPercent, now())
+	autoRenew := 0
+	if b.AutoRenew {
+		autoRenew = 1
+	}
+	d.Exec(`INSERT INTO node_billing(node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,monthly_cost,currency,billing_cycle,renew_at,auto_renew,renew_remind_days,updated_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
+quota_bytes=excluded.quota_bytes,reset_day=excluded.reset_day,accounting_mode=excluded.accounting_mode,warn_percent=excluded.warn_percent,source=excluded.source,cycle_timezone=excluded.cycle_timezone,auto_drain_percent=excluded.auto_drain_percent,monthly_cost=excluded.monthly_cost,currency=excluded.currency,billing_cycle=excluded.billing_cycle,renew_at=excluded.renew_at,auto_renew=excluded.auto_renew,renew_remind_days=excluded.renew_remind_days,updated_at=excluded.updated_at`,
+		nodeID, quota, b.ResetDay, b.AccountingMode, b.WarnPercent, b.Source, b.CycleTimezone, b.AutoDrainPercent, b.MonthlyCost, b.Currency, b.BillingCycle, b.RenewAt, autoRenew, b.RenewRemindDays, now())
 }
 
 func isTrafficDayMidnight(t time.Time) bool {
@@ -587,7 +676,16 @@ func computeCycleBillingViewWithBatch(s Settings, nodeID string, cfg NodeBilling
 		}
 	}
 
-	return M{
+	currency := cfg.Currency
+	if currency == "" {
+		currency = "USD"
+	}
+	cycle := cfg.BillingCycle
+	if cycle == "" {
+		cycle = "monthly"
+	}
+	monthlyEq := monthlyEquivalentCost(cfg.MonthlyCost, cycle)
+	out := M{
 		"quota_bytes":             quota.String(),
 		"used_bytes":              used.String(),
 		"upload_bytes":            upReport.String(),
@@ -603,10 +701,155 @@ func computeCycleBillingViewWithBatch(s Settings, nodeID string, cfg NodeBilling
 		"cycle_timezone":          cfg.CycleTimezone,
 		"auto_drain_percent":      cfg.AutoDrainPercent,
 		"auto_drained":            cfg.autoDrained,
+		"monthly_cost":            cfg.MonthlyCost,
+		"monthly_equivalent_cost": monthlyEq,
+		"currency":                currency,
+		"billing_cycle":           cycle,
+		"renew_at":                cfg.RenewAt,
+		"auto_renew":              cfg.AutoRenew,
+		"renew_remind_days":       cfg.RenewRemindDays,
 		"cycle_from":              cycleStart.In(loc).Format(time.DateOnly),
 		"cycle_to":                cycleEnd.Add(-time.Nanosecond).In(loc).Format(time.DateOnly),
 		"state":                   state,
 		"completeness":            completeness,
+	}
+	if days, ok := daysUntilRenew(cfg.RenewAt, nowTime); ok {
+		out["days_until_renew"] = days
+	}
+	return out
+}
+
+func (v Views) FleetCostSummary(nowTime time.Time) M {
+	nodes := v.Nodes()
+	currencyTotals := map[string]struct {
+		total float64
+		count int
+	}{}
+	items := make([]M, 0, len(nodes))
+	upcoming := []M{}
+	hasConfigured := false
+
+	for _, n := range nodes {
+		b := mapping(n["billing"])
+		cost := floatVal(b["monthly_cost"])
+		monthlyEq := floatVal(b["monthly_equivalent_cost"])
+		cur := str(b["currency"])
+		if cur == "" {
+			cur = "USD"
+		}
+		cycle := str(b["billing_cycle"])
+		if cycle == "" {
+			cycle = "monthly"
+		}
+		renewAt := str(b["renew_at"])
+		if cost <= 0 && renewAt == "" {
+			continue
+		}
+		hasConfigured = true
+		usedBytes := bytesInt(b["used_bytes"])
+		usedF, _ := new(big.Float).SetInt(usedBytes).Float64()
+		usedGiB := math.Round((usedF/(1024*1024*1024))*100) / 100
+		costPerGiB := 0.0
+		if monthlyEq > 0 && usedGiB >= 0.01 {
+			costPerGiB = math.Round((monthlyEq/usedGiB)*10000) / 10000
+		}
+		enabled := boolean(n["enabled"])
+		if monthlyEq > 0 && enabled {
+			t := currencyTotals[cur]
+			t.total = math.Round((t.total+monthlyEq)*100) / 100
+			t.count++
+			currencyTotals[cur] = t
+		}
+		item := M{
+			"node_id":                 str(n["id"]),
+			"name":                    str(n["name"]),
+			"region":                  str(n["region"]),
+			"enabled":                 enabled,
+			"monthly_cost":            cost,
+			"monthly_equivalent_cost": monthlyEq,
+			"currency":                cur,
+			"billing_cycle":           cycle,
+			"used_bytes":              usedBytes.String(),
+			"used_gib":                usedGiB,
+			"cost_per_gib":            costPerGiB,
+			"renew_at":                renewAt,
+			"auto_renew":              boolean(b["auto_renew"]),
+			"renew_remind_days":       int(integer(b["renew_remind_days"])),
+		}
+		if days, ok := daysUntilRenew(renewAt, nowTime); ok {
+			item["days_until_renew"] = days
+			if days <= 30 {
+				upcoming = append(upcoming, item)
+			}
+		}
+		items = append(items, item)
+	}
+
+	sort.Slice(items, func(i, j int) bool {
+		ci, cj := floatVal(items[i]["monthly_equivalent_cost"]), floatVal(items[j]["monthly_equivalent_cost"])
+		if ci != cj {
+			return ci > cj
+		}
+		return str(items[i]["name"]) < str(items[j]["name"])
+	})
+	sort.Slice(upcoming, func(i, j int) bool {
+		return integer(upcoming[i]["days_until_renew"]) < integer(upcoming[j]["days_until_renew"])
+	})
+
+	totals := make([]M, 0, len(currencyTotals))
+	for cur, t := range currencyTotals {
+		totals = append(totals, M{
+			"currency":      cur,
+			"monthly_total": t.total,
+			"node_count":    t.count,
+		})
+	}
+	sort.Slice(totals, func(i, j int) bool { return str(totals[i]["currency"]) < str(totals[j]["currency"]) })
+
+	return M{
+		"as_of":              nowTime.UTC().Format(time.RFC3339),
+		"has_configured":     hasConfigured,
+		"totals_by_currency": totals,
+		"nodes":              items,
+		"upcoming_renewals":  upcoming,
+	}
+}
+
+func reconcileNodeRenewalAlertsTx(d *DB, nowTime time.Time) {
+	billingMap := loadNodeBillingMap(d)
+	for _, n := range d.Rows("SELECT id,name,enabled FROM nodes") {
+		nid := str(n["id"])
+		key := "node-renewal:" + nid
+		if integer(n["enabled"]) == 0 {
+			resolveAlert(d, key)
+			continue
+		}
+		cfg, ok := billingMap[nid]
+		if !ok || cfg.RenewAt == "" || cfg.RenewRemindDays <= 0 || cfg.AutoRenew {
+			resolveAlert(d, key)
+			continue
+		}
+		days, valid := daysUntilRenew(cfg.RenewAt, nowTime)
+		if !valid || days > cfg.RenewRemindDays {
+			resolveAlert(d, key)
+			continue
+		}
+		name := str(n["name"])
+		if name == "" {
+			name = nid
+		}
+		sev := "medium"
+		desc := fmt.Sprintf("节点「%s」将于 %s 到期（剩余 %d 天）", name, cfg.RenewAt, days)
+		if days < 0 {
+			sev = "high"
+			desc = fmt.Sprintf("节点「%s」续费日期 %s 已超期 %d 天，请核对 VPS 服务商账单", name, cfg.RenewAt, -days)
+		} else if days <= 1 {
+			sev = "high"
+		}
+		if cfg.MonthlyCost > 0 {
+			desc += fmt.Sprintf("，周期费用 %.2f %s", cfg.MonthlyCost, cfg.Currency)
+		}
+		alert(d, key, fmt.Sprintf("节点 %s 即将到期续费", name), desc, sev, nid)
 	}
 }
 

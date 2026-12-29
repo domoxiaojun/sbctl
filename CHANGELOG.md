@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-29
+
+### Changed
+- **订阅全面精简为纯净节点列表（Nodelist-Only）**：
+  - 订阅交付页、快速获取弹窗、在线订阅预览与子订阅筛选、批量新建/本地密码升级导出、公开只读自助门户（`/s/{token}/portal`）及系统订阅设置均统一聚焦纯净节点列表（自适应 Nodelist `/s/{token}`、Mihomo / Clash `proxies`、`Surge Proxy List`、`sing-box Outbounds JSON` 与 `V2Ray Base64 URI`），移除了冗余的客户端完整分流配置与规则模板 UI，把分流规则交还客户端自行维护（保留历史 URL 向后兼容）。
+
+### Added
+- **「真·零手工」全新入站直推、出站增删改热下发与全量快照一键回滚**：
+  - `protocol_change` 新增 `create_raw` 动作，支持在「从零生成新协议配置」向导中勾选「同步加入用户订阅托管」后直接将含真实 X25519 / SS2022 密钥的全新入站配置一键下发至节点预检并热重载（`node_jobs` 落盘时全量加密敏感密钥并同步纳入主密钥轮换；旧版节点镜像自动返回清晰升级提示）。
+  - 新增节点任务 `outbound_change`（`upsert` / `delete`）：在节点「可视化分流 → 新建中转 / 落地出站」支持直接下发节点中转链或外部 SOCKS5 / WireGuard / Reality / SS2022 / Hysteria2 出站至节点生效，并对非内置自定义出站支持带二次确认的一键删除（内置 `direct` / `block` 强制保护，出站凭据全程加密且不回显明文）。
+  - 新增配置历史回滚接口 `POST /api/v1/nodes/{id}/config/history/{historyId}/rollback`（带脱敏占位符安全拦截）；前端「历史对比 (Diff)」在「全部配置」视图下新增「一键回滚差异片段」按钮，支持自动识别并依次校验恢复 `route` / `dns` / `log` / `ntp` 差异片段。
+- **零 SSH 排障与节点观测工具箱**：
+  - **在线路由命中模拟器**（`POST /api/v1/nodes/{id}/route/simulate`，纯主控即插即用）：按节点最新配置快照逐条演算 `sniff` / `reject`（含全局审计拦截标识）/ `domain` / `domain_suffix` / `domain_keyword` / `domain_regex` / `ip_cidr` / `ip_is_private` / `port` / `final`，附带离线高精度 IP/ASN 归属地与完整匹配轨迹。
+  - **节点实时脱敏日志查看器**（`GET /api/v1/nodes/{id}/logs`）：经加密 Agent 通道拉取并服务端二次脱敏 `sing-box` 运行日志，支持按级别（ERROR/WARN/INFO/DEBUG）、关键词、行数筛选及 5 秒自动追踪，旧版节点镜像优雅提示升级。
+  - **主机与内核资源监控及高负载告警**（`GET /api/v1/nodes/{id}/metrics` + 心跳实时上报）：观测节点 CPU、Load、系统内存、磁盘、`sing-box` RSS 内存、打开 FD 句柄、Goroutines 与运行时长；后台 `Worker` 周期巡检并在内存/磁盘 ≥ 92% 或 FD ≥ 85% 时自动触发 `node-resource` 告警并推送 Telegram。
+- **Telegram 双向机器人升级为完整掌上控制台 + VPS 成本与续费雷达**：
+  - `telegram_bot` 新增 Inline Keyboard 快捷按钮与 `callback_query` 鉴权回调处理，并新增远程运维指令 `/user <名>`（含重置流量/启停按钮）、`/reset <用户>`、`/enable <user|node> <目标>`、`/disable <user|node> <目标>`、`/block <域名|*.后缀|IP|端口> [节点ID]`（自动识别类型并热同步全网封禁）与 `/costs`。
+  - `node_billing` 扩展费用与续费周期字段（`monthly_cost`、`currency`、`billing_cycle`、`renew_at`、`auto_renew`、`renew_remind_days`），新增 `GET /api/v1/overview/costs` 舰队成本与续费雷达（折合月总支出、每 GiB 实际成本、30 天内待续费倒计时），后台 `Worker` 自动触发到期前 `node-renewal` 告警并联动每日/月度 Telegram 运维简报。
+
 ## [0.26.0] - 2026-12-28
 
 ### Added

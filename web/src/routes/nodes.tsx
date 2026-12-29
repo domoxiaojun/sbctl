@@ -14,6 +14,7 @@ import { GroupManagerButton } from '@/components/business/node-group-manager'
 import { LedgerRecovery } from '@/components/business/node-ledger-recovery'
 import { NodeManagementPanel } from '@/components/business/node-management'
 import { NodeInterfaceTraffic } from '@/components/business/node-interface'
+import { NodeDiagnosticsPanel } from '@/components/business/node-diagnostics-panel'
 import { NodeProbeChart } from '@/components/business/node-probe-chart'
 import { NodeTlsPanel } from '@/components/business/node-tls-panel'
 import { NodeTasks } from '@/components/business/node-tasks'
@@ -376,6 +377,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
       </section>
       <NodeBilling node={n} active={active} onConfigure={onConfigure} />
     </div>
+    <NodeDiagnosticsPanel nodeId={n.id} active={active} />
     <NodeInterfaceTraffic nodeId={n.id} cycleTimezone={b.cycle_timezone} active={active} />
     <NodeTlsPanel node={n} ledger={ledger} ledgerError={ledgerError} retryLedger={retryLedger} onConfigure={onConfigure} />
   </div>
@@ -402,6 +404,23 @@ function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolea
           {b.completeness === 'partial' && '已观测 · '}{b.source === 'host_interface' ? '接收 RX' : '上传'} {formatBytes(b.upload_bytes)} / {b.source === 'host_interface' ? '发送 TX' : '下载'} {formatBytes(b.download_bytes)}
         </p>}
         {b.auto_drain_percent >= 50 && <p className="text-xs text-muted-foreground">自动熔断阈值 {b.auto_drain_percent}%</p>}
+      </div>
+    )}
+    {((b.monthly_cost ?? 0) > 0 || b.renew_at) && (
+      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+        {(b.monthly_cost ?? 0) > 0 && (
+          <Tag color="blue" className="!m-0 tabular-nums">
+            费用 {(b.monthly_cost ?? 0).toFixed(2)} {b.currency || 'USD'} / {b.billing_cycle === 'annual' ? '年' : b.billing_cycle === 'semiannual' ? '半年' : b.billing_cycle === 'quarterly' ? '季' : '月'}
+            {(b.monthly_equivalent_cost ?? 0) > 0 && b.billing_cycle && b.billing_cycle !== 'monthly' ? `（折合 ${(b.monthly_equivalent_cost ?? 0).toFixed(2)}/月）` : ''}
+          </Tag>
+        )}
+        {b.renew_at && (
+          <Tag color={typeof b.days_until_renew === 'number' && b.days_until_renew <= 7 && !b.auto_renew ? 'error' : 'default'} className="!m-0 tabular-nums">
+            续费日 {b.renew_at}
+            {typeof b.days_until_renew === 'number' ? (b.days_until_renew < 0 ? `（已超期 ${-b.days_until_renew} 天）` : `（剩 ${b.days_until_renew} 天）`) : ''}
+            {b.auto_renew ? ' · 自动续费' : ''}
+          </Tag>
+        )}
       </div>
     )}
     <Collapse

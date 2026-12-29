@@ -630,6 +630,8 @@ const alertViewColumns = `id,title,description,severity,state,node_id,created_at
       WHEN dedupe_key LIKE 'endpoint-probe:%' THEN 'endpoint_probe'
       WHEN dedupe_key LIKE 'billing:%' OR dedupe_key LIKE 'auto-drain:%' THEN 'billing'
       WHEN dedupe_key LIKE 'telemetry:%' THEN 'telemetry'
+      WHEN dedupe_key LIKE 'node-resource:%' THEN 'node_resource'
+      WHEN dedupe_key LIKE 'node-renewal:%' THEN 'node_renewal'
       WHEN dedupe_key LIKE 'node-operation:%' THEN 'node_operation' END AS category,
  CASE WHEN dedupe_key LIKE 'user-quota:usr_%' THEN substr(dedupe_key, 12)
       WHEN dedupe_key LIKE 'user-expiry:usr_%' THEN substr(dedupe_key, 13)

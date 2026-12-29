@@ -1819,6 +1819,272 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/overview/costs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fleet VPS cost and upcoming renewal summary */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["FleetCostSummary"];
+                    };
+                };
+                /** @description Error */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/config/history/{historyId}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback a configuration section to a historical snapshot */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                    historyId: number;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["ConfigHistoryRollbackInput"];
+                };
+            };
+            responses: {
+                /** @description Accepted */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["ConfigHistoryRollbackResult"];
+                    };
+                };
+                /** @description Error */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/route/simulate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Simulate sing-box route rule matching for a target domain/IP/port */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": components["schemas"]["RouteSimulateInput"];
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["RouteSimulateResult"];
+                    };
+                };
+                /** @description Error */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+                /** @description Error */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch recent sanitized sing-box runtime logs from node Agent */
+        get: {
+            parameters: {
+                query?: {
+                    limit?: number;
+                    level?: string;
+                    q?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NodeLogsResult"];
+                    };
+                };
+                /** @description Error */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fetch node host and sing-box runtime resource metrics */
+        get: {
+            parameters: {
+                query?: {
+                    refresh?: string;
+                };
+                header?: never;
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["NodeHostMetricsResult"];
+                    };
+                };
+                /** @description Error */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["Error"];
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1831,7 +2097,7 @@ export interface components {
         /** Alert */
         Alert: {
             /** @enum {string} */
-            category?: "config_sync" | "certificate" | "subscription" | "user_quota" | "user_expiry" | "subscription_leak" | "endpoint_probe" | "billing" | "telemetry" | "node_operation";
+            category?: "config_sync" | "certificate" | "subscription" | "user_quota" | "user_expiry" | "subscription_leak" | "endpoint_probe" | "billing" | "telemetry" | "node_operation" | "node_resource" | "node_renewal";
             /** Id */
             id: string;
             /** Title */
@@ -2303,7 +2569,7 @@ export interface components {
         };
         NodeJobInput: {
             /** @enum {string} */
-            kind: "inspect" | "configure" | "check" | "verify_inbounds" | "protocols" | "protocol_change" | "config" | "config_change" | "restart";
+            kind: "inspect" | "configure" | "check" | "verify_inbounds" | "protocols" | "protocol_change" | "config" | "config_change" | "outbound_change" | "restart";
             draft: components["schemas"]["NodeDraft"];
             inspection_id: string;
             expected_version: number;
@@ -2312,6 +2578,7 @@ export interface components {
             protocol_change?: components["schemas"]["ProtocolChange"];
             config_change?: components["schemas"]["ConfigChange"];
             billing?: components["schemas"]["NodeBilling"];
+            outbound_change?: components["schemas"]["OutboundChange"];
         };
         NodeJobAccepted: {
             job_id: string;
@@ -2614,7 +2881,7 @@ export interface components {
         };
         ProtocolChange: {
             /** @enum {string} */
-            action: "create" | "edit" | "enable" | "disable" | "delete";
+            action: "create" | "create_raw" | "edit" | "enable" | "disable" | "delete";
             base_hash: string;
             tag: string;
             source_tag?: string;
@@ -2628,6 +2895,9 @@ export interface components {
             username?: string;
             password?: string;
             uuid?: string;
+            raw_inbound?: {
+                [key: string]: unknown;
+            };
         };
         NodeJobs: components["schemas"]["NodeJob"][];
         DeleteUsers: {
@@ -2840,6 +3110,14 @@ export interface components {
             source?: "inbounds" | "host_interface";
             cycle_timezone?: string;
             auto_drain_percent?: number;
+            monthly_cost?: number;
+            /** @enum {string} */
+            currency?: "USD" | "CNY" | "EUR" | "HKD" | "JPY" | "GBP";
+            /** @enum {string} */
+            billing_cycle?: "monthly" | "quarterly" | "semiannual" | "annual";
+            renew_at?: string;
+            auto_renew?: boolean;
+            renew_remind_days?: number;
         };
         NodeBillingView: {
             quota_bytes: string;
@@ -2867,6 +3145,16 @@ export interface components {
             boundary_upload_bytes?: string;
             /** @description 跨账期归属待定的下载字节上界，配额判断只使用已确认用量。 */
             boundary_download_bytes?: string;
+            monthly_cost?: number;
+            /** @enum {string} */
+            currency?: "USD" | "CNY" | "EUR" | "HKD" | "JPY" | "GBP";
+            /** @enum {string} */
+            billing_cycle?: "monthly" | "quarterly" | "semiannual" | "annual";
+            renew_at?: string;
+            auto_renew?: boolean;
+            renew_remind_days?: number;
+            monthly_equivalent_cost?: number;
+            days_until_renew?: number;
         };
         NodeEnrollInput: {
             draft: components["schemas"]["NodeDraft"];
@@ -4126,6 +4414,127 @@ export interface components {
         DeleteProtocolTemplateResponse: {
             id: string;
             deleted: boolean;
+        };
+        OutboundChange: {
+            /** @enum {string} */
+            action: "upsert" | "delete";
+            base_hash: string;
+            tag: string;
+            outbound?: {
+                [key: string]: unknown;
+            };
+        };
+        ConfigHistoryRollbackInput: {
+            /** @enum {string} */
+            section: "route" | "dns" | "log" | "ntp";
+        };
+        ConfigHistoryRollbackResult: {
+            node_id: string;
+            history_id: number;
+            event_seq: number;
+            /** @enum {string} */
+            section: "route" | "dns" | "log" | "ntp";
+            job_id: string;
+        };
+        RouteSimulateInput: {
+            domain?: string;
+            ip?: string;
+            port?: number;
+            /** @enum {string} */
+            network?: "tcp" | "udp";
+            protocol?: string;
+            inbound?: string;
+        };
+        RouteSimulateTraceItem: {
+            index: number;
+            action: string;
+            outbound: string;
+            matched: boolean;
+            reason: string;
+        };
+        RouteSimulateResult: {
+            node_id: string;
+            has_snapshot: boolean;
+            matched: boolean;
+            rule_index: number;
+            action: string;
+            outbound: string;
+            outbound_type: string;
+            audit_blocked: boolean;
+            reason: string;
+            matched_rule?: {
+                [key: string]: unknown;
+            } | null;
+            final_outbound: string;
+            trace: components["schemas"]["RouteSimulateTraceItem"][];
+            warnings: string[];
+            ip_geo?: components["schemas"]["IPGeolocation"];
+        };
+        NodeLogLine: {
+            timestamp: string;
+            level: string;
+            message: string;
+        };
+        NodeLogsResult: {
+            node_id: string;
+            supported: boolean;
+            message: string;
+            lines: components["schemas"]["NodeLogLine"][];
+            total: number;
+            fetched_at: string;
+        };
+        HostMetricsSample: {
+            sampled_at: string;
+            cpu_percent: number;
+            load_avg_1: number;
+            mem_used_bytes: number;
+            mem_total_bytes: number;
+            mem_percent: number;
+            disk_used_bytes: number;
+            disk_total_bytes: number;
+            disk_percent: number;
+            process_rss_bytes: number;
+            open_fds: number;
+            fd_limit: number;
+            goroutines: number;
+            uptime_sec: number;
+        };
+        NodeHostMetricsResult: {
+            node_id: string;
+            supported: boolean;
+            available: boolean;
+            message: string;
+            latest: components["schemas"]["HostMetricsSample"] | null;
+            history: components["schemas"]["HostMetricsSample"][];
+        };
+        FleetCostCurrencyTotal: {
+            currency: string;
+            monthly_total: number;
+            node_count: number;
+        };
+        FleetNodeCostItem: {
+            node_id: string;
+            name: string;
+            region: string;
+            enabled: boolean;
+            monthly_cost: number;
+            monthly_equivalent_cost: number;
+            currency: string;
+            billing_cycle: string;
+            used_bytes: string;
+            used_gib: number;
+            cost_per_gib: number;
+            renew_at: string;
+            auto_renew: boolean;
+            renew_remind_days: number;
+            days_until_renew?: number;
+        };
+        FleetCostSummary: {
+            as_of: string;
+            has_configured: boolean;
+            totals_by_currency: components["schemas"]["FleetCostCurrencyTotal"][];
+            nodes: components["schemas"]["FleetNodeCostItem"][];
+            upcoming_renewals: components["schemas"]["FleetNodeCostItem"][];
         };
     };
     responses: {

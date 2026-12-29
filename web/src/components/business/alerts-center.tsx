@@ -50,7 +50,11 @@ function AlertTargetAction({ alert }: { alert: Schema['Alert'] }) {
         ? '核对节点同步'
         : alert.category === 'endpoint_probe'
           ? '查看节点探针'
-          : '查看相关节点'
+          : alert.category === 'node_resource'
+            ? '查看节点资源'
+            : alert.category === 'node_renewal'
+              ? '核对节点续费'
+              : '查看相关节点'
     return (
       <Link
         to="/nodes/$nodeId"

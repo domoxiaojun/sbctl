@@ -89,10 +89,24 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     },
     onError: refresh,
   })
-  const label = sections.find(([id]) => id === section)![1], busy = read.isPending || save.isPending
+  const outboundMutation = useMutation({
+    gcTime: 0,
+    mutationFn: (change: Schema['OutboundChange']) => {
+      if (!snapshot || !config.data || stale) throw new Error('节点配置已变化，请重新读取。')
+      return runNodeJob({ kind: 'outbound_change', outbound_change: change, draft: config.data.draft, expected_version: snapshot.version, inspection_id: '' }, crypto.randomUUID(), abortRef.current?.signal)
+    },
+    onSuccess: (_job, change) => {
+      setSnapshot(null)
+      setDrafts({})
+      setSaved(change.action === 'delete' ? `已删除出站 ${change.tag}，` : `出站 ${change.tag}`)
+      if (!abortRef.current?.signal.aborted) read.mutate()
+    },
+    onError: refresh,
+  })
+  const label = sections.find(([id]) => id === section)![1], busy = read.isPending || save.isPending || outboundMutation.isPending
   const original = view ? pretty(view.sections[section]) : '', text = drafts[section] ?? original, parsed = parseSection(text)
   const changed = (id: Section) => { if (!view || drafts[id] === undefined) return false; const draft = parseSection(drafts[id]); return !draft.value || JSON.stringify(draft.value) !== JSON.stringify(view.sections[id]) }
-  const dirty = changed(section), error = config.error ?? read.error ?? (open ? null : save.error)
+  const dirty = changed(section), error = config.error ?? read.error ?? (open ? null : save.error ?? outboundMutation.error)
   return <section className="panel p-5 sm:p-6 space-y-4" aria-labelledby="node-config-heading">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div>
@@ -142,6 +156,17 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
               setKey(crypto.randomUUID())
               setOpen(true)
             }}
+            onPushOutbound={(tag, outbound) => {
+              setSaved('')
+              outboundMutation.reset()
+              outboundMutation.mutate({ action: 'upsert', base_hash: view.hash, tag, outbound })
+            }}
+            onDeleteOutbound={tag => {
+              setSaved('')
+              outboundMutation.reset()
+              outboundMutation.mutate({ action: 'delete', base_hash: view.hash, tag })
+            }}
+            outboundBusy={outboundMutation.isPending}
             dirty={changed('route')}
             busy={busy}
             stale={stale}
