@@ -180,9 +180,9 @@ function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => v
 
 function deliveryGuidance(state: Schema['Subscription']['state'], user: User): string {
   if (state === 'revoke_pending') return '正在作废旧订阅，请稍候。'
-  if (state === 'revoked' || user.status === 'disabled') return '账号已禁用，订阅已失效。重新启用后会生成新链接。'
+  if (state === 'revoked' || user.status === 'disabled') return '订阅下载已停止。旧凭据的撤销进度请查看操作详情，离线节点需复联确认。'
   if (state === 'pending' || user.status === 'provisioning') return '正在向节点下发配置并生成订阅，完成后即可复制链接。'
-  return '同时提供含分流规则的完整配置（Clash / Mihomo、sing-box）与纯节点列表，支持在线预览和按地区 / 协议筛选子订阅。如链接疑似泄露，可随时重置。'
+  return '同时提供含分流规则的完整配置（Clash / Mihomo、sing-box）与纯节点列表，支持在线预览和按地区 / 协议筛选子订阅。重置链接只停止旧链接下载。配置疑似外泄时请轮换凭据并更换链接，停止分享请禁用用户。'
 }
 
 export function SubscriptionDelivery({ user, userStale = false }: { user: User; userStale?: boolean }) {

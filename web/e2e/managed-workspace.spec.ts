@@ -1,0 +1,53 @@
+import { test, expect } from '@playwright/test'
+
+for (const width of [390, 1440]) {
+  test(`用户与节点交叉用量可下钻与返回 ${width}`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 1050 })
+    await page.goto('/usage?traffic_view=managed-users')
+    const graph = page.getByRole('region', { name: '用户与节点流量分布' })
+    await expect(graph).toBeVisible()
+    await expect(graph.locator('.flow-map svg')).toHaveCount(1)
+    await graph.locator('.flow-map button').first().click()
+    await expect(page).toHaveURL(/managed_user=/)
+    await graph.locator('.flow-map > div').last().getByRole('button').first().click()
+    await expect(page).toHaveURL(/node=/)
+    await expect(page.getByRole('button', {name:'查看所有用户'})).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+    await page.goBack()
+    await page.getByRole('button', {name:'查看所有用户'}).click()
+    await expect(page).not.toHaveURL(/managed_user=/)
+    await expect(graph).toBeVisible()
+    if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await graph.screenshot({ path: info.outputPath('flow.png') })
+  })
+}
+
+test('搜索地区后仅选匹配范围，追加保留原选择', async ({ page }) => {
+  await page.goto('/users/usr-1')
+  await page.getByRole('button', {name:'编辑节点与协议'}).click()
+  const dialog = page.getByRole('dialog')
+  const search = dialog.getByPlaceholder('搜索节点名称、地区或协议…')
+  await search.fill('日本 01')
+  await dialog.getByRole('button', {name:/仅选搜索结果/}).click()
+  await expect(dialog).toContainText('已选 1 台 · 2 个可用入口')
+  await search.fill('美国 01')
+  await dialog.getByRole('button', {name:'追加所选范围'}).click()
+  await expect(dialog).toContainText('已选 2 台 · 4 个可用入口')
+  await dialog.getByRole('combobox', {name:'授权协议'}).click()
+  await page.getByRole('option', {name:'TUIC', exact:true}).click()
+  await dialog.getByRole('button', {name:/仅选TUIC/}).click()
+  await expect(dialog).toContainText('已选 1 台 · 1 个可用入口')
+  await expect(dialog.getByRole('checkbox', {name:/ANYTLS/i})).toHaveCount(0)
+})
+
+test('节点支持预设时可预览并确认远程创建入口', async ({page}) => {
+  await page.goto('/nodes/sg-01?node_view=config')
+  await page.getByRole('button', {name:'读取协议配置'}).click()
+  await page.getByRole('button', {name:'新增协议入口'}).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByText('从零生成新协议配置').click()
+  await dialog.getByLabel('监听端口').fill('18443')
+  await dialog.getByRole('button', {name:'在节点创建入口'}).click()
+  await dialog.getByRole('button', {name:'确认创建并重载'}).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.locator('tbody tr').filter({hasText:'vless-reality-in'}).first()).toContainText('18443')
+})

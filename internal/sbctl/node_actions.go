@@ -80,7 +80,11 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			fail("AUTHORIZATION_PENDING", "节点授权任务尚未完成，维护任务排队等待", 409)
 		}
 	}
-	body := M{"action": "protocols"}
+	var body M
+	var discovery protocolDiscovery
+	if input.Kind == "protocols" {
+		body, discovery = c.protocolRequest(id)
+	}
 	if input.Kind == "protocol_change" {
 		body = M{"action": "protocol_change", "request_id": str(job["id"]), "change": input.Change}
 	}
@@ -126,6 +130,11 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 		if d.Value("SELECT lease_owner FROM node_jobs WHERE id=?", job["id"]) != w.Owner {
 			fail("LEASE_LOST", "任务已交给另一执行器恢复", 409)
 		}
+		if input.Kind == "protocols" {
+			discovery.commit(d, &typed)
+		} else {
+			typed.SupportsPresets = integer(d.Value("SELECT json_extract(catalog_json,'$.supports_presets') FROM node_catalog WHERE node_id=?", id)) == 1
+		}
 		d.Exec("INSERT INTO node_catalog(node_id,catalog_json,checked_at) VALUES (?,?,?) ON CONFLICT(node_id) DO UPDATE SET catalog_json=excluded.catalog_json,checked_at=excluded.checked_at", id, string(canonical(typed)), now())
 		if mutatingNodeJob(input.Kind) {
 			endpoints := decodeEndpoints(result["endpoints"])
@@ -142,11 +151,15 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			for _, ep := range decodeEndpoints(nodeRow["endpoints_json"]) {
 				beforeIDs[ep.InboundID] = true
 			}
-			addedManaged := false
+			followNewEndpoint := false
 			for _, ep := range endpoints {
-				if !beforeIDs[ep.InboundID] {
-					addedManaged = true
-					break
+				if beforeIDs[ep.InboundID] {
+					continue
+				}
+				if input.Change != nil && contains([]string{"create", "enable"}, input.Change.Action) && input.Change.Tag == ep.Tag {
+					followNewEndpoint = true
+				} else {
+					preserveGrantScope(d, id, ep.InboundID)
 				}
 			}
 			row := d.One("SELECT version,binding_json FROM node_management WHERE node_id=?", id)
@@ -173,7 +186,7 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			}
 			d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=excluded.binding_json,checked_at=excluded.checked_at", id, input.ExpectedVersion+1, string(canonical(binding)), now())
 			audit(d, "worker", "node_"+input.Kind, id, "节点维护完成，已保存回执与配置版本")
-			if addedManaged && input.Kind == "protocol_change" && input.Change != nil && input.Change.PublicHost != "" && integer(nodeRow["enabled"]) == 1 {
+			if followNewEndpoint && integer(nodeRow["enabled"]) == 1 {
 				syncState := str(d.Value("SELECT state FROM node_config_snapshots WHERE node_id=?", id))
 				if syncState != "conflict" && syncState != "pending_restart" && syncState != "pending_sync" {
 					var opIDs []string
@@ -194,6 +207,9 @@ func encodeNodeInput(c *Control, input NodeJobInput) string {
 	if input.Change != nil {
 		change := *input.Change
 		input.Change = &change
+		if change.PresetSecret != "" {
+			change.PresetSecret = "enc:" + c.Vault.Encrypt(change.PresetSecret)
+		}
 		if change.Password != "" {
 			change.Password = "enc:" + c.Vault.Encrypt(change.Password)
 		}
@@ -213,7 +229,7 @@ func decodeNodeInput(c *Control, raw string) NodeJobInput {
 	}
 	decode(canonical(stored), &input)
 	if input.Change != nil {
-		for _, secret := range []*string{&input.Change.Password, &input.Change.UUID} {
+		for _, secret := range []*string{&input.Change.Password, &input.Change.UUID, &input.Change.PresetSecret} {
 			if strings.HasPrefix(*secret, "enc:") {
 				*secret = str(c.Vault.Decrypt(strings.TrimPrefix(*secret, "enc:")))
 			}

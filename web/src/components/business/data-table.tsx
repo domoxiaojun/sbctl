@@ -7,6 +7,7 @@ import { compareSortValues, toggleSort, type SortDir, type SortState, type Sorta
 export type DisplayColumn<T> = {
   id: string
   label: string
+  headerRender?: ReactNode
   render: (row: T) => ReactNode
   sortValue?: (row: T) => SortableValue
   defaultSortDir?: SortDir
@@ -31,14 +32,14 @@ export function DataTable<T extends object>({ data, columns, rowId, selectedRowI
 
   const defs = useMemo<TableColumnsType<T>>(() => columns.map(column => ({
     key: column.id,
-    title: column.sortValue ? (
+    title: column.headerRender ?? (column.sortValue ? (
       <SortButton
         label={column.label}
         active={sort?.key === column.id}
         dir={sort?.dir}
         onClick={() => setSort(prev => toggleSort(prev, column.id, column.defaultSortDir ?? 'desc'))}
       />
-    ) : column.label,
+    ) : column.label),
     onHeaderCell: column.sortValue ? () => ({
       'aria-sort': sort?.key === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
     }) : undefined,
@@ -54,7 +55,10 @@ export function DataTable<T extends object>({ data, columns, rowId, selectedRowI
     rowClassName={onRowClick ? (record => `${rowId(record) === selectedRowId ? 'bg-accent/50 ' : ''}cursor-pointer`) : undefined}
     onRow={onRowClick ? (record => ({
       onClick: event => {
-        if ((event.target as HTMLElement).closest('button,a,input,select,textarea')) return
+        // React portals bubble through the row even when the dialog is outside the table.
+        const target = event.target
+        if (!(target instanceof Element) || !event.currentTarget.contains(target)) return
+        if (target.closest('button,a,input,select,textarea,label,summary,[role="button"],[role="checkbox"],[role="switch"],[contenteditable="true"]')) return
         onRowClick(record)
       },
     })) : undefined} />

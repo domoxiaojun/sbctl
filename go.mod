@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	github.com/google/uuid v1.6.0
 	github.com/ipipdotnet/ipdb-go v1.5.0
+	github.com/lionsoul2014/ip2region/binding/golang v0.0.0-20261223054302-6a53f6acfca7
 	github.com/oschwald/geoip2-golang/v2 v2.5.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3

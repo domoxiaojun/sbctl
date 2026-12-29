@@ -1,18 +1,19 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef } from 'react'
 import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { fetchAllNodes } from '@/lib/grants'
-import { PageHeader } from '@/components/business/common'
-import { TrafficConnections } from '@/components/business/traffic-connections'
+import { DataState, PageHeader } from '@/components/business/common'
 import { TrafficNodeSelector } from '@/components/business/traffic-context'
 import { TrafficDatePicker } from '@/components/business/traffic-date-picker'
-import { TrafficLedger } from '@/components/business/traffic-explorer'
-import { ManagedUserTraffic } from '@/components/business/traffic-managed-users'
-import { TrafficLivePanel } from '@/components/business/traffic-live'
-import { TrafficMinutes } from '@/components/business/traffic-minutes'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { Button } from '@/components/ui/button'
 import { trafficViewDateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters, type TrafficView } from '@/lib/traffic'
+
+const TrafficLivePanel = lazy(() => import('@/components/business/traffic-live').then(m => ({ default: m.TrafficLivePanel })))
+const TrafficMinutes = lazy(() => import('@/components/business/traffic-minutes').then(m => ({ default: m.TrafficMinutes })))
+const TrafficConnections = lazy(() => import('@/components/business/traffic-connections').then(m => ({ default: m.TrafficConnections })))
+const ManagedUserTraffic = lazy(() => import('@/components/business/traffic-managed-users').then(m => ({ default: m.ManagedUserTraffic })))
+const TrafficLedger = lazy(() => import('@/components/business/traffic-explorer').then(m => ({ default: m.TrafficLedger })))
 
 const topTrafficTabs = [
   { value: 'realtime', label: '实时' },
@@ -117,11 +118,13 @@ export default function UsagePage() {
         {inventory.isError && <p className="w-full text-xs text-muted-foreground">节点列表暂不可用。当前选择仍然有效。<button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void inventory.refetch() }}>重试</button></p>}
       </section>}
       {error && <p className="notice notice-warning" role="alert">{error}</p>}
-      {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
-      {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
-      {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} />}
-      {view === 'managed-users' && !error && <ManagedUserTraffic node={search.node} from={search.from} to={search.to} />}
-      {view === 'ledger' && <TrafficLedger search={search} update={update} />}
+      <Suspense fallback={<DataState loading />}>
+        {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
+        {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
+        {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} />}
+        {view === 'managed-users' && !error && <ManagedUserTraffic user={search.managed_user} update={update} nodes={inventory.data ?? []} node={search.node} from={search.from} to={search.to} />}
+        {view === 'ledger' && <TrafficLedger search={search} update={update} />}
+      </Suspense>
     </section>
   </div>
 }

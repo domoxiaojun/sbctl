@@ -1,5 +1,6 @@
 import type { Schema } from '../api/types'
-type NodeState = { nodes: Schema['Node'][]; groups: Schema['Group'][]; users?: Schema['User'][]; operations?: Schema['Operation'][]; authorizedNodes?: Record<string, string[]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]> }
+import { type NodeState, applyBillingView, hydrateCatalogUsers, reconcileDemoUsers } from './node-projections'
+
 const demoImage = 'ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8'
 const demoInstallCommand = "printf '%s\\n' '演示模式：请在真实主控的快速部署页生成目标 VPS 的部署命令。'"
 const defaultBilling = (): Schema['NodeBilling'] => ({ quota_bytes: '0', reset_day: 1, accounting_mode: 'both', warn_percent: 80, source: 'inbounds', cycle_timezone: 'Asia/Singapore', auto_drain_percent: 0 })
@@ -9,51 +10,10 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
   try { const saved = JSON.parse(storage?.getItem(storageKey) ?? '{}');for (const [k,v] of saved.jobs ?? []) jobs.set(k,v);for (const [k,v] of saved.configurations ?? []) configurations.set(k,v);for (const [k,v] of saved.requests ?? []) requests.set(k,v);for (const [k,v] of saved.sections ?? []) sections.set(k,v) } catch { /* synthetic state may reset */ }
   const json = (body: unknown, status = 200) => { try { storage?.setItem(storageKey, JSON.stringify({jobs:[...jobs], configurations:[...configurations],requests:[...requests],sections:[...sections]})) } catch { /* synthetic storage unavailable */ }; return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } }) }
   const failure = (message: string) => json({ code: 'NODE_INVALID', message }, 409)
-  const applyBillingView = (n: Schema['Node'], b: Schema['NodeBilling']) => {
-    const src = b.source || 'inbounds'
-    const tz = b.cycle_timezone || 'Asia/Singapore'
-    const drainPct = b.auto_drain_percent ?? 0
-    const ifaceUsed = BigInt(n.billing.interface_used_bytes || n.billing.used_bytes || '0')
-    const inboundUsed = BigInt(n.billing.upload_bytes || '0') + BigInt(n.billing.download_bytes || '0')
-    const quota = BigInt(b.quota_bytes || '0')
-    const used = src === 'host_interface' ? ifaceUsed : (inboundUsed > 0n ? inboundUsed : BigInt(n.billing.used_bytes || '0'))
-    const pct = quota > 0n ? Math.round(Number(used * 10000n / quota)) / 100 : 0
-    n.billing = {
-      ...n.billing,
-      quota_bytes: quota.toString(),
-      used_bytes: used.toString(),
-      interface_used_bytes: ifaceUsed.toString(),
-      reset_day: b.reset_day,
-      accounting_mode: b.accounting_mode,
-      warn_percent: b.warn_percent,
-      source: src,
-      cycle_timezone: tz,
-      auto_drain_percent: drainPct,
-      auto_drained: n.billing.auto_drained ?? false,
-      used_percent: pct,
-      state: quota === 0n ? 'unconfigured' : pct >= 100 ? 'exceeded' : pct >= b.warn_percent ? 'warning' : n.billing.completeness === 'complete' ? 'normal' : 'unknown',
-    }
-  }
-  const hydrateCatalogUsers = (nodeId: string, cat: Schema['ProtocolCatalog'] | null): Schema['ProtocolCatalog'] | null => {
-    if (!cat) return null
-    const allUsers = state().users ?? []
-    return {
-      ...cat,
-      items: cat.items.map(item => {
-        const iid = item.inbound_id
-        const managed_users = iid
-          ? allUsers
-            .filter(u => u.status !== 'disabled' && (u.active_endpoints ?? []).some(ep => ep.node_id === nodeId && ep.inbound_id === iid))
-            .map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
-          : []
-        return { ...item, managed_users }
-      }),
-    }
-  }
   const config = (id: string): Schema['NodeConfiguration'] | null => {
     if (configurations.has(id)) {
       const saved = configurations.get(id)!
-      return { ...saved, protocol_catalog: hydrateCatalogUsers(id, saved.protocol_catalog) }
+      return { ...saved, protocol_catalog: hydrateCatalogUsers(state, id, saved.protocol_catalog) }
     }
     const n = state().nodes.find(n => n.id === id); if (!n) return null
     const group = state().groups.find(g => g.node_ids.includes(id)) ?? state().groups[0]
@@ -63,37 +23,6 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
   const editable = (id: string) => {
     if (!sections.has(id)) sections.set(id, { hash: 'c'.repeat(64), sections: { log: { level: 'info', timestamp: true }, dns: { servers: [{ type: 'local', tag: 'local' }] }, ntp: {}, route: { rules: [{ inbound: ['anytls-in', 'tuic-in'], action: 'sniff' }], final: 'direct' } } })
     return sections.get(id)!
-  }
-  const reconcileDemoUsers = (id: string) => {
-    const cur = state(), n = cur.nodes.find(x => x.id === id)
-    if (!n || n.enabled === false) return []
-    const coveredGroups = new Set(cur.groups.filter(g => g.node_ids.includes(id)).map(g => g.id))
-    const opIDs: string[] = []
-    const stamp = new Date().toISOString()
-    for (const u of cur.users ?? []) {
-      if (u.status === 'disabled') continue
-      if (!u.group_ids.some(gid => coveredGroups.has(gid))) continue
-      const auth = cur.authorizedNodes?.[u.id] ?? cur.groups.filter(g => u.group_ids.includes(g.id)).flatMap(g => g.node_ids)
-      if (auth.includes(id)) continue
-      cur.authorizedNodes ??= {}
-      cur.authorizedNodes[u.id] = [...new Set([...auth, id])]
-      u.revision++
-      u.node_count = cur.authorizedNodes[u.id].length
-      n.users_count++
-      const opId = `op-${crypto.randomUUID()}`
-      opIDs.push(opId)
-      cur.operations?.unshift({
-        id: opId,
-        kind: 'update_grants',
-        subject: u.display_name,
-        user_id: u.id,
-        state: 'queued',
-        created_at: stamp,
-        targets: [{ node_id: n.id, name: n.name, state: 'queued', message: '等待应用授权' }],
-        subscription_state: u.subscription_state,
-      })
-    }
-    return opIDs
   }
   return async (req: Request, path: string): Promise<Response | null> => {
     if (!(path.startsWith('/node-') || path === '/nodes/enroll' || /^\/nodes\/[^/]+\/(config|metadata|jobs|agent-registration|disable|enable|delete|reconcile)$/.test(path))) return null
@@ -186,7 +115,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       n.billing.auto_drained = false
       saved.version++
       configurations.set(id, saved)
-      const opIDs = body.reconcile_grants ? reconcileDemoUsers(id) : []
+      const opIDs = body.reconcile_grants ? reconcileDemoUsers(state(), id) : []
       const result: Schema['NodeLifecycleResult'] = { saved: true, version: saved.version, revoked_users: 0, reconciled_users: opIDs.length, operation_ids: opIDs }
       requests.set(key, { input, result }); return json(result)
     }
@@ -195,7 +124,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
       const id = path.split('/')[2], n = state().nodes.find(x => x.id === id)
       if (!n) return json({ code: 'NOT_FOUND', message: '节点不存在' }, 404)
       if (!n.enabled) return json({ code: 'NODE_DISABLED', message: '节点已暂停，请先恢复启用后再同步授权' }, 409)
-      const opIDs = reconcileDemoUsers(id)
+      const opIDs = reconcileDemoUsers(state(), id)
       const result: Schema['GrantReconcileResult'] = { saved: true, node_id: id, reconciled_users: opIDs.length, operation_ids: opIDs }
       requests.set(key, { input, result }); return json(result)
     }
@@ -288,17 +217,45 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
           if(existing?.referenced && ['disable','delete'].includes(change.action))return failure('入口仍被路由规则引用')
           if(change.action==='create') {
             if(existing)return failure('入口标签已经使用')
-            const source=catalog.items.find(i=>i.tag===change.source_tag);if(!source)return failure('配置模板不存在')
+            const preset = change.preset
+            const source = preset ? {
+              protocol: preset.kind === 'vless_reality' ? 'vless' : preset.kind === 'shadowsocks_2022' ? 'shadowsocks' : preset.kind,
+              enabled: true, user_count: 1, tls: !!preset.certificate_path || preset.kind === 'vless_reality', method: preset.method ?? '', local_users: [change.username ?? 'local_user'], managed_users: [],
+            } : catalog.items.find(i=>i.tag===change.source_tag)
+            if (!source) return failure('配置模板不存在')
             const inbound_id='inb_'+crypto.randomUUID().replaceAll('-','')
-            catalog.items.push({...source,inbound_id,tag:change.tag,listen:change.listen!,port:change.port!,managed:!!change.subscription_host,target_host:change.target_host??'',target_port:change.target_port??0})
+            catalog.items.push({...source,inbound_id,tag:change.tag,listen:change.listen!,port:change.port!,managed:source.protocol !== 'direct',local_users:source.protocol === 'direct' ? [] : [change.username ?? 'local_user'],managed_users:[],target_host:change.target_host??'',target_port:change.target_port??0})
             n.inbounds.push({inbound_id,tag:change.tag,protocol:source.protocol,port:change.port!,active:true,upload_bytes:'0',download_bytes:'0',started_at:stamp})
           } else if(!existing)return failure('入口不存在')
-          else if(change.action==='edit'){existing.listen=change.listen!;existing.port=change.port!;existing.target_host=change.target_host??'';existing.target_port=change.target_port??0;const counter=n.inbounds.find(i=>existing.inbound_id ? i.inbound_id===existing.inbound_id : i.active && i.tag===change.tag);if(counter){counter.port=change.port!;counter.tag=change.new_tag??change.tag}existing.tag=change.new_tag??change.tag;existing.managed=existing.managed||!!change.subscription_host}
+          else if(change.action==='edit'){existing.listen=change.listen!;existing.port=change.port!;existing.target_host=change.target_host??'';existing.target_port=change.target_port??0;const counter=n.inbounds.find(i=>existing.inbound_id ? i.inbound_id===existing.inbound_id : i.active && i.tag===change.tag);if(counter){counter.port=change.port!;counter.tag=change.new_tag??change.tag}existing.tag=change.new_tag??change.tag}
           else {existing.enabled=change.action==='enable';const counter=n.inbounds.find(i=>existing.inbound_id ? i.inbound_id===existing.inbound_id : i.tag===change.tag && !i.inbound_id);if(counter)counter.active=existing.enabled;if(change.action==='delete')catalog.items=catalog.items.filter(i=>i.tag!==change.tag)}
+          const previous = new Map(n.managed_endpoints?.map(ep => [ep.inbound_id, ep]))
+          n.managed_endpoints = catalog.items.flatMap(item => {
+            if (!item.managed || !item.enabled || !item.inbound_id) return []
+            const old = previous.get(item.inbound_id)
+            const edited = item.tag === (change.new_tag ?? change.tag)
+            const server = (edited && change.subscription_host) || old?.server || n.public_host || n.public_ipv4 || n.public_ipv6 || ''
+            if (!server) return []
+            const sni = (edited && change.server_name) || old?.sni || (item.tls ? server : '')
+            return [{ inbound_id: item.inbound_id, tag: item.tag, protocol: item.protocol, port: item.port, server, sni, retiring: false, users_count: 0 }]
+          })
+          n.protocols = [...new Set(n.managed_endpoints.map(ep => ep.protocol.toUpperCase()))]
+          for (const user of state().users ?? []) {
+            const active = (user.active_endpoints ?? []).filter(ep => ep.node_id !== n.id)
+            const follows = state().groups.some(g => g.node_ids.includes(n.id) && user.group_ids.includes(g.id)) || user.direct_grants?.some(g => g.node_id === n.id && g.inbound_id === '*')
+            for (const ep of n.managed_endpoints) {
+              const had = user.active_endpoints?.some(e => e.node_id === n.id && e.inbound_id === ep.inbound_id)
+              if (!had && !(user.status !== 'disabled' && n.enabled && follows && change.action === 'create' && change.tag === ep.tag)) continue
+              active.push({ node_id: n.id, node_name: n.name, inbound_id: ep.inbound_id, tag: ep.tag, protocol: ep.protocol, port: ep.port, verified: n.status !== 'offline' })
+              ep.users_count++
+            }
+            user.active_endpoints = active
+            user.node_count = new Set(active.map(ep => ep.node_id)).size
+          }
           catalog.hash=crypto.randomUUID().replaceAll('-','').repeat(2)
         }
         if(submission.kind!=='protocols')saved.version++
-        catalog.checked_at=stamp;saved.protocol_catalog=catalog;configurations.set(d.id,saved)
+        catalog.supports_presets=true;catalog.checked_at=stamp;saved.protocol_catalog=catalog;configurations.set(d.id,saved)
         Object.assign(result,submission.kind==='protocols'?catalog:{node_id:d.id,ready:true,catalog,template_hash:'b'.repeat(64),endpoints:[]})
         n.total_inbounds=n.inbounds.filter(i=>i.active).length
       }

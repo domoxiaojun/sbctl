@@ -201,14 +201,29 @@ export function demoManagedUserTraffic(state: State & { users: Schema['User'][];
   const nodes = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
   const sampled = from && to < calendarDate(now - 7 * 86_400_000) ? [] : nodes.filter(n => n.quality.sampled_at)
   const available = new Set(sampled.map(n => n.id))
+  const links: Schema['ManagedTrafficBreakdown']['links'] = []
   const attributed = state.users.flatMap((u, index) => {
+    if (params.get('user') && params.get('user') !== u.id) return []
     const covered = new Set(state.groups.filter(g => u.group_ids.includes(g.id)).flatMap(g => g.node_ids.filter(id => available.has(id))))
     if (!covered.size) return []
-    const bytes = BigInt(covered.size * (index + 1)) * (from ? 4096n : 32768n)
+    const unit = BigInt(index + 1) * (from ? 4096n : 32768n)
+    for (const node_id of covered) links.push({ node_id, user_id: u.id, upload_bytes: String(unit), download_bytes: String(unit * 4n) })
+    const bytes = BigInt(covered.size) * unit
     return [{ user_id: u.id, name: u.display_name, upload_bytes: bytes.toString(), download_bytes: (bytes * 4n).toString() }]
   })
+  const rows = sortTraffic(attributed, 'bytes', row => row.name).slice(0, 50)
+  const selected = new Set(rows.map(row => row.user_id))
+  const daily: Schema['ManagedTrafficBreakdown']['daily'] = []
+  const count = from ? Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1 : 0
+  const total = rows.reduce((a, r) => a + BigInt(r.upload_bytes), 0n)
+  for (let i = 0; i < count && total > 0n; i++) {
+    const day = new Date(Date.parse(from) + 86400000 * i).toISOString().slice(0, 10)
+    const up = total * BigInt(i + 1) / BigInt(count) - total * BigInt(i) / BigInt(count)
+    daily.push({ day, upload_bytes: String(up), download_bytes: String(up * 4n) })
+  }
   return {
-    from, to, scope, rows: sortTraffic(attributed, 'bytes', row => row.name).slice(0, 50), total_users: attributed.length,
+    ...(params.get('breakdown') === '1' ? { breakdown: { links: links.filter(l => selected.has(l.user_id)), daily, unassigned_upload_bytes: '0', unassigned_download_bytes: '0' } } : {}),
+    from, to, scope, rows, total_users: attributed.length,
     sampled_nodes: sampled.length, selected_nodes: nodes.length, attribution_incomplete: !!from || sampled.length < nodes.length,
   }
 }

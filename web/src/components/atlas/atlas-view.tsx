@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react'
+import { lazy, Suspense, useMemo, useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { ArrowRight, ChevronLeft, ChevronRight, Crosshair, Globe2, MapPin, Radar } from 'lucide-react'
-import { Globe } from './globe'
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Crosshair, Globe2, MapPin, Radar } from 'lucide-react'
 import { defaultView, regionView, type Region } from './regions'
+
+const Globe = lazy(() => import('./globe').then(m => ({ default: m.Globe })))
 
 export function AtlasView({ regions }: { regions: Region[] }) {
   const defaultId = useMemo(() => regions.find(r => r.id === 'sg')?.id ?? regions.find(r => regionView(r.id))?.id ?? regions[0]?.id ?? '', [regions])
@@ -35,7 +36,9 @@ export function AtlasView({ regions }: { regions: Region[] }) {
       </div>
     </header>
     {mode === 'globe' ? <div className="atlas-stage">
-      <Globe regions={shownRegions} selectedId={id} view={view} onSpin={spin} onSelect={select} />
+      <Suspense fallback={<div className="absolute inset-0 grid place-items-center text-xs text-muted-foreground">正在加载地球仪…</div>}>
+        <Globe regions={shownRegions} selectedId={id} view={view} onSpin={spin} onSelect={select} />
+      </Suspense>
       <div className="atlas-spin" role="group" aria-label="旋转地球">
         <button type="button" aria-label="向左转动地球" title="向左转动地球" onClick={() => spin(-35, 0)}><ChevronLeft size={17} /></button>
         <button type="button" aria-label="重置地球视角" title="重置地球视角" onClick={() => setCamera(undefined)}><Crosshair size={15} /></button>
@@ -51,10 +54,11 @@ export function AtlasView({ regions }: { regions: Region[] }) {
     <div className="atlas-region-focus">
       {selected ? <>
         <label className="atlas-region-picker">
-          <MapPin size={16} aria-hidden="true" />
+          <MapPin size={15} aria-hidden="true" />
           <select aria-label="选择地区" value={id} onChange={e => select(e.target.value)}>
             {shownRegions.map(region => <option key={region.id} value={region.id}>{region.name} · {region.id.toUpperCase()}</option>)}
           </select>
+          <ChevronDown size={14} className="opacity-65" aria-hidden="true" />
         </label>
         <div className="atlas-region-copy" aria-live="polite">
           <span>{selected.online_count}/{selected.node_count} 台正常</span>

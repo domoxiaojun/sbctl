@@ -1,98 +1,25 @@
 // Run with `node scripts/native-fleet-smoke.mjs [SBCTL_BINARY SING_BOX_BINARY]`.
 // With no arguments, build both adjacent Go worktrees. All service state is temporary.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
-import dgram from 'node:dgram'
-import { once } from 'node:events'
+import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import http from 'node:http'
 import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { setTimeout as sleep } from 'node:timers/promises'
+import { verifyInboundDiscovery } from './verify-inbound-discovery.mjs'
+import { cleanEnv, fleetRuntime, listen, loopback, port, udpPort } from './fleet-runtime.mjs'
 
-const loopback = '127.0.0.1'
 const root = path.join(import.meta.dirname, '..')
 const args = process.argv.slice(2)
 if (args.length !== 0 && args.length !== 2) throw Error('Expected either no arguments or two binary paths')
 process.umask(0o077)
 const dir = await mkdtemp(path.join(tmpdir(), 'sbctl-native-'))
 const local = name => path.join(dir, name)
-const children = new Set()
-let relayEnabled = true
-let relayPort
-const channels = new Set()
-const relay = net.createServer(peer => {
-  if (!relayEnabled) { peer.destroy(); return }
-  const upstream = net.connect(relayPort, loopback)
-  channels.add(peer)
-  const close = () => { peer.destroy(); upstream.destroy(); channels.delete(peer) }
-  peer.on('error', close).on('close', close)
-  upstream.on('error', close).on('close', close)
-  peer.pipe(upstream).pipe(peer)
-})
-const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SBCTL_')))
-const responseBody = Buffer.alloc(8192, 'a')
-const deliveredRequests = new Set()
-const heldTransfers = new Map()
-const routedHost = 'fleet-smoke.invalid'
-const origin = http.createServer((req, res) => {
-  deliveredRequests.add(req.url)
-  res.setHeader('Connection', 'close')
-  if (req.url.startsWith('/sample-')) {
-    res.write(responseBody)
-    const stream = setInterval(() => res.write(responseBody), 250)
-    heldTransfers.set(req.url, () => res.end())
-    res.on('close', () => { clearInterval(stream); heldTransfers.delete(req.url) })
-  } else {
-    res.end(responseBody)
-  }
-})
-function run(binary, argv, env = {}) {
-  const child = spawn(binary, argv, { cwd: dir, env: { ...cleanEnv, ...env }, stdio: 'ignore' })
-  children.add(child)
-  return child
-}
-async function stop(child) {
-  if (child.exitCode === null && child.signalCode === null) {
-    const closed = once(child, 'close')
-    child.kill('SIGTERM')
-    const force = setTimeout(() => child.kill('SIGKILL'), 8000)
-    try { await closed } finally { clearTimeout(force) }
-  }
-  children.delete(child)
-}
-async function until(label, check, timeout = 60000, interval = 250) {
-  const deadline = Date.now() + timeout
-  do {
-    for (const child of children) {
-      if (child.exitCode !== null || child.signalCode !== null) throw Error(`${path.basename(child.spawnfile)} exited during ${label}`)
-    }
-    const value = await check()
-    if (value) return value
-    await sleep(interval)
-  } while (Date.now() < deadline)
-  throw Error(`Timed out waiting for ${label}`)
-}
-async function listen(server) {
-  server.listen(0, loopback)
-  await once(server, 'listening')
-  return server.address().port
-}
-async function port() {
-  const server = net.createServer()
-  const number = await listen(server)
-  await new Promise(resolve => server.close(resolve))
-  return number
-}
-async function udpPort() {
-  const socket = dgram.createSocket('udp4')
-  socket.bind(0, loopback)
-  await once(socket, 'listening')
-  const number = socket.address().port
-  await new Promise(resolve => socket.close(resolve))
-  return number
-}
+const {
+  children, relay, channels, origin, responseBody, deliveredRequests, heldTransfers, routedHost,
+  run, stop, until, setRelayPort, setRelayEnabled,
+} = fleetRuntime(dir)
+
 async function jsonFile(name) { return JSON.parse(await readFile(local(name), 'utf8')) }
 async function smoke() {
   let [sbctl, box] = args.map(file => path.resolve(file))
@@ -104,7 +31,7 @@ async function smoke() {
   }
   const originPort = await listen(origin)
   const [controllerPort, publicPort] = await Promise.all([port(), port()])
-  relayPort = controllerPort
+  setRelayPort(controllerPort)
   const relayBase = `http://${loopback}:${await listen(relay)}`
   const base = `http://${loopback}:${controllerPort}`
   const publicBase = `http://${loopback}:${publicPort}`
@@ -253,7 +180,8 @@ async function smoke() {
     }
     n.grantedRevision = record.revision
   }
-  relayEnabled = false
+  await verifyInboundDiscovery({ secondary, uid, stop, jsonFile, local, until, api, completed, probe })
+  setRelayEnabled(false)
   for (const channel of channels) channel.destroy()
   const offlineMinute = (Math.floor(Date.now()/60000) + 1) * 60000
   const offlineDate = new Date(offlineMinute).toISOString()
@@ -333,7 +261,7 @@ async function smoke() {
   assert.equal((await minutePoint())?.sample_count, 0)
   await stop(returning.child)
   const reconnected = Date.now()
-  relayEnabled = true
+  setRelayEnabled(true)
   returning.child = returning.start({})
   await until('fresh sample from returning node', async () => (await returning.live()).nodes.some(n => n.node_id===returning.id && n.fresh && Date.parse(n.sampled_at)>=reconnected))
   const expectedSamples = backfill.samples + (backfill.baseline_samples ?? 0)

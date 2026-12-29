@@ -4,24 +4,25 @@ import type { Filters, Node, Schema } from '@/api/types'
 
 export type EndpointGrant = Schema['EndpointGrant']
 
-export async function fetchAllNodes(signal?: AbortSignal, options?: { sort?: Filters['sort'] }): Promise<Node[]> {
-  const base = { page_size: 50, ...(options?.sort ? { sort: options.sort } : {}) }
-  const first = await api.nodes({ ...base, page: 1 }, signal)
+export async function fetchGrantInventory<T extends { id: string }>(load: (page: number) => Promise<{ items: T[]; total: number; page_size: number }>): Promise<T[]> {
+  const first = await load(1)
   const items = [...first.items]
-  const pageSize = first.page_size || 50
-  const totalPages = Math.min(10, Math.ceil(first.total / pageSize))
-  for (let p = 2; p <= totalPages; p++) {
-    const next = await api.nodes({ ...base, page: p }, signal)
-    if (!next.items.length) break
-    items.push(...next.items)
+  const totalPages = Math.ceil(first.total / (first.page_size || 50))
+  for (let start = 2; start <= totalPages; start += 4) {
+    const pages = await Promise.all(Array.from({ length: Math.min(4, totalPages - start + 1) }, (_, i) => load(start + i)))
+    for (const next of pages) items.push(...next.items)
   }
   const seen = new Set<string>()
-  return items.filter(n => !seen.has(n.id) && seen.add(n.id))
+  return items.filter(item => !seen.has(item.id) && seen.add(item.id))
+}
+
+export function fetchAllNodes(signal?: AbortSignal, options?: { sort?: Filters['sort'] }): Promise<Node[]> {
+  return fetchGrantInventory(page => api.nodes({ page_size: 50, page, ...options }, signal))
 }
 
 export function useAllNodesForGrants(enabled: boolean) {
   return useQuery({
-    queryKey: ['nodes', 'all-for-grants'],
+    queryKey: ['nodes', 'all', 'default'],
     queryFn: ({ signal }) => fetchAllNodes(signal),
     enabled,
     staleTime: 15_000,
@@ -48,16 +49,6 @@ export function normalizeEndpointGrants(items: EndpointGrant[]): EndpointGrant[]
 }
 
 export function grantableNodeEndpoints(node: Node): Schema['NodeManagedEndpoint'][] {
+  if (node.config_external_drift) return []
   return (node.managed_endpoints ?? []).filter(ep => !ep.retiring)
-}
-
-export function unmanagedProxyInboundsCount(node: Node): number {
-  const managedTags = new Set((node.managed_endpoints ?? []).map(ep => ep.tag))
-  const managedIds = new Set((node.managed_endpoints ?? []).map(ep => ep.inbound_id))
-  return node.inbounds.filter(i =>
-    i.active &&
-    i.protocol !== 'direct' &&
-    !(i.inbound_id && managedIds.has(i.inbound_id)) &&
-    !managedTags.has(i.tag),
-  ).length
 }

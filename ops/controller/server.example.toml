@@ -47,3 +47,6 @@ tls_auto_check_hours = 24
 # ip_geo_world_mmdb = "/data/ip-geo/GeoIP2-City.mmdb"
 # ip_geo_china_ipv4_ipdb = "/data/ip-geo/city.ipv4.ipdb"
 # ip_geo_china_ipv6_ipdb = "/data/ip-geo/city.ipv6.ipdb"
+# 免费双栈 ip2region（每个地址族在 XDB 与 IPDB 之间二选一）
+# ip_geo_china_ipv4_xdb = "/data/ip-geo/ip2region_v4.xdb"
+# ip_geo_china_ipv6_xdb = "/data/ip-geo/ip2region_v6.xdb"

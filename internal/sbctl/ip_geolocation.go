@@ -1,10 +1,7 @@
 package sbctl
 
 import (
-	"fmt"
-	"io"
 	"net/netip"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -16,8 +13,9 @@ import (
 	geoip2 "github.com/oschwald/geoip2-golang/v2"
 )
 
-// Only enrich an already-authorized page of connection rows, never the ledger.
+// Shared by admin views only. Lookups never change the ledger or routing.
 type connectionGeo struct {
+	x4, x6                                  *cityXDB
 	mu                                      sync.RWMutex
 	world                                   *geoip2.Reader
 	china4, china6                          *ipdb.City
@@ -211,107 +209,6 @@ func (l ipLocation) response() M {
 	return out
 }
 
-const maxGeoDBBytes = 256 << 20 // Applies per file; IPDB's aggregate RAM budget is the same.
-
-func readGeoIPDB(path string, limit int64) (db *ipdb.City, size int64, err error) {
-	defer func() {
-		if recover() != nil {
-			db, size, err = nil, 0, fmt.Errorf("invalid IPDB")
-		}
-	}()
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !info.Mode().IsRegular() || info.Size() < 5 || info.Size() > limit {
-		return nil, 0, fmt.Errorf("IPDB file size or type is unsupported")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(data)) != info.Size() {
-		return nil, 0, fmt.Errorf("IPDB could not be read")
-	}
-	db, err = ipdb.NewCityFromBytes(data)
-	if err != nil {
-		return nil, 0, err
-	}
-	if (!slices.Contains(db.Languages(), "CN") && !slices.Contains(db.Languages(), "EN")) ||
-		!slices.Contains(db.Fields(), "country_name") || !slices.Contains(db.Fields(), "city_name") {
-		return nil, 0, fmt.Errorf("IPDB is not a city database")
-	}
-	return db, int64(len(data)), nil
-}
-
-func openGeoWorld(path string) (*geoip2.Reader, string) {
-	if path == "" {
-		return nil, "not_configured"
-	}
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() || info.Size() < 5 || info.Size() > maxGeoDBBytes {
-		return nil, "unavailable"
-	}
-	db, err := geoip2.Open(path)
-	if err != nil {
-		return nil, "unavailable"
-	}
-	meta := db.Metadata()
-	if meta.IPVersion != 6 || (meta.DatabaseType != "GeoIP2-City" && meta.DatabaseType != "GeoLite2-City") {
-		_ = db.Close()
-		return nil, "unsupported"
-	}
-	return db, "ready"
-}
-
-func loadConnectionGeo(s Settings) *connectionGeo {
-	if s.IPGeoWorldMMDB == "" && s.IPGeoChinaIPv4 == "" && s.IPGeoChinaIPv6 == "" {
-		return nil
-	}
-	g := &connectionGeo{}
-	g.world, g.worldStatus = openGeoWorld(s.IPGeoWorldMMDB)
-	cached := map[string]*ipdb.City{}
-	budget := int64(maxGeoDBBytes)
-	load := func(path string, v4 bool) (*ipdb.City, string) {
-		if path == "" {
-			return nil, "not_configured"
-		}
-		db := cached[path]
-		if db == nil {
-			var size int64
-			var err error
-			db, size, err = readGeoIPDB(path, budget)
-			if err != nil {
-				return nil, "unavailable"
-			}
-			budget -= size
-			cached[path] = db
-		}
-		if (v4 && !db.IsIPv4()) || (!v4 && !db.IsIPv6()) {
-			return nil, "unsupported"
-		}
-		return db, "ready"
-	}
-	g.china4, g.china4Status = load(s.IPGeoChinaIPv4, true)
-	g.china6, g.china6Status = load(s.IPGeoChinaIPv6, false)
-	return g
-}
-
-func (g *connectionGeo) close() {
-	if g == nil {
-		return
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.world != nil {
-		_ = g.world.Close()
-		g.world = nil
-	}
-	g.china4, g.china6 = nil, nil
-}
-
 func (g *connectionGeo) lookupLabel(raw string) string {
 	if g == nil {
 		return ""
@@ -320,16 +217,7 @@ func (g *connectionGeo) lookupLabel(raw string) string {
 	if !publicGeoIP(addr) {
 		return ""
 	}
-	g.mu.RLock()
-	loc := chooseIPLocation(addr, func(a netip.Addr) ipLocation {
-		return readMMDB(g.world, a)
-	}, func(a netip.Addr) ipLocation {
-		if a.Is4() {
-			return readIPDB(g.china4, a)
-		}
-		return readIPDB(g.china6, a)
-	})
-	g.mu.RUnlock()
+	loc := g.lookup(addr)
 	if loc.countryCode == "" {
 		return ""
 	}
@@ -367,14 +255,7 @@ func (g *connectionGeo) annotate(report M) {
 		if result, seenAlready := seen[addr]; seenAlready {
 			return result.response()
 		}
-		loc := chooseIPLocation(addr, func(a netip.Addr) ipLocation {
-			return readMMDB(g.world, a)
-		}, func(a netip.Addr) ipLocation {
-			if a.Is4() {
-				return readIPDB(g.china4, a)
-			}
-			return readIPDB(g.china6, a)
-		})
+		loc := g.lookupLocked(addr)
 		seen[addr] = loc
 		return loc.response()
 	}

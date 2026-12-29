@@ -1,3 +1,4 @@
+import { IPHint } from '@/components/business/ip-location'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Activity, ArrowDownLeft, ArrowUpRight, Download, Pause, Play, Radio } from 'lucide-react'
@@ -10,40 +11,7 @@ import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-
 import { downloadTrafficCsv, liveRankingCsv } from '@/lib/traffic'
 import type { AnalysisSearch } from '@/lib/connection-analysis'
 import { formatBytes, formatRate, formatTime } from '@/lib/format'
-
-function Sparkline({ history, asOf, expected }: { history: Schema['LivePoint'][]; asOf: string; expected: number }) {
-  const end = Math.max(Date.parse(asOf), Date.parse(history.at(-1)?.timestamp ?? asOf))
-  const points = history.filter(p => Date.parse(p.timestamp) >= end - 300_000)
-  if (!points.some(p => (p.rate_nodes ?? p.sampled_nodes) > 0)) return <div className="h-24 grid place-items-center text-xs text-muted-foreground rounded-lg bg-muted/30">最近五分钟暂无有效速率</div>
-  const width = 600, height = 140, pad = 6
-  const start = Math.min(Date.parse(points[0].timestamp), end - 5_000)
-  const maxRate = Math.max(1024, ...points.map(p => Math.max(p.download_bps, p.upload_bps)))
-  const x = (p: Schema['LivePoint']) => pad + (Date.parse(p.timestamp) - start) / (end - start) * (width - 2 * pad)
-  const y = (rate: number) => height - pad - rate / maxRate * (height - 2 * pad)
-  const segments: Schema['LivePoint'][][] = []
-  let segment: Schema['LivePoint'][] | undefined
-  for (const point of points) {
-    const rateNodes = point.rate_nodes ?? point.sampled_nodes
-    if (rateNodes === 0) { segment = undefined; continue }
-    const previous = segment?.at(-1)
-    if (!segment || !previous || rateNodes !== (previous.rate_nodes ?? previous.sampled_nodes) || Date.parse(point.timestamp) - Date.parse(previous.timestamp) > 10_000) {
-      segment = []
-      segments.push(segment)
-    }
-    segment.push(point)
-  }
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className="h-36 w-full overflow-visible" role="img" aria-label="实时上下行速率脉冲曲线">
-      {[0.25, 0.5, 0.75, 1].map(scale => <line key={scale} x1={pad} x2={width - pad} y1={y(maxRate * scale)} y2={y(maxRate * scale)} stroke="var(--border)" />)}
-      {segments.map(segment => <g key={segment[0].timestamp} opacity={(segment[0].rate_nodes ?? segment[0].sampled_nodes) < expected ? 0.65 : 1}>
-        <title>速率覆盖 {segment[0].rate_nodes ?? segment[0].sampled_nodes}/{expected} 台</title>
-        {(['download_bps', 'upload_bps'] as const).map(direction => segment.length === 1 ?
-          <circle key={direction} cx={x(segment[0])} cy={y(segment[0][direction])} r="2" fill="currentColor" className={direction === 'download_bps' ? 'text-primary' : 'text-muted-foreground'} /> :
-          <polyline key={direction} fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" strokeDasharray={direction === 'upload_bps' ? '4 3' : undefined} points={segment.map(p => `${x(p).toFixed(1)},${y(p[direction]).toFixed(1)}`).join(' ')} className={direction === 'download_bps' ? 'text-primary' : 'text-muted-foreground'} />)}
-      </g>)}
-    </svg>
-  )
-}
+import { Sparkline } from './live-sparkline'
 
 type LiveProps = {
   node?: string
@@ -82,7 +50,7 @@ function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema
         <SortableTh column="bps" label="上传 / 下载速率" sort={sort} onSort={handleSort} className="py-2 pr-2" />
         <SortableTh column="connections" label="活跃连接" sort={sort} onSort={handleSort} className="py-2 pr-2" />
         <SortableTh column="bytes" label="已传输" sort={sort} onSort={handleSort} className="hidden py-2 sm:table-cell" />
-      </tr></thead><tbody>{items.map(row => <tr className="border-b last:border-0" key={row.name}><td className="max-w-28 pr-2 sm:max-w-40"><button type="button" className="block min-h-10 max-w-full truncate text-primary hover:underline" title={row.name} onClick={() => onDrill(dimension, row.name)} aria-label={`查看 ${row.name} 的历史连接`}>{row.name}</button><small className="block pb-1 text-muted-foreground sm:hidden">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</small></td><td className="pr-2 tabular-nums">{rank.rate_nodes && (rank.rate_nodes === rank.sampled_nodes || row.upload_bps + row.download_bps > 0) ? `${formatRate(row.upload_bps)} / ${formatRate(row.download_bps)}` : '速率未知'}</td><td className="tabular-nums">{row.active_connections}</td><td className="hidden tabular-nums sm:table-cell">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</td></tr>)}</tbody></table></div> : <p className="text-xs text-muted-foreground">当前没有可归属的活跃目标。</p>}
+      </tr></thead><tbody>{items.map(row => <tr className="border-b last:border-0" key={row.name}><td className="max-w-28 pr-2 sm:max-w-40"><button type="button" className="block min-h-10 max-w-full truncate text-primary hover:underline" title={row.name} onClick={() => onDrill(dimension, row.name)} aria-label={`查看 ${row.name} 的历史连接`}>{row.name}</button>{!domain && <IPHint value={row.name} />}<small className="block pb-1 text-muted-foreground sm:hidden">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</small></td><td className="pr-2 tabular-nums">{rank.rate_nodes && (rank.rate_nodes === rank.sampled_nodes || row.upload_bps + row.download_bps > 0) ? `${formatRate(row.upload_bps)} / ${formatRate(row.download_bps)}` : '速率未知'}</td><td className="tabular-nums">{row.active_connections}</td><td className="hidden tabular-nums sm:table-cell">{formatBytes(String(BigInt(row.upload_bytes) + BigInt(row.download_bytes)))}</td></tr>)}</tbody></table></div> : <p className="text-xs text-muted-foreground">当前没有可归属的活跃目标。</p>}
     </>}
   </section>
 }
@@ -214,7 +182,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const mode = frozenData ? '已冻结快照' : !online ? '网络离线 · 上次快照' : !visible ? '页面已暂停 · 上次快照' : streamConnected ? '实时流' : fallback.isError ? '更新失败 · 上次快照' : latest === streamData ? '正在重连 · 上次快照' : '轮询同步'
 
   return (
-    <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="实时速率与活跃连接">
+    <section className="panel min-w-0" aria-label="实时速率与活跃连接">
       <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2"><Radio size={16} className={streamConnected && !frozenData ? 'text-primary' : 'text-muted-foreground'} aria-hidden />
@@ -268,7 +236,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                 }, item => item.connection_id).map(item => (
                   <tr className="border-b last:border-0" key={`${item.node_id}/${item.connection_id}`}>
                     <td className="py-2 pr-3"><span className="text-muted-foreground">{item.node_id}</span> · <strong>{item.inbound || '—'}</strong></td>
-                    <td className="py-2 pr-3 max-w-60 break-all">{item.domain ? <button className="text-primary hover:underline" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : '域名未知'}<small className="block text-muted-foreground">目标 IP {item.destination_ip ? <button className="text-primary hover:underline" onClick={() => onDrill('destination_ips', item.destination_ip!)}>{item.destination_ip}</button> : '未知'} · 端口 {item.destination_port ?? '未知'}</small></td>
+                    <td className="py-2 pr-3 max-w-60 break-all">{item.domain ? <button className="text-primary hover:underline" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : '域名未知'}<small className="block text-muted-foreground">目标 IP {item.destination_ip ? <button className="text-primary hover:underline" onClick={() => onDrill('destination_ips', item.destination_ip!)}>{item.destination_ip}</button> : '未知'} · 端口 {item.destination_port ?? '未知'}</small><IPHint value={item.destination_ip} />{item.source && <small className="block text-muted-foreground">来源 {item.source}<IPHint value={item.source} /></small>}</td>
                     <td className="py-2 pr-3">{item.outbound || '—'} <span className="text-muted-foreground">({item.rule || '规则未知'})</span></td>
                     <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{item.upload_bps !== undefined || item.download_bps !== undefined ? <>↓ {item.download_bps === undefined ? '未知' : formatRate(item.download_bps)} · ↑ {item.upload_bps === undefined ? '未知' : formatRate(item.upload_bps)}</> : '等待采样'}</td>
                     <td className="py-2 pr-3 tabular-nums whitespace-nowrap">↑ {formatBytes(item.upload_bytes)} · ↓ {formatBytes(item.download_bytes)}</td>

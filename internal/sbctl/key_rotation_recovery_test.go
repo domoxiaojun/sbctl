@@ -10,7 +10,7 @@ import (
 func TestRotationJobAndCrashRecovery(t *testing.T) {
 	t.Parallel()
 	c := testControl(t)
-	raw := encodeNodeInput(c, NodeJobInput{Kind: "protocol_change", Draft: draftFor(c), Change: &ProtocolChange{Password: "fixture-password", UUID: "fixture-uuid"}})
+	raw := encodeNodeInput(c, NodeJobInput{Kind: "protocol_change", Draft: draftFor(c), Change: &ProtocolChange{Password: "fixture-password", UUID: "fixture-uuid", PresetSecret: "fixture-server-secret"}})
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		d.Exec("INSERT INTO node_jobs(id,kind,node_id,state,input_json,created_at,updated_at) VALUES ('review-job','protocol_change','node_hk','queued',?,?,?)", raw, now(), now())
 	})
@@ -44,7 +44,7 @@ func TestRotationJobAndCrashRecovery(t *testing.T) {
 	rotated.Initialize()
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		input := decodeNodeInput(rotated, str(d.Value("SELECT input_json FROM node_jobs WHERE id='review-job'")))
-		if input.Change.Password != "fixture-password" || input.Change.UUID != "fixture-uuid" {
+		if input.Change.Password != "fixture-password" || input.Change.UUID != "fixture-uuid" || input.Change.PresetSecret != "fixture-server-secret" {
 			t.Fatal("job credentials changed")
 		}
 	})

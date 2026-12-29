@@ -35,9 +35,7 @@ CREATE TABLE IF NOT EXISTS connections (
  started_at TEXT NOT NULL, closed_at TEXT NOT NULL DEFAULT '', observed_at TEXT NOT NULL,
  PRIMARY KEY(node_id, connection_id)
 );
-CREATE INDEX IF NOT EXISTS traffic_connections_started ON connections(started_at);
 CREATE INDEX IF NOT EXISTS traffic_connections_started_order ON connections(started_at DESC,connection_id DESC,node_id DESC);
-CREATE INDEX IF NOT EXISTS traffic_connections_node_started ON connections(node_id,started_at DESC);
 CREATE INDEX IF NOT EXISTS traffic_connections_node_started_order ON connections(node_id,started_at DESC,connection_id DESC);
 CREATE INDEX IF NOT EXISTS traffic_connections_source_ip_time ON connections(source_ip,started_at) WHERE source_ip<>'';
 CREATE INDEX IF NOT EXISTS traffic_connections_ip_time ON connections(destination_ip,started_at) WHERE destination_ip<>'';

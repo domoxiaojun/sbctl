@@ -24,21 +24,15 @@ function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 
 export async function waitNodeJob(
   jobId: string,
-  options?: { signal?: AbortSignal; maxPolls?: number; intervalMs?: number; throwOnFailed?: boolean },
+  options?: { signal?: AbortSignal; maxPolls?: number; intervalMs?: number },
 ): Promise<Schema['NodeJob']> {
   const maxPolls = options?.maxPolls ?? 240
   const intervalMs = options?.intervalMs ?? 1000
-  const throwOnFailed = options?.throwOnFailed ?? true
   for (let i = 0; i < maxPolls; i++) {
     if (options?.signal?.aborted) throw new DOMException('Aborted', 'AbortError')
     const job = await api.nodeJob(jobId, options?.signal)
     if (job.state === 'completed') return job
-    if (job.state === 'failed') {
-      if (throwOnFailed) {
-        throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败')
-      }
-      return job
-    }
+    if (job.state === 'failed') throw new ApiError(job.error_code ?? 'NODE_JOB_FAILED', job.message ?? '节点任务失败')
     await sleepAbortable(intervalMs, options?.signal)
   }
   throw new Error('等待节点回执超时')
@@ -115,7 +109,9 @@ export function useNodeCommand(nodeId: string) {
     if (handled.current === signature) return
     handled.current = signature
     try { sessionStorage.removeItem(storagePrefix + nodeId) } catch { /* Best effort */ }
-    for (const key of [['node-config', nodeId], ['node', nodeId], ['nodes'], ['node-jobs', nodeId]]) void client.invalidateQueries({ queryKey: key })
+    const keys = [['node-config', nodeId], ['node', nodeId], ['nodes'], ['node-jobs', nodeId]]
+    if (job.data.kind === 'protocol_change') keys.push(['users'], ['user'], ['operations'])
+    for (const key of keys) void client.invalidateQueries({ queryKey: key })
   }, [job.data, client, nodeId])
   // The first GET may still be pending or have failed after an accepted POST.
   // An absent status is not permission to send the same command again.

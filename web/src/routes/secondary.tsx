@@ -1,20 +1,22 @@
 import palette from '@/styles/palette.json'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
 import { Activity, ArrowUpRight, BellRing, HardDriveDownload, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react'
 import { isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { AlertsCenter } from '@/components/business/alerts-center'
-import { FilterSelect, KeyValue, PageHeader } from '@/components/business/common'
-import { NotificationSettingsPanel } from '@/components/business/settings-notifications'
-import { SecuritySettings } from '@/components/business/settings-security'
-import { SettingsHeader, SystemMaintenance } from '@/components/business/settings-system'
+import { DataState, FilterSelect, KeyValue, PageHeader } from '@/components/business/common'
+import { SettingsHeader } from '@/components/business/settings-system'
 import { useTheme } from '@/lib/theme'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
 
+const AlertsCenter = lazy(() => import('@/components/business/alerts-center').then(m => ({ default: m.AlertsCenter })))
+const NotificationSettingsPanel = lazy(() => import('@/components/business/settings-notifications').then(m => ({ default: m.NotificationSettingsPanel })))
+const SecuritySettings = lazy(() => import('@/components/business/settings-security').then(m => ({ default: m.SecuritySettings })))
+const SystemMaintenance = lazy(() => import('@/components/business/settings-system').then(m => ({ default: m.SystemMaintenance })))
+
 export function AlertsPage() {
-  return <AlertsCenter />
+  return <Suspense fallback={<DataState loading />}><AlertsCenter /></Suspense>
 }
 
 const settingsViews = [
@@ -92,8 +94,10 @@ export function SettingsPage() {
         <Icon size={15} aria-hidden />{title}
       </Link>)}
     </nav>
-    {view === 'notifications' ? <NotificationSettingsPanel />
-      : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
-      : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}
+    <Suspense fallback={<DataState loading />}>
+      {view === 'notifications' ? <NotificationSettingsPanel />
+        : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
+        : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}
+    </Suspense>
   </>
 }

@@ -7,30 +7,28 @@ import { QuickSubscriptionButton } from '@/components/business/subscription-deli
 import { StatusBadge } from '@/components/business/status'
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { EditUserButton, ResetUserQuotaButton, UserGroupNames } from '@/components/business/user-management'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
-export function UserQuickDrawerButton({ user, search, stale }: { user: User; search: Filters; stale: boolean }) {
-  const [open, setOpen] = useState(false)
+export function UserQuickDrawer({ user, search, stale, open, onClose }: { user: User | null; search: Filters; stale: boolean; open: boolean; onClose: () => void }) {
+  const isMobile = useIsMobile()
+  if (!user) return null
   const hasQuota = user.quota_limit_bytes !== '0'
   const usageKnown = user.quota_state !== 'unknown'
   const quotaPct = Math.max(0, Math.min(user.quota_used_percent, 100))
 
-  return <>
-    <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览用户：${user.display_name}`} onClick={() => setOpen(true)}>
-      预览
-    </AntButton>
-    <Drawer
+  return <Drawer
       open={open}
-      onClose={() => setOpen(false)}
-      size={540}
+      onClose={onClose}
+      size={isMobile ? '100%' : 540}
       destroyOnHidden
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{user.display_name}</span>
         <StatusBadge status={user.status} />
         {user.archived && <Tag className="!m-0">已归档</Tag>}
       </div>}
-      extra={<Link to="/users/$userId" params={{ userId: user.id }} search={search} onClick={() => setOpen(false)} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+      extra={<Link to="/users/$userId" params={{ userId: user.id }} search={search} onClick={onClose} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
         完整详情 <ArrowRight size={13} />
       </Link>}
     >
@@ -122,7 +120,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
                 {[...byNode.values()].map(group => (
                   <div key={group.node_id} className="rounded-lg border p-2.5">
                     <div className="flex items-center justify-between gap-2 text-xs font-medium">
-                      <Link to="/nodes/$nodeId" params={{ nodeId: group.node_id }} search={{ node_view: 'config' }} onClick={() => setOpen(false)} className="text-primary hover:underline">
+                      <Link to="/nodes/$nodeId" params={{ nodeId: group.node_id }} search={{ node_view: 'config' }} onClick={onClose} className="text-primary hover:underline">
                         {group.node_name}
                       </Link>
                       <code className="text-[11px] font-normal text-muted-foreground">{group.node_id}</code>
@@ -142,5 +140,19 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
         })()}
       </div>
     </Drawer>
+}
+
+export function UserQuickDrawerButton({ user, search, stale, onOpen }: { user: User; search: Filters; stale: boolean; onOpen?: (user: User) => void }) {
+  const [open, setOpen] = useState(false)
+  if (onOpen) {
+    return <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览用户：${user.display_name}`} onClick={() => onOpen(user)}>
+      预览
+    </AntButton>
+  }
+  return <>
+    <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览用户：${user.display_name}`} onClick={() => setOpen(true)}>
+      预览
+    </AntButton>
+    <UserQuickDrawer user={user} search={search} stale={stale} open={open} onClose={() => setOpen(false)} />
   </>
 }

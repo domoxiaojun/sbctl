@@ -64,7 +64,7 @@ export default function Overview() {
       </div>}
     </div>
     {data && query.error && <StaleErrorBanner error={query.error} onRetry={refresh} />}
-    {!data ? <DataState loading={query.isPending} error={query.error} retry={refresh} /> : <>
+    {!data ? <DataState loading={query.isPending} error={query.error} retry={refresh} variant="overview" /> : <>
       <div className="atlas-surface">
         <div className="atlas-instruments">
           <section className="atlas-telemetry" aria-label="板块入口">

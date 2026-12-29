@@ -6,6 +6,9 @@ PNPM ?= $(shell if command -v pnpm >/dev/null 2>&1 && [ "$$(pnpm --version 2>/de
 help:
 	@printf '%s\n' \
 		'Targets:' \
+		'  make map                  Refresh the project structure and source index' \
+		'  make map-check            Verify source length, structure and module guides (optional BASE=ref)' \
+		'  make line-check           Enforce 300 physical lines per code file' \
 		'  make test                 Run go test ./...' \
 		'  make check                Run go vet and go test -race ./...' \
 		'  make script-check         Run shellcheck (if installed), preflight, release-gate and version checks' \
@@ -29,7 +32,20 @@ bump:
 	@test -n "$(VERSION)" || { echo "Usage: make bump VERSION=vX.Y.Z" >&2; exit 2; }
 	bash scripts/bump-version.sh "$(VERSION)"
 
-script-check: version-check
+.PHONY: map map-check map-test line-check
+map:
+	node scripts/check-map.mjs write
+
+line-check:
+	node scripts/check-map.mjs lines
+
+map-test:
+	node --test scripts/project-map.test.mjs
+
+map-check:
+	bash scripts/check-map.sh "$(BASE)"
+
+script-check: version-check map-check map-test
 	@if command -v shellcheck >/dev/null 2>&1; then \
 		shellcheck -S warning ops/controller/*.sh scripts/*.sh; \
 	else \

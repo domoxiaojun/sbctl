@@ -1,3 +1,4 @@
+import { IPHint } from '@/components/business/ip-location'
 import { useId, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react'
@@ -62,7 +63,7 @@ export function SubscriptionPublications({ userId }: { userId: string }) {
             <h4 className="font-medium">v{version.revision} · {version.kind === 'withdrawn' ? '订阅已撤下' : `已发布 ${version.entries.length} 个入口`}</h4>
             <p className="text-xs text-muted-foreground">{version.published_at ? formatTime(version.published_at, true) : '升级时核对的基线，原发布时间未知'}</p>
             <ul className="divide-y">{version.entries.map(e => <li key={entryKey(e)} className="break-all py-2">
-              <strong>{entryLabel(e)}</strong><p className="text-xs text-muted-foreground">{e.client_name} · {e.server}:{e.port}</p><code className="text-xs text-muted-foreground">{e.inbound_id}</code>
+              <strong>{entryLabel(e)}</strong><p className="text-xs text-muted-foreground">{e.client_name} · {e.server}:{e.port}<IPHint value={e.server} /></p><code className="text-xs text-muted-foreground">{e.inbound_id}</code>
             </li>)}</ul>
           </section>
           {data.diff && data.previous_revision ? <VersionDiff diff={data.diff} previous={data.previous_revision} /> : <p className="text-xs text-muted-foreground">{version.revision === 1 ? '这是首次发布。' : '上一版缺少发布明细，无法比较。'}</p>}

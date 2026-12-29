@@ -37,6 +37,20 @@ export function AlertsCenter() {
   }
   const ack = useMutation({
     mutationFn: (id: string) => api.acknowledge(id, crypto.randomUUID()),
+    onMutate: async id => {
+      await client.cancelQueries({ queryKey: ['alerts', filters] })
+      const prev = client.getQueryData<typeof query.data>(['alerts', filters])
+      if (prev) {
+        client.setQueryData(['alerts', filters], {
+          ...prev,
+          items: prev.items.map(a => a.id === id && a.state === 'open' ? { ...a, state: 'acknowledged' as const } : a),
+        })
+      }
+      return { prev }
+    },
+    onError: (_err, _id, ctx) => {
+      if (ctx?.prev) client.setQueryData(['alerts', filters], ctx.prev)
+    },
     onSuccess: async res => {
       const msg = res.state === 'acknowledged' ? '已确认这条告警。' : '这条告警状态已变化，请以最新状态为准。'
       setNotice(msg)
@@ -46,6 +60,21 @@ export function AlertsCenter() {
   })
   const ackBatch = useMutation({
     mutationFn: (vars: { alert_ids?: string[]; ack_all?: boolean }) => api.acknowledgeAlertsBatch({ ...vars, reason: vars.ack_all ? '批量确认全部未处理告警' : '批量确认所选告警' }, crypto.randomUUID()),
+    onMutate: async vars => {
+      await client.cancelQueries({ queryKey: ['alerts', filters] })
+      const prev = client.getQueryData<typeof query.data>(['alerts', filters])
+      if (prev) {
+        const idSet = new Set(vars.alert_ids ?? [])
+        client.setQueryData(['alerts', filters], {
+          ...prev,
+          items: prev.items.map(a => a.state === 'open' && (vars.ack_all || idSet.has(a.id)) ? { ...a, state: 'acknowledged' as const } : a),
+        })
+      }
+      return { prev }
+    },
+    onError: (_err, _vars, ctx) => {
+      if (ctx?.prev) client.setQueryData(['alerts', filters], ctx.prev)
+    },
     onSuccess: async res => {
       const msg = res.acknowledged > 0 ? `已确认 ${res.acknowledged} 条告警。` : '没有需要确认的告警。'
       setNotice(msg)
@@ -119,7 +148,11 @@ export function AlertsCenter() {
             </div>
           </article>
         })}
-        {!items.length && <DataState title={filters.status === 'open' && !filters.q ? '没有待处理告警' : '没有匹配的告警'} />}
+        {!items.length && <DataState
+          tone={filters.status === 'open' && !filters.q ? 'healthy' : 'empty'}
+          title={filters.status === 'open' && !filters.q ? '没有待处理告警' : '没有匹配的告警'}
+          description={filters.status === 'open' && !filters.q ? '当前集群与任务运行平稳，暂无待处理告警。' : '尝试调整筛选条件或切换告警状态。'}
+        />}
         <Pagination data={query.data} onChange={next => { setSelectedIds([]); return update(next) }} showPageSize />
       </>}
     </section>

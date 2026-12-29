@@ -79,9 +79,10 @@
     display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 12px; align-items: center; min-width: 0; min-height: 49px;
     color: var(--atlas-ink);
   }
-  .atlas-region-picker { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--atlas-link); }
-  .atlas-region-picker svg { flex: none; }
-  .atlas-region-picker select { background: transparent; color: var(--atlas-ink); font-size: 14px; font-weight: 600; min-height: 44px; cursor: pointer; max-width: min(180px, 41vw); text-overflow: ellipsis; }
+  .atlas-region-picker { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--atlas-link); border: 1px solid var(--atlas-edge); background: var(--atlas-control); border-radius: 999px; padding: 0 12px 0 11px; transition: border-color .15s, background .15s; }
+  .atlas-region-picker:hover { background: var(--atlas-control-hover); border-color: var(--atlas-link); }
+  .atlas-region-picker svg { flex: none; pointer-events: none; }
+  .atlas-region-picker select { appearance: none; -webkit-appearance: none; background: transparent; color: var(--atlas-ink); font-size: 13px; font-weight: 600; min-height: 36px; padding-right: 4px; cursor: pointer; max-width: min(180px, 41vw); text-overflow: ellipsis; outline: none; }
   .atlas-region-picker option { background: var(--atlas-control); color: var(--atlas-ink); }
   .atlas-region-copy { color: var(--atlas-muted); font-size: 12px; display: flex; gap: 4px 9px; flex-wrap: wrap; }
   .atlas-region-open, .atlas-no-regions { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; min-height: 44px; color: var(--atlas-link); }

@@ -10,6 +10,8 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { useAllNodesForGrants, type EndpointGrant } from '@/lib/grants'
+import { NodeEndpointPicker } from './node-endpoint-picker'
 import { DataState } from '@/components/business/common'
 import { DateTimeField, ExpiryQuickChips, QuotaQuickChips, QuotaResetDayField } from '@/components/business/user-quota-controls'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
@@ -31,6 +33,8 @@ function parseBatchUserLines(text: string): { display_name: string; note: string
 export function BatchCreateUsersButton() {
   const [open, setOpen] = useState(false)
   const [lines, setLines] = useState('')
+  const nodes = useAllNodesForGrants(open)
+  const [endpoints, setEndpoints] = useState<EndpointGrant[]>([])
   const [groupIDs, setGroupIDs] = useState<string[]>([])
   const [expiresLocal, setExpiresLocal] = useState('')
   const [quotaGib, setQuotaGib] = useState('0')
@@ -47,6 +51,7 @@ export function BatchCreateUsersButton() {
       return submitUserRequest('batch_create_users', key => api.batchCreateUsers({
         users: parsed,
         group_ids: groupIDs,
+        ...(endpoints.length ? { endpoints } : {}),
         ...(expires_at ? { expires_at } : {}),
         ...(quota_limit_bytes !== '0' ? { quota_limit_bytes } : {}),
         ...(quotaResetDay > 0 ? { quota_reset_day: quotaResetDay } : {}),
@@ -56,12 +61,15 @@ export function BatchCreateUsersButton() {
       setOpen(false)
       setLines('')
       setGroupIDs([])
+      setEndpoints([])
       setExpiresLocal('')
       setQuotaGib('0')
       setQuotaResetDay(0)
       setFormError('')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['users'] }),
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['node-config'] }),
         client.invalidateQueries({ queryKey: ['operations'] }),
         client.invalidateQueries({ queryKey: ['overview'] }),
       ])
@@ -73,13 +81,13 @@ export function BatchCreateUsersButton() {
     setFormError('')
     if (parsed.length < 1 || parsed.length > 50) { setFormError('请输入 1 至 50 位有效用户（每行一位）。'); return }
     if (parsed.some(u => !u.display_name || [...u.display_name].length > 40)) { setFormError('每位用户名称须为 1 至 40 个字符。'); return }
-    if (!groupIDs.length) { setFormError('请至少选择一个授权节点组。'); return }
+    if (!groupIDs.length && !endpoints.length) { setFormError('请至少选择一个节点组、节点或协议入口。'); return }
     mutation.mutate()
   }
   return <>
     <Button variant="outline" onClick={() => { mutation.reset(); setFormError(''); setOpen(true) }}><UsersIcon size={16} />批量添加</Button>
     <Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}>
-      <DialogContent className="sm:max-w-lg" showCloseButton={!mutation.isPending}>
+      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto" showCloseButton={!mutation.isPending}>
         <DialogHeader>
           <DialogTitle>批量添加用户（单次最多 50 位）</DialogTitle>
           <DialogDescription>同一节点合并下发，多节点分别执行。请在操作记录确认结果。{isDemo ? '当前操作仅作用于演示数据。' : ''}</DialogDescription>
@@ -91,7 +99,7 @@ export function BatchCreateUsersButton() {
             <p className="text-xs text-muted-foreground">已解析 {parsed.length} 位用户（1 ~ 50）</p>
           </div>
           <fieldset>
-            <legend className="mb-2 text-sm font-medium">统一授权节点组</legend>
+            <legend className="mb-2 text-sm font-medium">授权节点组（可选，与下方直选取并集）</legend>
             {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : (
               <div className="group-options">
                 {groups.data?.map(group => (
@@ -103,6 +111,14 @@ export function BatchCreateUsersButton() {
               </div>
             )}
           </fieldset>
+          {nodes.isPending || nodes.error ? <DataState loading={nodes.isPending} error={nodes.error} retry={() => nodes.refetch()} /> : (
+            <NodeEndpointPicker nodes={nodes.data} groups={groups.data ?? []} selectedGroups={groupIDs} selectedEndpoints={endpoints}
+              disabled={mutation.isPending} onChange={(nextGroups, nextEndpoints) => {
+                setGroupIDs(nextGroups)
+                setEndpoints(nextEndpoints)
+                setFormError('')
+              }} onNavigateAway={() => setOpen(false)} />
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="field">
               <Label htmlFor="batch-expires">统一到期时间 <span className="text-muted-foreground font-normal">可选</span></Label>
@@ -120,7 +136,7 @@ export function BatchCreateUsersButton() {
           {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}
           <DialogFooter>
             <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
-            <Button type="submit" disabled={mutation.isPending || !!pending || !groups.data?.length}>{mutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <UsersIcon size={15} />}批量创建并下发</Button>
+            <Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodes.data?.length)}>{mutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <UsersIcon size={15} />}批量创建并下发</Button>
           </DialogFooter>
         </form>
       </DialogContent>

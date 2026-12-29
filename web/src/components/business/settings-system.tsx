@@ -96,6 +96,11 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
             <span className="block text-xs text-muted-foreground">离线 {h.agents.offline} · 待登记 {h.agents.unregistered}</span>
             {h.agents.online < h.agents.total && <Link to="/nodes" search={{}} className="text-xs text-primary hover:underline">核对节点连接</Link>}
           </KeyValue>
+          {h.access_policy && <KeyValue label="通信设置">
+            <span>{h.access_policy.separate_listener ? '独立 Agent 监听' : '共用管理监听'} · {h.access_policy.allowed_ranges} 条来源规则 · {h.access_policy.trusted_proxies} 条受信反代规则</span>
+            <span className="block text-xs text-muted-foreground">{h.access_policy.secure_cookie ? '仅 HTTPS 发送会话 Cookie' : '未启用 Secure Cookie'} · 仅反映主控配置，外部反代需单独核对</span>
+            {h.access_policy.address_mismatches > 0 && <span className="block text-sm text-warning">{h.access_policy.address_mismatches} 台节点的管理地址未命中来源白名单</span>}
+          </KeyValue>}
           <KeyValue label="数据规模">{h.counts.nodes} 节点 · {h.counts.users} 用户 · {h.counts.operations} 操作</KeyValue>
           <KeyValue label="待处理告警"><Link to="/alerts" search={{ status: 'open' }} className="text-primary hover:underline">{h.open_alerts} 条 · 查看告警</Link></KeyValue>
           <KeyValue label="告警 Webhook">

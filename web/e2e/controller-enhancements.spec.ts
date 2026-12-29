@@ -5,7 +5,7 @@ test('全局 Cmd/Ctrl+K 命令面板、通知与订阅命名配置、用户快�
 
   // 1. 打开全局快捷命令面板（顶部按钮 & 搜索跳转至「通知与订阅」）
   await page.getByRole('button', { name: '快捷搜索命令面板' }).click()
-  const paletteInput = page.getByPlaceholder('搜索页面、节点、用户或快捷操作…')
+  const paletteInput = page.getByRole('combobox', { name: '全局快捷命令' })
   await expect(paletteInput).toBeVisible()
   await paletteInput.fill('通知与订阅')
   await page.getByRole('option', { name: /通知与订阅设置/ }).click()
@@ -30,7 +30,7 @@ test('全局 Cmd/Ctrl+K 命令面板、通知与订阅命名配置、用户快�
 
   // 3. 使用键盘快捷键 Ctrl+K 跳转到用户管理并测试行内快捷编辑（快捷续期/配额/月度重置日）
   await page.keyboard.press('Control+k')
-  const quickInput = page.getByPlaceholder('搜索页面、节点、用户或快捷操作…')
+  const quickInput = page.getByRole('combobox', { name: '全局快捷命令' })
   await expect(quickInput).toBeVisible()
   await quickInput.fill('用户与授权')
   await page.getByRole('option', { name: /用户与授权/ }).click()
@@ -60,6 +60,7 @@ test('全局 Cmd/Ctrl+K 命令面板、通知与订阅命名配置、用户快�
   await expect(subDialog.getByRole('link', { name: /一键导入 Mihomo/ })).toBeVisible()
   await expect(subDialog.getByRole('link', { name: /一键导入 Shadowrocket/ })).toBeVisible()
   await subDialog.getByText(/单节点分享链接/).click()
+  await expect(page.getByRole('dialog')).toHaveCount(1)
   await expect(subDialog.getByRole('button', { name: /^节点二维码：/ }).first()).toBeVisible()
   await subDialog.getByRole('button', { name: /^节点二维码：/ }).first().click()
   await expect(page.getByText('扫码导入单个节点')).toBeVisible()

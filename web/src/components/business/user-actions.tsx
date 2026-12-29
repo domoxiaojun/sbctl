@@ -13,7 +13,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState } from './common'
-import { NodeEndpointPicker } from './user-grants'
+import { NodeEndpointPicker } from './node-endpoint-picker'
 import { useAllNodesForGrants } from '@/lib/grants'
 import { StatusBadge } from './status'
 import { SubscriptionExtras } from './subscription-delivery'
@@ -221,7 +221,7 @@ export function EnableUserButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState('')
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
-  const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open })
+  const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), enabled: open && user.group_ids.length > 0 })
   const selectedGroups = groups.data?.filter(group => user.group_ids.includes(group.id)) ?? []
   const directGrants = user.direct_grants ?? []
   const directNodeIds = directGrants.map(d => d.node_id)
@@ -238,10 +238,10 @@ export function EnableUserButton({ user }: { user: User }) {
     },
   })
   return <><Button disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader>
-    {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权范围恢复：{selectedGroups.length > 0 ? `分组「${selectedGroups.map(group => group.name).join('、')}」` : ''}{selectedGroups.length > 0 && directGrants.length > 0 ? ' + ' : ''}{directGrants.length > 0 ? `直选 ${directGrants.length} 项` : ''}{selectedGroups.length === 0 && directGrants.length === 0 ? '无可用授权' : ''}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
+    {user.group_ids.length > 0 && (groups.isPending || groups.error) ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权范围恢复：{selectedGroups.length > 0 ? `分组「${selectedGroups.map(group => group.name).join('、')}」` : ''}{selectedGroups.length > 0 && directGrants.length > 0 ? ' + ' : ''}{directGrants.length > 0 ? `直选 ${directGrants.length} 项` : ''}{selectedGroups.length === 0 && directGrants.length === 0 ? '无可用授权' : ''}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
     <div className="field"><Label htmlFor="enable-reason">启用原因 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="enable-reason" placeholder="默认：管理员重新启用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>
     {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
     {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
-    <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending || !!pending || !nodeCount || !!groups.error} onClick={() => mutation.mutate()}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认重新启用</Button></DialogFooter>
+    <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending || !!pending || !nodeCount || (user.group_ids.length > 0 && !!groups.error)} onClick={() => mutation.mutate()}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认重新启用</Button></DialogFooter>
   </DialogContent></Dialog></>
 }

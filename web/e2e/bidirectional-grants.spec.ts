@@ -1,5 +1,20 @@
 import { test, expect } from '@playwright/test'
 
+test('批量创建只授予勾选的单个入口，无需节点组', async ({ page }) => {
+  await page.goto('/users')
+  await page.getByRole('button', { name: '批量添加', exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('#batch-users-lines').fill('批量直选甲\n批量直选乙')
+  await dialog.getByPlaceholder('搜索节点名称、地区或协议…').fill('美国 01')
+  await dialog.getByRole('checkbox', { name: /ANYTLS/i }).check()
+  await expect(dialog.getByRole('status').filter({ hasText: '1 个可用入口' })).toBeVisible()
+  await dialog.getByRole('button', { name: '批量创建并下发' }).click()
+  await expect(page).toHaveURL(/\/operations\/op-/)
+  await page.goto('/users?q=' + encodeURIComponent('批量直选'))
+  await page.getByText('批量直选甲', { exact: true }).first().click()
+  await expect(page.getByText(/当前生效 1 台节点 · 1 个协议入口/).first()).toBeVisible()
+})
+
 test('用户详情首屏可直接编辑单个节点与协议', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/users/usr-1')

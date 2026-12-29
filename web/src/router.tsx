@@ -5,6 +5,9 @@ import type { Filters } from './api/types'
 import { trafficSearch, type TrafficFilters } from './lib/traffic'
 import { searchText } from './lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
+const NODE_LIST_MODES = ['directory', 'matrix'] as const
+const MATRIX_GROUPS = ['region', 'group'] as const
+const MATRIX_ISSUES = ['all', 'offline', 'high_latency', 'quota_warn', 'drift', 'version_skew'] as const
 const USER_VIEWS = ['overview', 'access', 'audit'] as const
 const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
 
@@ -14,6 +17,9 @@ function allowed<T extends string>(value: unknown, choices: readonly T[]): T | u
 
 function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficFilters & {
   node_view?: (typeof NODE_VIEWS)[number]
+  node_list_mode?: (typeof NODE_LIST_MODES)[number]
+  matrix_group?: (typeof MATRIX_GROUPS)[number]
+  matrix_issue?: (typeof MATRIX_ISSUES)[number]
   user_view?: (typeof USER_VIEWS)[number]
   settings_view?: (typeof SETTINGS_VIEWS)[number]
 } {
@@ -28,6 +34,9 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
     region: searchText(raw.region, 80),
     sort: allowed(raw.sort, ['name', 'bytes', 'created'] as const),
     node_view: allowed(raw.node_view, NODE_VIEWS),
+    node_list_mode: allowed(raw.node_list_mode, NODE_LIST_MODES),
+    matrix_group: allowed(raw.matrix_group, MATRIX_GROUPS),
+    matrix_issue: allowed(raw.matrix_issue, MATRIX_ISSUES),
     user_view: allowed(raw.user_view, USER_VIEWS),
     settings_view: allowed(raw.settings_view, SETTINGS_VIEWS),
   }

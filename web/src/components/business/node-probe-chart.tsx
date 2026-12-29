@@ -42,8 +42,9 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
     const valid = mapped.filter(m => typeof m.latencyMs === 'number')
     const avgMs = valid.length ? Math.round(valid.reduce((s, m) => s + (m.latencyMs ?? 0), 0) / valid.length) : null
     const minMs = valid.length ? Math.min(...valid.map(m => m.latencyMs ?? 0)) : null
-    const okSamples = mapped.filter(m => m.status === 'ok').length
-    const availability = mapped.length ? Math.round((okSamples / mapped.length) * 1000) / 10 : null
+    const measured = mapped.filter(m => m.tcpTotal > 0)
+    const okSamples = measured.filter(m => m.reachable === m.tcpTotal).length
+    const availability = measured.length ? Math.round((okSamples / measured.length) * 1000) / 10 : null
     return { chartData: mapped, summary: { count: mapped.length, avgMs, minMs, availability } }
   }, [query.data])
 
@@ -66,12 +67,12 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
             )}
             {summary.availability !== null && (
               <Tag color={summary.availability < 95 ? 'error' : 'blue'} className="!m-0 tabular-nums">
-                可用率 {summary.availability}%
+                TCP 可用率 {summary.availability}%
               </Tag>
             )}
           </div>
           <p className="mt-1.5 text-xs text-muted-foreground">
-            后台每 15 分钟巡检一次主控到节点所有活跃 TCP 代理入口的连通耗时（保留 48 小时）；连续 2 次全不可达自动告警。
+            每 15 分钟巡检，延迟取每次最快 TCP 入口。TCP 可用率为所有 TCP 入口均可达的巡检占比，仅 UDP 和空样本不参与。
           </p>
         </div>
         <AntButton

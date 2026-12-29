@@ -4,7 +4,7 @@ import { CalendarDays, ChevronDown } from 'lucide-react'
 import { Input } from '@/components/ui/input'
 import { calendarDate, trafficViewDateError, presetDates } from '@/lib/traffic'
 
-const presets = [['all', '全部累计'], ['today', '今天'], ['yesterday', '昨天'], ['week', '近 7 天'], ['month', '本月']] as const
+const presets = [['all', '全部累计'], ['today', '今天'], ['yesterday', '昨天'], ['week', '近 7 天'], ['last30', '近 30 天'], ['month', '本月']] as const
 export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChange }: {
   from?: string; to?: string; mode?: 'ledger' | 'connections' | 'managed-users'; onChange: (dates: { from: string; to: string }) => void
 }) {

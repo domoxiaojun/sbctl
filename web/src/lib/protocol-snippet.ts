@@ -1,3 +1,5 @@
+import type { Schema } from '@/api/types'
+
 export type ScratchProtocolKind =
   | 'vless_reality'
   | 'shadowsocks_2022'
@@ -55,7 +57,7 @@ export const SCRATCH_PROTOCOL_OPTIONS: { value: ScratchProtocolKind; label: stri
   { value: 'vmess', label: 'VMess + WS/TLS (TCP)', defaultTag: 'vmess-ws-in', defaultPort: 10443, needsCert: true, summary: '适合 CDN 中转与 WebSocket 场景' },
 ]
 
-export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; notes: string[] } {
+export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; notes: string[]; change: Schema['ProtocolChange'] } {
   const tag = params.tag.trim() || 'custom-in'
   const listen = params.listen.trim() || '::'
   const port = Math.min(65535, Math.max(1, Math.trunc(params.port || 443)))
@@ -124,7 +126,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
           key_path: params.keyPath.trim() || '/etc/letsencrypt/live/example.com/privkey.pem',
         },
       }
-      notes.push('请确认证书与私钥路径已只读挂载到 sing-box 容器内；重启后主控自动发现，点「加入订阅」即可分发给用户。')
+      notes.push('请确认证书与私钥路径已只读挂载到 sing-box 容器内；配置生效后，主控会自动识别可授权的入口。')
       break
     }
     case 'tuic': {
@@ -201,5 +203,22 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
     }
   }
 
-  return { json: JSON.stringify(inbound, null, 2), notes }
+  // Use the same generated credentials for preview, copy and the typed job.
+  const first = (inbound.users as { name: string; uuid?: string; password?: string }[])[0]
+  const tls = inbound.tls as { server_name?: string; certificate_path?: string; key_path?: string; reality?: { private_key: string; short_id: string[] } } | undefined
+  const preset = {
+    kind: params.kind,
+    ...(tls?.reality ? { handshake_server: tls.server_name, handshake_port: params.handshakePort, short_id: tls.reality.short_id[0] } : {}),
+    ...(inbound.method ? { method: params.ssMethod } : {}),
+    ...(tls?.certificate_path ? { certificate_path: tls.certificate_path, key_path: tls.key_path } : {}),
+    ...(inbound.transport ? { ws_path: params.wsPath.trim() || '/ws' } : {}),
+    ...(inbound.up_mbps ? { up_mbps: params.upMbps } : {}),
+    ...(inbound.down_mbps ? { down_mbps: params.downMbps } : {}),
+  }
+  const change: Schema['ProtocolChange'] = {
+    action: 'create', base_hash: '', tag, listen, port, preset, username: first.name,
+    uuid: first.uuid, password: first.password, server_name: tls?.server_name,
+    preset_secret: tls?.reality?.private_key ?? (inbound.password as string | undefined),
+  }
+  return { json: JSON.stringify(inbound, null, 2), notes, change }
 }

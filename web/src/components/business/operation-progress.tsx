@@ -48,7 +48,9 @@ export function OperationProgress({ operation, detailed = false, search }: {
         {total > 0 && <Progress size={['100%', 5]} status="normal" strokeColor={strokeColor} showInfo={false} percent={100 * verified / total} aria-label="节点验证进度" />}
       </section>
       <section className="flex min-w-0 items-start justify-between gap-3 bg-card p-4 sm:p-5" aria-label="订阅状态">
-        <div><h2 className="mb-1">订阅状态</h2><p className="text-sm text-muted-foreground">节点生效后自动更新用户订阅。</p></div>
+        <div><h2 className="mb-1">订阅状态</h2><p className="text-sm text-muted-foreground">{operation.subscription_state === 'revoked'
+            ? (verified < total ? '下载已停止，部分节点的凭据撤销尚未确认。' : '下载已停止，请核对节点回执。')
+            : '节点验证通过后自动更新订阅。'}</p></div>
         <StatusBadge status={operation.subscription_state} />
       </section>
     </div>

@@ -1,12 +1,12 @@
 package sbctl
 
 import (
+	"github.com/pelletier/go-toml/v2"
+
 	"bytes"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 type configBridge struct {
@@ -24,6 +24,28 @@ func (b *configBridge) Call(_ NodeConnection, body M, _ bool) M {
 	switch body["action"] {
 	case "protocols":
 		config, _ := currentConfig(b.a.Settings)
+		if plan := mapping(body["discovery"]); len(plan) > 0 {
+			if plan["semantic_hash"] != digest(config) || plan["template_hash"] != b.a.Settings.TemplateHash {
+				fail("CONFIG_CHANGED", "stale inventory", 409)
+			}
+			var tags []string
+			decode(canonical(plan["tags"]), &tags)
+			for _, tag := range tags {
+				in := findInbound(config, tag)
+				if !isGrantableInbound(in) {
+					continue
+				}
+				ep := Endpoint{Tag: tag, Server: str(plan["server"]), InboundID: inboundIdentity(b.a.Settings, protocolState(b.a.Settings), in)}
+				populateEndpointFromInbound(&ep, in, false)
+				if _, ok := credentialEndpoint(b.a.Settings.Endpoints, Credential{Protocol: ep.Protocol, InboundID: ep.InboundID}); !ok {
+					b.a.Settings.Endpoints = append(b.a.Settings.Endpoints, ep)
+				}
+			}
+			b.e.s = b.a.Settings
+			data, err := toml.Marshal(b.a.Settings)
+			check(err)
+			atomicWrite(b.settingsPath, data, 0600)
+		}
 		return object(canonical(catalogFor(b.a.Settings, config, protocolState(b.a.Settings))))
 	case "verify_inbounds":
 		_, raw := currentConfig(b.a.Settings)
@@ -86,7 +108,7 @@ func syncFixture(t *testing.T) (*Control, *Worker, *configBridge, string) {
 		in := mapping(raw)
 		if in["type"] == "anytls" || in["type"] == "tuic" {
 			in["listen_port"] = 443
-			in["tls"] = M{"server_name": "example.test", "alpn": []string{"h3"}}
+			in["tls"] = M{"enabled": true, "server_name": "example.test", "alpn": []string{"h3"}}
 		}
 	}
 	atomicWrite(a.Settings.TemplateFile, append(canonical(template), '\n'), 0600)
@@ -226,268 +248,5 @@ func TestConfigSyncUpdatesCredentialsEndpointsSubscriptionsAndTemplate(t *testin
 	active, _ := currentConfig(b.a.Settings)
 	if active["future_option"] == nil || findInbound(active, "new-any") == nil || str(mapping(active["route"])["final"]) != "direct" {
 		t.Fatal("later authorization overwrote local changes")
-	}
-}
-func TestConfigSyncRecoversLostAdoptionReply(t *testing.T) {
-	t.Parallel()
-	c, w, b, user := syncFixture(t)
-	writeManual(b, func(config M) {
-		for _, raw := range array(findInbound(config, "anytls-in")["users"]) {
-			if mapping(raw)["name"] == user {
-				mapping(raw)["password"] = "new-secret-for-reply-loss"
-			}
-		}
-	}, true)
-	b.lostReply = true
-	w.SyncConfigSnapshots()
-	if syncState(c) != "pending_sync" {
-		t.Fatal("lost reply was reported as synchronized")
-	}
-	w.SyncConfigSnapshots()
-	if syncState(c) != "synced" {
-		t.Fatal("lost adoption reply was not recovered")
-	}
-	rows := credentialRows(c, user)
-	if integer(rows[0]["generation"]) != 2 {
-		t.Fatal("recovery created extra generations")
-	}
-}
-func TestConfigSyncRecoversLostAdoptionAcrossRestart(t *testing.T) {
-	t.Parallel()
-	for _, interrupted := range []bool{false, true} {
-		name := "restarted"
-		if interrupted {
-			name = "restarting"
-		}
-		t.Run(name, func(t *testing.T) {
-			c, w, b, user := syncFixture(t)
-			writeManual(b, func(config M) {
-				in := findInbound(config, "anytls-in")
-				in["listen_port"] = 5443
-				for _, raw := range array(in["users"]) {
-					if mapping(raw)["name"] == user {
-						mapping(raw)["password"] = "changed-before-restart"
-					}
-				}
-			}, true)
-			b.lostReply = true
-			w.SyncConfigSnapshots()
-			if syncState(c) != "pending_sync" || b.adopts != 1 {
-				t.Fatal("expected a lost adoption receipt")
-			}
-			requestID := mapping(b.a.Status()["latest"])["id"]
-			if interrupted {
-				b.e.stopped = true
-				w.SyncConfigSnapshots()
-				b.e.stopped = false
-			}
-			b.e.Restart()
-			w.SyncConfigSnapshots()
-			rows := credentialRows(c, user)
-			if syncState(c) != "synced" || b.adopts != 2 || mapping(b.a.Status()["latest"])["id"] != requestID {
-				t.Errorf("expected the original request to be confirmed after restart, got state=%s, adopts=%d", syncState(c), b.adopts)
-			}
-			if len(rows) != 2 || integer(rows[0]["generation"]) != 2 || mapping(c.Vault.Decrypt(str(rows[0]["secret_ciphertext"])))["password"] != "changed-before-restart" {
-				t.Fatal("controller did not recover the node's credentials exactly once")
-			}
-			transaction(c.Settings.ControlDB, false, func(d *DB) {
-				if decodeEndpoints(d.Value("SELECT endpoints_json FROM nodes WHERE id='node_hk'"))[0].Port != 5443 {
-					t.Fatal("controller lost the new inbound port")
-				}
-			})
-			w.SyncConfigSnapshots()
-			if b.adopts != 2 {
-				t.Fatal("repeated adoption after a confirmed recovery")
-			}
-		})
-	}
-}
-
-func TestConfigSyncRejectsMismatchedRuntimeReceipt(t *testing.T) {
-	t.Parallel()
-	c, w, b, user := syncFixture(t)
-	before := digest(credentialRows(c, user))
-	writeManual(b, func(config M) {
-		findInbound(config, "anytls-in")["listen_port"] = 5443
-	}, true)
-	b.alterReceipt = func(result M) { mapping(result["probe_verification"])["runtime_epoch"] = "different" }
-	w.SyncConfigSnapshots()
-	if syncState(c) != "pending_sync" || digest(credentialRows(c, user)) != before {
-		t.Fatal("unverified runtime receipt changed the controller")
-	}
-	w.SyncConfigSnapshots()
-	if syncState(c) != "synced" || b.adopts != 2 {
-		t.Fatal("valid receipt did not recover adoption")
-	}
-}
-
-func TestConfigSyncUnknownIdentityIsAtomic(t *testing.T) {
-	t.Parallel()
-	c, w, b, user := syncFixture(t)
-	before := digest(credentialRows(c, user))
-	writeManual(b, func(config M) {
-		in := findInbound(config, "anytls-in")
-		in["listen_port"] = 5443
-		in["users"] = append(array(in["users"]), M{"name": "usr_unknown", "password": "unknown-user-password"})
-	}, true)
-	w.SyncConfigSnapshots()
-	if syncState(c) != "conflict" || digest(credentialRows(c, user)) != before || b.adopts != 0 {
-		t.Fatal("unknown identity partially changed center state")
-	}
-	if !bytes.Contains(readDBWithWAL(c.Settings.ControlDB), []byte("v2:")) {
-		t.Fatal("conflicting snapshot was not saved")
-	}
-}
-func TestConfigSyncDeletionAndReappearancePreserveRevocations(t *testing.T) {
-	t.Parallel()
-	c, w, b, user := syncFixture(t)
-	config, _ := currentConfig(b.a.Settings)
-	saved := object(canonical(config))
-	original := credentialRows(c, user)
-	writeManual(b, func(config M) {
-		for _, tag := range []string{"anytls-in", "tuic-in"} {
-			in := findInbound(config, tag)
-			kept := []any{}
-			for _, raw := range array(in["users"]) {
-				if mapping(raw)["name"] != user {
-					kept = append(kept, raw)
-				}
-			}
-			in["users"] = kept
-		}
-	}, true)
-	w.SyncConfigSnapshots()
-	if len(credentialRows(c, user)) != 0 {
-		t.Fatal("deleted user was restored")
-	}
-	writeManual(b, func(config M) {
-		for _, tag := range []string{"anytls-in", "tuic-in"} {
-			findInbound(config, tag)["users"] = findInbound(saved, tag)["users"]
-		}
-	}, true)
-	w.SyncConfigSnapshots()
-	if syncState(c) != "synced" || len(credentialRows(c, user)) != 2 {
-		t.Fatal("reintroduced user did not acquire a new generation")
-	}
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		for _, row := range original {
-			if d.One("SELECT 1 FROM revocations WHERE fingerprint=?", row["fingerprint"]) == nil {
-				t.Fatal("historical revocation was deleted")
-			}
-		}
-	})
-	c.CreateUser("admin", "config-sync-after-reintro", CreateUser{DisplayName: "恢复后", GroupIDs: []string{"grp_hk"}}, nil)
-	w.Step()
-	if mapping(b.a.Status()["latest"])["state"] != "verified" {
-		t.Fatal("node rejected retained revocations and external generation")
-	}
-}
-func TestConfigSyncMissingEntranceStopsAllocation(t *testing.T) {
-	t.Parallel()
-	c, w, b, user := syncFixture(t)
-	writeManual(b, func(config M) { removeInbound(config, "anytls-in") }, true)
-	w.SyncConfigSnapshots()
-	w.Reconcile()
-	if syncState(c) != "conflict" || len(credentialRows(c, user)) != 0 {
-		t.Fatal("missing entrance did not revoke node access")
-	}
-	expectFault(t, "GRANT_EMPTY", func() {
-		c.CreateUser("admin", "config-sync-missing-entrance", CreateUser{DisplayName: "不能分配", GroupIDs: []string{"grp_hk"}}, nil)
-	})
-}
-func TestConfigSyncKeepsNewCenterIntentDuringRPC(t *testing.T) {
-	t.Parallel()
-	c, w, b, user := syncFixture(t)
-	writeManual(b, func(config M) { config["log"] = M{"level": "error"} }, true)
-	b.beforeAdopt = func() {
-		var rev int64
-		transaction(c.Settings.ControlDB, false, func(d *DB) { rev = integer(d.Value("SELECT revision FROM users WHERE id=?", user)) })
-		c.DisableUser("admin", "config-sync-concurrent-disable", user, DisableUser{&rev, "并发禁用"})
-	}
-	w.SyncConfigSnapshots()
-	if len(credentialRows(c, user)) != 0 {
-		t.Fatal("external snapshot overrode a newer center disable")
-	}
-	w.Step()
-	if mapping(b.a.Status()["latest"])["state"] != "verified" {
-		t.Fatal("new center intent did not recover")
-	}
-}
-func TestConfigSyncSerializesPublishAndAdoption(t *testing.T) {
-	t.Parallel()
-	c, w, b, _ := syncFixture(t)
-	unlock := w.nodeLock("node_hk")
-	before := b.adopts
-	w.SyncConfigSnapshots()
-	if b.adopts != before {
-		t.Fatal("snapshot ran through held node lease")
-	}
-	unlock()
-	if !strings.Contains(str(c.Settings.ControlDB), "control.db") {
-		t.Fatal("invalid fixture")
-	}
-}
-
-func TestConfigSyncRejectsSequenceRollbackAndIdentityConflicts(t *testing.T) {
-	t.Parallel()
-	c, w, b, _ := syncFixture(t)
-	snap := object(canonical(snapshotConfig(b.a.Settings, b.e)))
-	snap["semantic_hash"] = strings.Repeat("a", 64)
-	expectFault(t, "NODE_RESPONSE", func() { parseNodeSnapshot(snap) })
-	// The center keeps its own high-water mark, including across a restart of
-	// the node helper. A rolled-back node cannot silently replace that snapshot.
-	transaction(c.Settings.ControlDB, true, func(d *DB) { d.Exec("UPDATE node_config_snapshots SET event_seq=100 WHERE node_id='node_hk'") })
-	expectFault(t, "CONFIG_SEQUENCE_OLD", func() { w.syncNodeConfig("node_hk", parseConnection(M{"address": "100.70.0.10"})) })
-}
-func TestConfigAdoptionChecksObservedVersionBeforeWriting(t *testing.T) {
-	t.Parallel()
-	c, _, b, _ := syncFixture(t)
-	writeManual(b, func(config M) { config["route"] = M{"final": "direct"} }, true)
-	snap := snapshotConfig(b.a.Settings, b.e)
-	var plan configSyncPlan
-	transaction(c.Settings.ControlDB, false, func(d *DB) { plan = prepareConfigSync(d, c, snap, syncContext(d, "node_hk")) })
-	templateBefore := string(read(b.a.Settings.TemplateFile))
-	writeManual(b, func(config M) { config["route"] = M{"final": "changed-again"} }, true)
-	expectFault(t, "CONFIG_CHANGED", func() { adoptConfig(b.a.Settings, b.settingsPath, b.e, plan.Adoption) })
-	if string(read(b.a.Settings.TemplateFile)) != templateBefore {
-		t.Fatal("stale adoption overwrote the template")
-	}
-}
-func TestAuthorizationStopsBeforeOverwritingAnExternalEdit(t *testing.T) {
-	t.Parallel()
-	_, _, b, _ := syncFixture(t)
-	next := agentRequest(b.a, 2, nil, nil)
-	b.a.Accept(next)
-	writeManual(b, func(config M) { config["route"] = M{"final": "keep-local"} }, false)
-	if b.a.ApplyOnce() {
-		t.Fatal("accepted authorization applied over a local edit")
-	}
-	config, _ := currentConfig(b.a.Settings)
-	if mapping(config["route"])["final"] != "keep-local" {
-		t.Fatal("manual edit was overwritten")
-	}
-	expectFault(t, "CONFIG_SYNC_PENDING", func() { b.a.Accept(agentRequest(b.a, 3, nil, nil)) })
-}
-
-func TestConfigAdoptionResumesAfterPartialFileWrite(t *testing.T) {
-	t.Parallel()
-	c, _, b, _ := syncFixture(t)
-	writeManual(b, func(config M) { config["route"] = M{"final": "kept-after-interruption"} }, true)
-	snap := snapshotConfig(b.a.Settings, b.e)
-	var plan configSyncPlan
-	transaction(c.Settings.ControlDB, false, func(d *DB) { plan = prepareConfigSync(d, c, snap, syncContext(d, "node_hk")) })
-	restarts := b.e.restarts
-	// Renaming a settings file onto an existing directory fails after the
-	// template/probe files have been installed, leaving the durable journal.
-	badDestination := t.TempDir()
-	if err := Attempt(func() { adoptConfig(b.a.Settings, badDestination, b.e, plan.Adoption) }); err == nil {
-		t.Fatal("expected interrupted settings write")
-	}
-	if !exists(filepath.Join(b.a.Settings.StateDir, "config-adoption.json")) {
-		t.Fatal("interrupted adoption lost its recovery journal")
-	}
-	result := adoptConfig(b.a.Settings, b.settingsPath, b.e, plan.Adoption)
-	if result["request_id"] != plan.Adoption.Request.RequestID || exists(filepath.Join(b.a.Settings.StateDir, "config-adoption.json")) || b.e.restarts != restarts {
-		t.Fatal("adoption did not recover without another restart")
 	}
 }

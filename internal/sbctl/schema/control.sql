@@ -42,6 +42,14 @@ CREATE TABLE IF NOT EXISTS user_inbound_grants (
  PRIMARY KEY(user_id,node_id,inbound_id)
 );
 CREATE INDEX IF NOT EXISTS user_inbound_grants_node ON user_inbound_grants(node_id,inbound_id);
+-- Preserve the scope of existing group and wildcard grants on discovery.
+CREATE TABLE IF NOT EXISTS inbound_grant_exclusions (
+ node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
+ user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ inbound_id TEXT NOT NULL,
+ PRIMARY KEY(node_id,user_id,inbound_id)
+);
+CREATE INDEX IF NOT EXISTS inbound_grant_exclusions_user ON inbound_grant_exclusions(user_id);
 CREATE TABLE IF NOT EXISTS credentials (
  id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), node_id TEXT NOT NULL REFERENCES nodes(id),
  inbound_id TEXT NOT NULL DEFAULT '', protocol TEXT NOT NULL, generation INTEGER NOT NULL, secret_ciphertext TEXT NOT NULL,

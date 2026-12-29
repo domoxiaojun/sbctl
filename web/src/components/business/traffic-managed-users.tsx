@@ -7,17 +7,19 @@ import { DataState, StaleErrorBanner } from './common'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 
-type Props = { node?: string; from?: string; to?: string }
+import { UserNodeFlow, type FlowFilters } from './user-node-flow'
+
+type Props = FlowFilters & { from?: string; to?: string }
 type UserSortKey = 'name' | 'upload' | 'download' | 'total'
 
 function Bytes({ value }: { value: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={exactBytes(value)}>{formatBytes(value)}</span>
 }
 
-export function ManagedUserTraffic({ node, from, to }: Props) {
+export function ManagedUserTraffic({ node, from, to, nodes, user, update }: Props) {
   const [sort, setSort] = useState<SortState<UserSortKey>>({ key: 'total', dir: 'desc' })
   const handleSort = (column: UserSortKey, defaultDir: SortDir) => setSort(prev => toggleSort(prev, column, defaultDir))
-  const params = { node, from, to }
+  const params = { node, from, to, user, breakdown: '1' as const }
   const query = useQuery({
     queryKey: ['traffic-managed-users', params],
     queryFn: ({ signal }) => api.managedUserTraffic(params, signal),
@@ -50,6 +52,10 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
         {report.scope === 'period' ? `${report.from} 至 ${report.to} · UTC+8` : '全部累计'}
       </span>}
     </header>
+    {user && <div className="flex flex-wrap items-center gap-3 border-b bg-muted/40 px-4 py-2 text-sm">
+      <span className="break-all">当前账号 · {report?.rows[0]?.name || user}</span>
+      <button className="min-h-10 text-primary hover:underline" onClick={() => update({ managed_user: undefined })}>查看所有用户</button>
+    </div>}
     {report ? <div className="min-w-0 space-y-3 px-3 py-3 sm:px-4">
       <StaleErrorBanner error={query.error} onRetry={retry} />
       <div className="grid gap-2.5 sm:grid-cols-3">
@@ -70,6 +76,7 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
       {report.attribution_incomplete && <p className="notice notice-warning text-sm">
         所选范围内的用户记录不完整。仅显示可归属的流量；日期账本启用前的流量无法按日期补算。
       </p>}
+      <UserNodeFlow report={report} nodes={nodes} node={node} user={user} update={update} />
       {sortedRows.length ? <div className="min-w-0 overflow-x-auto">
         <table className="w-full text-left text-xs sm:text-sm">
           <thead className="border-b bg-muted/60 text-muted-foreground"><tr>
@@ -85,7 +92,7 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
             return <tr key={row.user_id} className="align-top hover:bg-muted/30">
               <td className="px-2 py-2.5 text-right text-muted-foreground tabular-nums sm:px-3">{index + 1}</td>
               <td className="min-w-0 break-all px-2 py-2.5 sm:px-3">
-                <strong>{row.name || '名称未知'}</strong><small className="mt-0.5 block text-muted-foreground">{row.user_id}</small>
+                <button className="font-semibold text-primary hover:underline" onClick={() => update({managed_user: row.user_id})}>{row.name || '名称未知'}</button><small className="mt-0.5 block text-muted-foreground">{row.user_id}</small>
                 <div className="mt-1.5 h-1.5 max-w-xs overflow-hidden rounded-full bg-muted" aria-hidden>
                   <div className="h-full rounded-full bg-primary/65" style={{ width: `${barWidth}%` }} />
                 </div>

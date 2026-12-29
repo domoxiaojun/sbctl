@@ -32,9 +32,18 @@ ip_geo_china_ipv4_ipdb = "/data/ip-geo/city.ipv4.ipdb"
 ip_geo_china_ipv6_ipdb = "/data/ip-geo/city.ipv6.ipdb"
 ```
 
+免费大陆数据可选 [ip2region 双栈 XDB](https://github.com/lionsoul2014/ip2region/tree/master/data)。查询程序采用 Apache-2.0 或 MIT，数据不定期更新，核对数据授权后自行挂载。每个地址族仅选一种大陆库，使用下面的配置时删除对应的 IPDB 配置。
+
+```toml
+ip_geo_china_ipv4_xdb = "/data/ip-geo/ip2region_v4.xdb"
+ip_geo_china_ipv6_xdb = "/data/ip-geo/ip2region_v6.xdb"
+```
+
+每个 XDB 只缓存 512 KiB 向量索引，按需读取本地文件。使用当前五字段双栈数据，旧格式不推断城市。设置 SBCTL_TEST_XDB_DIR 指向两份文件所在目录后运行 `go test -race ./internal/sbctl -run TestLocalCityXDBReaders -count=1` 检查加载与双栈并发查询。
+
 - 全球使用 **MaxMind GeoIP2-City 或 GeoLite2-City 的双栈 MMDB**。国内使用 **IPIP IPDB**，可以分成 IPv4 和 IPv6 两份，也可以将两个配置指向同一份已授权的双栈 IPDB。分别列出三个加载状态；IPv4 文件挂到 IPv6 配置会被识别为不符。没有库、打不开或格式不符，不阻断连接列表。
 - 单机 Compose 将授权文件放在 `$SBCTL_ROOT/data/ip-geo`（可改用 `SBCTL_IP_GEO_DIR`），容器内配置写上述路径。追加 `-f ops/controller/compose.ip-geolocation.yaml` 到现有 `docker compose -f ops/controller/compose.yaml` 命令，并沿用现有部署参数。覆盖文件只给 API 挂载只读目录；不要把授权文件存入仓库、镜像或公开附件。先检查 `docker compose … config`，再重建 API 容器，不必重启订阅容器或节点。
 - 更新用供应商的授权渠道下载到同目录临时文件，留一份上版，校验后以原子重命名替换，不要原地覆盖运行中的 MMDB；然后重启 API，查看连接明细的加载状态。错误时回退文件再重启。订阅、流量账本、Agent 协议和备份数据不依赖这些文件；恢复后的库文件仍需单独挂载。
-- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充。不会把两份记录拼接成一处地址。MaxMind 参考半径大于 100 km 或未知时不显示城市；IPIP 给出的城市显示为估计和来源，不暗示它有 MaxMind 的半径字段。缺少城市则只显示已有上级区域。仅查已返回的连接明细页，且同页相同 IP 只查一次。
+- 已确认的非中国大陆归属不会交给国内库覆盖；确认为中国大陆或全球库查无归属时，允许有效的大陆 IPDB 记录补充。不会把两份记录拼接成一处地址。MaxMind 参考半径大于 100 km 或未知时不显示城市；IPIP 给出的城市显示为估计和来源，不暗示它有 MaxMind 的半径字段。缺少城市则只显示已有上级区域。仅针对管理页已显示的 IP 做查询，连接报告同页去重，前端按地址缓存和合批。
 
-本轮未部署商业库、开账号、购买许可证或提交任何 IP 样本给供应商。测试库仅用于确认解析和优先级，不是实际准确率证明。
+全球免费 GeoLite City 按 [许可](https://www.maxmind.com/en/geolite/eula) 署名并及时更新，旧版在新版发布 30 天内清理。测试库仅用于确认解析和优先级，不是实际准确率证明。

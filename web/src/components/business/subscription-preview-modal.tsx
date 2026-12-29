@@ -147,7 +147,7 @@ export function SubscriptionPreviewModal({
         <div className="rounded-lg border bg-muted/20 p-3 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <Filter size={13} />子订阅无状态筛选条件（追加 URL 参数即可分发按地区 / 协议切分的子订阅）
+              <Filter size={13} />筛选仅改变下载内容，仍共用账号和凭据。限制朋友可用的地区或协议，请在用户授权中设置。
             </span>
             <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
               <Switch

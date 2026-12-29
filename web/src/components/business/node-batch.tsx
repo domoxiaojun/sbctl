@@ -131,12 +131,15 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
     if (!chosen.length || probingBatch) return
     setProbingBatch(true)
     let ok = 0
+    let skipped = 0, abnormal = 0
     let cursor = 0
     const worker = async () => {
       while (cursor < chosen.length) {
         const target = chosen[cursor++]
         try {
-          await api.probeNodeEndpoints(target.id, crypto.randomUUID())
+          const result = await api.probeNodeEndpoints(target.id, crypto.randomUUID())
+          if (result.status === 'empty' || result.status === 'udp_skipped') skipped++
+          else if (result.status !== 'ok') abnormal++
           ok++
         } catch {
           // Non-fatal; continue probing remaining nodes.
@@ -149,7 +152,9 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
       ...chosen.map(n => client.invalidateQueries({ queryKey: ['node', n.id] })),
     ])
     setProbingBatch(false)
-    if (ok === chosen.length) {
+    if (skipped || abnormal) {
+      toast.warning(`已完成 ${ok}/${chosen.length} 台巡检 · ${abnormal} 台异常 · ${skipped} 台无 TCP 样本`)
+    } else if (ok === chosen.length) {
       toast.success(`已完成 ${ok} 台节点的入口延迟巡检`)
     } else if (ok > 0) {
       toast.warning(`完成 ${ok}/${chosen.length} 台节点延迟巡检`)

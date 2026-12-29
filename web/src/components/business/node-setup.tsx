@@ -1,3 +1,4 @@
+import { IPHint } from '@/components/business/ip-location'
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
@@ -7,63 +8,31 @@ import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState, FilterSelect, KeyValue, PageHeader } from './common'
 import { formatTime } from '@/lib/format'
 import { nodeListSearch } from '@/lib/node-view'
 import {
-  BillingEditor,
-  Field,
-  InstallCommand,
-  JobState,
-  OnboardingHelp,
+BillingEditor,
+Field, JobState,
+OnboardingHelp
 } from './node-billing-editor'
 import {
-  asRecord,
-  defaultBilling,
-  emptyDraft,
-  subscriptionAddressModeOptions,
-  suggestedID,
-  text,
-  useNodeJob,
-  type Billing,
-  type Draft,
+asRecord,
+defaultBilling,
+emptyDraft,
+subscriptionAddressModeOptions,
+suggestedID,
+text,
+useNodeJob,
+type Billing,
+type Draft,
 } from '@/lib/node-draft'
+import { EnrollmentProgress } from './enrollment-progress'
+import { BootstrapPresets } from './bootstrap-presets'
 
 type BootstrapTLS = NonNullable<Schema['NodeEnrollInput']['anytls']>
 type BootstrapPreset = Schema['BootstrapInboundPreset']
-type PresetKey = BootstrapPreset['protocol']
-
-function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrollResult']; onAdopt: (id: string) => void }) {
-  const search = useSearch({ strict: false })
-  const id = enrolled.node_id
-  const node = useQuery({ queryKey: ['node', id], queryFn: ({ signal }) => api.node(id, signal), refetchInterval: 4000 })
-  const config = useQuery({ queryKey: ['node-config', id], queryFn: ({ signal }) => api.nodeConfig(id, signal), refetchInterval: q => text(asRecord(q.state.data?.binding).bootstrap_inspection_id) ? false : 4000 })
-  const inspectionID = text(asRecord(config.data?.binding).bootstrap_inspection_id)
-  const inspection = useNodeJob(inspectionID)
-  const agent = node.data?.agent_state
-  const inspectReady = inspection.data?.state === 'completed'
-  return <section className="panel p-6 space-y-4" aria-label="单容器部署进度"><h2>部署节点 {id}</h2>
-    <p className="text-sm text-muted-foreground">在已安装 Docker Compose 的目标 VPS 上，用 root 终端粘贴一次。注册码有效期至 {formatTime(enrolled.expires_at, true)}。</p>
-    {enrolled.install_command && <InstallCommand command={enrolled.install_command} />}
-    <Collapse
-      size="small"
-      items={[{
-        key: 'compose-yaml',
-        label: '查看 compose.yaml',
-        children: <Textarea aria-label="compose.yaml" readOnly value={enrolled.compose_yaml} rows={10} className="font-mono text-xs" />,
-      }]}
-    />
-    {node.error || config.error || inspection.error ? <p role="alert" className="field-error">{(node.error ?? config.error ?? inspection.error)?.message}</p> : <dl>
-      <KeyValue label="Agent 注册">{!node.data ? '读取中' : agent === 'online' ? '已注册，在线' : agent === 'offline' ? '已注册，当前离线' : '等待容器首次注册'}</KeyValue>
-      <KeyValue label="首次检查">{inspectReady ? '已收到检查回执' : inspection.data?.state === 'failed' ? inspection.data.message : inspectionID ? '检查已排队或正在执行' : '等待注册'}</KeyValue>
-      <KeyValue label="累计采样">{node.data?.quality.sampled_at ? formatTime(node.data.quality.sampled_at, true) : '等待有效采样'}</KeyValue>
-      <KeyValue label="业务入口">{node.data?.protocols.length ? '已登记协议入口，请在节点详情核对授权状态' : '尚未绑定用户入口'}</KeyValue>
-    </dl>}
-    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={nodeListSearch(search)} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button type="button" variant="outline" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
-  </section>
-}
 
 export function NodeSetupPage() {
   const { nodeId } = useParams({ strict: false }), edit = !!nodeId
@@ -101,32 +70,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const [presets, setPresets] = useState<BootstrapPreset[]>(recovered?.presets ?? [])
   const updateTLS = (value: BootstrapTLS | null) => { setFirstTLS(value); setSubmitKey(crypto.randomUUID()) }
   const updatePresets = (next: BootstrapPreset[]) => { setPresets(next); setSubmitKey(crypto.randomUUID()) }
-  const tlsPresetsSelected = presets.some(p => ['tuic', 'hysteria2', 'trojan', 'vmess'].includes(p.protocol))
   const [enrolled, setEnrolled] = useState<Schema['NodeEnrollResult'] | null>(null)
-
-  const togglePreset = (protocol: PresetKey, checked: boolean) => {
-    if (!checked) {
-      updatePresets(presets.filter(p => p.protocol !== protocol))
-      return
-    }
-    const defaults: Record<PresetKey, BootstrapPreset> = {
-      vless_reality: { protocol: 'vless_reality', port: 443, handshake_server: 'www.microsoft.com', handshake_port: 443 },
-      shadowsocks_2022: { protocol: 'shadowsocks_2022', port: 8388, method: '2022-blake3-aes-128-gcm' },
-      tuic: { protocol: 'tuic', port: 4443 },
-      hysteria2: { protocol: 'hysteria2', port: 8443, up_mbps: 100, down_mbps: 100 },
-      trojan: { protocol: 'trojan', port: 9443 },
-      vmess: { protocol: 'vmess', port: 10443, transport_type: 'ws', transport_path: '/ws' },
-    }
-    if (!presets.some(p => p.protocol === protocol)) {
-      updatePresets([...presets, defaults[protocol]])
-      if (['tuic', 'hysteria2', 'trojan', 'vmess'].includes(protocol) && !firstTLS) {
-        updateTLS({ port: 0, certificate_path: '', key_path: '', mount_dir: true })
-      }
-    }
-  }
-  const patchPreset = (protocol: PresetKey, patch: Partial<BootstrapPreset>) => {
-    updatePresets(presets.map(p => p.protocol === protocol ? { ...p, ...patch } : p))
-  }
 
   const [step, setStep] = useState(recovered?.step ?? 1)
   const [jobId, setJobId] = useState(recovered?.jobId ?? '')
@@ -235,7 +179,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
       </div>
       {discovery.isPending ? <p role="status" className="text-sm text-muted-foreground">正在读取主机…</p> : discovery.error ? <p role="alert" className="field-error">{discovery.error.message}，仍可手动添加。</p> : <>
         <p className="text-xs text-muted-foreground mb-4">{discovery.data?.message} · {formatTime(discovery.data?.sampled_at)}</p>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{discovery.data?.hosts.map(host => <button key={host.address} type="button" className="rounded-xl border p-4 text-left hover:bg-muted transition-colors disabled:opacity-60" disabled={!!host.node_id && host.node_id !== initial?.draft.id} onClick={() => selectHost(host.address, host.name)}><div className="flex gap-2 items-center"><Server size={16} /><strong className="text-sm truncate">{host.name}</strong></div><div className="text-xs font-mono text-muted-foreground mt-2">{host.address}</div><div className="text-xs mt-2">{host.node_id ? '已登记' : host.online ? 'Tailscale 在线' : 'Tailscale 离线'} · {host.os}</div></button>)}</div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{discovery.data?.hosts.map(host => <button key={host.address} type="button" className="rounded-xl border p-4 text-left hover:bg-muted transition-colors disabled:opacity-60" disabled={!!host.node_id && host.node_id !== initial?.draft.id} onClick={() => selectHost(host.address, host.name)}><div className="flex gap-2 items-center"><Server size={16} /><strong className="text-sm truncate">{host.name}</strong></div><div className="text-xs font-mono text-muted-foreground mt-2">{host.address}<IPHint value={host.address} /></div><div className="text-xs mt-2">{host.node_id ? '已登记' : host.online ? 'Tailscale 在线' : 'Tailscale 离线'} · {host.os}</div></button>)}</div>
         {!discovery.data?.hosts.length && <p className="text-sm text-muted-foreground">暂无发现结果，请手动输入管理地址。</p>}
       </>}
     </section>}
@@ -253,69 +197,8 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
               setSubmitKey(crypto.randomUUID())
             }}>{!availableGroups.some(g => g.id === draft.group_id) && <option value={draft.group_id}>{draft.group_name}</option>}{availableGroups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select></div>
           </div>
-          <div className="space-y-4 rounded-xl border p-4">
-            <div>
-              <h3 className="text-sm font-medium">免 SSH 首启协议预设（可选，支持多协议开箱即用）</h3>
-              <p className="text-xs text-muted-foreground mt-1">随节点首次启动写入初始 config.json，零 SSH 登录直接开放多种主流协议，无需后续手工接管。</p>
-            </div>
-            <div className="space-y-3">
-              <div className="text-xs font-medium text-muted-foreground">免证书协议（无需域名或 TLS 证书）</div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {(() => {
-                  const reality = presets.find(p => p.protocol === 'vless_reality')
-                  return <div className="rounded-lg border p-3 space-y-2.5">
-                    <label className="flex items-center gap-2 text-sm font-medium cursor-pointer"><Checkbox checked={!!reality} onCheckedChange={v => togglePreset('vless_reality', v === true)} />VLESS + Reality (TCP)</label>
-                    {reality && <div className="grid gap-2 sm:grid-cols-2">
-                      <Field name="preset-reality-port" label="端口" type="number" required value={String(reality.port)} onChange={v => patchPreset('vless_reality', { port: Math.max(1, Number(v) || 443) })} />
-                      <Field name="preset-reality-sni" label="伪装目标域名" required value={reality.handshake_server ?? 'www.microsoft.com'} onChange={v => patchPreset('vless_reality', { handshake_server: v })} placeholder="www.microsoft.com" />
-                      <p className="text-[11px] text-muted-foreground sm:col-span-2">自动生成 X25519 密钥对与 ShortID，须填写节点公网地址或域名。</p>
-                    </div>}
-                  </div>
-                })()}
-                {(() => {
-                  const ss = presets.find(p => p.protocol === 'shadowsocks_2022')
-                  return <div className="rounded-lg border p-3 space-y-2.5">
-                    <label className="flex items-center gap-2 text-sm font-medium cursor-pointer"><Checkbox checked={!!ss} onCheckedChange={v => togglePreset('shadowsocks_2022', v === true)} />Shadowsocks 2022 (TCP+UDP)</label>
-                    {ss && <div className="grid gap-2 sm:grid-cols-2">
-                      <Field name="preset-ss-port" label="端口" type="number" required value={String(ss.port)} onChange={v => patchPreset('shadowsocks_2022', { port: Math.max(1, Number(v) || 8388) })} />
-                      <div className="field"><Label htmlFor="preset-ss-method">加密方式</Label><select id="preset-ss-method" className="h-10 rounded-md border bg-background px-2 text-xs" value={ss.method ?? '2022-blake3-aes-128-gcm'} onChange={e => patchPreset('shadowsocks_2022', { method: e.target.value })}><option value="2022-blake3-aes-128-gcm">2022-blake3-aes-128-gcm</option><option value="2022-blake3-aes-256-gcm">2022-blake3-aes-256-gcm</option></select></div>
-                    </div>}
-                  </div>
-                })()}
-              </div>
-
-              <div className="text-xs font-medium text-muted-foreground pt-1">共享 VPS TLS 证书协议</div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {([
-                  ['tuic', 'TUIC v5 (UDP)', 4443],
-                  ['hysteria2', 'Hysteria2 (UDP)', 8443],
-                  ['trojan', 'Trojan (TCP)', 9443],
-                  ['vmess', 'VMess + TLS (TCP)', 10443],
-                ] as const).map(([proto, title, defPort]) => {
-                  const item = presets.find(p => p.protocol === proto)
-                  return <div key={proto} className="rounded-lg border p-3 space-y-2">
-                    <label className="flex items-center gap-2 text-sm font-medium cursor-pointer"><Checkbox checked={!!item} onCheckedChange={v => togglePreset(proto, v === true)} />{title}</label>
-                    {item && <Field name={`preset-${proto}-port`} label="端口" type="number" required value={String(item.port || defPort)} onChange={v => patchPreset(proto, { port: Math.max(1, Number(v) || defPort) })} />}
-                  </div>
-                })}
-              </div>
-              {presets.some(p => p.protocol === 'vless_reality' || p.protocol === 'shadowsocks_2022') && !firstTLS && (
-                <div className="pt-1">
-                  <Field name="enroll-preset-public-host" label="公网 IP 或域名（首启预设必填）" required value={draft.public_host} onChange={v => update('public_host', v)} placeholder="hk.example.com 或 203.0.113.10" />
-                </div>
-              )}
-            </div>
-          </div>
-
-          <label className="flex items-center gap-2 text-sm cursor-pointer"><Checkbox checked={!!firstTLS} disabled={tlsPresetsSelected} onCheckedChange={v => updateTLS(v === true ? { port: 443, certificate_path: '', key_path: '', mount_dir: true } : null)} />部署首个 AnyTLS 入口或配置共享 TLS 证书{tlsPresetsSelected && <span className="text-xs text-muted-foreground">（已由上方共享 TLS 预设启用）</span>}</label>
-          {firstTLS && <fieldset className="grid gap-4 rounded-xl border p-4 sm:grid-cols-2"><legend className="px-1 text-sm font-medium">使用 VPS 上已有的 TLS 证书</legend>
-            <Field name="enroll-anytls-host" label="对外域名" required value={draft.public_host} onChange={v => update('public_host', v)} placeholder="hk.example.com" />
-            <Field name="enroll-anytls-port" label={tlsPresetsSelected ? 'AnyTLS 端口（填 0 表示仅启用其他 TLS 预设）' : 'AnyTLS 端口'} type="number" required={!tlsPresetsSelected} value={String(firstTLS.port)} onChange={v => updateTLS({ ...firstTLS, port: Number(v) || 0 })} />
-            <Field name="enroll-anytls-cert" label="VPS 证书文件路径" required value={firstTLS.certificate_path} onChange={v => updateTLS({ ...firstTLS, certificate_path: v })} placeholder="/etc/letsencrypt/live/hk.example.com/fullchain.pem" />
-            <Field name="enroll-anytls-key" label="VPS 私钥文件路径" required value={firstTLS.key_path} onChange={v => updateTLS({ ...firstTLS, key_path: v })} placeholder="/etc/letsencrypt/live/hk.example.com/privkey.pem" />
-            <label className="flex items-center gap-2 text-sm sm:col-span-2 cursor-pointer"><Checkbox checked={!!firstTLS.mount_dir} onCheckedChange={v => updateTLS({ ...firstTLS, mount_dir: v === true })} />目录挂载（推荐：兼容 Certbot / Let&apos;s Encrypt 符号链接与 acme.sh 自动续期替换）</label>
-            <p className="text-xs text-muted-foreground sm:col-span-2">证书和私钥在 VPS 上只读挂载。入口初始用户列表为空，确认接管或下发用户授权后即可使用。</p>
-          </fieldset>}
+          <BootstrapPresets presets={presets} firstTLS={firstTLS} publicHost={draft.public_host}
+            updateHost={v => update('public_host', v)} updatePresets={updatePresets} updateTLS={updateTLS} />
           <Collapse
             size="small"
             items={[{

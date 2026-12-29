@@ -3,23 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, Modal, Space, Tag } from 'antd'
 import { Search, UserPlus } from 'lucide-react'
 import { api } from '@/api/client'
-import type { Node, Schema, User } from '@/api/types'
+import type { Node, Schema } from '@/api/types'
+import { fetchGrantInventory } from '@/lib/grants'
 import { toast } from '@/lib/toast'
 import { DataState } from './common'
 
 type ProtocolItem = Schema['ProtocolItem']
-
-async function fetchAllActiveUsers(signal?: AbortSignal): Promise<User[]> {
-  const first = await api.users({ archived: 'false', page: 1, page_size: 50 }, signal)
-  const items = [...first.items]
-  const totalPages = Math.min(10, Math.ceil(first.total / 50))
-  for (let p = 2; p <= totalPages; p++) {
-    const next = await api.users({ archived: 'false', page: p, page_size: 50 }, signal)
-    items.push(...next.items)
-  }
-  const seen = new Set<string>()
-  return items.filter(u => !seen.has(u.id) && seen.add(u.id))
-}
 
 export function InboundUsersModal({
   node,
@@ -39,7 +28,7 @@ export function InboundUsersModal({
 
   const usersQuery = useQuery({
     queryKey: ['users', 'all-for-inbound'],
-    queryFn: ({ signal }) => fetchAllActiveUsers(signal),
+    queryFn: ({ signal }) => fetchGrantInventory(page => api.users({ archived: 'false', page, page_size: 50 }, signal)),
     enabled: open && !!item,
     staleTime: 10_000,
   })
@@ -71,13 +60,13 @@ export function InboundUsersModal({
   }, [initialAuthorized, toggled])
 
   const allUsers = useMemo(() => usersQuery.data ?? [], [usersQuery.data])
-  const enabledUsers = useMemo(() => allUsers.filter(u => u.status !== 'disabled'), [allUsers])
   const filteredUsers = useMemo(() => {
     const q = searchText.trim().toLowerCase()
     if (!q) return allUsers
     return allUsers.filter(u => `${u.display_name} ${u.note} ${u.id}`.toLowerCase().includes(q))
   }, [allUsers, searchText])
 
+  const enabledUsers = filteredUsers.filter(u => u.status !== 'disabled')
   const addUserIds = useMemo(
     () => [...effectiveSelected].filter(uid => !initialAuthorized.has(uid)).sort(),
     [effectiveSelected, initialAuthorized],
@@ -86,6 +75,7 @@ export function InboundUsersModal({
     () => [...initialAuthorized].filter(uid => !effectiveSelected.has(uid)).sort(),
     [effectiveSelected, initialAuthorized],
   )
+  const overLimit = addUserIds.length > 200 || removeUserIds.length > 200
   const hasChanges = addUserIds.length > 0 || removeUserIds.length > 0
 
   const mutation = useMutation({
@@ -140,9 +130,10 @@ export function InboundUsersModal({
   }
 
   const clearAll = () => {
-    const next = new Map<string, boolean>()
-    for (const uid of initialAuthorized) {
-      next.set(uid, false)
+    const next = new Map(toggled)
+    for (const { id } of enabledUsers) {
+      if (initialAuthorized.has(id)) next.set(id, false)
+      else next.delete(id)
     }
     setToggled(next)
     setIdemKey(crypto.randomUUID())
@@ -177,7 +168,7 @@ export function InboundUsersModal({
             <AntButton
               type="primary"
               loading={mutation.isPending}
-              disabled={!hasChanges || !item.inbound_id || node.enabled === false}
+              disabled={!hasChanges || overLimit || !!usersQuery.error || !item.inbound_id || node.enabled === false}
               onClick={() => mutation.mutate()}
             >
               保存并下发凭据
@@ -191,6 +182,7 @@ export function InboundUsersModal({
           直接勾选需要分配到 <strong>{node.name} / {item.tag}</strong> 的用户。新增用户会自动生成独立密码并更新其订阅；移除用户仅撤销此协议的密码，不影响该用户其他节点与协议。
         </p>
 
+        {overLimit && <p role="alert" className="field-error">一次最多新增或移除各 200 位用户，请缩小选择范围。</p>}
         {node.enabled === false && (
           <Alert type="warning" showIcon title="该节点已暂停，请先恢复启用节点再管理协议用户。" />
         )}
@@ -207,10 +199,10 @@ export function InboundUsersModal({
           />
           <Space size={4}>
             <AntButton size="small" type="link" disabled={mutation.isPending || enabledUsers.length === 0} onClick={selectAllActive}>
-              全选活跃用户 ({enabledUsers.length})
+              {searchText.trim() ? '全选匹配用户' : '全选活跃用户'} ({enabledUsers.length})
             </AntButton>
-            <AntButton size="small" type="link" disabled={mutation.isPending || effectiveSelected.size === 0} onClick={clearAll}>
-              清空
+            <AntButton size="small" type="link" disabled={mutation.isPending || !enabledUsers.some(u => effectiveSelected.has(u.id))} onClick={clearAll}>
+              {searchText.trim() ? '清空匹配项' : '清空'}
             </AntButton>
           </Space>
         </div>

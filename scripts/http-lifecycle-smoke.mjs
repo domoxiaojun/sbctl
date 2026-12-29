@@ -2,15 +2,15 @@
 // Uses real listeners, worker, SQLite and publication store. The two Agents
 // emit synthetic receipts; this does not test sing-box or proxy connections.
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { fetchLocal, readJSON, syntheticAgent } from './synthetic-agent.mjs'
+import { addresses, createServices } from './http-services.mjs'
 
 const [executable, flag, ...extras] = process.argv.slice(2)
 if (!executable || (flag === '--upgrade' ? extras.length !== 1 : (flag && flag !== '--browser') || extras.length)) {
@@ -22,129 +22,8 @@ const candidate = flag === '--upgrade' ? path.resolve(extras[0]) : null
 const dir = await mkdtemp(path.join(tmpdir(), 'sbctl-http-lifecycle-'))
 const local = file => path.join(dir, file)
 const cleanEnv = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('SBCTL_')))
-const loopback = '127.0.0.1'
-const children = []
-const agents = []
+const { agents, supervise, until, stopServices } = createServices(dir, bin)
 let browser
-
-async function addresses() {
-  // Reserve all ports at once to ensure they are distinct.
-  const sockets = Array.from({ length: 3 }, () => net.createServer().listen(0, loopback))
-  try {
-    await Promise.all(sockets.map(socket => once(socket, 'listening')))
-    return sockets.map(socket => `${loopback}:${socket.address().port}`)
-  } finally {
-    await Promise.all(sockets.map(socket => new Promise(resolve => socket.close(resolve))))
-  }
-}
-
-function supervise(args, env, executable = bin) {
-  const child = spawn(executable, args, { cwd: dir, env, stdio: ['ignore', 'ignore', 'pipe'] })
-  const proc = { child, service: args[0], failure: null }
-  // The test never prints request bodies, keys, tokens or subscription URLs.
-  child.stderr.resume()
-  child.on('error', error => { proc.failure = error.code ?? 'spawn error' })
-  children.push(proc)
-}
-
-async function until(label, test, timeout = 45000) {
-  const deadline = Date.now() + timeout
-  do {
-    for (const { child, service, failure } of children) {
-      if (failure || child.exitCode !== null || child.signalCode !== null) {
-        throw Error(`${service} stopped during ${label}: ${failure ?? child.exitCode ?? child.signalCode}`)
-      }
-    }
-    for (const agent of agents) if (agent.failure) throw agent.failure
-    const result = await test()
-    if (result) return result
-    await sleep(200)
-  } while (Date.now() < deadline)
-  throw Error(`Timed out waiting for ${label}`)
-}
-
-const fetchLocal = (url, options = {}) => fetch(url, { signal: AbortSignal.timeout(6000), redirect: 'error', ...options })
-async function readJSON(base, route, headers, body, expected) {
-  const method = body === undefined ? 'GET' : 'POST'
-  const res = await fetchLocal(`${base}/api/v1${route}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) })
-  const data = await res.json()
-  if (res.status !== expected) throw Error(`${method} ${route}: expected ${expected}, got ${res.status} (${data.code ?? 'no code'})`)
-  return { res, data }
-}
-
-function syntheticAgent(agentBase, id, token, endpoints) {
-  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
-  const engine = 'a'.repeat(64), template = 'b'.repeat(64)
-  const configuration = { node_id: id, ready: true, can_adopt: true, template_hash: template, engine_build_id: engine, endpoints }
-  const config = { log: { level: 'info' } }
-  const observed = {
-    event_seq: 1, runtime_epoch: id + '@fixture', semantic_hash: createHash('sha256').update(JSON.stringify(config)).digest('hex'),
-  }
-  const agent = { id, headers, online: true, verify: false, latest: null, failure: null }
-  agent.done = (async () => {
-    await readJSON(agentBase, '/agent/telemetry', headers, {
-      node_id: id, config_event_seq: observed.event_seq, runtime_epoch: observed.runtime_epoch, semantic_hash: observed.semantic_hash,
-    }, 200)
-    while (!agent.stopped) {
-      if (!agent.online) { await sleep(100); continue }
-      let data
-      agent.polling = true
-      try {
-        data = (await readJSON(agentBase, '/agent/poll?wait=1', headers, undefined, 200)).data
-      } finally {
-        agent.polling = false
-      }
-      assert.equal(data.node_id, id)
-      const command = data.command
-      if (!command) continue
-      const req = command.request.body
-      let result
-      if (command.action === 'inspect' || command.action === 'diagnose') result = configuration
-      else if (command.action === 'configure') {
-        assert.equal(req.node_id, id)
-        result = configuration
-      } else if (command.action === 'config_snapshot') {
-        // v0.13.5 omitted node_id in config_snapshot requests.
-        if (!candidate || req.node_id !== undefined) assert.equal(req.node_id, id)
-        result = { ...observed, node_id: id, config, template_hash: template, config_hash: template,
-          applied: true, external: false, node_revision: agent.latest?.node_revision ?? 0 }
-      } else if (command.action === 'protocols') {
-        result = {
-          node_id: id,
-          hash: observed.semantic_hash,
-          items: endpoints.map(ep => ({
-            inbound_id: ep.inbound_id,
-            tag: ep.tag,
-            protocol: ep.protocol,
-            listen: '::',
-            port: ep.port,
-            managed: true,
-            enabled: true,
-            tls: true,
-          })),
-        }
-      } else if (command.action === 'submit') {
-        const document = req.request
-        assert.equal(document.node_id, id)
-        assert.equal(document.template_hash, template)
-        assert.equal(document.engine_build_id, engine)
-        if (agent.latest) {
-          assert.ok(document.node_revision >= agent.latest.node_revision, 'request revisions cannot go backward')
-          if (document.node_revision === agent.latest.node_revision) assert.equal(document.request_id, agent.latest.request_id)
-        }
-        agent.latest = document
-        result = { node_id: id, latest: {
-          id: document.request_id, revision: document.node_revision, payload_hash: document.payload_hash,
-          state: agent.verify ? 'verified' : 'applied',
-        } }
-      } else {
-        throw Error('Unexpected synthetic Agent command: ' + command.action)
-      }
-      await readJSON(agentBase, '/agent/receipt', headers, { command_id: command.id, result }, 200)
-    }
-  })().catch(error => { agent.failure = error })
-  return agent
-}
 
 const ready = base => fetchLocal(`${base}/healthz`).then(res => res.ok, () => false)
 const urlPath = url => new URL(url).pathname
@@ -189,7 +68,7 @@ async function smoke() {
     const { data: registered } = await readJSON(agentBase, '/agent/register', { 'Content-Type': 'application/json' }, {
       node_id: id, registration_code: enrolled.registration_code, public_key: randomUUID() + randomUUID(), version: 'synthetic-http-fixture',
     }, 201)
-    agents.push(syntheticAgent(agentBase, id, registered.agent_token, [
+    agents.push(syntheticAgent(candidate, agentBase, id, registered.agent_token, [
       { protocol: 'anytls', tag: 'entry', server: host, port: 8443, sni: host, alpn: ['h2'], inbound_id: 'inb_' + suffix },
     ]))
     const cfg = () => api(`/nodes/${id}/config`)
@@ -212,13 +91,17 @@ async function smoke() {
     ])
     assert.equal(response.status(), 202, 'unexpected response to ' + label)
     const result = await response.json()
-    await page.waitForURL(`**/operations/${result.operation_id}`)
+    if (route === '/users') {
+      await page.getByRole('dialog').getByRole('link', { name: '查看操作详情' }).waitFor()
+    } else {
+      await page.waitForURL(url => url.pathname === '/operations/' + result.operation_id)
+    }
     return result
   }
   if (flag === '--browser') {
     const require = createRequire(path.resolve(import.meta.dirname, '../web/package.json'))
     const { chromium } = require('@playwright/test')
-    browser = await chromium.launch()
+    browser = await chromium.launch(process.env.SBCTL_E2E_CHROME === '1' ? { channel: 'chrome' } : {})
     page = await browser.newPage({ viewport: { width: 1440, height: 1000 } })
     page.setDefaultTimeout(10000)
     await page.goto(adminBase + '/users')
@@ -284,7 +167,7 @@ async function smoke() {
     await click('调整授权')
     await page.getByRole('checkbox', { name: /Test B/ }).uncheck()
     await click('预览授权影响')
-    await page.getByLabel('调整原因', { exact: true }).fill('smoke remove B')
+    await page.getByLabel(/^调整原因/).fill('smoke remove B')
     await page.getByLabel('授权影响预览').getByText('撤销授权', { exact: true }).waitFor()
     updated = await submitInUI(user + '/grants', '确认调整授权')
   } else {
@@ -310,9 +193,8 @@ async function smoke() {
   let disabled
   if (page) {
     await page.getByRole('link', { name: '查看用户详情 →' }).click()
-    await page.getByText('凭证与停用', { exact: true }).click()
     await click('禁用用户')
-    await page.getByLabel('停用原因', { exact: true }).fill('smoke disable')
+    await page.getByLabel(/^停用备注/).fill('smoke disable')
     disabled = await submitInUI(user + '/disable', '确认禁用')
   } else {
     disabled = await api(user + '/disable', { revision: (await api(user)).revision, reason: 'smoke disable' }, 202)
@@ -326,7 +208,7 @@ async function smoke() {
   if (page) {
     await page.getByRole('link', { name: '查看用户详情 →' }).click()
     await click('重新启用')
-    await page.getByLabel('启用原因', { exact: true }).fill('smoke enable')
+    await page.getByLabel(/^启用原因/).fill('smoke enable')
     enabled = await submitInUI(user + '/enable', '确认重新启用')
   } else {
     enabled = await api(user + '/enable', { revision: (await api(user)).revision, reason: 'smoke enable' }, 202)
@@ -374,7 +256,7 @@ async function smoke() {
     await verifyTraffic()
     const backup = await api('/system/backup', null, 201)
     assert.ok(!backup.incomplete && backup.directory.startsWith(local('backups/sbctl-')))
-    await stopServices()
+    await stopServices(browser)
     for (const [phase, executable] of [['upgrade', candidate], ['rollback', bin]]) {
       const root = local(phase)
       const state = { ...cleanEnv, SBCTL_CONFIG: path.join(root, 'server.toml'),
@@ -395,31 +277,16 @@ async function smoke() {
       await verifyTraffic()
       await fetchSub(links.url, 404)
       assert.equal(await fetchSub(current.url, 200), restored)
-      await stopServices()
+      await stopServices(browser)
       console.log('PASS', phase, 'isolated restore, two Agent identities, traffic counters, revoked and valid links')
     }
   }
   if (page) console.log('PASS production UI signed in, created, adjusted grants, showed partial/completed receipts, disabled and re-enabled the user (no API mocks)')
 }
 
-async function stopServices() {
-  for (const agent of agents) agent.stopped = true
-  await Promise.all(agents.map(agent => agent.done))
-  await browser?.close()
-  await Promise.all(children.splice(0).map(async ({ child }) => {
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
-      const closed = once(child, 'close')
-      child.kill('SIGTERM')
-      const timer = setTimeout(() => child.kill('SIGKILL'), 5000)
-      try { await closed } finally { clearTimeout(timer) }
-    }
-  }))
-  agents.length = 0
-}
-
 try {
   await smoke()
 } finally {
-  await stopServices()
+  await stopServices(browser)
   await rm(dir, { recursive: true, force: true })
 }

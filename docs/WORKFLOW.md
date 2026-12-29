@@ -21,13 +21,20 @@ flowchart LR
 ## 2. 项目管理规范（需求与排期）
 
 ### 2.1 文档单一事实源（SSOT）
+
+每次功能、修复、模块化拆分或层级变化都同步 [架构活地图](ARCHITECTURE.md)、[维护索引](../AGENTS.md) 和 [结构树](STRUCTURE.md) 所列的各受影响模块开发文档。原位修改入口、调用方、依赖与状态归属、失败语义和验证用例。跨模块移动同时核对两端。纯文档勘误无须触发代码变更流程。
+
+单个代码文件最多 **300 个物理行**，包括空行、注释、测试、脚本、工作流、SQL、样式与生成声明。按职责提取模块，避免靠压缩排版过关。新增、删除、移动文件或修改归属后运行 `make map`，提交生成的索引。`make map-check` 检查全库行数、文档链接和变更范围。分支使用 `make map-check BASE=origin/main`。CI 从合并基点核对涉及的文档，评审逐项确认正文准确。详细边界见 [开发门禁](development/delivery.md)。
+
 禁止在多个文档中重复维护版本号、任务清单或历史流水账，各文件职责严格分离：
 
 | 文件 | 唯一职责 | 更新时机 |
 | --- | --- | --- |
 | [docs/ROADMAP.md](ROADMAP.md) | 跟踪「进行中 / 下个版本 / 待排期」事项 | 规划或开始/完成任务时 |
 | [CHANGELOG.md](../CHANGELOG.md) | 记录每个版本面向用户与运维的实际变更 | 合并 PR 更新 `[Unreleased]`，发版时落版本号 |
-| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 描述现行拓扑、数据流与安全边界 | 架构或数据模型变化时 |
+| [docs/ARCHITECTURE.md](ARCHITECTURE.md) | 描述现行拓扑、数据流与安全边界 | 每次功能、模块或层级变更 |
+| [docs/STRUCTURE.md](STRUCTURE.md) | 生成目录、归属与文件链接 | 文件集合或归属变化时 |
+| [模块开发文档](development/) | 实现边界、失败处理、测试路径 | 每次对应模块变更 |
 | [docs/management.md](management.md) / [ops/controller/README.md](../ops/controller/README.md) | 现行操作与部署手册 | 功能或部署参数变化时 |
 | [CLAUDE.md](../CLAUDE.md) | AI 编码助手规范与命令入口 | 工程约定或命令变化时 |
 
@@ -55,9 +62,9 @@ flowchart LR
 ### 3.2 契约驱动开发顺序（涉及 API 变更时）
 严格按以下顺序修改，避免前后端漂移：
 1. **契约先行**：编辑 `contracts/openapi.json`。
-2. **后端实现**：更新 `internal/sbctl/` 领域逻辑、`api.go` 路由与数据库迁移（如有表变更，在 `database.go` 的 `schemaMigrations` 中做向后兼容的增量迁移），补充 Go 单测并校验响应符合 JSON Schema。
-3. **前端同步**：在 `web/` 执行 `pnpm api:generate` 更新 `src/api/generated/schema.d.ts`。
-4. **演示后端与 UI**：同步更新 `web/src/demo/transport.ts`（确保 `pnpm dev` 与 E2E 可运行）及页面组件，补充 Vitest / Playwright 用例。
+2. **后端实现**：更新 `internal/sbctl/` 领域逻辑、`api.go` 和对应 `api_*.go` 路由与数据库迁移（如有表变更，在 `database_migrations.go` 的 `schemaMigrations` 中做向后兼容的增量迁移），补充 Go 单测并校验响应符合 JSON Schema。
+3. **前端同步**：在 `web/` 执行 `pnpm api:generate` 更新 `src/api/generated/` 的入口和分域声明。
+4. **演示后端与 UI**：同步更新 `web/src/demo/transport.ts` 和对应 `*-routes.ts`（确保 `pnpm dev` 与 E2E 可运行）及页面组件，补充 Vitest / Playwright 用例。
 5. **变更记录**：在 `CHANGELOG.md` 的 `[Unreleased]` 节追加 1–2 行简明记录。
 
 ### 3.3 提交前本地门禁
@@ -68,7 +75,7 @@ make check-all
 ```
 
 该命令依次执行：
-1. `make version-check`（校验 6 处版本号完全一致）
+1. `make version-check`、`make map-check` 和 `make map-test`
 2. `shellcheck`（若本机已安装）+ `scripts/controller-preflight-test.sh` + `scripts/release-gate-test.sh`
 3. `make check`（`go vet ./...` + `go test -race ./...`）
 4. 前端 `api:check`、`theme:check`、`test`、`lint`、`typecheck`、`build`（含生产包演示代码隔离检查）

@@ -12,10 +12,24 @@ function vector(lon: number, lat: number): Point {
   return [c * Math.sin(a), Math.sin(b), c * Math.cos(a)]
 }
 
-const land = landRows.flatMap(([lat, ...longitudes]) => longitudes.map(lon => vector(lon, lat)))
-const parallel = Array.from({ length: 9 }, (_, i) => Array.from({ length: 91 }, (_, x) => vector(x * 4 - 180, i * 18 - 72)))
-const meridian = Array.from({ length: 12 }, (_, i) => Array.from({ length: 46 }, (_, y) => vector(i * 30, y * 4 - 90)))
-const graticule = [...parallel, ...meridian]
+let cachedLand: Point[] | null = null
+let cachedGraticule: Point[][] | null = null
+
+function getLand(): Point[] {
+  if (!cachedLand) {
+    cachedLand = landRows.flatMap(([lat, ...longitudes]) => longitudes.map(lon => vector(lon, lat)))
+  }
+  return cachedLand
+}
+
+function getGraticule(): Point[][] {
+  if (!cachedGraticule) {
+    const parallel = Array.from({ length: 9 }, (_, i) => Array.from({ length: 91 }, (_, x) => vector(x * 4 - 180, i * 18 - 72)))
+    const meridian = Array.from({ length: 12 }, (_, i) => Array.from({ length: 46 }, (_, y) => vector(i * 30, y * 4 - 90)))
+    cachedGraticule = [...parallel, ...meridian]
+  }
+  return cachedGraticule
+}
 
 function project(view: View) {
   const a = view.lon * radians, b = view.lat * radians
@@ -71,7 +85,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
   ctx.clip()
   ctx.strokeStyle = tone.grid
   ctx.lineWidth = .7
-  for (const line of graticule) {
+  for (const line of getGraticule()) {
     ctx.beginPath()
     let previous = false
     for (const point of line) {
@@ -87,7 +101,7 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
   const bucketMid: number[] = []
   const bucketHigh: number[] = []
   const baseDot = Math.max(.65, r * .0048)
-  for (const p of land) {
+  for (const p of getLand()) {
     const [x, y, z] = tr(p)
     if (z < 0) continue
     const size = baseDot * (.64 + z * .48)
@@ -211,7 +225,13 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
   }
   function move(e: PointerEvent<HTMLCanvasElement>) {
     const active = drag.current
-    if (!active || active.id !== e.pointerId) return
+    if (!active || active.id !== e.pointerId) {
+      const bounds = e.currentTarget.getBoundingClientRect()
+      const px = e.clientX - bounds.left, py = e.clientY - bounds.top
+      const hit = hotspots.current.some(p => Math.hypot(px - p.x, py - p.y) < 16)
+      e.currentTarget.style.cursor = hit ? 'pointer' : ''
+      return
+    }
     const dx = active.x - e.clientX, dy = active.y - e.clientY
     active.travel += Math.hypot(dx, dy)
     active.x = e.clientX

@@ -4260,11 +4260,65 @@
         }
       }
     },
+    "/api/v1/traffic/ip-locations": {
+      "post": {
+        "operationId": "post__traffic_ip_locations",
+        "summary": "Resolve up to 100 literal addresses locally in request order",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/IPLocationRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Offline estimates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IPLocationBatch"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
     "/api/v1/traffic/managed-users": {
       "get": {
         "operationId": "get__traffic_managed_users",
         "summary": "Rank authorized-user traffic using node-wide private counters",
         "parameters": [
+          {
+            "name": "breakdown",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "user",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
           {
             "name": "node",
             "in": "query",
@@ -6441,6 +6495,7 @@
             "type": "string",
             "enum": [
               "ok",
+              "udp_skipped",
               "degraded",
               "error",
               "empty"
@@ -7223,6 +7278,9 @@
       "ProtocolCatalog": {
         "type": "object",
         "properties": {
+          "supports_presets": {
+            "type": "boolean"
+          },
           "node_id": {
             "type": "string"
           },
@@ -7250,6 +7308,58 @@
       "ProtocolChange": {
         "type": "object",
         "properties": {
+          "preset": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "vless_reality",
+                  "shadowsocks_2022",
+                  "hysteria2",
+                  "tuic",
+                  "anytls",
+                  "trojan",
+                  "vmess"
+                ]
+              },
+              "method": {
+                "type": "string"
+              },
+              "handshake_server": {
+                "type": "string"
+              },
+              "short_id": {
+                "type": "string"
+              },
+              "certificate_path": {
+                "type": "string"
+              },
+              "key_path": {
+                "type": "string"
+              },
+              "ws_path": {
+                "type": "string"
+              },
+              "handshake_port": {
+                "type": "integer"
+              },
+              "up_mbps": {
+                "type": "integer"
+              },
+              "down_mbps": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "preset_secret": {
+            "type": "string",
+            "writeOnly": true
+          },
           "action": {
             "type": "string",
             "enum": [
@@ -7441,6 +7551,136 @@
         ],
         "additionalProperties": false
       },
+      "IPLocationRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "addresses": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "addresses"
+        ]
+      },
+      "IPLocationResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "found",
+              "non_public",
+              "invalid",
+              "not_configured",
+              "unknown"
+            ]
+          },
+          "geo": {
+            "$ref": "#/components/schemas/IPGeolocation"
+          }
+        },
+        "required": [
+          "state"
+        ]
+      },
+      "IPLocationBatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/IPLocationResult"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "ManagedTrafficBreakdown": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "links": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "node_id": {
+                  "type": "string"
+                },
+                "user_id": {
+                  "type": "string"
+                },
+                "upload_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "download_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              },
+              "required": [
+                "node_id",
+                "user_id",
+                "upload_bytes",
+                "download_bytes"
+              ]
+            }
+          },
+          "daily": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "day": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "upload_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                },
+                "download_bytes": {
+                  "type": "string",
+                  "pattern": "^[0-9]+$"
+                }
+              },
+              "required": [
+                "day",
+                "upload_bytes",
+                "download_bytes"
+              ]
+            }
+          },
+          "unassigned_upload_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "unassigned_download_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "links",
+          "daily",
+          "unassigned_upload_bytes",
+          "unassigned_download_bytes"
+        ]
+      },
       "IPGeolocation": {
         "type": "object",
         "additionalProperties": false,
@@ -7448,6 +7688,7 @@
           "source": {
             "type": "string",
             "enum": [
+              "ip2region",
               "ipip",
               "maxmind"
             ]
@@ -7478,7 +7719,7 @@
           "country_code",
           "country"
         ],
-        "description": "可选的离线 IP 归属地估计，仅用于连接明细展示。"
+        "description": "可选的离线 IP 归属地估计，仅用于管理界面展示。"
       },
       "IPGeolocationStatus": {
         "type": "object",
@@ -10496,6 +10737,37 @@
       "SystemHealth": {
         "type": "object",
         "properties": {
+          "access_policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "separate_listener": {
+                "type": "boolean"
+              },
+              "secure_cookie": {
+                "type": "boolean"
+              },
+              "allowed_ranges": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "trusted_proxies": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "address_mismatches": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "separate_listener",
+              "secure_cookie",
+              "allowed_ranges",
+              "trusted_proxies",
+              "address_mismatches"
+            ]
+          },
           "operational": {
             "$ref": "#/components/schemas/SystemOperationalHealth"
           },
@@ -10805,6 +11077,7 @@
             "type": "string",
             "enum": [
               "ok",
+              "udp_skipped",
               "expiring",
               "expired",
               "error"
@@ -11129,6 +11402,9 @@
       "ManagedUserTrafficReport": {
         "type": "object",
         "properties": {
+          "breakdown": {
+            "$ref": "#/components/schemas/ManagedTrafficBreakdown"
+          },
           "scope": {
             "type": "string",
             "enum": [
@@ -11479,6 +11755,7 @@
             "type": "string",
             "enum": [
               "ok",
+              "udp_skipped",
               "degraded",
               "error",
               "empty"

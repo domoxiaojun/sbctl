@@ -1,3 +1,4 @@
+import { IPHint } from '@/components/business/ip-location'
 import { useId } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Tag } from 'antd'
@@ -26,7 +27,7 @@ export function UserSubscriptionAccess({ userId }: { userId: string }) {
     {data?.leak_warning && <Alert className="mt-3" type="warning" showIcon
       title="需核对订阅是否被分享或泄露"
       description={<div className="space-y-1 text-xs">
-        <p>过去 24 小时记录到 {data.unique_ips_24h} 个不同 IP{(data.unique_locations_24h ?? 0) > 1 ? `（涉及 ${data.unique_locations_24h} 个不同地区）` : ''}。若非本人跨网络使用，请前往「访问与交付」重置订阅链接。</p>
+        <p>过去 24 小时记录到 {data.unique_ips_24h} 个不同 IP{(data.unique_locations_24h ?? 0) > 1 ? `（涉及 ${data.unique_locations_24h} 个不同地区）` : ''}。请先核实是否为本人切换网络。若配置已经外泄，请轮换节点凭据并同时更换链接。</p>
         {reasons.length > 0 && (
           <ul className="list-disc pl-4 text-muted-foreground">
             {reasons.map(reason => <li key={reason}>{reason}</li>)}
@@ -40,6 +41,7 @@ export function UserSubscriptionAccess({ userId }: { userId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <code className="text-xs break-all">{item.ip || '未知 IP'}</code>
+            {!item.ip_location && <IPHint value={item.ip} />}
             {item.ip_location && <Tag color="geekblue" className="!m-0 text-[11px]">{item.ip_location}</Tag>}
             {item.client_name && <Tag color="cyan" className="!m-0 text-[11px]">{item.client_name}</Tag>}
             <Tag className="!m-0 text-[11px]">{item.format}</Tag>

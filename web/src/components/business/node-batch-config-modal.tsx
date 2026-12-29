@@ -3,38 +3,17 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Checkbox as AntCheckbox, Modal, Progress, Segmented, Select, Space, Tag } from 'antd'
 import { CheckCircle2, Download, Layers, LoaderCircle, XCircle } from 'lucide-react'
 import { api } from '@/api/client'
-import type { Node, Schema } from '@/api/types'
+import type { Node } from '@/api/types'
 import { Textarea } from '@/components/ui/textarea'
 import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
-
-type Section = Schema['ConfigChange']['section']
-type View = Schema['NodeConfigView']
+import { type View, type Section, SECTION_OPTIONS, parseSectionJSON } from '@/lib/batch-config'
 
 type PushRow = {
   nodeId: string
   nodeName: string
   state: 'pending' | 'reading' | 'pushing' | 'done' | 'failed'
   message: string
-}
-
-const SECTION_OPTIONS: { value: Section; label: string }[] = [
-  { value: 'route', label: '路由 (route)' },
-  { value: 'dns', label: 'DNS (dns)' },
-  { value: 'log', label: '日志 (log)' },
-  { value: 'ntp', label: 'NTP (ntp)' },
-]
-
-function parseSectionJSON(text: string): { value?: Record<string, unknown>; error?: string } {
-  try {
-    const parsed: unknown = JSON.parse(text)
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      return { value: parsed as Record<string, unknown> }
-    }
-    return { error: '请输入合法的 JSON 对象（例如 {}）。' }
-  } catch (err) {
-    return { error: `JSON 语法错误：${err instanceof Error ? err.message : '无法解析'}` }
-  }
 }
 
 export function NodeBatchConfigModal({

@@ -1,9 +1,13 @@
+import { IPHint } from '@/components/business/ip-location'
 import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Button as AntButton, Descriptions, Divider, Drawer, Progress, Space, Statistic, Tag } from 'antd'
-import { ArrowRight, ArrowUpRight, Copy, Eye, Settings2, Wrench } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Copy, Eye, Radar, Settings2, Wrench } from 'lucide-react'
+import { api } from '@/api/client'
 import type { Filters, Node } from '@/api/types'
 import { StatusBadge } from '@/components/business/status'
+import { useIsMobile } from '@/hooks/use-mobile'
 import { accountingModeNames, copyText, formatBytes, formatRate, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
@@ -14,28 +18,37 @@ const addressModeLabels: Record<string, string> = {
   ipv6_only: '仅 IPv6',
 }
 
-export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSearch: Filters }) {
-  const [open, setOpen] = useState(false)
+export function NodeQuickDrawer({ node, listSearch, open, onClose }: { node: Node | null; listSearch: Filters; open: boolean; onClose: () => void }) {
+  const isMobile = useIsMobile()
+  const client = useQueryClient()
+  const probe = useMutation({
+    mutationFn: (nodeId: string) => api.probeNodeEndpoints(nodeId, crypto.randomUUID()),
+    onSuccess: async (_res, nodeId) => {
+      toast.success('已完成节点入口延迟探测')
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['node', nodeId] }),
+      ])
+    },
+    onError: err => toast.error(err.message),
+  })
+  if (!node) return null
   const activeInbounds = node.inbounds.filter(i => i.active)
   const billing = node.billing
   const hasBilling = billing.state !== 'unconfigured' && billing.quota_bytes !== '0'
   const billingPct = Math.min(100, Math.max(0, billing.used_percent))
   const statusKey = !node.enabled ? 'paused' : (node.status === 'offline' && node.agent_state === 'unregistered' ? 'unregistered' : node.status)
 
-  return <>
-    <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览节点：${node.name}`} onClick={() => setOpen(true)}>
-      预览
-    </AntButton>
-    <Drawer
+  return <Drawer
       open={open}
-      onClose={() => setOpen(false)}
-      size={560}
+      onClose={onClose}
+      size={isMobile ? '100%' : 560}
       destroyOnHidden
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{node.name}</span>
         <StatusBadge status={statusKey} />
       </div>}
-      extra={<Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={listSearch} onClick={() => setOpen(false)} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
+      extra={<Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={listSearch} onClick={onClose} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
         节点工作区 <ArrowRight size={13} />
       </Link>}
     >
@@ -53,13 +66,14 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
         </div>
 
         <Space wrap size={[8, 8]}>
-          <Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={{ ...listSearch, node_view: 'config' }} onClick={() => setOpen(false)}>
+          <Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={{ ...listSearch, node_view: 'config' }} onClick={onClose}>
             <AntButton size="small" type="primary" icon={<Settings2 size={13} />}>配置与协议</AntButton>
           </Link>
-          <Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={{ ...listSearch, node_view: 'tasks' }} onClick={() => setOpen(false)}>
+          <AntButton size="small" icon={<Radar size={13} />} loading={probe.isPending} onClick={() => probe.mutate(node.id)}>立即测延迟</AntButton>
+          <Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={{ ...listSearch, node_view: 'tasks' }} onClick={onClose}>
             <AntButton size="small" icon={<Wrench size={13} />}>管理任务</AntButton>
           </Link>
-          <Link to="/usage" search={{ node: node.id, traffic_view: 'ledger' }} onClick={() => setOpen(false)}>
+          <Link to="/usage" search={{ node: node.id, traffic_view: 'ledger' }} onClick={onClose}>
             <AntButton size="small" icon={<ArrowUpRight size={13} />}>节点流量</AntButton>
           </Link>
         </Space>
@@ -88,12 +102,12 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
             </Space>
           </Descriptions.Item>
           <Descriptions.Item label="位置 / 地区">{node.location} ({node.region})</Descriptions.Item>
-          <Descriptions.Item label="公网主域名"><code>{node.public_host || '未设置'}</code></Descriptions.Item>
+          <Descriptions.Item label="公网主域名"><code>{node.public_host || '未设置'}<IPHint value={node.public_host} /></code></Descriptions.Item>
           {(node.public_ipv4 || node.public_ipv6) && (
             <Descriptions.Item label="独立 IPv4 / IPv6">
               <Space direction="vertical" size={2}>
-                {node.public_ipv4 && <code className="text-xs">IPv4: {node.public_ipv4}</code>}
-                {node.public_ipv6 && <code className="text-xs">IPv6: {node.public_ipv6}</code>}
+                {node.public_ipv4 && <code className="text-xs">IPv4: {node.public_ipv4}<IPHint value={node.public_ipv4} /></code>}
+                {node.public_ipv6 && <code className="text-xs">IPv6: {node.public_ipv6}<IPHint value={node.public_ipv6} /></code>}
               </Space>
             </Descriptions.Item>
           )}
@@ -131,5 +145,19 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
         </div>
       </div>
     </Drawer>
+}
+
+export function NodeQuickDrawerButton({ node, listSearch, onOpen }: { node: Node; listSearch: Filters; onOpen?: (node: Node) => void }) {
+  const [open, setOpen] = useState(false)
+  if (onOpen) {
+    return <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览节点：${node.name}`} onClick={() => onOpen(node)}>
+      预览
+    </AntButton>
+  }
+  return <>
+    <AntButton size="small" icon={<Eye size={13} />} aria-label={`快速预览节点：${node.name}`} onClick={() => setOpen(true)}>
+      预览
+    </AntButton>
+    <NodeQuickDrawer node={node} listSearch={listSearch} open={open} onClose={() => setOpen(false)} />
   </>
 }

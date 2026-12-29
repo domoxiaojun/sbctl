@@ -1,4 +1,3 @@
-// Package sbctl implements the controller and the restricted node agent.
 package sbctl
 
 import (
@@ -8,18 +7,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
-	"os"
-	"path/filepath"
 	"runtime"
-	"strconv"
-	"strings"
 	"time"
 	_ "time/tzdata"
 	"unicode/utf8"
-
-	"golang.org/x/sys/unix"
 )
 
 type M = map[string]any
@@ -174,179 +166,4 @@ func object(data []byte) M {
 		fail("INVALID_JSON", "需要 JSON 对象")
 	}
 	return m
-}
-func read(path string) []byte { return readLimited(path, MaxDocument) }
-
-func readLimited(path string, limit int) []byte {
-	f, e := os.Open(path)
-	check(e)
-	defer f.Close()
-	b, e := io.ReadAll(io.LimitReader(f, int64(limit)+1))
-	check(e)
-	if len(b) > limit {
-		fail("INPUT_TOO_LARGE", "文件超过大小限制", 413)
-	}
-	return b
-}
-func atomicWriteNoDirSync(path string, data []byte, mode os.FileMode) {
-	dir := filepath.Dir(path)
-	check(os.MkdirAll(dir, 0755))
-	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".")
-	check(err)
-	defer os.Remove(f.Name())
-	defer f.Close()
-	check(f.Chmod(mode))
-	_, err = f.Write(data)
-	check(err)
-	check(f.Sync())
-	check(f.Close())
-	check(os.Rename(f.Name(), path))
-}
-func syncDir(dir string) {
-	d, err := os.Open(dir)
-	check(err)
-	defer d.Close()
-	check(d.Sync())
-}
-func atomicWrite(path string, data []byte, mode os.FileMode) {
-	atomicWriteNoDirSync(path, data, mode)
-	syncDir(filepath.Dir(path))
-}
-func fileLock(path string, timeout time.Duration) func() {
-	check(os.MkdirAll(filepath.Dir(path), 0755))
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-	check(e)
-	deadline := time.Now().Add(timeout)
-	for {
-		e = unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB)
-		if e == nil {
-			break
-		}
-		if !errors.Is(e, unix.EWOULDBLOCK) || time.Now().After(deadline) {
-			f.Close()
-			fail("LOCK_BUSY", "操作正在进行，请稍后重试", 503)
-		}
-		time.Sleep(25 * time.Millisecond)
-	}
-	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
-}
-func exists(path string) bool {
-	_, e := os.Stat(path)
-	if e != nil && !os.IsNotExist(e) {
-		check(e)
-	}
-	return e == nil
-}
-func str(v any) string {
-	switch s := v.(type) {
-	case nil:
-		return ""
-	case string:
-		return s
-	case []byte:
-		return string(s)
-	case int64:
-		return strconv.FormatInt(s, 10)
-	case int:
-		return strconv.Itoa(s)
-	case json.Number:
-		return s.String()
-	case bool:
-		return strconv.FormatBool(s)
-	default:
-		return fmt.Sprint(v)
-	}
-}
-func integer(v any) int64 {
-	if v == nil {
-		return 0
-	}
-	switch n := v.(type) {
-	case int:
-		return int64(n)
-	case int64:
-		return n
-	case json.Number:
-		r, e := n.Int64()
-		check(e)
-		return r
-	}
-	r, e := strconv.ParseInt(str(v), 10, 64)
-	check(e)
-	return r
-}
-func boolean(v any) bool { b, _ := v.(bool); return b }
-func mapping(v any) M {
-	m, _ := v.(map[string]any)
-	if m == nil {
-		return M{}
-	}
-	return m
-}
-func array(v any) []any {
-	if v == nil {
-		return []any{}
-	}
-	if a, ok := v.([]any); ok {
-		return a
-	}
-	var a []any
-	decodeTrusted(canonical(v), &a)
-	return a
-}
-func stringsOf(v any) []string {
-	r := []string{}
-	for _, s := range array(v) {
-		r = append(r, str(s))
-	}
-	return r
-}
-func pick(m M, keys ...string) M {
-	r := M{}
-	for _, k := range keys {
-		r[k] = m[k]
-	}
-	return r
-}
-func merge(a M, b M) M {
-	for k, v := range b {
-		a[k] = v
-	}
-	return a
-}
-func without(m M, keys ...string) M {
-	r := M{}
-	for k, v := range m {
-		r[k] = v
-	}
-	for _, k := range keys {
-		delete(r, k)
-	}
-	return r
-}
-func contains(a []string, s string) bool {
-	for _, v := range a {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-func counter(v any) int64 {
-	s := str(v)
-	if s == "" || strings.Trim(s, "0123456789") != "" {
-		fail("COUNTER_INVALID", "流量计数无效")
-	}
-	n, e := strconv.ParseInt(s, 10, 64)
-	if e != nil || n < 0 {
-		fail("COUNTER_INVALID", "流量计数超出范围")
-	}
-	return n
-}
-func stamp(s string) time.Time {
-	t, e := time.Parse(time.RFC3339Nano, s)
-	if e != nil {
-		fail("SNAPSHOT_TIME", "时间格式无效")
-	}
-	return t
 }

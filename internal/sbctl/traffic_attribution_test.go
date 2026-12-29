@@ -96,7 +96,15 @@ func TestManagedTrafficPrivateDateLedgerAndCumulative(t *testing.T) {
 	if r["upload_bytes"] != "30" || r["download_bytes"] != "60" || a["attribution_incomplete"] != true {
 		t.Fatal(a)
 	}
-	a, r = rows(url.Values{"node": {"node_hk"}, "from": {end.Format(time.DateOnly)}, "to": {next}})
+	a, r = rows(url.Values{"node": {"node_hk"}, "from": {end.Format(time.DateOnly)}, "to": {next}, "breakdown": {"1"}, "user": {"usr_sample"}})
+	detail := mapping(a["breakdown"])
+	if len(detail["links"].([]M)) != 1 || detail["links"].([]M)[0]["upload_bytes"] != "230" || detail["unassigned_upload_bytes"] != "185" || len(detail["daily"].([]M)) != 2 || detail["daily"].([]M)[0]["upload_bytes"] != "15" {
+		t.Fatal(detail)
+	}
+	other := view.ManagedUserTraffic(url.Values{"user": {"usr_other"}, "breakdown": {"1"}})
+	if len(mapping(other["breakdown"])["links"].([]M)) != 0 {
+		t.Fatal(other)
+	}
 	if r["upload_bytes"] != "230" || r["download_bytes"] != "460" {
 		t.Fatal("a fully selected cross-day interval must be counted exactly once", a)
 	}

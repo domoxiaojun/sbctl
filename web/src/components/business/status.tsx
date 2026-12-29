@@ -1,4 +1,4 @@
-import { AlertCircle, CheckCircle2, Circle, Clock3, Radio, Unplug } from 'lucide-react'
+import { AlertCircle, Radio } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { cn } from '@/lib/utils'
 import type { Quality } from '@/api/types'
@@ -7,8 +7,11 @@ export function StatusBadge({ status }: { status: string }) {
   const good = ['online', 'active', 'completed', 'verified', 'published', 'resolved', 'ok'].includes(status)
   const bad = ['offline', 'failed', 'unreachable', 'revoke_blocked', 'expired', 'error'].includes(status)
   const quiet = ['disabled', 'revoked', 'acknowledged', 'paused', 'udp_skipped'].includes(status)
-  const Icon = good ? CheckCircle2 : bad ? Unplug : quiet ? Circle : Clock3
-  return <Badge variant="outline" className={cn('status-badge h-6 rounded-md px-2 gap-1.5 font-normal', good ? 'border-success/20 bg-success/5 text-success' : bad ? 'border-destructive/20 bg-destructive/5 text-destructive' : quiet ? 'border-border bg-muted text-muted-foreground' : 'border-warning/20 bg-warning/5 text-warning')}><Icon size={12} />{labels[status] ?? status}</Badge>
+  const pulse = ['online', 'running', 'provisioning', 'pending'].includes(status)
+  return <Badge variant="outline" className={cn('status-badge h-6 px-2.5 font-medium', good ? 'border-success/25 bg-success/10 text-success' : bad ? 'border-destructive/25 bg-destructive/10 text-destructive' : quiet ? 'border-border bg-muted/80 text-muted-foreground' : 'border-warning/25 bg-warning/10 text-warning')}>
+    <span className="status-dot" data-pulse={pulse || undefined} aria-hidden="true" />
+    {labels[status] ?? status}
+  </Badge>
 }
 export function DataFreshness({ quality, compact = false }: { quality: Quality; compact?: boolean }) {
   return <div className="flex flex-wrap items-center gap-2 text-xs">

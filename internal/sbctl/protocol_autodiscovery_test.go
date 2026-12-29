@@ -47,7 +47,7 @@ func TestConfigSyncAutoPopulatesAndRefreshesProtocolCatalog(t *testing.T) {
 		item := mapping(raw)
 		if str(item["tag"]) == "discovered-vmess" {
 			foundUpdated = true
-			if str(item["protocol"]) != "vmess" || integer(item["port"]) != 19443 || boolean(item["managed"]) {
+			if str(item["protocol"]) != "vmess" || integer(item["port"]) != 19443 || !boolean(item["managed"]) {
 				t.Fatalf("unexpected discovered item metadata: %#v", item)
 			}
 		}
@@ -70,11 +70,71 @@ func TestConfigSyncAutoPopulatesAndRefreshesProtocolCatalog(t *testing.T) {
 	}
 }
 
-func TestProtocolJoinSubscriptionAutoReconcilesGroupUsers(t *testing.T) {
+func TestNewProtocolInheritsPublicAddressAndFollowsGroup(t *testing.T) {
+	t.Parallel()
+	c, w, _, user := syncFixture(t)
+	w.SyncProtocolCatalogs()
+	cfg := c.NodeConfig("node_hk")
+	draft := draftFor(c)
+	draft.PublicHost = "ignored.example.test"
+	change := ProtocolChange{Action: "create", Tag: "new-tls", SourceTag: "anytls-in", BaseHash: str(mapping(cfg["protocol_catalog"])["hash"]), Listen: "::", Port: 19447, Username: "local_test", Password: token(24)}
+	input := NodeJobInput{Kind: "protocol_change", Draft: draft, ExpectedVersion: integer(cfg["version"]), Change: &change}
+	job := c.SubmitNodeJob("admin", "create-follow-inbound", input)
+	if again := c.SubmitNodeJob("admin", "create-follow-inbound", input); again["job_id"] != job["job_id"] {
+		t.Fatal("retry submitted another job")
+	}
+	w.NodeStep()
+	if result := c.NodeJob(str(job["job_id"])); result["state"] != "completed" {
+		t.Fatalf("create failed: %v %v", result["error_code"], result["message"])
+	}
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		for _, ep := range decodeEndpoints(d.Value("SELECT endpoints_json FROM nodes WHERE id='node_hk'")) {
+			if ep.Tag != "new-tls" {
+				continue
+			}
+			if ep.Server != "example.test" || d.One("SELECT 1 FROM credentials WHERE user_id=? AND inbound_id=? AND revoked=0", user, ep.InboundID) == nil {
+				t.Fatal("default address or group grant missing")
+			}
+			return
+		}
+		t.Fatal("created endpoint missing")
+	})
+}
+
+func TestReenabledInboundFollowsExistingGrants(t *testing.T) {
+	t.Parallel()
+	c, w, bridge, user := syncFixture(t)
+	// The shared fixture uses 443 for both protocols. Restored entries need
+	// their own port, just like newly created entries.
+	writeManual(bridge, func(cfg M) { findInbound(cfg, "anytls-in")["listen_port"] = 19446 }, true)
+	w.SyncConfigSnapshots()
+	w.SyncProtocolCatalogs()
+	for _, action := range []string{"disable", "enable"} {
+		cfg := c.NodeConfig("node_hk")
+		draft := draftFor(c)
+		draft.ConfigDir = "/etc/sing-box"
+		job := c.SubmitNodeJob("admin", "reopen-inbound-"+action, NodeJobInput{Kind: "protocol_change", Draft: draft, ExpectedVersion: integer(cfg["version"]), Change: &ProtocolChange{Action: action, Tag: "anytls-in", BaseHash: str(mapping(cfg["protocol_catalog"])["hash"])}})
+		if action == "disable" {
+			w.Step()
+		}
+		w.NodeStep()
+		if result := c.NodeJob(str(job["job_id"])); result["state"] != "completed" {
+			t.Fatalf("%s failed: %v %v", action, result["error_code"], result["message"])
+		}
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			granted := d.One("SELECT 1 FROM credentials WHERE user_id=? AND protocol='anytls' AND revoked=0", user) != nil
+			if granted != (action == "enable") {
+				t.Fatalf("unexpected credential state after %s", action)
+			}
+		})
+	}
+}
+
+func TestDiscoveredProtocolPreservesExistingGrants(t *testing.T) {
 	t.Parallel()
 	c, w, b, userID := syncFixture(t)
 
-	// Add an unmanaged VMess inbound directly to node config + template, then sync catalog.
+	// An existing local listener must not expand an earlier group grant.
 	newInbound := M{
 		"type":        "vmess",
 		"tag":         "vmess-join-in",
@@ -83,47 +143,46 @@ func TestProtocolJoinSubscriptionAutoReconcilesGroupUsers(t *testing.T) {
 		"users":       []any{M{"name": "local_seed", "uuid": "22222222-3333-4444-5555-666666666666", "alterId": 0}},
 	}
 	writeManual(b, func(doc M) {
-		doc["inbounds"] = append(array(doc["inbounds"]), newInbound)
+		doc["inbounds"] = append(array(doc["inbounds"]), newInbound, M{"type": "vmess", "tag": "A.本地-vmess", "listen": "::", "listen_port": 24444, "users": []any{}})
 	}, true)
-	tpl := object(read(b.a.Settings.TemplateFile))
-	tpl["inbounds"] = append(array(tpl["inbounds"]), newInbound)
-	rawTpl := append(canonical(tpl), '\n')
-	atomicWrite(b.a.Settings.TemplateFile, rawTpl, 0600)
-	b.a.Settings.TemplateHash = hash(rawTpl)
 	w.SyncConfigSnapshots()
 	w.SyncProtocolCatalogs()
-
-	cfg := c.NodeConfig("node_hk")
-	baseHash := str(mapping(cfg["protocol_catalog"])["hash"])
-	version := integer(cfg["version"])
-	var draft NodeDraft
-	decode(canonical(cfg["draft"]), &draft)
-
-	// Join the discovered inbound to user subscriptions via protocol_change (edit with subscription_host).
-	change := ProtocolChange{
-		Action:     "edit",
-		BaseHash:   baseHash,
-		Tag:        "vmess-join-in",
-		Listen:     "::",
-		Port:       24443,
-		PublicHost: "hk.example.test",
-	}
-	c.SubmitNodeJob("admin", "join-sub-auto-reconcile", NodeJobInput{
-		Kind:            "protocol_change",
-		Draft:           draft,
-		ExpectedVersion: version,
-		Change:          &change,
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if len(b.a.Settings.Endpoints) != 4 || digest(decodeEndpoints(d.Value("SELECT endpoints_json FROM nodes WHERE id='node_hk'"))) != digest(normalizeEndpoints(b.a.Settings.Endpoints)) {
+			t.Fatal("probe binding order differs from Agent")
+		}
 	})
-	for w.NodeStep() || w.Step() {
+	var iid string
+	for _, ep := range b.a.Settings.Endpoints {
+		if ep.Tag == "vmess-join-in" {
+			iid = ep.InboundID
+		}
 	}
-
-	// Verify active group user automatically received a credential for the new inbound without manual reconcile.
+	if iid == "" {
+		t.Fatal("not discovered")
+	}
+	c.ReconcileNodeGrants("admin", "reconcile-after-discovery", "node_hk", NodeReconcileInput{})
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		_, wanted, _ := resolveUserSavedTargets(d, userID, false)
+		if wanted["node_hk"][iid].Tag != "" || d.One("SELECT 1 FROM credentials WHERE user_id=? AND inbound_id=?", userID, iid) != nil {
+			t.Fatal("discovery changed prior permissions")
+		}
+	})
+	c.UpdateInboundUsers("admin", "direct-discovery-grant", "node_hk", iid, UpdateInboundUsersInput{AddUserIDs: []string{userID}})
+	for w.Step() {
+	}
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		_, wanted, _ := resolveUserSavedTargets(d, userID, false)
+		if wanted["node_hk"][iid].Tag == "" {
+			t.Fatal("explicit grant not retained")
+		}
+	})
 	var credCount int64
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		credCount = integer(d.Value("SELECT count(*) FROM credentials WHERE user_id=? AND node_id='node_hk' AND protocol='vmess' AND revoked=0", userID))
 	})
 	if credCount != 1 {
-		t.Fatalf("expected active group user to automatically receive vmess credential after join-subscription, got %d", credCount)
+		t.Fatalf("expected exactly one VMess credential after explicit grant, got %d", credCount)
 	}
 	// Verify the generated node config on disk includes the managed user credential.
 	liveCfg := object(read(filepath.Join(b.a.Settings.ConfigDir, "config.json")))
@@ -136,6 +195,9 @@ func TestProtocolJoinSubscriptionAutoReconcilesGroupUsers(t *testing.T) {
 		if str(mapping(rawUser)["name"]) == userID {
 			foundUser = true
 		}
+	}
+	if len(array(vmessIn["users"])) != 2 || str(mapping(array(vmessIn["users"])[0])["name"]) != "local_seed" {
+		t.Fatal("local account lost")
 	}
 	if !foundUser {
 		t.Fatalf("expected user %s provisioned into vmess-join-in users: %#v", userID, vmessIn["users"])

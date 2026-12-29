@@ -3,7 +3,7 @@ import { totalBytes } from './format'
 import { analysisSearch, dimensions, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
 
 export type TrafficFilters = AnalysisSearch & {
- q?: string; node?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
+ q?: string; node?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string; managed_user?: string;
  from?: string; to?: string; scope?: 'inbounds' | 'local' | 'outbounds'; sort?: 'name' | 'bytes' | 'created'; granularity?: 'hour' | 'month';
  traffic_view?: TrafficView
 }
@@ -21,7 +21,7 @@ export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
  return {
   ...analysisSearch(raw),
   traffic_view: trafficViews.find(({ value }) => value === raw.traffic_view)?.value,
-  local_user: text('local_user'),
+  local_user: text('local_user'), managed_user: text('managed_user'),
   outbound: text('outbound'),
   node: text('node'),
   protocol: text('protocol'),
@@ -68,7 +68,7 @@ export function presetDates(preset: string, now = Date.now()) {
  const today = calendarDate(now)
  if (preset === 'all') return { from: '', to: '' }
  if (preset === 'month') return { from: today.slice(0, 7) + '-01', to: today }
- const days = preset === 'week' ? 6 : preset === 'yesterday' ? 1 : 0
+ const days = preset === 'last30' ? 29 : preset === 'week' ? 6 : preset === 'yesterday' ? 1 : 0
  return { from: calendarDate(now - days * 86400_000), to: preset === 'yesterday' ? calendarDate(now - 86400_000) : today }
 }
 export function dateError(from?: string, to?: string) {

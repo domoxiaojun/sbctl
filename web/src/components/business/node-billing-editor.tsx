@@ -1,3 +1,4 @@
+import { IPHint } from '@/components/business/ip-location'
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Collapse } from 'antd'
@@ -54,6 +55,7 @@ export function Field({
         placeholder={placeholder}
         autoComplete="off"
       />
+      {/(?:address|ipv4|ipv6|public-host)$/.test(name) && <IPHint value={value} />}
       {hint && <p className="text-xs text-muted-foreground leading-5">{hint}</p>}
     </div>
   )

@@ -1,10 +1,9 @@
 import { Alert, Button as AntButton } from 'antd'
 import { ArrowUpDown, ChevronLeft, ChevronRight, RefreshCw, Search, X } from 'lucide-react'
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { api } from '@/api/client'
-import type { Filters } from '@/api/types'
+import type { Filters, Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
@@ -47,19 +46,36 @@ const defaultRegionLabels: Record<string, string> = {
   ca: '加拿大',
 }
 
+const regionDisplayNames = typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function'
+  ? new Intl.DisplayNames(['zh-CN'], { type: 'region' })
+  : null
+
+function resolveRegionLabel(code: string): string {
+  const lower = code.toLowerCase()
+  if (defaultRegionLabels[lower]) return defaultRegionLabels[lower]
+  if (/^[a-z]{2}$/i.test(code) && regionDisplayNames) {
+    try {
+      const resolved = regionDisplayNames.of(code.toUpperCase())
+      if (resolved && resolved !== code.toUpperCase()) return resolved
+    } catch { /* fallback */ }
+  }
+  return code
+}
+
 function RegionFilterSelect({ value, onChange, extraOptions }: { value: string; onChange: (region: string) => void; extraOptions?: { value: string; label: string }[] }) {
-  const overview = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
+  // Reuse cached overview regions if already fetched; never fire a heavy /overview request just for filter labels.
+  const overview = useQuery<Schema['Overview']>({ queryKey: ['overview'], queryFn: skipToken, enabled: false })
   const map = new Map<string, string>([['sg', '新加坡'], ['jp', '日本'], ['hk', '中国香港'], ['us', '美国'], ['de', '德国']])
   for (const r of overview.data?.regions ?? []) {
     if (!r.id) continue
-    map.set(r.id, (r.name && r.name !== r.id ? r.name : defaultRegionLabels[r.id]) ?? r.id)
+    map.set(r.id, (r.name && r.name !== r.id ? r.name : resolveRegionLabel(r.id)))
   }
   for (const item of extraOptions ?? []) {
     if (!item.value) continue
-    map.set(item.value, (item.label && item.label !== item.value ? item.label : defaultRegionLabels[item.value]) ?? item.value)
+    map.set(item.value, (item.label && item.label !== item.value ? item.label : resolveRegionLabel(item.value)))
   }
   if (value && value !== 'all' && !map.has(value)) {
-    map.set(value, defaultRegionLabels[value] ?? value)
+    map.set(value, resolveRegionLabel(value))
   }
   const options = [{ value: 'all', label: '全部地区' }, ...[...map.entries()].map(([code, label]) => ({ value: code, label }))]
   return <FilterSelect label="筛选地区" value={value} onChange={onChange} options={options} />
