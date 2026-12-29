@@ -111,6 +111,9 @@ func reconcileNodeUsers(d *DB, c *Control, actor, nodeID, reason string) ([]stri
 			userWanted[uid][iid] = ep
 		}
 	}
+	for _, r := range d.Rows("SELECT user_id,inbound_id FROM inbound_grant_exclusions WHERE node_id=?", nodeID) {
+		delete(userWanted[str(r["user_id"])], str(r["inbound_id"]))
+	}
 	orderedUIDs := make([]string, 0, len(userWanted))
 	for uid := range userWanted {
 		orderedUIDs = append(orderedUIDs, uid)

@@ -45,7 +45,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
   const [overrideKeys, setOverrideKeys] = useState<Schema['ProtocolKeygenResult'] | null>(null)
   const [templateName, setTemplateName] = useState('')
   const [selectedTemplateJson, setSelectedTemplateJson] = useState<string | null>(null)
-  const [joinSub, setJoinSub] = useState(false)
+  const [joinSub, setJoinSub] = useState(!!defaultSubHost)
   const [subHost, setSubHost] = useState(defaultSubHost)
   const [pushed, setPushed] = useState(false)
   const [pushKey] = useState(() => crypto.randomUUID())
@@ -451,8 +451,8 @@ export function ProtocolEditor({ config, item, action, stale, initialJoinSubscri
   const [sourceTag, setSourceTag] = useState(item?.tag ?? sources[0]?.tag ?? ''), [tag, setTag] = useState(action === 'create' ? suggestedTag : item!.tag), [listen, setListen] = useState(item?.listen || '::'), [port, setPort] = useState(action === 'create' ? suggestedPort : (item?.port ?? 0))
   const [targetHost, setTargetHost] = useState(item?.target_host ?? ''), [targetPort, setTargetPort] = useState(item?.target_port ?? 443), [username, setUsername] = useState('local_user'), [password, setPassword] = useState(''), [uuid, setUUID] = useState<string>(() => crypto.randomUUID()), [show, setShow] = useState(false), [submitted, setSubmitted] = useState(false)
   const defaultSubHost = config.draft.public_host || config.draft.public_ipv4 || config.draft.connection.address || ''
-  const [joinSubscription, setJoinSubscription] = useState(!!item?.managed || initialJoinSubscription)
-  const [subscriptionHost, setSubscriptionHost] = useState(() => (initialJoinSubscription && !item?.managed ? defaultSubHost : ''))
+  const [joinSubscription, setJoinSubscription] = useState(action === 'create' ? !!defaultSubHost : (!!item?.managed || initialJoinSubscription))
+  const [subscriptionHost, setSubscriptionHost] = useState(() => (!item?.managed && (action === 'create' || initialJoinSubscription) ? defaultSubHost : ''))
   const [serverName, setServerName] = useState('')
   const [key] = useState(() => crypto.randomUUID()), { submit, busy } = useNodeCommand(config.draft.id)
   const source = sources.find(i => i.tag === sourceTag), protocol = action === 'create' ? source?.protocol : item?.protocol

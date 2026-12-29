@@ -159,7 +159,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         users: [{ name: 'local_user', password: randomPassword(24) }],
         tls: buildTlsObject(['h3']),
       }
-      notes.push(params.tlsMode === 'acme' ? acmeHint : '请确认证书与私钥路径已只读挂载到 sing-box 容器内；重启后主控自动发现，点「加入订阅」即可分发给用户。')
+      notes.push(params.tlsMode === 'acme' ? acmeHint : '请确认证书与私钥路径已只读挂载到 sing-box 容器内；重启后主控自动发现并纳入托管，即可直接分发给用户。')
       break
     }
     case 'tuic': {

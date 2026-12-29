@@ -29,34 +29,24 @@ test('新增协议支持从零生成 VLESS Reality 与 SS2022 入站 JSON 片段
   await expect(dialog).toHaveCount(0)
 })
 
-test('未托管本地协议支持批量加入订阅托管', async ({ page }) => {
+test('协议入口默认自动纳入托管，不再显示手动或批量加入订阅', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/nodes/sg-01?node_view=config')
 
   await page.getByRole('button', { name: '读取协议配置' }).click()
-  // Create a local unmanaged protocol entry first (leave join-subscription unchecked).
+  await expect(page.getByText(/批量加入订阅|尚未加入订阅托管/)).toHaveCount(0)
+
   await page.getByRole('button', { name: '新增协议入口' }).click()
   const editor = page.getByRole('dialog')
-  await editor.getByLabel('入口标签').fill('local-anytls-2')
+  await editor.getByLabel('入口标签').fill('auto-managed-anytls')
   await editor.getByLabel('监听端口').fill('15443')
   await editor.getByRole('button', { name: '生成随机密码' }).click()
   await editor.getByRole('button', { name: '确认新增' }).click()
   await expect(editor).toContainText('协议新增任务已提交')
   await editor.getByRole('button', { name: '关闭', exact: true }).last().click()
 
-  // Unmanaged banner & batch join button should now appear.
-  await expect(page.getByText('检测到 1 个本地代理协议尚未加入订阅托管')).toBeVisible()
-  await page.getByRole('button', { name: /批量加入订阅/ }).first().click()
-
-  const modal = page.getByRole('dialog')
-  await expect(modal).toContainText('批量加入订阅托管')
-  await expect(modal).toContainText('local-anytls-2')
-  await modal.getByLabel('订阅连接地址（域名或公网 IP）').fill('sg-01.example.invalid')
-  await modal.getByRole('button', { name: /一键纳管所选/ }).click()
-
-  await expect(modal).toContainText('已加入订阅托管')
-  await modal.getByRole('button', { name: '完成并关闭' }).click()
-  await expect(page.locator('tbody tr', { hasText: 'local-anytls-2' })).toContainText('已加入订阅')
+  await expect(page.getByText(/批量加入订阅|尚未加入订阅托管/)).toHaveCount(0)
+  await expect(page.locator('tbody tr', { hasText: 'auto-managed-anytls' }).getByRole('button', { name: /管理用户/ })).toBeVisible()
 })
 
 test('用户详情支持单节点分享扫码与单协议快捷移除', async ({ page }) => {

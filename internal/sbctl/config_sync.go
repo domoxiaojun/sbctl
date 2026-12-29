@@ -126,7 +126,8 @@ func (w *Worker) backgroundTransport() Transport {
 
 func (w *Worker) refreshNodeCatalog(id string, link NodeConnection) {
 	_ = Attempt(func() {
-		raw := w.backgroundTransport().Call(link, M{"action": "protocols"}, false)
+		body, discovery := w.Control.protocolRequest(id)
+		raw := w.backgroundTransport().Call(link, body, false)
 		if str(raw["node_id"]) != id {
 			return
 		}
@@ -140,6 +141,7 @@ func (w *Worker) refreshNodeCatalog(id string, link NodeConnection) {
 				return
 			}
 			d.Exec("INSERT INTO node_catalog(node_id,catalog_json,checked_at) VALUES (?,?,?) ON CONFLICT(node_id) DO UPDATE SET catalog_json=excluded.catalog_json,checked_at=excluded.checked_at", id, string(canonical(typed)), now())
+			discovery.commit(d, &typed)
 		})
 	})
 }

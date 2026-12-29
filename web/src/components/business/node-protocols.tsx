@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Alert, Button as AntButton, Popconfirm } from 'antd'
-import { Activity, CheckCircle2, ChevronDown, ChevronRight, Layers, LoaderCircle, Plus, RefreshCw, Search, Sparkles, UserMinus, UserPlus, Users } from 'lucide-react'
+import { Button as AntButton, Popconfirm } from 'antd'
+import { Activity, CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, Sparkles, UserMinus, UserPlus, Users } from 'lucide-react'
 import type { Node, Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
@@ -15,7 +15,6 @@ import { toast } from '@/lib/toast'
 import { InboundUsersModal } from './inbound-users-modal'
 import { InboundUpgradeModal } from './inbound-upgrade-modal'
 import { ProtocolEditor } from './protocol-editor'
-import { BatchJoinProtocolsModal } from './batch-join-protocols-modal'
 import { EndpointLatencyBadge } from './latency-badge'
 
 type Item = Schema['ProtocolItem']
@@ -25,10 +24,9 @@ export function NodeProtocols({ node }: { node: Node }) {
   const client = useQueryClient()
   const [q, setQ] = useState(''), [protocol, setProtocol] = useState('all'), [selectedPage, setPage] = useState(1), [key, setKey] = useState(() => crypto.randomUUID())
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item; initialJoinSubscription?: boolean } | null>(null)
+  const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item } | null>(null)
   const [usersModalItem, setUsersModalItem] = useState<Item | null>(null)
   const [upgradeModalKey, setUpgradeModalKey] = useState<string | null>(null)
-  const [batchJoinOpen, setBatchJoinOpen] = useState(false)
   const config = useQuery({ queryKey: ['node-config', node.id], queryFn: ({ signal }) => api.nodeConfig(node.id, signal) }), { submit, job, busy, unreadId } = useNodeCommand(node.id)
   const probeMutation = useMutation({
     mutationFn: () => api.probeNodeEndpoints(node.id, crypto.randomUUID()),
@@ -77,20 +75,28 @@ export function NodeProtocols({ node }: { node: Node }) {
   const selected = rows.find(i => itemKey(i) === selectedId) ?? null
   const toggleSelected = (i: Item) => setSelectedId(prev => prev === itemKey(i) ? null : itemKey(i))
   const status = (i: Item) => i.retirement ? '正在下线清理' : i.enabled ? '已启用' : '已停用'
-  const begin = (action: Schema['ProtocolChange']['action'], item?: Item, initialJoinSubscription = false) => {
-    if (!config.error && config.data?.protocol_catalog) setEditor({ config: config.data, action, item, initialJoinSubscription })
+  const begin = (action: Schema['ProtocolChange']['action'], item?: Item) => {
+    if (!config.error && config.data?.protocol_catalog) setEditor({ config: config.data, action, item })
   }
-  const canJoinSubscription = (i: Item) => i.enabled && !i.managed && !i.retirement &&
-    (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(i.protocol) ? i.tls : ['vmess', 'shadowsocks'].includes(i.protocol))
-  const canManageUsers = (i: Item) => !!catalog && i.enabled && i.managed && !!i.inbound_id && !i.retirement
+  const unavailable = (i: Item) => {
+    if (!catalog) return '等待协议清单同步'
+    if (!i.enabled || i.retirement) return status(i)
+    if (i.protocol === 'direct') return '转发入口不支持用户授权'
+    if (node.config_external_drift) return '节点配置尚未同步'
+    if (i.managed && i.inbound_id) return ''
+    if (['anytls', 'tuic', 'hysteria2'].includes(i.protocol) && !i.tls) return '协议需要启用 TLS'
+    if (!['anytls', 'tuic', 'trojan', 'hysteria2', 'vless', 'vmess', 'shadowsocks'].includes(i.protocol)) return '该协议不支持用户授权'
+    if (!config.data?.draft.public_host && !config.data?.draft.public_ipv4 && !config.data?.draft.public_ipv6) return '缺少节点公网地址'
+    if (i.protocol === 'shadowsocks') return '请检查多用户配置和 Agent 版本'
+    return '暂不可授权，请检查入口配置和 Agent 版本'
+  }
+  const canManageUsers = (i: Item) => !unavailable(i)
   const canUpgradeLocal = (i: Item) => !!catalog && i.enabled && !i.retirement && (
     (i.upgrade_capability && i.upgrade_capability !== 'none') ||
     (i.local_entries?.length ?? i.local_users?.length ?? 0) > 0
   )
   const localUpgradeCount = (i: Item) => i.local_entries?.length ?? i.local_users?.length ?? 0
   const upgradeModalItem = upgradeModalKey ? items.find(i => itemKey(i) === upgradeModalKey) ?? null : null
-  const joinableItems = catalog ? items.filter(canJoinSubscription) : []
-  const joinableCount = joinableItems.length
   const localUpgradeItems = catalog ? items.filter(i => canUpgradeLocal(i) && localUpgradeCount(i) > 0) : []
   const stale = !!editor && (!!config.error || editor.config.version !== config.data?.version ||
     editor.config.protocol_catalog?.hash !== catalog?.hash)
@@ -104,20 +110,20 @@ export function NodeProtocols({ node }: { node: Node }) {
     const managedCount = i.managed_users?.length ?? 0
     const localCount = i.local_users?.length ?? 0
     if (!catalog) return <span className="text-xs text-muted-foreground">—</span>
+    if (i.enabled && !i.retirement && !canManageUsers(i)) return <span className="text-xs text-muted-foreground">{localCount > 0 && <>本地 {localCount} · </>}{unavailable(i)}</span>
     if (managedCount === 0 && localCount === 0 && i.user_count === 0) return <span className="text-xs text-muted-foreground">0</span>
-    return <span className="text-xs numeric">{managedCount > 0 ? `订阅 ${managedCount}` : ''}{managedCount > 0 && localCount > 0 ? ' · ' : ''}{localCount > 0 ? `本地 ${localCount}` : ''}{managedCount === 0 && localCount === 0 ? `${i.user_count} 位` : ''}</span>
+    return <span className="text-xs numeric">{managedCount > 0 ? `面板 ${managedCount}` : ''}{managedCount > 0 && localCount > 0 ? ' · ' : ''}{localCount > 0 ? `本地 ${localCount}` : ''}{managedCount === 0 && localCount === 0 ? `${i.user_count} 位` : ''}</span>
   }
   const actions = (i: Item) => <div className="flex flex-wrap gap-2" onClick={e => e.stopPropagation()}>
     {canManageUsers(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}><UserPlus size={14} />管理用户{(i.managed_users?.length ?? 0) > 0 ? ` (${i.managed_users!.length})` : ''}</Button>}
     {canUpgradeLocal(i) && localUpgradeCount(i) > 0 && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(i))}><Sparkles size={14} />升级为用户级 ({localUpgradeCount(i)})</Button>}
-    {catalog && canJoinSubscription(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy} onClick={() => begin('edit', i, true)}>加入订阅</Button>}
     <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
     <Button variant="ghost" size="sm" className="text-destructive" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin('delete', i)}>删除</Button>
   </div>
   const columns: DisplayColumn<Item>[] = [
-    { id: 'tag', label: '入口标签', defaultSortDir: 'asc', sortValue: i => i.tag, render: i => <span className="inline-flex items-center gap-1.5">{selectedId === itemKey(i) ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}<code className="break-all">{i.tag}</code>{i.managed && <span className="protocol-tag">已加入订阅</span>}</span> },
+    { id: 'tag', label: '入口标签', defaultSortDir: 'asc', sortValue: i => i.tag, render: i => <span className="inline-flex items-center gap-1.5">{selectedId === itemKey(i) ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}<code className="break-all">{i.tag}</code></span> },
     { id: 'protocol', label: '协议', defaultSortDir: 'asc', sortValue: i => i.protocol, render: i => <span className="protocol-tag">{i.protocol.toUpperCase()}</span> },
     { id: 'port', label: '监听', defaultSortDir: 'asc', sortValue: i => i.port, render: i => <span className="numeric break-all">{i.listen && `${i.listen} : `}{i.port || '—'}</span> },
     { id: 'users', label: '关联用户', sortValue: i => (i.managed_users?.length ?? 0) + (i.local_users?.length ?? 0) || i.user_count, render: userSummary },
@@ -136,11 +142,6 @@ export function NodeProtocols({ node }: { node: Node }) {
           <Button variant={catalog ? 'outline' : 'default'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={16} className={busy ? 'animate-spin' : ''} />{unreadId ? '回执待核对' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
           <Button variant="outline" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={15} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
           <Button variant="outline" disabled={!config.data || busy || !current.some(i => i.managed)} onClick={() => submit.mutate({ key, input: { kind: 'verify_inbounds', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } }, { onSuccess: () => setKey(crypto.randomUUID()) })}>连通性检测</Button>
-          {catalog && joinableCount > 0 && (
-            <Button variant="secondary" disabled={!!config.error || busy} onClick={() => setBatchJoinOpen(true)}>
-              <Layers size={15} />批量加入订阅 ({joinableCount})
-            </Button>
-          )}
           <Button variant={catalog ? 'default' : 'outline'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={16} />新增协议入口</Button>
         </div>
       </div>
@@ -158,20 +159,7 @@ export function NodeProtocols({ node }: { node: Node }) {
           </AntButton>
         </div>
       )}
-      {catalog && joinableCount > 0 && (
-        <Alert
-          type="info"
-          showIcon
-          title={`检测到 ${joinableCount} 个本地代理协议尚未加入订阅托管`}
-          description="点击对应行的「加入订阅」或右侧「批量加入订阅」开启托管后，即可直接在此为该协议添加或移除用户并生成独立订阅密码。"
-          action={
-            <AntButton size="small" type="primary" disabled={!!config.error || busy} onClick={() => setBatchJoinOpen(true)}>
-              批量加入订阅 ({joinableCount})
-            </AntButton>
-          }
-        />
-      )}
-      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 最近延迟巡检 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 已托管入口可直接点「管理用户」增删授权用户，点击任意行展开详情。</p>}
+      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 最近延迟巡检 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 可授权入口会自动纳入托管，可直接点「管理用户」增删授权用户，点击任意行展开详情。</p>}
       {(submit.error || config.error) && <p role="alert" className="field-error">{submit.error?.message ?? config.error?.message}</p>}
       {protocolJob && <div role={protocolJob.state === 'failed' ? 'alert' : 'status'} className={`notice flex items-center gap-2 text-sm ${protocolJob.state === 'failed' ? 'notice-warning text-destructive' : ''}`}>
         {['queued', 'running'].includes(protocolJob.state) ? <LoaderCircle size={15} className="animate-spin shrink-0" /> : protocolJob.state === 'completed' ? <CheckCircle2 size={15} className="text-success shrink-0" /> : null}
@@ -192,7 +180,6 @@ export function NodeProtocols({ node }: { node: Node }) {
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-sm font-semibold">入口详情：<code>{selected.tag}</code></h3>
               <span className="protocol-tag">{selected.protocol.toUpperCase()}</span>
-              <span className="protocol-tag">{selected.managed ? '已加入订阅' : '仅本地配置'}</span>
               {selected.tls && <span className="protocol-tag">TLS</span>}
               {selected.method && <span className="protocol-tag">{selected.method}</span>}
               <EndpointLatencyBadge entry={matchProbe(selected)} checkedAt={node.endpoint_probe?.checked_at} />
@@ -205,7 +192,6 @@ export function NodeProtocols({ node }: { node: Node }) {
           </div>
           <div className="flex flex-wrap gap-2">
             {canManageUsers(selected) && <Button size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}><UserPlus size={14} />添加 / 管理用户</Button>}
-            {catalog && canJoinSubscription(selected) && <Button variant="secondary" size="sm" disabled={!!config.error || busy} onClick={() => begin('edit', selected, true)}>加入用户订阅</Button>}
             <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!selected.retirement} onClick={() => begin('edit', selected)}>编辑此入口</Button>
             <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!selected.retirement || selected.referenced} onClick={() => begin(selected.enabled ? 'disable' : 'enable', selected)}>{selected.enabled ? '停用' : '启用'}</Button>
             <Button variant="ghost" size="sm" onClick={() => setSelectedId(null)}>关闭详情</Button>
@@ -218,10 +204,6 @@ export function NodeProtocols({ node }: { node: Node }) {
               {canManageUsers(selected) ? (
                 <Button size="sm" variant="outline" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}>
                   <UserPlus size={13} />管理用户
-                </Button>
-              ) : catalog && canJoinSubscription(selected) ? (
-                <Button size="sm" variant="secondary" disabled={!!config.error || busy} onClick={() => begin('edit', selected, true)}>
-                  开启托管并分配用户
                 </Button>
               ) : (
                 <Link to="/users" search={{}} className="text-xs text-primary underline underline-offset-4">管理用户</Link>
@@ -249,7 +231,7 @@ export function NodeProtocols({ node }: { node: Node }) {
                   )}
                 </div>
               </li>)}
-            </ul> : <p className="text-xs text-muted-foreground">{selected.managed ? '暂无用户授权到此入口，点击右上角「管理用户」可直接勾选分配用户。' : '尚未加入用户订阅；点击「开启托管并分配用户」后即可直接向用户分发独立密码。'}</p>}
+            </ul> : <p className="text-xs text-muted-foreground">{unavailable(selected) || '暂无用户授权到此入口，点击右上角「管理用户」可直接勾选分配用户。'}</p>}
           </div>
           <div className="rounded-lg border bg-background p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -282,18 +264,9 @@ export function NodeProtocols({ node }: { node: Node }) {
       <Pagination data={{ page, page_size: 10, total: rows.length }} onChange={next => setPage(next.page ?? 1)} />
     </> : <p role="status" className="p-5 text-sm text-muted-foreground">{!known ? '等待节点同步后显示入口。' : !items.length ? '节点当前没有协议入口。' : '没有匹配的协议入口，请调整筛选条件。'}</p>}
     <div className="border-t px-5 py-3.5 text-xs text-muted-foreground">
-      支持基于现有模板新增或从零生成 AnyTLS、TUIC、VLESS、VMess、Trojan、Hysteria2、Shadowsocks 与转发入口；停用保留配置，删除保留历史流量。已加入订阅的协议：{node.protocols.join('、') || '暂无'}。
+      支持基于现有模板新增或从零生成 AnyTLS、TUIC、VLESS、VMess、Trojan、Hysteria2、Shadowsocks 与转发入口；停用保留配置，删除保留历史流量。可授权协议：{node.protocols.join('、') || '暂无'}。
     </div>
     {editor && <ProtocolEditor {...editor} stale={stale} onClose={() => setEditor(null)} />}
-    {batchJoinOpen && config.data && (
-      <BatchJoinProtocolsModal
-        node={node}
-        config={config.data}
-        items={joinableItems}
-        open={batchJoinOpen}
-        onClose={() => setBatchJoinOpen(false)}
-      />
-    )}
     {usersModalItem && (
       <InboundUsersModal
         key={`${node.id}:${usersModalItem.inbound_id ?? usersModalItem.tag}`}

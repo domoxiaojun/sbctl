@@ -6,6 +6,13 @@
 
 ## [Unreleased]
 
+## [0.27.1] - 2026-12-29
+
+### Changed
+- **协议入口默认自动发现并纳入订阅托管，移除手动与批量「加入订阅」步骤**：
+  - 后端新增 `protocol_discovery.go`（配合 Agent `discoverEndpoints`），节点配置同步及刷新协议清单时自动识别可授权本地入口并纳入托管，同时通过 `inbound_grant_exclusions` 保留已有整节点/分组用户的原访问范围。
+  - 前端 `NodeProtocols` 移除「批量加入订阅」、单行「加入订阅」按钮及「检测到 N 个本地代理协议尚未加入订阅托管」提示横幅，删除 `BatchJoinProtocolsModal`；`ProtocolEditor` 新建与从零生成直推协议在节点存在公网地址时默认勾选加入订阅托管。
+
 ## [0.27.0] - 2026-12-29
 
 ### Changed

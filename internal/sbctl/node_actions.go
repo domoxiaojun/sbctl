@@ -84,6 +84,10 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 		}
 	}
 	body := M{"action": "protocols"}
+	var discovery protocolDiscovery
+	if input.Kind == "protocols" {
+		body, discovery = c.protocolRequest(id)
+	}
 	if input.Kind == "protocol_change" {
 		body = M{"action": "protocol_change", "request_id": str(job["id"]), "change": input.Change}
 	}
@@ -141,6 +145,9 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			fail("LEASE_LOST", "任务已交给另一执行器恢复", 409)
 		}
 		d.Exec("INSERT INTO node_catalog(node_id,catalog_json,checked_at) VALUES (?,?,?) ON CONFLICT(node_id) DO UPDATE SET catalog_json=excluded.catalog_json,checked_at=excluded.checked_at", id, string(canonical(typed)), now())
+		if input.Kind == "protocols" {
+			discovery.commit(d, &typed)
+		}
 		if mutatingNodeJob(input.Kind) {
 			endpoints := decodeEndpoints(result["endpoints"])
 			if result["endpoints"] == nil || !hashRE.MatchString(str(result["template_hash"])) || !boolean(result["ready"]) {

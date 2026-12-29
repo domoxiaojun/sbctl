@@ -157,6 +157,7 @@ func resolveUserSavedTargets(d *DB, user string, strict bool) (map[string]M, map
 		fail("GRANT_EMPTY", "用户暂无可用节点组或直授节点")
 	}
 	nodeRows, wantedByNode, ordered := resolveSelectionTargets(d, groups, direct, strict)
+	omitDiscoveredGrants(d, user, wantedByNode)
 	filtered := make([]string, 0, len(ordered))
 	for _, id := range ordered {
 		if len(wantedByNode[id]) > 0 {
@@ -369,6 +370,7 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 			d.Exec("INSERT INTO grants VALUES (?,?)", user, g)
 		}
 		d.Exec("DELETE FROM user_inbound_grants WHERE user_id=?", user)
+		d.Exec("DELETE FROM inbound_grant_exclusions WHERE user_id=?", user)
 		for _, ep := range req.Endpoints {
 			d.Exec("INSERT INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", user, ep.NodeID, ep.InboundID)
 		}
@@ -481,6 +483,7 @@ func (c *Control) UpdateInboundUsers(actor, key, nodeID, inboundID string, req U
 				fail("USER_DISABLED", "用户已禁用，请先重新启用后再授权: "+str(u["display_name"]), 409)
 			}
 			// Record direct grant unless already covered by a whole-node wildcard.
+			d.Exec("DELETE FROM inbound_grant_exclusions WHERE user_id=? AND node_id=? AND inbound_id=?", uid, nodeID, inboundID)
 			if d.One("SELECT 1 FROM user_inbound_grants WHERE user_id=? AND node_id=? AND inbound_id='*'", uid, nodeID) == nil {
 				d.Exec("INSERT OR IGNORE INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", uid, nodeID, inboundID)
 			}
@@ -513,6 +516,7 @@ func (c *Control) UpdateInboundUsers(actor, key, nodeID, inboundID string, req U
 					directToExpand = append(directToExpand, EndpointGrant{NodeID: nodeID, InboundID: "*"})
 				}
 				_, expandedWanted, _ := resolveSelectionTargets(d, groupIDsToExpand, directToExpand, false)
+				omitDiscoveredGrants(d, uid, expandedWanted)
 				for nid, eps := range expandedWanted {
 					for iid := range eps {
 						if nid == nodeID && iid == inboundID {

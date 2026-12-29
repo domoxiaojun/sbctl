@@ -24,6 +24,28 @@ func (b *configBridge) Call(_ NodeConnection, body M, _ bool) M {
 	switch body["action"] {
 	case "protocols":
 		config, _ := currentConfig(b.a.Settings)
+		if plan := mapping(body["discovery"]); len(plan) > 0 {
+			if plan["semantic_hash"] != digest(config) || plan["template_hash"] != b.a.Settings.TemplateHash {
+				fail("CONFIG_CHANGED", "stale inventory", 409)
+			}
+			var tags []string
+			decode(canonical(plan["tags"]), &tags)
+			for _, tag := range tags {
+				in := findInbound(config, tag)
+				if !isGrantableInbound(in) {
+					continue
+				}
+				ep := Endpoint{Tag: tag, Server: str(plan["server"]), InboundID: inboundIdentity(b.a.Settings, protocolState(b.a.Settings), in)}
+				populateEndpointFromInbound(&ep, in, false)
+				if _, ok := credentialEndpoint(b.a.Settings.Endpoints, Credential{Protocol: ep.Protocol, InboundID: ep.InboundID}); !ok {
+					b.a.Settings.Endpoints = append(b.a.Settings.Endpoints, ep)
+				}
+			}
+			b.e.s = b.a.Settings
+			data, err := toml.Marshal(b.a.Settings)
+			check(err)
+			atomicWrite(b.settingsPath, data, 0600)
+		}
 		return object(canonical(catalogFor(b.a.Settings, config, protocolState(b.a.Settings))))
 	case "verify_inbounds":
 		_, raw := currentConfig(b.a.Settings)

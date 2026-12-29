@@ -191,6 +191,7 @@ func (c *Control) SaveGroup(actor, key string, req SaveGroupInput) M {
 				if node == nil {
 					continue
 				}
+				d.Exec("DELETE FROM inbound_grant_exclusions WHERE node_id=? AND user_id=?", nid, uid)
 				assigned := map[string]bool{}
 				for _, row := range d.Rows("SELECT inbound_id FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", uid, nid) {
 					assigned[str(row["inbound_id"])] = true
