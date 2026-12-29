@@ -328,7 +328,7 @@ test('首次采样时总览、节点和分钟报表保留连接数，账期显�
   await expect(card).toContainText('活跃连接 2')
   await expect(card).not.toContainText('0 B/s')
   await page.goto(`/nodes/${node.id}`)
-  await expect(page.getByText('等待下一次速率采样', { exact: true })).toBeVisible()
+  await expect(page.getByText('等待采样', { exact: true })).toBeVisible()
   await expect(page.getByText(/跨账期归属待定/)).toContainText('100.00 MiB')
   await page.goto(`/usage?node=${node.id}&minute_range=60`)
   const minutes = page.getByRole('region', { name: '分钟回看' })

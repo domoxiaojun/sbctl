@@ -67,7 +67,7 @@ test('运行状态页支持流量库连接留存期配置与一键空间压缩',
   await expect(healthPanel.getByText('流量库留存与空间清理')).toBeVisible()
 
   await healthPanel.getByText('30 天').click()
-  await healthPanel.getByRole('button', { name: '应用留存期' }).click()
+  await healthPanel.getByRole('button', { name: /应\s*用/ }).click()
   await expect(healthPanel).toContainText('已将连接明细留存期更新为 30 天')
 
   await healthPanel.getByRole('button', { name: '清理压缩' }).click()
