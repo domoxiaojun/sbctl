@@ -31,7 +31,10 @@ type ProtocolChange struct {
 
 const maxRawInboundBytes = 64 * 1024
 
-var allowedRawInboundTypes = []string{"anytls", "tuic", "vless", "vmess", "trojan", "hysteria2", "shadowsocks", "direct"}
+var allowedRawInboundTypes = []string{
+	"anytls", "tuic", "vless", "vmess", "trojan", "hysteria2", "hysteria",
+	"shadowsocks", "naive", "shadowtls", "socks", "http", "mixed", "direct",
+}
 
 func (p *ProtocolChange) Validate() {
 	if !contains([]string{"create", "create_raw", "edit", "enable", "disable", "delete"}, p.Action) || !hashRE.MatchString(p.BaseHash) || !validStatName(p.Tag) || len(p.Tag) > 80 {

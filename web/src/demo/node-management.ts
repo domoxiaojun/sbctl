@@ -142,11 +142,13 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
     if (key && requests.has(key)) { const old = requests.get(key)!; return old.input === input ? json(old.result, (path === '/node-jobs' || /^\/node-jobs\/[^/]+\/retry$/.test(path)) ? 202 : (path.endsWith('/agent-registration') || path === '/nodes/enroll') ? 201 : 200) : failure('请求标识内容不一致') }
     if (req.method === 'POST' && path === '/nodes/enroll') {
       if (!key) return failure('缺少请求标识')
-      const enroll = body as Schema['NodeEnrollInput'], d = enroll.draft, bill = enroll.billing ?? defaultBilling()
-      if (state().nodes.some(n => n.id === d.id || n.management_address === d.connection.address)) return failure('该节点 ID 或管理地址已登记')
+      const enroll = body as Schema['NodeEnrollInput'], rawD = enroll.draft, bill = enroll.billing ?? defaultBilling()
+      const autoId = rawD.id?.trim() || `node-${crypto.randomUUID().slice(0, 8)}`
+      const d = { ...rawD, id: autoId, name: rawD.name?.trim() || autoId, region: rawD.region?.trim() || 'unassigned', location: rawD.location?.trim() || '待识别' }
+      if (state().nodes.some(n => n.id === d.id || (d.connection.address && n.management_address === d.connection.address))) return failure('该节点 ID 或管理地址已登记')
       if (enroll.traffic_interface && (!/^[A-Za-z0-9_.-]{1,15}$/.test(enroll.traffic_interface) || ['.', '..'].includes(enroll.traffic_interface))) return failure('网卡名无效')
       const regCode = `DEMO_REG_${crypto.randomUUID().replaceAll('-', '')}`
-      const anytlsTlsMounts = enroll.anytls
+      const anytlsTlsMounts = enroll.anytls && enroll.anytls.tls_mode !== 'acme' && enroll.anytls.certificate_path && enroll.anytls.key_path
         ? (enroll.anytls.mount_dir
           ? (enroll.anytls.certificate_path.startsWith('/etc/letsencrypt/') && enroll.anytls.key_path.startsWith('/etc/letsencrypt/')
             ? '      - /etc/letsencrypt:/etc/letsencrypt:ro\n'

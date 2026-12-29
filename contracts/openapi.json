@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.27.1",
+    "version": "0.28.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -6559,6 +6559,483 @@
           }
         }
       }
+    },
+    "/api/v1/routing/templates": {
+      "get": {
+        "operationId": "listRoutingTemplates",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplatesOverview"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "saveRoutingTemplate",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingTemplate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplatesOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/routing/templates/{id}/delete": {
+      "post": {
+        "operationId": "deleteRoutingTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplatesOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/{id}/routing-binding": {
+      "post": {
+        "operationId": "updateNodeRoutingBinding",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRoutingBindingInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplatesOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/routing/sync": {
+      "post": {
+        "operationId": "syncRoutingTemplates",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingSyncInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplatesOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/traffic": {
+      "get": {
+        "operationId": "getUserTrafficDetail",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "granularity",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "day",
+                "hour"
+              ]
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserTrafficDetail"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/connections": {
+      "get": {
+        "operationId": "listUserConnectionsAudit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_ip",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination_ip",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "port",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "outbound",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "blocked",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserConnectionsAuditPage"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/{id}/connections/export": {
+      "get": {
+        "operationId": "exportUserConnectionsAudit",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "node",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "protocol",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "network",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "domain",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "source_ip",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "destination_ip",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "port",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "outbound",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "rule",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "blocked",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "CSV export",
+            "content": {
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9583,7 +10060,9 @@
               "log",
               "dns",
               "ntp",
-              "route"
+              "route",
+              "endpoints",
+              "certificate"
             ]
           },
           "content": {
@@ -9626,6 +10105,14 @@
                 "additionalProperties": true
               },
               "route": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "endpoints": {
+                "type": "object",
+                "additionalProperties": true
+              },
+              "certificate": {
                 "type": "object",
                 "additionalProperties": true
               }
@@ -10611,12 +11098,25 @@
               },
               "mount_dir": {
                 "type": "boolean"
+              },
+              "tls_mode": {
+                "type": "string",
+                "enum": [
+                  "files",
+                  "acme"
+                ]
+              },
+              "acme_email": {
+                "type": "string",
+                "maxLength": 160
+              },
+              "acme_data_dir": {
+                "type": "string",
+                "maxLength": 256
               }
             },
             "required": [
-              "port",
-              "certificate_path",
-              "key_path"
+              "port"
             ],
             "additionalProperties": false,
             "description": "可选，在新节点生成首个 TLS 入口或为多协议预设提供共享 TLS 证书目录。仅启用预设协议时端口可为 0。"
@@ -12449,11 +12949,17 @@
             "type": "string",
             "enum": [
               "vless_reality",
+              "vless_tls",
               "shadowsocks_2022",
+              "shadowsocks_legacy",
               "tuic",
               "hysteria2",
               "trojan",
-              "vmess"
+              "vmess",
+              "naive",
+              "shadowtls",
+              "socks",
+              "mixed"
             ]
           },
           "tag": {
@@ -12507,6 +13013,17 @@
           "server_password": {
             "type": "string",
             "maxLength": 128
+          },
+          "obfs_password": {
+            "type": "string",
+            "maxLength": 128
+          },
+          "masquerade": {
+            "type": "string",
+            "maxLength": 256
+          },
+          "multiplex": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -16872,6 +17389,808 @@
           "totals_by_currency",
           "nodes",
           "upcoming_renewals"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingRuleSet": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "remote",
+              "local"
+            ]
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "binary",
+              "source"
+            ]
+          },
+          "url": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "download_detour": {
+            "type": "string"
+          },
+          "update_interval": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "type",
+          "format"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingTemplateRule": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "match_type": {
+            "type": "string",
+            "enum": [
+              "domain_suffix",
+              "domain",
+              "domain_keyword",
+              "ip_cidr",
+              "rule_set",
+              "protocol",
+              "port",
+              "ip_is_private",
+              "inbound"
+            ]
+          },
+          "values": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "route",
+              "reject",
+              "sniff",
+              "hijack-dns",
+              "resolve"
+            ]
+          },
+          "outbound": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "enabled",
+          "match_type",
+          "action"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingTemplate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "builtin": {
+            "type": "boolean"
+          },
+          "rule_sets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingRuleSet"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingTemplateRule"
+            }
+          },
+          "final_outbound": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "rule_sets",
+          "rules"
+        ],
+        "additionalProperties": false
+      },
+      "NodeRoutingBinding": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "template_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outbound_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "disabled_rule_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "custom_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingTemplateRule"
+            }
+          },
+          "final_outbound": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "template_ids",
+          "outbound_map",
+          "disabled_rule_ids",
+          "custom_rules"
+        ],
+        "additionalProperties": false
+      },
+      "NodeRoutingBindingView": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "location": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "agent_state": {
+            "type": "string"
+          },
+          "binding": {
+            "$ref": "#/components/schemas/NodeRoutingBinding"
+          },
+          "sync_state": {
+            "type": "string",
+            "enum": [
+              "unbound",
+              "synced",
+              "drifted"
+            ]
+          },
+          "compiled_rule_count": {
+            "type": "integer"
+          },
+          "rule_set_count": {
+            "type": "integer"
+          },
+          "active_slots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "applied_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "region",
+          "location",
+          "enabled",
+          "agent_state",
+          "binding",
+          "sync_state",
+          "compiled_rule_count",
+          "rule_set_count",
+          "active_slots"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingRuleSetCatalogItem": {
+        "type": "object",
+        "properties": {
+          "tag": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "format": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "tag",
+          "name",
+          "category",
+          "format",
+          "url",
+          "description"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingSyncResultItem": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "skipped",
+              "failed"
+            ]
+          },
+          "job_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "status",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingTemplatesOverview": {
+        "type": "object",
+        "properties": {
+          "templates": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingTemplate"
+            }
+          },
+          "node_bindings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeRoutingBindingView"
+            }
+          },
+          "drifted_count": {
+            "type": "integer"
+          },
+          "rule_set_catalog": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingRuleSetCatalogItem"
+            }
+          },
+          "saved_template": {
+            "$ref": "#/components/schemas/RoutingTemplate"
+          },
+          "binding": {
+            "$ref": "#/components/schemas/NodeRoutingBinding"
+          },
+          "apply_result": {
+            "$ref": "#/components/schemas/RoutingSyncResultItem"
+          },
+          "sync_results": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingSyncResultItem"
+            }
+          }
+        },
+        "required": [
+          "templates",
+          "node_bindings",
+          "drifted_count",
+          "rule_set_catalog"
+        ],
+        "additionalProperties": false
+      },
+      "NodeRoutingBindingInput": {
+        "type": "object",
+        "properties": {
+          "template_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "outbound_map": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "disabled_rule_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "custom_rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingTemplateRule"
+            }
+          },
+          "final_outbound": {
+            "type": "string"
+          },
+          "apply": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "template_ids"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingSyncInput": {
+        "type": "object",
+        "properties": {
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "UserTrafficSummary": {
+        "type": "object",
+        "properties": {
+          "upload_bytes": {
+            "type": "string"
+          },
+          "download_bytes": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "string"
+          },
+          "active_nodes": {
+            "type": "integer"
+          },
+          "connection_count": {
+            "type": "integer"
+          },
+          "attribution_available": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "upload_bytes",
+          "download_bytes",
+          "total_bytes",
+          "active_nodes",
+          "connection_count",
+          "attribution_available"
+        ],
+        "additionalProperties": false
+      },
+      "UserTrafficPoint": {
+        "type": "object",
+        "properties": {
+          "bucket": {
+            "type": "string"
+          },
+          "stamp": {
+            "type": "string"
+          },
+          "upload_bytes": {
+            "type": "string"
+          },
+          "download_bytes": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "bucket",
+          "stamp",
+          "upload_bytes",
+          "download_bytes",
+          "total_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "UserTrafficBucket": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "upload_bytes": {
+            "type": "string"
+          },
+          "download_bytes": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "string"
+          },
+          "share_percent": {
+            "type": "number"
+          },
+          "connections": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "upload_bytes",
+          "download_bytes",
+          "total_bytes",
+          "share_percent",
+          "connections"
+        ],
+        "additionalProperties": false
+      },
+      "UserRecentConnection": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "inbound": {
+            "type": "string"
+          },
+          "inbound_type": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "destination_ip": {
+            "type": "string"
+          },
+          "destination_port": {
+            "type": "integer"
+          },
+          "outbound": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "upload_bytes": {
+            "type": "string"
+          },
+          "download_bytes": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "closed_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "connection_id",
+          "inbound",
+          "inbound_type",
+          "network",
+          "domain",
+          "destination",
+          "outbound",
+          "rule",
+          "upload_bytes",
+          "download_bytes",
+          "started_at"
+        ],
+        "additionalProperties": false
+      },
+      "UserTrafficDetail": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "granularity": {
+            "type": "string",
+            "enum": [
+              "day",
+              "hour"
+            ]
+          },
+          "days": {
+            "type": "integer"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "timezone": {
+            "type": "string"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/UserTrafficSummary"
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserTrafficPoint"
+            }
+          },
+          "nodes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserTrafficBucket"
+            }
+          },
+          "protocols": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserTrafficBucket"
+            }
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserTrafficBucket"
+            }
+          },
+          "rules": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserTrafficBucket"
+            }
+          },
+          "recent_connections": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserRecentConnection"
+            }
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "granularity",
+          "days",
+          "from",
+          "to",
+          "timezone",
+          "summary",
+          "series",
+          "nodes",
+          "protocols",
+          "domains",
+          "rules",
+          "recent_connections"
+        ],
+        "additionalProperties": false
+      },
+      "UserAuditConnection": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "connection_id": {
+            "type": "string"
+          },
+          "inbound": {
+            "type": "string"
+          },
+          "inbound_type": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "source_ip": {
+            "type": "string"
+          },
+          "source_geo": {
+            "type": "string"
+          },
+          "domain": {
+            "type": "string"
+          },
+          "destination": {
+            "type": "string"
+          },
+          "destination_ip": {
+            "type": "string"
+          },
+          "destination_port": {
+            "type": "integer"
+          },
+          "destination_geo": {
+            "type": "string"
+          },
+          "outbound": {
+            "type": "string"
+          },
+          "outbound_type": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          },
+          "blocked": {
+            "type": "boolean"
+          },
+          "upload_bytes": {
+            "type": "string"
+          },
+          "download_bytes": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "string"
+          },
+          "started_at": {
+            "type": "string"
+          },
+          "closed_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "connection_id",
+          "inbound",
+          "inbound_type",
+          "network",
+          "source_ip",
+          "domain",
+          "destination",
+          "destination_ip",
+          "destination_port",
+          "outbound",
+          "rule",
+          "blocked",
+          "upload_bytes",
+          "download_bytes",
+          "total_bytes",
+          "started_at"
+        ],
+        "additionalProperties": false
+      },
+      "UserConnectionsAuditPage": {
+        "type": "object",
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          },
+          "page": {
+            "type": "integer"
+          },
+          "page_size": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          },
+          "total_upload_bytes": {
+            "type": "string"
+          },
+          "total_download_bytes": {
+            "type": "string"
+          },
+          "total_bytes": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UserAuditConnection"
+            }
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "from",
+          "to",
+          "page",
+          "page_size",
+          "total",
+          "total_upload_bytes",
+          "total_download_bytes",
+          "total_bytes",
+          "items"
         ],
         "additionalProperties": false
       }

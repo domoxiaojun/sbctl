@@ -274,7 +274,7 @@ test('批量仅改配额保留到期时间，重新打开不沿用清空选择',
   data.users.forEach((user, i) => { user.archived = false; user.expires_at = expires[i] })
   await page.addInitScript(data => sessionStorage.setItem('sbctl-f0-synthetic-state-v1', JSON.stringify({ ...data, requests: {}, signedIn: true })), data)
   await page.goto('/users')
-  await page.getByRole('button', { name: '全选本页用户' }).click()
+  await page.getByRole('checkbox', { name: '全选本页用户' }).check()
   const open = page.getByRole('button', { name: /批量调整到期/ })
   await open.click()
   const dialog = page.getByRole('dialog')

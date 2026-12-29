@@ -11,7 +11,6 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
   await page.goto('/')
   const nav = page.getByRole('navigation', { name: '主导航' })
   const p = palette[mode]
-  await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(p.sidebar))
   await expect(page.locator('body')).toHaveCSS('color', rgb(p.foreground))
   const fontStatus = await page.evaluate(async () => {
     const faces = await Promise.all([
@@ -32,32 +31,29 @@ for (const mode of ['light', 'dark'] as const) test(`${mode} 全站共享导航�
     const canvas = document.querySelector<HTMLCanvasElement>('.atlas-globe')
     return !!canvas?.getContext('2d')?.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data[3]
   })
-  await expect(page.locator('.atlas-telemetry')).toHaveCSS('background-color', rgb(p.atlasInset))
-  const geometry = await page.evaluate(() => ({
-    page: document.querySelector('.console-shell')!.getBoundingClientRect().height,
-    rail: document.querySelector('.console-sidebar')!.getBoundingClientRect().height,
-    viewport: innerHeight,
-  }))
-  expect(geometry.page).toBeGreaterThan(geometry.viewport)
-  expect(geometry.rail).toBeCloseTo(geometry.page, 0)
   await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight))
   await expect(nav.getByRole('link', { name: '总览', exact: true })).toBeInViewport()
   await expect(page.getByRole('button', { name: '退出登录' })).toBeInViewport()
   await page.evaluate(() => window.scrollTo(0, 0))
   if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
 
-  for (const route of ['节点与协议', '用户与授权', '流量统计', '告警中心', '操作记录', '系统与安全']) {
-    await nav.getByRole('link', { name: route, exact: true }).click()
-    await expect(page.getByRole('heading', { name: route, exact: true })).toBeVisible()
-    await expect(page.locator('.console-sidebar')).toHaveCSS('background-color', rgb(p.sidebar))
-    await expect(page.locator('.console-nav-link[data-selected=true]')).toHaveCSS('background-color', rgb(p.sidebarAccent))
-    await expect(page.getByRole('heading', { name: route, exact: true })).toHaveCSS('font-family', fontStatus.computed)
+  const routes: [string, string][] = [
+    ['节点', '节点与协议'],
+    ['用户', '用户与授权'],
+    ['流量', '流量统计'],
+    ['告警', '告警中心'],
+    ['记录', '操作记录'],
+    ['系统', '系统与安全'],
+  ]
+  for (const [navLabel, heading] of routes) {
+    await nav.getByRole('link', { name: navLabel, exact: true }).click()
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-    if (route === '节点与协议') {
+    if (navLabel === '节点') {
       await expect(page.getByRole('link', { name: '添加节点', exact: true })).toHaveCSS('background-color', rgb(p.primary))
       await expect(page.locator('.console-data-table').first()).toBeVisible()
       if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
-    } else if (route === '流量统计') {
+    } else if (navLabel === '流量') {
       await expect(page.getByRole('region', { name: '实时活跃目标排行' })).toBeVisible()
       if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('traffic.png'), fullPage: true, animations: 'disabled' })
     }

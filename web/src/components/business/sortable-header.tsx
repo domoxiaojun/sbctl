@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown } from 'lucide-react'
+import { IconArrowDown, IconArrowUp, IconTraffic } from '@/components/ui/icons'
 import { cn } from '@/lib/utils'
 import type { SortDir, SortState } from '@/lib/table-sort'
 
@@ -18,20 +18,20 @@ export function SortButton({
   onClick: () => void
   className?: string
 }) {
-  const Icon = active ? (dir === 'asc' ? ArrowUp : ArrowDown) : ArrowUpDown
+  const Icon = active ? (dir === 'asc' ? IconArrowUp : IconArrowDown) : IconTraffic
   return (
     <button
       type="button"
       onClick={onClick}
       className={cn(
-        'inline-flex items-center gap-1 font-medium transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring rounded-sm',
+        'inline-flex items-center gap-1 p-0 border-0 bg-transparent font-medium transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring rounded-sm',
         align === 'right' && 'ml-auto flex-row-reverse',
         active ? 'text-foreground' : 'text-muted-foreground',
         className,
       )}
     >
       <span>{label}</span>
-      <Icon size={13} className={cn('shrink-0', active ? 'text-primary' : 'opacity-50')} aria-hidden />
+      <Icon size={12} className={cn('shrink-0', active ? 'text-primary' : 'opacity-45')} />
     </button>
   )
 }

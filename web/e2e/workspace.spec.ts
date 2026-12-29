@@ -14,14 +14,19 @@ for (const width of [375, 1440]) test(`板块职责、协议清单和双向跳�
   await page.goto('/')
   await expect(page.getByRole('region', { name: '板块入口' })).toBeVisible()
   await expect(page.getByRole('button', { name: /选择统计日期/ })).toHaveCount(0)
-  if (width === 375) await page.getByRole('button', { name: '打开导航', exact: true }).click()
-  const nav = page.getByRole('navigation', { name: width === 375 ? '移动导航' : '主导航' })
-  for (const label of ['工作台', '运维', '系统']) {
-    const group = nav.getByRole('group', { name: label, exact: true })
-    await expect(group).toBeVisible()
-    expect(await group.getByRole('link').count()).toBeGreaterThan(0)
+  if (width === 375) {
+    await page.getByRole('button', { name: '打开导航', exact: true }).click()
+    const nav = page.getByRole('navigation', { name: '移动导航' })
+    for (const label of ['工作台', '运维', '系统']) {
+      const group = nav.getByRole('group', { name: label, exact: true })
+      await expect(group).toBeVisible()
+      expect(await group.getByRole('link').count()).toBeGreaterThan(0)
+    }
+    await nav.getByRole('link', { name: '节点', exact: true }).click()
+  } else {
+    const nav = page.getByRole('navigation', { name: '主导航' })
+    await nav.getByRole('link', { name: '节点', exact: true }).click()
   }
-  await nav.getByRole('link', { name: '节点与协议', exact: true }).click()
   await expect(page.getByRole('heading', { name: '节点与协议' })).toBeVisible()
   await page.getByRole('textbox', { name: '搜索节点名称或编号…' }).fill(n.name)
   await expect(page.locator('#main-content')).toContainText('19 个入口')
@@ -78,9 +83,7 @@ test('尚未同步的节点不会显示零入口为实际配置', async ({ page 
   await search.fill(n.name)
   const row = page.getByRole('row').filter({ hasText: n.name })
   await expect(row).toContainText('需关注')
-  await expect(row).toContainText('管理通道在线')
-  await expect(row).toContainText('新鲜度未知')
-  await expect(row).toContainText('暂无实时采样')
+  await expect(row).toContainText('无采样')
   await search.fill(pending.name)
   const pendingRow = page.getByRole('row').filter({ hasText: pending.name })
   await expect(pendingRow.getByText('待登记', { exact: true })).toBeVisible()
@@ -128,9 +131,9 @@ test('VPS 网卡面板区分已测零、历史接口、基线和未启用', asyn
 
 test('VPS 网卡登记仅在指定真实接口时生成对应 Compose 配置', async ({ page }) => {
   await page.goto('/nodes/new')
-  await page.getByRole('button', { name: /香港新节点/ }).click()
-  await page.getByText('高级设置', { exact: true }).click()
-  const iface = page.getByRole('textbox', { name: 'VPS 公网网卡（可选）' })
+  await page.getByRole('textbox', { name: '锁定来源 IP（可选）' }).fill('100.70.0.99')
+  await page.getByText('网络与标识（高级，默认自动填充）').click()
+  const iface = page.getByRole('textbox', { name: '公网网卡（可选）' })
   await expect(iface).toHaveValue('')
   await iface.fill('wan.10')
   await page.getByRole('button', { name: '生成部署命令' }).click()

@@ -6,7 +6,7 @@ import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, User } from '@/api/types'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
-import { DataState, FilterBar, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
+import { DataState, FilterBar, FilterSelect, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { CreateUserButton, DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { BatchCreateUsersButton, BatchEditUsersButton } from '@/components/business/user-batch'
@@ -20,11 +20,14 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { ArchiveUsersButton, DeleteUsersButton, EditUserButton, ResetUserQuotaButton, RotateCredentialsButton, UserAudit, UserGroupNames } from '@/components/business/user-management'
 import { UserQuickDrawerButton } from '@/components/business/user-quick-drawer'
+import { UserTrafficAnalytics } from '@/components/business/user-traffic-analytics'
 import { useCompactContainer } from '@/hooks/use-mobile'
 import { formatBytes, formatTime } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 
 const userViews = [
   { value: 'overview', label: '用户概况' },
+  { value: 'traffic', label: '流量分析' },
   { value: 'access', label: '访问与交付' },
   { value: 'audit', label: '审计记录' },
 ] as const
@@ -94,6 +97,7 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
   const selectedUsers = items.filter(user => selected.includes(user.id))
   const toArchive = items.filter(user => canArchive(user) && user.archived === (search.archived === 'true'))
   const allSelected = items.length > 0 && selectedUsers.length === items.length
+  const someSelected = selectedUsers.length > 0 && !allSelected
   const restore = selectedUsers.length > 0 && selectedUsers.every(user => canArchive(user) && user.archived)
   const archive = selectedUsers.length > 0 && selectedUsers.every(user => canArchive(user) && !user.archived)
   const canDeleteSelected = selectedUsers.length > 0 && selectedUsers.every(canArchive)
@@ -105,34 +109,44 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
       ? checked.includes(user.id) ? checked : [...checked, user.id]
       : checked.filter(id => id !== user.id))}
   />, [selected, setSelected, stale])
+  const selectAllHeader = useMemo(() => (
+    <div className="flex items-center">
+      <Checkbox
+        aria-label={allSelected ? '取消全选本页用户' : '全选本页用户'}
+        checked={allSelected}
+        indeterminate={someSelected}
+        disabled={stale || !items.length}
+        onCheckedChange={v => setSelected(v ? items.map(user => user.id) : [])}
+      />
+    </div>
+  ), [allSelected, someSelected, stale, items, setSelected])
   const columns = useMemo<DisplayColumn<User>[]>(() => [
-    { id: 'select', label: '选择', render: selection },
+    { id: 'select', label: '选择', header: selectAllHeader, render: user => <div className="flex items-center">{selection(user)}</div> },
     { id: 'identity', label: '用户', defaultSortDir: 'asc', sortValue: user => user.display_name, render: user => <UserIdentity user={user} search={search} /> },
     { id: 'state', label: '状态', defaultSortDir: 'asc', sortValue: user => user.status, render: user => <UserStatus user={user} /> },
     { id: 'grants', label: '可用节点', sortValue: user => user.node_count, render: user => <div className="text-sm"><strong className="font-medium tabular-nums">{user.node_count} 个节点</strong><div className="max-w-36 text-xs text-muted-foreground break-words"><UserGroupNames user={user} groupMap={groupMap} /></div></div> },
     { id: 'limit', label: '用量 / 有效期', sortValue: user => BigInt(user.quota_used_bytes || '0'), render: user => <UserLimit user={user} evaluatedAt={evaluatedAt} /> },
     { id: 'subscription', label: '订阅', defaultSortDir: 'asc', sortValue: user => user.subscription_state, render: user => <StatusBadge status={user.subscription_state} /> },
-    { id: 'actions', label: '操作', render: user => <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div> },
-  ], [selection, search, groupMap, evaluatedAt, stale])
+    { id: 'actions', label: '操作', render: user => <div className="flex flex-wrap items-center justify-end gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><Link to="/users/$userId" params={{ userId: user.id }} search={{ ...search, user_view: 'traffic' }} className="inline-flex h-8 items-center rounded-md border border-[var(--input)] px-2.5 text-xs font-medium text-foreground hover:bg-muted whitespace-nowrap">流量</Link><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}<AccessLink user={user} search={search} /></div> },
+  ], [selectAllHeader, selection, search, groupMap, evaluatedAt, stale])
   const clear = () => setSelected([])
   if (!items.length) return <DataState />
   return <>
-    <div className="flex flex-wrap items-center gap-2 px-4 py-2.5 sm:px-5" role="group" aria-label="批量选择">
-      <span className="mr-1 text-xs text-muted-foreground" aria-live="polite">{selectedUsers.length ? '已选 ' + selectedUsers.length + ' 位' : '本页 ' + items.length + ' 位'}</span>
-      <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(allSelected ? [] : items.map(user => user.id))}>
-        {allSelected ? '取消全选本页' : '全选本页用户'}
-      </Button>
-      {!!toArchive.length && <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
-        {search.archived === 'true' ? '选择本页已归档用户' : '选择本页可归档用户'}
-      </Button>}
-      {!!selectedUsers.length && <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>}
-      {!stale && !!selectedUsers.length && <BatchEditUsersButton users={selectedUsers} onDone={clear} />}
-      {!stale && !!selectedUsers.length && <BatchResetUsersQuotaButton users={selectedUsers} onDone={clear} />}
-      {!stale && !!selectedUsers.length && <BatchToggleUsersButton users={selectedUsers} mode="enable" onDone={clear} />}
-      {!stale && !!selectedUsers.length && <BatchToggleUsersButton users={selectedUsers} mode="disable" onDone={clear} />}
-      {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
-      {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
-    </div>
+    {selectedUsers.length > 0 && (
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--muted)]/25 px-6 py-2.5" role="group" aria-label="批量选择">
+        <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>
+        {!stale && <BatchEditUsersButton users={selectedUsers} onDone={clear} />}
+        {!stale && <BatchResetUsersQuotaButton users={selectedUsers} onDone={clear} />}
+        {!stale && <BatchToggleUsersButton users={selectedUsers} mode="enable" onDone={clear} />}
+        {!stale && <BatchToggleUsersButton users={selectedUsers} mode="disable" onDone={clear} />}
+        {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
+        {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
+        {!!toArchive.length && !allSelected && <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
+          {search.archived === 'true' ? '选已归档' : '选可归档'}
+        </Button>}
+        <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>
+      </div>
+    )}
     {!compact ? (
       <div className="desktop-table"><DataTable data={items} columns={columns} rowId={user => user.id} /></div>
     ) : (
@@ -155,26 +169,89 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
 }
 
 export function UsersPage() {
+  const { m } = useI18n()
   const { filters: raw, update } = useFilters()
   const filters = listSearch(raw)
-  const filterKey = JSON.stringify(filters)
+  const [groupFilter, setGroupFilter] = useState('all')
+  const [subFilter, setSubFilter] = useState('all')
+  const [quotaFilter, setQuotaFilter] = useState('all')
+  const [nowMs] = useState(Date.now)
+  const filterKey = JSON.stringify({ ...filters, groupFilter, subFilter, quotaFilter })
+  const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
   const query = useQuery({
     queryKey: ['users', filters],
     queryFn: ({ signal }) => api.users(filters, signal),
     placeholderData: keepPreviousData,
     refetchInterval: q => q.state.data?.items.some(user => user.status === 'provisioning' || user.subscription_state === 'pending' || user.subscription_state === 'revoke_pending') ? 2000 : false,
   })
+  const visibleItems = useMemo(() => {
+    const items = query.data?.items ?? []
+    return items.filter(user => {
+      if (groupFilter !== 'all' && !(user.group_ids ?? []).includes(groupFilter)) return false
+      if (subFilter !== 'all' && user.subscription_state !== subFilter) return false
+      if (quotaFilter === 'unlimited' && user.quota_limit_bytes !== '0') return false
+      if (quotaFilter === 'limited' && user.quota_limit_bytes === '0') return false
+      if (quotaFilter === 'warning' && user.quota_state !== 'warning' && user.quota_state !== 'exceeded') return false
+      if (quotaFilter === 'expired' && !(user.expires_at && Date.parse(user.expires_at) <= nowMs)) return false
+      return true
+    })
+  }, [query.data?.items, groupFilter, subFilter, quotaFilter, nowMs])
+  const hasExtraFilters = groupFilter !== 'all' || subFilter !== 'all' || quotaFilter !== 'all'
+  const resetExtra = () => {
+    setGroupFilter('all')
+    setSubFilter('all')
+    setQuotaFilter('all')
+  }
+  const groupOptions = [
+    { value: 'all', label: '全部节点组' },
+    ...(groupsQuery.data ?? []).map(g => ({ value: g.id, label: g.name })),
+  ]
   return <>
-    <PageHeader title="用户与授权" description="添加用户、分配节点组，并快速复制或管理订阅链接。"
+    <PageHeader title={m.users.title} description={m.users.description}
       action={<div className="flex flex-wrap items-center gap-2"><BatchCreateUsersButton /><CreateUserButton /></div>} />
     {query.data && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <section className="panel [&_.pagination]:flex-wrap" aria-label="用户管理列表">
-      <FilterBar placeholder="搜索用户名称…" filters={filters} onChange={update} statuses={userStates} archive />
+    <section className="panel [&_.pagination]:flex-wrap" aria-label={m.users.title}>
+      <FilterBar
+        placeholder={m.users.searchPlaceholder}
+        filters={filters}
+        onChange={update}
+        statuses={userStates}
+        archive
+        hasExtraFilters={hasExtraFilters}
+        onResetExtra={resetExtra}
+        extra={<>
+          <FilterSelect label="按节点组筛选" value={groupFilter} onChange={setGroupFilter} options={groupOptions} />
+          <FilterSelect
+            label="按订阅状态筛选"
+            value={subFilter}
+            onChange={setSubFilter}
+            options={[
+              { value: 'all', label: '全部订阅' },
+              { value: 'published', label: '已发布' },
+              { value: 'pending', label: '待发布' },
+              { value: 'revoked', label: '已失效' },
+              { value: 'revoke_pending', label: '作废中' },
+            ]}
+          />
+          <FilterSelect
+            label="按配额与到期筛选"
+            value={quotaFilter}
+            onChange={setQuotaFilter}
+            options={[
+              { value: 'all', label: '全部配额' },
+              { value: 'limited', label: '有限配额' },
+              { value: 'unlimited', label: '不限流量' },
+              { value: 'warning', label: '预警 / 已超额' },
+              { value: 'expired', label: '已到期' },
+            ]}
+          />
+        </>}
+      />
       {filters.archived === 'true' && <p className="px-4 pt-3 text-xs text-muted-foreground sm:px-5">恢复归档不会自动重新启用。</p>}
       {!query.data ? (
         <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
       ) : <>
-        <UserRecords filterKey={filterKey} items={query.data.items} search={filters} stale={!!query.error} />
+        <UserRecords filterKey={filterKey} items={visibleItems} search={filters} stale={!!query.error} />
         <Pagination data={query.data} onChange={update} showPageSize />
       </>}
     </section>
@@ -315,6 +392,7 @@ export function UserDetail() {
       <WorkspaceTabs value={view} options={userViews} label="用户详情导航" onChange={next => { void switchView(next) }} />
       <div className="mt-4 min-w-0">
         {view === 'overview' && <UserOverview key={user.id} user={user} stale={!!query.error} search={back} />}
+        {view === 'traffic' && <UserTrafficAnalytics key={user.id} userId={user.id} />}
         {view === 'access' && <UserAccessArea key={user.id} user={user} stale={!!query.error} onDelete={() =>
           navigate({ to: '/users', search: { ...back, archived: back.archived ?? 'true' } })} />}
         {view === 'audit' && <div className="grid items-stretch gap-4 lg:grid-cols-2"><UserAudit user={user} /><UserSubscriptionAccess userId={user.id} /></div>}

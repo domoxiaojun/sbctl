@@ -5,6 +5,7 @@ import { RouterProvider } from '@tanstack/react-router'
 import { ApiError } from './api/client'
 import { router } from './router'
 import { ThemeProvider } from './lib/theme'
+import { I18nProvider } from './lib/i18n'
 import { ConsoleTheme } from './components/ui/console-theme'
 import './styles/globals.css'
 
@@ -61,9 +62,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <RootErrorBoundary>
       <QueryClientProvider client={client}>
-        <ThemeProvider>
-          <ConsoleTheme><RouterProvider router={router} /></ConsoleTheme>
-        </ThemeProvider>
+        <I18nProvider>
+          <ThemeProvider>
+            <ConsoleTheme><RouterProvider router={router} /></ConsoleTheme>
+          </ThemeProvider>
+        </I18nProvider>
       </QueryClientProvider>
     </RootErrorBoundary>
   </React.StrictMode>,

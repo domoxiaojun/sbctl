@@ -13,7 +13,78 @@ import { formatTime } from '@/lib/format'
 
 type View = Schema['NodeConfigView']
 type Section = Schema['ConfigChange']['section']
-const sections: [Section, string][] = [['route', '路由'], ['dns', 'DNS'], ['log', '日志'], ['ntp', 'NTP']]
+const sections: [Section, string][] = [
+  ['route', '路由'],
+  ['dns', 'DNS'],
+  ['endpoints', '端点 (WARP/TS)'],
+  ['certificate', '证书'],
+  ['log', '日志'],
+  ['ntp', 'NTP'],
+]
+
+const SECTION_SNIPPETS: Partial<Record<Section, { label: string; value: Record<string, unknown> }[]>> = {
+  dns: [
+    {
+      label: '+ DoH 防泄漏 + IPv4 优先',
+      value: {
+        servers: [
+          { tag: 'cf-doh', type: 'https', server: '1.1.1.1' },
+          { tag: 'google-doh', type: 'https', server: '8.8.8.8' },
+        ],
+        strategy: 'prefer_ipv4',
+      },
+    },
+  ],
+  endpoints: [
+    {
+      label: '+ Cloudflare WARP (WireGuard 端点)',
+      value: {
+        type: 'wireguard',
+        tag: 'warp-ep',
+        address: ['172.16.0.2/32', '2606:4700:110:8a36:df92:102a:9602:fa18/128'],
+        private_key: '<WARP_PRIVATE_KEY>',
+        peers: [
+          {
+            address: 'engage.cloudflareclient.com',
+            port: 2408,
+            public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+            allowed_ips: ['0.0.0.0/0', '::/0'],
+          },
+        ],
+        mtu: 1280,
+      },
+    },
+    {
+      label: '+ Tailscale 原生端点',
+      value: {
+        type: 'tailscale',
+        tag: 'ts-ep',
+        state_directory: '/var/lib/sing-box/tailscale',
+        auth_key: '<TS_AUTH_KEY>',
+        hostname: 'sbctl-node',
+      },
+    },
+  ],
+  ntp: [
+    {
+      label: '+ Cloudflare NTP 校时',
+      value: {
+        enabled: true,
+        server: 'time.cloudflare.com',
+        server_port: 123,
+        interval: '30m',
+      },
+    },
+  ],
+  certificate: [
+    {
+      label: '+ 系统 + Mozilla 根证书',
+      value: {
+        store: 'mozilla',
+      },
+    },
+  ],
+}
 const pretty = (value: unknown) => JSON.stringify(value, null, 2)
 
 // 提交节点任务并等待结束。任务保存在服务端，页面关闭后仍可在“节点管理任务”中查看。
@@ -179,7 +250,24 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
         {stale && !open && !error && <p role="alert" className="field-error">节点配置已变化，请重新读取。</p>}
         {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
         {!view ? <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前 JSON（只读操作，不会重启节点）。</p> : <>
-          <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} variant={section === id ? 'secondary' : 'ghost'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} variant={section === id ? 'secondary' : 'ghost'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
+            {(SECTION_SNIPPETS[section]?.length ?? 0) > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {SECTION_SNIPPETS[section]!.map(tpl => (
+                  <Button
+                    key={tpl.label}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => { setSaved(''); setDrafts(old => ({ ...old, [section]: pretty(tpl.value) })) }}
+                  >
+                    {tpl.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+          </div>
           <Textarea aria-label={`${label}配置 JSON`} aria-invalid={!!parsed.problem} className="font-mono text-xs min-h-72" spellCheck={false} value={text} onChange={e => { setSaved(''); setDrafts(old => ({ ...old, [section]: e.target.value })) }} />
           {parsed.problem && <p role="alert" className="field-error">{parsed.problem}</p>}
           <div className="flex flex-wrap gap-2"><Button disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(crypto.randomUUID()); setOpen(true) }}>保存并重启</Button><Button variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>

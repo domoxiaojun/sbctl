@@ -231,6 +231,7 @@ type LedgerLocalUser struct {
 type TrafficConnection struct {
 	Sequence             uint64   `json:"sequence,omitempty"`
 	ID                   string   `json:"id"`
+	User                 string   `json:"user,omitempty"`
 	InboundID            string   `json:"inbound_id,omitempty"`
 	Inbound              string   `json:"inbound,omitempty"`
 	InboundType          string   `json:"inbound_type,omitempty"`

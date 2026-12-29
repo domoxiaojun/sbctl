@@ -24,23 +24,23 @@ test('已有协议入口本地密码可一键升级为面板用户级托管并�
   await modal.getByRole('button', { name: '完成' }).click()
 })
 
-test('系统运行状态支持版本雷达检查、自动升级策略与安全一键升级', async ({ page }) => {
+test('系统运行状态支持版本检查、自动升级策略与安全升级', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/settings?settings_view=health')
 
-  const panel = page.getByRole('region', { name: '版本雷达与自动升级' })
+  const panel = page.getByRole('region', { name: '版本检查与升级' })
   await expect(panel).toBeVisible()
-  await expect(panel.getByText('官方固定摘要主控镜像')).toBeVisible()
+  await expect(panel.getByText('主控镜像摘要')).toBeVisible()
 
-  await panel.getByRole('button', { name: '检查新版本' }).click()
+  await panel.getByRole('button', { name: '检查更新' }).click()
   await panel.getByText('启用自动升级').click()
-  await panel.getByText('每 12 小时').click()
+  await panel.getByText('12 小时').click()
   await panel.getByRole('button', { name: '保存策略' }).click()
   await expect(page.getByText('自动升级策略已保存')).toBeVisible()
 
-  await panel.getByRole('button', { name: /重新部署固定镜像|一键升级至/ }).click()
-  await page.getByRole('button', { name: '开始安全升级' }).click()
-  await expect(panel.getByText(/已创建升级前备份/)).toBeVisible({ timeout: 10_000 })
+  await panel.getByRole('button', { name: /重新部署|升级至/ }).click()
+  await page.getByRole('button', { name: '确认升级' }).click()
+  await expect(panel.getByText(/已创建备份|已创建升级前备份/)).toBeVisible({ timeout: 10_000 })
 })
 
 test('备份列表支持在线下载与删除，并保护当前已验证恢复点', async ({ page }) => {
@@ -49,7 +49,7 @@ test('备份列表支持在线下载与删除，并保护当前已验证恢复�
 
   // Verify newest backup first so it becomes the protected recovery point
   const verifySection = page.getByRole('region', { name: '隔离恢复验证' })
-  await verifySection.getByRole('button', { name: '一键验证恢复点' }).click()
+  await verifySection.getByRole('button', { name: '验证恢复点' }).click()
   await expect(verifySection).toContainText('已完成隔离恢复验证')
 
   const backupPanel = page.getByRole('region', { name: '主控一致性备份' })

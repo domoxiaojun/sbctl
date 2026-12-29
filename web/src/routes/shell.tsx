@@ -1,12 +1,18 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Drawer, Input, Tooltip } from 'antd'
-import { ArrowDownUp, Bell, Blocks, ChevronRight, FlaskConical, LayoutDashboard, ListChecks, LogOut, Menu, Moon, PanelLeftClose, PanelLeftOpen, Search, Server, Settings2, Sun, Users } from 'lucide-react'
+import { Alert, Button, Drawer, Dropdown, Input, Tooltip } from 'antd'
+import { motion } from 'motion/react'
+import {
+  IconAlerts, IconBrandMark, IconChevronRight, IconComponents, IconGlobe, IconLogout,
+  IconMenu, IconMoon, IconNodes, IconOperations, IconOverview, IconSearch,
+  IconSettings, IconSun, IconTraffic, IconUsers,
+} from '@/components/ui/icons'
 import { api, ApiError, isDemo } from '@/api/client'
 import type { Node, Operation, User } from '@/api/types'
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
+import { LOCALE_OPTIONS, useI18n } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { clearPendingBackup } from '@/lib/backup-request'
 import { clearPendingRequest } from '@/lib/pending-request'
@@ -28,34 +34,32 @@ function clearSessionWorkspaceState() {
   } catch { /* Best effort */ }
 }
 
-const nav = [
-  { to: '/', label: '总览', icon: LayoutDashboard, group: '工作台' },
-  { to: '/nodes', label: '节点与协议', icon: Server, group: '工作台' },
-  { to: '/users', label: '用户与授权', icon: Users, group: '工作台' },
-  { to: '/usage', label: '流量统计', icon: ArrowDownUp, group: '工作台' },
-  { to: '/alerts', label: '告警中心', icon: Bell, group: '运维' },
-  { to: '/operations', label: '操作记录', icon: ListChecks, group: '运维' },
-  { to: '/settings', label: '系统与安全', icon: Settings2, group: '系统' },
-  ...(isDemo ? [{ to: '/components', label: '组件验收', icon: Blocks, group: '系统' } as const] : []),
+const navDefs = [
+  { to: '/', key: 'overview', icon: IconOverview, group: 'workspace' },
+  { to: '/nodes', key: 'nodes', icon: IconNodes, group: 'workspace' },
+  { to: '/users', key: 'users', icon: IconUsers, group: 'workspace' },
+  { to: '/usage', key: 'usage', icon: IconTraffic, group: 'workspace' },
+  { to: '/alerts', key: 'alerts', icon: IconAlerts, group: 'ops' },
+  { to: '/operations', key: 'operations', icon: IconOperations, group: 'ops' },
+  { to: '/settings', key: 'settings', icon: IconSettings, group: 'system' },
+  ...(isDemo ? [{ to: '/components', key: 'components', icon: IconComponents, group: 'system' } as const] : []),
 ] as const
 
 function activeRoute(path: string) {
-  return nav.find(({ to }) => path === to || (to !== '/' && path.startsWith(to + '/')))
+  return navDefs.find(({ to }) => path === to || (to !== '/' && path.startsWith(to + '/')))
 }
 
 export function Brand() {
-  return <div className="brand">
+  const { m } = useI18n()
+  return <Link to="/" search={{}} className="brand" aria-label={m.app.backHome} title={m.app.backHome}>
     <span className="brand-mark" aria-hidden="true">
-      <svg viewBox="0 0 28 28" fill="none" width="26" height="26">
-        <path d="M3 16h5l3.1-8 5.1 13 3.2-7H25" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        <circle cx="23" cy="8" r="1.5" fill="currentColor" />
-      </svg>
+      <IconBrandMark size={22} />
     </span>
-    <span className="brand-wordmark"><strong>sbctl</strong><small>运维控制台</small></span>
-  </div>
+  </Link>
 }
 
 function Login({ notice, onClearNotice }: { notice?: string; onClearNotice?: () => void }) {
+  const { m } = useI18n()
   const [name, setName] = useState(''), [password, setPassword] = useState(''), [totpRequired, setTotpRequired] = useState(false), [totpCode, setTotpCode] = useState(''), client = useQueryClient()
   const login = useMutation({
     mutationFn: () => api.login({ login_name: name, password, ...(totpCode.trim() ? { totp_code: totpCode.trim() } : {}) }),
@@ -75,28 +79,28 @@ function Login({ notice, onClearNotice }: { notice?: string; onClearNotice?: () 
   return <div className="login-page">
     <main className="login-panel">
       <Brand />
-      <div className="login-heading"><h1>登录控制台</h1><p>使用管理员账号访问主控。</p></div>
+      <div className="login-heading"><h1>{m.login.title}</h1><p>{m.login.subtitle}</p></div>
       {notice && <Alert showIcon type="warning" title={notice} className="mb-5" />}
       <form onSubmit={e => { e.preventDefault(); login.mutate() }} className="space-y-5">
-        <div className="field"><label htmlFor="login-name">管理员账号</label><Input size="large" required autoComplete="username" id="login-name" placeholder="输入管理员账号" value={name} onChange={e => setName(e.target.value)} /></div>
-        <div className="field"><label htmlFor="password">密码</label><Input.Password size="large" required id="password" autoComplete="current-password" placeholder="输入密码" value={password} onChange={e => setPassword(e.target.value)} /></div>
+        <div className="field"><label htmlFor="login-name">{m.login.username}</label><Input size="large" required autoComplete="username" id="login-name" placeholder={m.login.usernamePlaceholder} value={name} onChange={e => setName(e.target.value)} /></div>
+        <div className="field"><label htmlFor="password">{m.login.password}</label><Input.Password size="large" required id="password" autoComplete="current-password" placeholder={m.login.passwordPlaceholder} value={password} onChange={e => setPassword(e.target.value)} /></div>
         {totpRequired && <div className="field">
-          <label htmlFor="totp-code">两步验证码 / 备用恢复码</label>
-          <Input size="large" required id="totp-code" autoComplete="one-time-code" placeholder="输入 6 位动态码或备用恢复码" value={totpCode} onChange={e => setTotpCode(e.target.value)} />
-          <p className="text-xs text-muted-foreground">若设备遗失，可输入启用时保存的一次性恢复码（或在主控执行 <code>sbctl reset-totp</code>）。</p>
+          <label htmlFor="totp-code">{m.login.totp}</label>
+          <Input size="large" required id="totp-code" autoComplete="one-time-code" placeholder={m.login.totpPlaceholder} value={totpCode} onChange={e => setTotpCode(e.target.value)} />
+          <p className="text-xs text-muted-foreground">{m.login.totpHint}</p>
         </div>}
         {login.error && <p role="alert" className="field-error">{login.error.message}</p>}
-        <Button type="primary" htmlType="submit" size="large" block loading={login.isPending}>{login.isPending ? '正在登录…' : '登录'}</Button>
+        <Button type="primary" htmlType="submit" size="large" block loading={login.isPending}>{login.isPending ? m.login.submitting : m.login.submit}</Button>
       </form>
-      {isDemo && <p className="login-note">演示环境：任意填写即可体验，请勿输入真实密码。</p>}
+      {isDemo && <p className="login-note">{m.login.demoNote}</p>}
     </main>
   </div>
 }
 
 function Breadcrumb({ pathname }: { pathname: string }) {
+  const { m } = useI18n()
   const active = activeRoute(pathname)
   const matches = useRouterState({ select: state => state.matches })
-  // Subscribe to data already fetched by the detail route; never poll or fetch twice for a breadcrumb.
   const params = matches.at(-1)?.params as { nodeId?: string; userId?: string; operationId?: string } | undefined
   const { nodeId, userId, operationId } = params ?? {}
   const node = useQuery<Node>({ queryKey: ['node', nodeId], queryFn: skipToken, enabled: false })
@@ -104,51 +108,58 @@ function Breadcrumb({ pathname }: { pathname: string }) {
   const operation = useQuery<Operation>({ queryKey: ['operation', operationId], queryFn: skipToken, enabled: false })
   const create = pathname === '/nodes/new'
   const setup = !!nodeId && pathname.endsWith('/setup')
-  const objectName = create ? '添加节点' : nodeId ? node.data?.name ?? nodeId : userId ? user.data?.display_name ?? userId : operationId ? operation.data?.subject ?? operationId : undefined
-  const [currentLabel, parentLabel] = setup ? ['更新绑定', objectName] : [objectName ?? active?.label ?? '未知页面', undefined]
-  return <nav className="console-breadcrumb" aria-label="当前位置"><ol>
-    {active && objectName && <li><Link to={active.to} activeOptions={{ exact: true }} search={old => ({
-      q: old.q, status: old.status, region: old.region, sort: old.sort, archived: old.archived, page: old.page, page_size: old.page_size,
-    })}>{active.label}</Link><ChevronRight size={13} aria-hidden="true" /></li>}
-    {parentLabel && nodeId && <li><Link to="/nodes/$nodeId" activeOptions={{ exact: true }} params={{ nodeId }} search={old => ({
-      q: old.q, status: old.status, region: old.region, sort: old.sort, page: old.page, page_size: old.page_size, node_view: old.node_view,
-    })}>{parentLabel}</Link><ChevronRight size={13} aria-hidden="true" /></li>}
-    <li className="breadcrumb-current" aria-current="page" title={currentLabel}>{currentLabel}</li>
-  </ol></nav>
+  const objectName = create ? m.nodes.addNode : nodeId ? node.data?.name ?? nodeId : userId ? user.data?.display_name ?? userId : operationId ? operation.data?.subject ?? operationId : undefined
+  if (!objectName) return null
+  const [currentLabel, parentLabel] = setup ? ['Setup', objectName] : [objectName, undefined]
+  return <div className="console-subbar">
+    <nav className="console-breadcrumb" aria-label="Breadcrumb"><ol>
+      {active && <li><Link to={active.to} activeOptions={{ exact: true }} search={old => ({
+        q: old.q, status: old.status, region: old.region, sort: old.sort, archived: old.archived, page: old.page, page_size: old.page_size,
+      })}>{m.nav[active.key]}</Link><IconChevronRight size={12} /></li>}
+      {parentLabel && nodeId && <li><Link to="/nodes/$nodeId" activeOptions={{ exact: true }} params={{ nodeId }} search={old => ({
+        q: old.q, status: old.status, region: old.region, sort: old.sort, page: old.page, page_size: old.page_size, node_view: old.node_view,
+      })}>{parentLabel}</Link><IconChevronRight size={12} /></li>}
+      <li className="breadcrumb-current" aria-current="page" title={currentLabel}>{currentLabel}</li>
+    </ol></nav>
+  </div>
 }
 
 type AccountProps = { displayName: string; onLogout: () => void; loggingOut: boolean; logoutError: Error | null }
 
-function ConsoleNavigation({ pathname, compact, mobile, onNavigate, account }: {
-  pathname: string; compact?: boolean; mobile?: boolean; onNavigate?: () => void; account: AccountProps
+function MobileDrawerNav({ pathname, onNavigate, account }: {
+  pathname: string; onNavigate?: () => void; account: AccountProps
 }) {
+  const { m } = useI18n()
   const active = activeRoute(pathname)
+  const groups = [
+    { key: 'workspace', label: m.nav.groupWorkspace },
+    { key: 'ops', label: m.nav.groupOps },
+    { key: 'system', label: m.nav.groupSystem },
+  ] as const
   return <div className="console-nav-content">
-    {!mobile && <div className="console-nav-brand"><Brand /></div>}
-    <nav className="console-nav" aria-label={mobile ? '移动导航' : '主导航'}>
-      {['工作台', '运维', '系统'].map(group => <div key={group} className="console-nav-group" role="group" aria-label={group}>
-        <p className="console-nav-label" aria-hidden="true">{group}</p>
-        <ul>{nav.filter(item => item.group === group).map(item => {
+    <nav className="console-nav" aria-label="移动导航">
+      {groups.map(group => <div key={group.key} className="console-nav-group" role="group" aria-label={group.label}>
+        <p className="console-nav-label" aria-hidden="true">{group.label}</p>
+        <ul>{navDefs.filter(item => item.group === group.key).map(item => {
           const selected = active?.to === item.to
-          const link = <Link to={item.to} search={{}} activeOptions={{ exact: true }}
-            aria-current={pathname === item.to ? 'page' : selected ? 'location' : undefined}
-            aria-label={item.label} className="console-nav-link" data-selected={selected || undefined}
-            onClick={event => {
-              if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) onNavigate?.()
-            }}>
-            <item.icon size={17} strokeWidth={1.8} aria-hidden="true" /><span>{item.label}</span>
-          </Link>
-          return <li key={item.to}>{compact
-            ? <Tooltip title={item.label} placement="right">{link}</Tooltip>
-            : link}</li>
+          return <li key={item.to}>
+            <Link to={item.to} search={{}} activeOptions={{ exact: true }}
+              aria-current={pathname === item.to ? 'page' : selected ? 'location' : undefined}
+              className="console-nav-link" data-selected={selected || undefined}
+              onClick={event => {
+                if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) onNavigate?.()
+              }}>
+              <item.icon size={17} weight={selected ? 'duotone' : 'regular'} /><span>{m.nav[item.key]}</span>
+            </Link>
+          </li>
         })}</ul>
       </div>)}
     </nav>
     <div className="console-account">
       <div className="profile">
         <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
-        <div className="profile-text"><strong title={account.displayName}>{account.displayName}</strong>{account.displayName !== '管理员' && <small>管理员</small>}</div>
-        <Button title="退出登录" aria-label="退出登录" type="text" icon={<LogOut size={17} color="var(--sidebar-muted)" />} loading={account.loggingOut} onClick={account.onLogout} />
+        <div className="profile-text"><strong title={account.displayName}>{account.displayName}</strong></div>
+        <Button title={m.app.logout} aria-label={m.app.logout} type="text" icon={<IconLogout size={16} />} loading={account.loggingOut} onClick={account.onLogout} />
       </div>
       {account.logoutError && <p role="alert" className="field-error">{account.logoutError.message}</p>}
     </div>
@@ -156,21 +167,20 @@ function ConsoleNavigation({ pathname, compact, mobile, onNavigate, account }: {
 }
 
 function ConsoleLayout(account: AccountProps) {
+  const { locale, setLocale, m } = useI18n()
   const pathname = useRouterState({ select: state => state.location.pathname })
+  const active = activeRoute(pathname)
   const isMobile = useIsMobile()
   const [menuOpen, setMenuOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [compact, setCompact] = useState(() => {
-    try { return localStorage.getItem('sbctl-nav-compact') === '1' } catch { return false }
-  })
   const navigateFromMenu = useRef(false)
-  const menuTrigger = useRef<HTMLButtonElement | HTMLAnchorElement>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
   const { resolvedTheme, setTheme } = useTheme()
   const { label: tzLabel } = useTimezone()
   const [offline, setOffline] = useState(() => !navigator.onLine)
-  const themeLabel = resolvedTheme === 'dark' ? '切换浅色主题' : '切换深色主题'
-  const navLabel = isMobile ? '打开导航' : compact ? '展开侧栏' : '收起侧栏'
-  const NavIcon = isMobile ? Menu : compact ? PanelLeftOpen : PanelLeftClose
+  const themeLabel = resolvedTheme === 'dark' ? m.app.themeToLight : m.app.themeToDark
+  const currentLocaleShort = LOCALE_OPTIONS.find(o => o.value === locale)?.short ?? '简'
+
   useEffect(() => {
     if (!document.querySelector('[role="dialog"][aria-modal="true"]')) {
       document.getElementById('main-content')?.focus({ preventScroll: true })
@@ -195,58 +205,152 @@ function ConsoleLayout(account: AccountProps) {
     }
   }, [])
 
-  return <div className="console-shell" data-compact={compact || undefined}>
-    <a className="skip-link" href="#main-content">跳到主要内容</a>
-    {!isMobile && <aside className="console-sidebar"><ConsoleNavigation pathname={pathname} compact={compact} account={account} /></aside>}
+  return <div className="console-shell">
+    <a className="skip-link" href="#main-content">{m.app.skipToMain}</a>
+
+    <div className="console-dock-wrap">
+      <header className="console-dock">
+        <div className="dock-left">
+          {isMobile && (
+            <button ref={menuTrigger} type="button" className="dock-icon-btn" aria-label={m.app.openNav} onClick={() => { navigateFromMenu.current = false; setMenuOpen(true) }}>
+              <IconMenu size={18} />
+            </button>
+          )}
+          <Brand />
+        </div>
+
+        {!isMobile && (
+          <nav className="dock-nav" aria-label="主导航">
+            {navDefs.map(item => {
+              const selected = active?.to === item.to
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  search={{}}
+                  activeOptions={{ exact: true }}
+                  aria-current={pathname === item.to ? 'page' : selected ? 'location' : undefined}
+                  className="dock-nav-link"
+                  data-selected={selected || undefined}
+                >
+                  {selected && (
+                    <motion.span
+                      layoutId="dock-active-glow"
+                      className="dock-nav-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      aria-hidden="true"
+                    />
+                  )}
+                  <item.icon size={15} weight={selected ? 'duotone' : 'regular'} />
+                  <span>{m.nav[item.key]}</span>
+                </Link>
+              )
+            })}
+          </nav>
+        )}
+
+        <div className="dock-right">
+          <button
+            type="button"
+            className="dock-icon-btn dock-search-btn"
+            aria-label={m.app.searchTitle}
+            title={m.app.searchTitle}
+            onClick={() => setPaletteOpen(true)}
+          >
+            <IconSearch size={14} />
+            <span className="hide-small">{m.app.search}</span>
+            <kbd className="hide-small rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
+          </button>
+          {isDemo && (
+            <span className="console-preview-badge hide-small" title={m.app.demoTip}>
+              <span className="status-dot" data-tone="warn" />{m.app.demo}
+            </span>
+          )}
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              selectedKeys: [locale],
+              items: LOCALE_OPTIONS.map(opt => ({
+                key: opt.value,
+                label: opt.label,
+                onClick: () => setLocale(opt.value),
+              })),
+            }}
+          >
+            <button
+              type="button"
+              className="dock-icon-btn"
+              aria-label={m.app.language}
+              title={m.app.language}
+            >
+              <IconGlobe size={15} />
+              <span className="text-xs font-medium">{currentLocaleShort}</span>
+            </button>
+          </Dropdown>
+          <Tooltip title={themeLabel}>
+            <button
+              type="button"
+              className="dock-icon-btn"
+              aria-label={themeLabel}
+              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+            >
+              {resolvedTheme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+            </button>
+          </Tooltip>
+          {!isMobile && (
+            <div className="dock-account-chip">
+              <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
+              <span className="hide-small max-w-20 truncate">{account.displayName}</span>
+              <Tooltip title={m.app.logout}>
+                <button
+                  type="button"
+                  className="dock-icon-btn !h-7 !min-w-7 !p-0"
+                  aria-label={m.app.logout}
+                  disabled={account.loggingOut}
+                  onClick={account.onLogout}
+                >
+                  <IconLogout size={14} />
+                </button>
+              </Tooltip>
+            </div>
+          )}
+        </div>
+      </header>
+    </div>
+
     {isMobile && <Drawer rootClassName="console-drawer" open={menuOpen} placement="left" size={280}
-      title={<Brand />} focusable={{ trap: true, focusTriggerAfterClose: false }} closable={{ 'aria-label': '关闭导航' }}
+      title={<Brand />} focusable={{ trap: true, focusTriggerAfterClose: false }} closable={{ 'aria-label': m.app.closeNav }}
       onClose={() => { navigateFromMenu.current = false; setMenuOpen(false) }}
       afterOpenChange={open => {
         if (open) return
         if (navigateFromMenu.current) document.getElementById('main-content')?.focus({ preventScroll: true })
         else menuTrigger.current?.focus({ preventScroll: true })
       }}>
-      <ConsoleNavigation pathname={pathname} mobile account={account} onNavigate={() => {
+      <MobileDrawerNav pathname={pathname} account={account} onNavigate={() => {
         navigateFromMenu.current = true
         setMenuOpen(false)
       }} />
     </Drawer>}
-    <div className="console-body">
-      <header className="topbar">
-        <div className="topbar-location">
-          <Button ref={menuTrigger} type="text" aria-label={navLabel} title={navLabel}
-            aria-expanded={isMobile ? menuOpen : !compact} icon={<NavIcon size={19} />}
-            onClick={() => {
-              if (isMobile) { navigateFromMenu.current = false; setMenuOpen(true); return }
-              const next = !compact
-              setCompact(next)
-              try { localStorage.setItem('sbctl-nav-compact', next ? '1' : '0') } catch { /* Optional preference. */ }
-            }} />
-          <Breadcrumb pathname={pathname} />
-        </div>
-        <div className="topbar-actions">
-          <Button
-            size="small"
-            aria-label="快捷搜索命令面板"
-            title="快捷搜索 (⌘K / Ctrl+K)"
-            icon={<Search size={14} />}
-            onClick={() => setPaletteOpen(true)}
-            className="text-muted-foreground"
-          >
-            <span className="hide-small">快捷搜索</span>
-            <kbd className="hide-small ml-1 rounded border bg-muted px-1 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
-          </Button>
-          {isDemo && <span className="console-preview-badge" title="数据与操作仅供演示，不连接服务器"><FlaskConical size={13} />演示环境<span className="sr-only">，数据与操作仅供演示，不连接服务器</span></span>}
-          <Button type="text" className="!h-9 !w-9" aria-label={themeLabel} title={themeLabel}
-            onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
-            icon={resolvedTheme === 'dark' ? <Sun size={18} /> : <Moon size={18} />} />
-        </div>
-      </header>
-      {paletteOpen && <Suspense fallback={null}><CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /></Suspense>}
-      {offline && <Alert type="warning" title="浏览器已离线。恢复联网后将自动同步。" showIcon className="mx-5 mt-4" />}
 
-      <main id="main-content" tabIndex={-1} className="main-content"><PendingRequestNotice /><Outlet /></main>
-      <footer className="app-footer"><span>sbctl <span className="footer-divider">/</span> 运维控制台</span><span>显示时区：{tzLabel}</span></footer>
+    <div className="console-body">
+      <Breadcrumb pathname={pathname} />
+      {paletteOpen && <Suspense fallback={null}><CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /></Suspense>}
+      {offline && <Alert type="warning" title={m.app.offlineBanner} showIcon className="mx-5 mt-4" />}
+
+      <motion.main
+        key={active?.to ?? pathname}
+        id="main-content"
+        tabIndex={-1}
+        className="main-content"
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+      >
+        <PendingRequestNotice />
+        <Outlet />
+      </motion.main>
+      <footer className="app-footer"><span>{m.app.footer}</span><span>{tzLabel}</span></footer>
     </div>
   </div>
 }

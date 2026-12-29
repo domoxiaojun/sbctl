@@ -128,7 +128,7 @@ export function AlertsCenter() {
         setNotice('')
         return update(next)
       }} sort={false} statuses={alertStates} />
-      {query.data && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-y bg-muted/30 px-4 py-2.5 sm:px-5">
+      {query.data && <div className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-[var(--soft-border)] bg-[var(--muted)]/20 px-6 py-2.5">
         <Checkbox checked={wholePage} indeterminate={chosenOpenIds.length > 0 && !wholePage} disabled={locked || !openItems.length}
           onChange={event => setSelectedIds(event.target.checked ? openItems.map(alert => alert.id) : [])}>
           {wholePage ? '取消本页选择' : '全选本页待处理'}
@@ -147,7 +147,7 @@ export function AlertsCenter() {
       {!query.data ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
         {items.map(alert => {
           const severity = severities[alert.severity] ?? severities.info
-          return <article key={alert.id} className="alert-item block px-4 py-3.5 sm:px-5">
+          return <article key={alert.id} className="alert-item block px-6 py-4">
             <div className="flex flex-wrap items-start gap-3 sm:flex-nowrap">
               <div className="flex min-w-0 flex-[1_1_100%] items-start gap-3 sm:flex-1">
                 {alert.state === 'open' && <Checkbox aria-label={`选择告警 ${alert.title}`} checked={selectedIds.includes(alert.id)} disabled={locked} className="mt-1"

@@ -76,8 +76,8 @@ function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-semibold">活跃目标排行</h3>
       <div className="flex items-center gap-2">
-        {items.length > 0 && <Button size="sm" variant="outline" onClick={() => downloadTrafficCsv(liveRankingCsv(live, dimension), `sbctl-live-rank-${dimension}.csv`)}><Download size={13} />导出实时排行前 {items.length} 项</Button>}
-        <FilterSelect label="实时排行维度" triggerClassName="!h-8 !min-h-8 text-xs" value={dimension} onChange={v => update({ live_dimension: v === 'domains' ? undefined : 'destination_ips' })} options={[{ value: 'domains', label: '域名' }, { value: 'destination_ips', label: '目标 IP' }]} />
+        {items.length > 0 && <Button size="sm" variant="outline" className="h-9" onClick={() => downloadTrafficCsv(liveRankingCsv(live, dimension), `sbctl-live-rank-${dimension}.csv`)}><Download size={13} />导出实时排行前 {items.length} 项</Button>}
+        <FilterSelect label="实时排行维度" triggerClassName="text-xs" value={dimension} onChange={v => update({ live_dimension: v === 'domains' ? undefined : 'destination_ips' })} options={[{ value: 'domains', label: '域名' }, { value: 'destination_ips', label: '目标 IP' }]} />
       </div>
     </div>
     {!rank?.sampled_nodes ? <p className="text-xs text-muted-foreground">暂无支持目标排行的有效节点采样。</p> : <>

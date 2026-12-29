@@ -7,6 +7,7 @@ import { compareSortValues, toggleSort, type SortDir, type SortState, type Sorta
 export type DisplayColumn<T> = {
   id: string
   label: string
+  header?: ReactNode
   render: (row: T) => ReactNode
   sortValue?: (row: T) => SortableValue
   defaultSortDir?: SortDir
@@ -31,7 +32,7 @@ export function DataTable<T extends object>({ data, columns, rowId, selectedRowI
 
   const defs = useMemo<TableColumnsType<T>>(() => columns.map(column => ({
     key: column.id,
-    title: column.sortValue ? (
+    title: column.header !== undefined ? column.header : column.sortValue ? (
       <SortButton
         label={column.label}
         active={sort?.key === column.id}
@@ -43,14 +44,14 @@ export function DataTable<T extends object>({ data, columns, rowId, selectedRowI
       'aria-sort': sort?.key === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
     }) : undefined,
     render: (_: unknown, record: T) => column.render(record),
-    align: column.id === 'select' ? 'center' : undefined,
-    width: column.id === 'select' ? 56 : column.id === 'detail' ? 48 : undefined,
+    align: column.id === 'preview' || column.id === 'actions' ? 'right' : undefined,
+    width: column.id === 'select' ? 52 : column.id === 'detail' ? 44 : undefined,
   })), [columns, sort])
 
   if (!data.length) return <DataState />
   // Paging/filtering belong to the route and server, not to a second client-side table state.
   return <Table className="console-data-table" columns={defs} dataSource={sortedData}
-    rowKey={rowId} pagination={false} size="middle" scroll={{ x: 'max-content' }}
+    rowKey={rowId} pagination={false} size="middle" scroll={{ x: true }}
     rowClassName={onRowClick ? (record => `${rowId(record) === selectedRowId ? 'bg-accent/50 ' : ''}cursor-pointer`) : undefined}
     onRow={onRowClick ? (record => ({
       onClick: event => {

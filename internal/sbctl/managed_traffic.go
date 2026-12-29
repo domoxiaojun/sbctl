@@ -124,8 +124,21 @@ func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snap
 		} else {
 			d.Exec(`INSERT INTO managed_usage_days(day,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
       ON CONFLICT(day,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, args...)
+			// Also accumulate per-hour usage for hourly user curves (kept for 14 days).
+			hourKey := last.Format("2006-01-02T15")
+			hRow := d.One("SELECT upload,download FROM managed_usage_hours WHERE hour=? AND node_id=? AND user_id=?", hourKey, node, uid)
+			hUp := new(big.Int).SetUint64(value[0])
+			hDown := new(big.Int).SetUint64(value[1])
+			if hRow != nil {
+				hUp.Add(hUp, bytesInt(hRow["upload"]))
+				hDown.Add(hDown, bytesInt(hRow["download"]))
+			}
+			d.Exec(`INSERT INTO managed_usage_hours(hour,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
+      ON CONFLICT(hour,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, hourKey, node, uid, hUp.String(), hDown.String())
 		}
 	}
+	hourCutoff := time.Now().In(trafficZone).AddDate(0, 0, -14).Format("2006-01-02T15")
+	d.Exec("DELETE FROM managed_usage_hours WHERE hour<?", hourCutoff)
 }
 
 func (v Views) ManagedUserTraffic(q url.Values) M {

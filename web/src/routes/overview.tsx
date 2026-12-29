@@ -1,15 +1,20 @@
-import { Button, Tag } from 'antd'
+import { useRef, useState, type MouseEvent } from 'react'
+import { Button } from 'antd'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowDown, ArrowRight, ArrowUp, ArrowUpRight, Bell, CircleAlert, Clock3, Coins, RefreshCw } from 'lucide-react'
 import { api } from '@/api/client'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { AtlasView } from '@/components/atlas/atlas-view'
 import { RegionOverview } from '@/components/atlas/region-overview'
 import { OverviewTasks } from '@/components/business/overview-tasks'
 import { StatusBadge } from '@/components/business/status'
+import {
+  IconAlerts, IconArrowDown, IconArrowRight, IconArrowUp, IconArrowUpRight,
+  IconClock, IconCoins, IconRefresh,
+} from '@/components/ui/icons'
 import '@/styles/atlas.css'
 import { formatRate, formatTime, operationNames } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import { useTimezone } from '@/lib/timezone'
 
 const partialSearch = { status: 'partial' } as const
@@ -17,10 +22,59 @@ const partialPage = { ...partialSearch, page: 1, page_size: 8 }
 const attentionLink = 'atlas-attention-link'
 const sectionLink = 'atlas-small-link'
 
+function ThroughputSparkline({ samples }: { samples: number[] }) {
+  if (samples.length < 2) return null
+  const w = 132
+  const h = 36
+  const max = Math.max(...samples, 1)
+  const min = Math.min(...samples, 0)
+  const span = Math.max(max - min, max * 0.25, 1)
+  const pts = samples.map((v, i) => {
+    const x = (i / (samples.length - 1)) * w
+    const y = h - 4 - ((v - min) / span) * (h - 10)
+    return [x, y] as const
+  })
+  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+  const area = `${line} L${w},${h} L0,${h} Z`
+  const last = pts[pts.length - 1]
+  return (
+    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="atlas-sparkline" aria-hidden="true">
+      <defs>
+        <linearGradient id="atlas-spark-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="var(--atlas-link)" stopOpacity="0.32" />
+          <stop offset="100%" stopColor="var(--atlas-link)" stopOpacity="0" />
+        </linearGradient>
+      </defs>
+      <path d={area} fill="url(#atlas-spark-fill)" />
+      <path d={line} fill="none" stroke="var(--atlas-link)" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={last[0]} cy={last[1]} r="2.6" fill="var(--atlas-up)" />
+    </svg>
+  )
+}
+
 export default function Overview() {
+  const { m, t } = useI18n()
   const { label: tzLabel } = useTimezone()
   const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: 5_000 })
   const data = query.data
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const [rateTrack, setRateTrack] = useState<{ asOf: string; samples: number[] }>({ asOf: '', samples: [] })
+  const latestRate = data && (data.rate_node_count ?? 0) > 0 ? data.download_bps + data.upload_bps : null
+  const latestAsOf = data?.as_of ?? ''
+  if (latestRate !== null && latestAsOf && latestAsOf !== rateTrack.asOf) {
+    const nextSamples = rateTrack.samples.length === 0
+      ? [latestRate * 0.92, latestRate * 0.96, latestRate * 0.94, latestRate]
+      : [...rateTrack.samples.slice(-15), latestRate]
+    setRateTrack({ asOf: latestAsOf, samples: nextSamples })
+  }
+  const rateHistory = rateTrack.samples
+  const handleSpotlight = (e: MouseEvent<HTMLDivElement>) => {
+    const el = surfaceRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    el.style.setProperty('--mx', `${(e.clientX - rect.left).toFixed(1)}px`)
+    el.style.setProperty('--my', `${(e.clientY - rect.top).toFixed(1)}px`)
+  }
   const hasPending = (data?.pending_count ?? 0) > 0
   const partial = useQuery({
     queryKey: ['operations', partialPage],
@@ -48,6 +102,8 @@ export default function Overview() {
   const rateNodes = data?.rate_node_count
   const hasRate = rateNodes !== undefined && rateNodes > 0
   const [totalRate, rateUnit] = data && hasRate ? formatRate(data.download_bps + data.upload_bps).split(' ') : []
+  const totalBps = data && hasRate ? data.download_bps + data.upload_bps : 0
+  const downPct = totalBps > 0 && data ? Math.max(4, Math.min(96, Math.round((data.download_bps / totalBps) * 100))) : 50
 
   const refresh = () => {
     void query.refetch()
@@ -62,49 +118,66 @@ export default function Overview() {
   return <div className="atlas-overview">
     <div className="atlas-masthead">
       <div className="atlas-title">
-        <h1>全局总览</h1>
-        {(hasPending || alerts.length > 0 || hasDegraded || health.data?.operational) && <a href="#overview-attention"><Bell size={15} />查看待办与告警</a>}
+        <h1>{m.overview.title}</h1>
+        <span className="atlas-live-pill" aria-label="LIVE"><i aria-hidden="true" />LIVE · 5S</span>
+        {(hasPending || alerts.length > 0 || hasDegraded || health.data?.operational) && <a href="#overview-attention"><IconAlerts size={13} />{m.overview.attention}</a>}
       </div>
       {data && <div className="atlas-snapshot">
-        <span>{query.error ? '上次快照' : '快照'} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time> · {tzLabel}</span>
-        <Button aria-label="刷新总览" type="text" icon={<RefreshCw size={16} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
+        <span>{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time> · {tzLabel}</span>
+        <Button aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
       </div>}
     </div>
     {data && query.error && <StaleErrorBanner error={query.error} onRetry={refresh} />}
     {!data ? <DataState loading={query.isPending} error={query.error} retry={refresh} /> : <>
-      <div className="atlas-surface">
+      <div ref={surfaceRef} className="atlas-surface" onMouseMove={handleSpotlight}>
         <div className="atlas-instruments">
           <section className="atlas-telemetry" aria-label="板块入口">
             <div className="metric-card atlas-throughput">
-              <h2>实时总吞吐</h2>
+              <h2>{m.overview.throughput}</h2>
               {hasRate ? <>
-                <div className="atlas-rate-total"><strong>{totalRate}</strong> <span>{rateUnit}</span></div>
-                <div className="atlas-rates">
-                  <span><ArrowDown size={16} />下载 <b>{formatRate(data.download_bps)}</b></span>
-                  <span><ArrowUp size={16} />上传 <b>{formatRate(data.upload_bps)}</b></span>
+                <div className="atlas-rate-head">
+                  <div className="atlas-rate-total"><strong>{totalRate}</strong> <span>{rateUnit}</span></div>
+                  <ThroughputSparkline samples={rateHistory} />
                 </div>
-              </> : <p>{data.fresh_node_count === 0 ? '暂无实时采样' : rateNodes === undefined ? '速率覆盖未知' : '等待下一次速率采样'}</p>}
-              <div className="atlas-coverage">采样覆盖 {data.fresh_node_count}/{data.node_count} 台{data.fresh_node_count > 0 && ` · ${data.active_connections} 活跃连接`}
-                {rateNodes !== undefined && rateNodes !== data.fresh_node_count && ` · 速率覆盖 ${rateNodes}/${data.node_count} 台`}</div>
+                <div className="atlas-rates">
+                  <span><IconArrowDown size={14} />{m.overview.download} <b>{formatRate(data.download_bps)}</b></span>
+                  <span><IconArrowUp size={14} />{m.overview.upload} <b>{formatRate(data.upload_bps)}</b></span>
+                </div>
+                <div className="atlas-rate-ratio" aria-hidden="true">
+                  <i className="down" style={{ width: `${downPct}%` }} />
+                  <i className="up" style={{ width: `${100 - downPct}%` }} />
+                </div>
+              </> : <p>{data.fresh_node_count === 0 ? m.overview.noLiveSample : rateNodes === undefined ? m.overview.rateUnknown : m.overview.waitingRate}</p>}
+              <div className="atlas-kpi-strip">
+                <Link to="/usage" search={{}} className="atlas-kpi-tile">
+                  <span>{m.overview.activeConnections} <IconArrowUpRight size={11} /></span>
+                  <strong>{data.fresh_node_count > 0 ? data.active_connections : '—'}</strong>
+                </Link>
+                <Link to="/nodes" search={{}} className="atlas-kpi-tile">
+                  <span>{m.overview.sampleCoverage} <IconArrowUpRight size={11} /></span>
+                  <strong>{data.fresh_node_count}/{data.node_count}</strong>
+                </Link>
+                <Link to="/users" search={{}} className="atlas-kpi-tile">
+                  <span>{m.overview.enabledUsers} <IconArrowUpRight size={11} /></span>
+                  <strong>{data.user_count}</strong>
+                </Link>
+              </div>
             </div>
-            <Link to="/usage" search={{}}>查看流量 <ArrowUpRight size={17} /></Link>
-            <Link to="/users" search={{}}>已启用用户 <b>{data.user_count}</b> <ArrowUpRight size={17} /></Link>
-            <Link to="/nodes" search={{}}>全部节点 <ArrowUpRight size={17} /></Link>
           </section>
 
           <section className="atlas-status" aria-labelledby="atlas-health">
-            <h2 id="atlas-health">网络状态</h2>
+            <h2 id="atlas-health">{m.overview.networkHealth}</h2>
             {data.node_count > 0 ? <div className="atlas-health-summary">
-              <span className="atlas-health-figure"><strong>{data.online_count}</strong><small>/{data.node_count}</small></span>台正常
-            </div> : <p>尚未登记节点</p>}
+              <span className="atlas-health-figure"><strong>{data.online_count}</strong><small>/{data.node_count}</small></span>{m.overview.normalSuffix}
+            </div> : <p>{m.overview.noNodes}</p>}
             {data.node_count > 0 && <div className="atlas-health-line" aria-hidden="true">
               {[data.online_count, data.degraded_count, data.offline_count].map((count, status) =>
                 count > 0 && <i key={status} data-status={status} style={{ flexGrow: count }} />)}
             </div>}
             <div className="atlas-health-links">
-              <Link to="/nodes" search={{ status: 'online' }}><i aria-hidden="true" />正常 {data.online_count}<ArrowUpRight size={13} /></Link>
-              <Link to="/nodes" search={{ status: 'degraded' }}><i aria-hidden="true" />需关注 {data.degraded_count}<ArrowUpRight size={13} /></Link>
-              <Link to="/nodes" search={{ status: 'offline' }}><i aria-hidden="true" />失联或待登记 {data.offline_count}<ArrowUpRight size={13} /></Link>
+              <Link to="/nodes" search={{ status: 'online' }}><i aria-hidden="true" />{m.overview.online} {data.online_count}<IconArrowUpRight size={12} /></Link>
+              <Link to="/nodes" search={{ status: 'degraded' }}><i aria-hidden="true" />{m.overview.degraded} {data.degraded_count}<IconArrowUpRight size={12} /></Link>
+              <Link to="/nodes" search={{ status: 'offline' }}><i aria-hidden="true" />{m.overview.offline} {data.offline_count}<IconArrowUpRight size={12} /></Link>
             </div>
           </section>
         </div>
@@ -114,27 +187,27 @@ export default function Overview() {
       <div className="atlas-followup">
         <RegionOverview regions={data.regions} />
         <section className="atlas-attention" aria-labelledby="overview-attention">
-          <header><h2 id="overview-attention" tabIndex={-1}>待办与告警</h2><Bell size={16} aria-hidden="true" /></header>
+          <header><h2 id="overview-attention" tabIndex={-1}>{m.overview.attention}</h2><IconAlerts size={15} /></header>
           <OverviewTasks data={data} operations={[...data.operations, ...(partialData?.items ?? [])]}
             nodes={hasDegraded ? attentionNodes.data : undefined} health={health.data}
             readError={!!(query.error || health.error || (hasDegraded && attentionNodes.error) || (hasPending && partial.error))} />
           <div className="atlas-queue">
             <div className="atlas-queue-block">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="atlas-queue-label">待处理告警</h3>
-                <Link to="/alerts" search={{ status: 'open' }} className={sectionLink}>前往告警中心<ArrowRight size={14} /></Link>
+                <h3 className="atlas-queue-label">{m.overview.openAlerts}</h3>
+                <Link to="/alerts" search={{ status: 'open' }} className={sectionLink}>{m.overview.goAlerts}<IconArrowRight size={13} /></Link>
               </div>
-              {recentAlerts.length ? <ul className="divide-y">
+              {recentAlerts.length ? <ul className="space-y-0.5">
                 {recentAlerts.map(alert => {
                   const content = <>
                     <span className="min-w-0">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className={`text-xs font-semibold ${alert.severity === 'high' ? 'atlas-severity-high' : alert.severity === 'medium' ? 'atlas-severity-medium' : 'atlas-dim'}`}>{alert.severity === 'high' ? '高危' : alert.severity === 'medium' ? '关注' : '提示'}</span>
+                        <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none ${alert.severity === 'high' ? 'bg-destructive/12 atlas-severity-high' : alert.severity === 'medium' ? 'bg-warning/12 atlas-severity-medium' : 'bg-muted atlas-dim'}`}>{alert.severity === 'high' ? m.overview.severityHigh : alert.severity === 'medium' ? m.overview.severityMedium : m.overview.severityLow}</span>
                         <span className="min-w-0 break-words font-medium">{alert.title}</span>
                       </span>
                       <span className="mt-0.5 line-clamp-1 text-xs atlas-dim">{alert.description}</span>
                     </span>
-                    <ArrowRight size={14} className="shrink-0 atlas-dim group-hover:text-primary" />
+                    <IconArrowRight size={13} className="shrink-0 atlas-dim group-hover:text-primary" />
                   </>
                   return <li key={alert.id}>
                     {alert.user_id ? (
@@ -146,32 +219,31 @@ export default function Overview() {
                     )}
                   </li>
                 })}
-              </ul> : <p className="py-3 text-sm atlas-dim">没有待处理告警。</p>}
-              {recentAlerts.length > 0 && <p className="mt-1.5 text-xs atlas-dim">这里只显示最新 {recentAlerts.length} 条。</p>}
+              </ul> : <p className="py-3 text-sm atlas-dim">{m.overview.noAlerts}</p>}
             </div>
             <div className="atlas-queue-block">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="atlas-queue-label">执行进度</h3>
-                <Link to="/operations" search={{}} className={sectionLink}>查看操作记录<ArrowRight size={14} /></Link>
+                <h3 className="atlas-queue-label">{m.overview.progress}</h3>
+                <Link to="/operations" search={{}} className={sectionLink}>{m.overview.viewOps}<IconArrowRight size={13} /></Link>
               </div>
-              <p className="mt-1 text-sm atlas-dim">{hasPending ? `${data.pending_count} 项操作尚未结束` : '没有进行中的操作。'}</p>
+              <p className="mt-1 text-sm atlas-dim">{hasPending ? t(m.overview.pendingOps, { count: data.pending_count }) : m.overview.noPendingOps}</p>
               {hasPending && partial.error && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs" role="alert">
                 <span className="atlas-severity-medium">{partialData ? '部分完成列表未能刷新，以下为上次快照。' : '未能读取部分完成的操作。'}</span>
-                <Button size="small" onClick={() => { void partial.refetch() }}>重试</Button>
+                <Button size="small" onClick={() => { void partial.refetch() }}>{m.common.retry}</Button>
               </div>}
-              {hasPending && partial.isPending && <p className="mt-2 text-xs atlas-dim" role="status">正在读取部分完成的操作…</p>}
+              {hasPending && partial.isPending && <p className="mt-2 text-xs atlas-dim" role="status">Loading…</p>}
               {partialData && partialData.total > 0 && <>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2">
-                  <span className="inline-flex items-center gap-1.5 text-xs font-medium atlas-severity-medium"><CircleAlert size={13} />部分完成 {partialData.total} 项</span>
-                  <Link to="/operations" search={partialSearch} className={sectionLink}>筛选部分完成<ArrowRight size={14} /></Link>
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium atlas-severity-medium"><IconAlerts size={13} />{t(m.overview.partialOps, { count: partialData.total })}</span>
+                  <Link to="/operations" search={partialSearch} className={sectionLink}>{m.overview.filterPartial}<IconArrowRight size={13} /></Link>
                 </div>
-                <ul className="divide-y">
+                <ul className="space-y-0.5">
                   {partialData.items.filter(operation => operation.state === 'partial').slice(0, 2).map(operation => <li key={operation.id}>
                     <Link to="/operations/$operationId" params={{ operationId: operation.id }} search={partialSearch} className={attentionLink}>
                       <span className="min-w-0 break-words font-medium">{operationNames[operation.kind]} · {operation.subject}
                         <span className="mt-0.5 block text-xs font-normal atlas-dim">{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 个节点已验证` : '查看订阅状态和回执'}</span>
                       </span>
-                      <ArrowRight size={14} className="shrink-0 atlas-dim group-hover:text-primary" />
+                      <IconArrowRight size={13} className="shrink-0 atlas-dim group-hover:text-primary" />
                     </Link>
                   </li>)}
                 </ul>
@@ -182,44 +254,47 @@ export default function Overview() {
       </div>
 
       {costs.data?.has_configured && (
-        <section className="panel p-5 space-y-3" aria-label="舰队成本与续费雷达">
+        <section className="panel mt-5 p-6 space-y-4" aria-label="节点费用与续费">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <Coins size={16} className="text-primary" />
-              <span>舰队成本与续费雷达</span>
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <IconCoins size={16} className="text-primary" />
+              <span>节点费用与续费</span>
             </h2>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
               {costs.data.totals_by_currency.map(t => (
-                <Tag key={t.currency} color="blue" className="!m-0 tabular-nums">
-                  月均 {t.monthly_total.toFixed(2)} {t.currency}（{t.node_count} 台）
-                </Tag>
+                <span key={t.currency} className="inline-flex items-center gap-1.5 text-muted-foreground">
+                  <span className="status-dot" data-tone="ok" />
+                  <span>月均 <strong className="font-mono text-foreground">{t.monthly_total.toFixed(2)} {t.currency}</strong>（{t.node_count} 台）</span>
+                </span>
               ))}
             </div>
           </div>
           {costs.data.upcoming_renewals.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/45 px-3.5 py-2.5 text-xs">
               <span className="font-medium text-foreground">30 天内待续费：</span>
-              {costs.data.upcoming_renewals.map(item => (
-                <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="no-underline">
-                  <Tag color={typeof item.days_until_renew === 'number' && item.days_until_renew <= 7 && !item.auto_renew ? 'error' : 'warning'} className="!m-0 tabular-nums">
-                    {item.name} · {item.renew_at}（{typeof item.days_until_renew === 'number' && item.days_until_renew < 0 ? `已超期 ${-item.days_until_renew} 天` : `剩 ${item.days_until_renew} 天`}）
-                  </Tag>
-                </Link>
-              ))}
+              {costs.data.upcoming_renewals.map(item => {
+                const urgent = typeof item.days_until_renew === 'number' && item.days_until_renew <= 7 && !item.auto_renew
+                return (
+                  <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className={`inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-0.5 tabular-nums hover:underline ${urgent ? 'text-destructive' : 'text-warning'}`}>
+                    <span className="status-dot" data-tone={urgent ? 'error' : 'warn'} />
+                    <span>{item.name} · {item.renew_at}（{typeof item.days_until_renew === 'number' && item.days_until_renew < 0 ? `已超期 ${-item.days_until_renew} 天` : `剩 ${item.days_until_renew} 天`}）</span>
+                  </Link>
+                )
+              })}
             </div>
           )}
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {costs.data.nodes.slice(0, 6).map(item => (
-              <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs hover:border-primary/50 transition-colors">
+              <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-xl bg-muted/35 px-4 py-3 text-xs hover:bg-muted/65 transition-colors">
                 <div className="min-w-0">
                   <div className="truncate font-medium text-foreground">{item.name}</div>
-                  <div className="text-[11px] text-muted-foreground tabular-nums">
+                  <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
                     已用 {item.used_gib.toFixed(2)} GiB{item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}
                   </div>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
-                  {item.monthly_equivalent_cost > 0 && <div className="font-semibold text-foreground">{item.monthly_equivalent_cost.toFixed(2)} {item.currency}/月</div>}
-                  {item.renew_at && <div className="text-[11px] text-muted-foreground">{item.renew_at}</div>}
+                  {item.monthly_equivalent_cost > 0 && <div className="font-mono font-semibold text-foreground">{item.monthly_equivalent_cost.toFixed(2)} {item.currency}/月</div>}
+                  {item.renew_at && <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{item.renew_at}</div>}
                 </div>
               </Link>
             ))}
@@ -228,14 +303,14 @@ export default function Overview() {
       )}
 
       <section className="atlas-history" aria-labelledby="atlas-history">
-        <header><h2 id="atlas-history"><Clock3 size={16} />最近操作</h2><Link to="/operations" search={{}}>全部记录 <ArrowUpRight size={15} /></Link></header>
+        <header><h2 id="atlas-history"><IconClock size={15} />{m.overview.recentOps}</h2><Link to="/operations" search={{}}>{m.overview.allOps} <IconArrowUpRight size={13} /></Link></header>
         {data.operations.length ? <ol>{data.operations.map(operation => <li key={operation.id}>
           <Link to="/operations/$operationId" params={{ operationId: operation.id }} search={{}}>
             <time dateTime={operation.created_at}>{formatTime(operation.created_at)}</time>
             <span className="atlas-event-what"><strong>{operationNames[operation.kind] ?? '操作'}</strong> · {operation.subject}</span>
             <span>{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 个节点已验证` : '暂无节点回执'}</span>
             <StatusBadge status={operation.state} />
-            <ArrowUpRight size={15} />
+            <IconArrowUpRight size={13} />
           </Link>
         </li>)}</ol> : <p>暂无操作记录。</p>}
       </section>

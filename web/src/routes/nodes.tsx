@@ -2,14 +2,16 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
-import { Activity, ArrowLeft, ArrowUpRight, Layers, Plus, Radio, RotateCcw, Server, Users, type LucideIcon } from 'lucide-react'
+import { IconNodes } from '@/components/ui/icons'
+import { Activity, ArrowLeft, ArrowUpRight, Layers, LayoutGrid, List, Plus, Radio, RotateCcw, Route, Users, type LucideIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { NodeBatch, NodeSelectBox } from '@/components/business/node-batch'
+import { NodeBatch, NodeSelectAllBox, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
 import { useCompactContainer } from '@/hooks/use-mobile'
 import { NodeLatencySummaryBadge } from '@/components/business/latency-badge'
 import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { NodeFleetMatrix } from '@/components/business/node-fleet-matrix'
+import { RoutingTemplatesView } from '@/components/business/routing-templates-view'
 import { GroupManagerButton } from '@/components/business/node-group-manager'
 import { LedgerRecovery } from '@/components/business/node-ledger-recovery'
 import { NodeManagementPanel } from '@/components/business/node-management'
@@ -27,13 +29,14 @@ import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { accountingModeNames, formatBytes, formatRate, formatTime } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import { nodeListSearch } from '@/lib/node-view'
 import { toast } from '@/lib/toast'
 import type { Filters, Node, Schema } from '@/api/types'
 
 function NodeLink({ node, search }: { node: Node; search: Filters }) {
   return <Link to="/nodes/$nodeId" params={{ nodeId: node.id }} search={search} className="entity-link">
-    <div className="entity-icon"><Server size={17} aria-hidden /></div>
+    <div className="entity-icon"><IconNodes size={16} /></div>
     <div className="min-w-0">
       <strong className="wrap-anywhere">{node.name}</strong>
       <small><code>{node.id}</code> <span>· {node.location}</span></small>
@@ -43,32 +46,34 @@ function NodeLink({ node, search }: { node: Node; search: Filters }) {
 
 function ProtocolSummary({ node }: { node: Node }) {
   const current = node.inbounds.filter(i => i.active)
-  return node.quality.sampled_at ? <div className="space-y-1">
-    <div className="flex flex-wrap gap-1">{[...new Set(current.map(i => i.protocol))].map(p => <Tag key={p} className="!m-0">{p.toUpperCase()}</Tag>)}</div>
-    <p className="text-xs text-muted-foreground">{current.length} 个入口 · {node.outbounds.filter(o => o.active).length} 个出站</p>
-  </div> : <span className="text-xs text-muted-foreground">等待容器快照同步</span>
+  const protos = [...new Set(current.map(i => i.protocol))]
+  const shown = protos.slice(0, 2)
+  const extra = protos.length - shown.length
+  return node.quality.sampled_at ? <div className="space-y-1.5">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {shown.map(p => <span key={p} className="protocol-tag">{p.toUpperCase()}</span>)}
+      {extra > 0 && <span className="protocol-tag">+{extra}</span>}
+    </div>
+    <p className="m-0 text-[11.5px] leading-4 text-muted-foreground whitespace-nowrap">{current.length} 入口 · {node.outbounds.filter(o => o.active).length} 出站</p>
+  </div> : <span className="inline-block leading-5 text-xs text-muted-foreground">待同步</span>
 }
 
 function LiveRateSummary({ node }: { node: Node }) {
-  if (!node.live_fresh) return <span className="text-xs text-muted-foreground">暂无实时采样</span>
-  return <div className="space-y-0.5 tabular-nums text-xs">
-    {node.live_rate_valid === false ? <div>等待下一次速率采样</div> : <div className="flex flex-wrap gap-x-2">
-      <span className="whitespace-nowrap">↓ <strong>{formatRate(node.download_bps)}</strong></span>
-      <span className="whitespace-nowrap">↑ {formatRate(node.upload_bps)}</span>
-    </div>}
-    <div className="text-muted-foreground">{node.active_connections} 活跃连接</div>
+  if (!node.live_fresh) return <span className="inline-block leading-5 text-xs text-muted-foreground">无采样</span>
+  return <div className="space-y-0.5 tabular-nums text-xs leading-4">
+    {node.live_rate_valid === false ? <div className="text-muted-foreground">等待采样</div> : <>
+      <div className="whitespace-nowrap"><span className="text-primary">↓</span> <strong className="font-semibold text-foreground">{formatRate(node.download_bps)}</strong></div>
+      <div className="whitespace-nowrap text-muted-foreground"><span className="text-chart-2">↑</span> {formatRate(node.upload_bps)}</div>
+    </>}
+    <div className="text-[11px] text-muted-foreground whitespace-nowrap">{node.active_connections} 连接</div>
   </div>
 }
 
 function NodeStatusSummary({ node }: { node: Node }) {
-  return <div className="space-y-1.5">
-    <div className="flex flex-wrap items-center gap-1.5">
-      <NodeStatusBadge node={node} />
-      {node.failover_isolated && <Tag color="warning" className="!m-0">已摘除订阅</Tag>}
-      <NodeLatencySummaryBadge probe={node.endpoint_probe} />
-    </div>
-    <p className="text-xs text-muted-foreground">{controlState(node)}</p>
-    <DataFreshness quality={node.quality} compact />
+  return <div className="flex flex-wrap items-center gap-1.5">
+    <NodeStatusBadge node={node} />
+    {node.failover_isolated && <Tag color="warning" className="!m-0">已隔离</Tag>}
+    <NodeLatencySummaryBadge probe={node.endpoint_probe} />
   </div>
 }
 
@@ -91,33 +96,35 @@ function BillingBar({ node }: { node: Node }) {
   const barWidth = Math.min(100, Math.max(0, b.used_percent))
   const tone = b.state === 'exceeded' ? 'var(--destructive)' : b.state === 'warning' ? 'var(--warning)' : 'var(--primary)'
   const tzNote = b.cycle_timezone && b.cycle_timezone !== 'Asia/Singapore' ? ` · ${b.cycle_timezone}` : ''
-  return <div className="min-w-36">
-    <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
-      <span>{partial && '至少 '}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
-      <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-warning' : ''}>{partial && '≥ '}{b.used_percent.toFixed(1)}%</strong>
+  return <div className="w-40">
+    <div className="flex items-center justify-between gap-1 text-[11.5px] leading-4 tabular-nums whitespace-nowrap">
+      <span>{partial && '≥'}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
+      <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-warning' : ''}>{b.used_percent.toFixed(0)}%</strong>
     </div>
-    <Progress percent={barWidth} size={['100%', 5]} showInfo={false} strokeColor={tone} railColor="var(--muted)" aria-label="账期流量使用比例" />
-    <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-      <span>{partial && '记录不完整 · '}每月 {b.reset_day} 日重置 · {accountingModeNames[b.accounting_mode]}{tzNote}</span>
-      {b.source === 'host_interface' && <span className="protocol-tag">网卡口径</span>}
-      {b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30">已自动熔断</span>}
+    <Progress className="!my-1.5 !leading-none" percent={barWidth} size={['100%', 5]} showInfo={false} strokeColor={tone} railColor="var(--track-bg)" aria-label="账期流量使用比例" />
+    <div className="flex flex-wrap items-center gap-1 text-[11px] leading-4 text-muted-foreground">
+      <span>{b.reset_day}日重置 · {accountingModeNames[b.accounting_mode]}{tzNote}</span>
+      {b.source === 'host_interface' && <span className="protocol-tag">网卡</span>}
+      {b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30">已熔断</span>}
     </div>
     {(BigInt(b.boundary_upload_bytes ?? '0') > 0n || BigInt(b.boundary_download_bytes ?? '0') > 0n) && <p className="text-xs text-muted-foreground">跨账期归属待定，上传最多 {formatBytes(b.boundary_upload_bytes ?? '0')}，下载最多 {formatBytes(b.boundary_download_bytes ?? '0')}。配额提醒按已确认用量计算。</p>}
   </div>
 }
 
 export function NodesPage() {
+  const { m } = useI18n()
   const search = useSearch({ strict: false })
   const navigate = useNavigate()
   const listSearch = useMemo(() => nodeListSearch(search), [search])
   const { filters, update } = useFilters()
   const compact = useCompactContainer()
   const [batchConfigOpen, setBatchConfigOpen] = useState(false)
-  const viewMode: 'directory' | 'matrix' = search.nodes_view === 'matrix' ? 'matrix' : 'directory'
-  const setViewMode = (next: 'directory' | 'matrix') => {
+  const viewMode: 'directory' | 'matrix' | 'routing' =
+    search.nodes_view === 'matrix' ? 'matrix' : search.nodes_view === 'routing' ? 'routing' : 'directory'
+  const setViewMode = (next: 'directory' | 'matrix' | 'routing') => {
     void navigate({
       to: '/nodes',
-      search: { ...listSearch, nodes_view: next === 'matrix' ? 'matrix' : undefined },
+      search: { ...listSearch, nodes_view: next === 'directory' ? undefined : next },
       resetScroll: false,
     })
   }
@@ -125,29 +132,31 @@ export function NodesPage() {
   const nodes = query.data?.items ?? []
   const regionOptions = Array.from(new Map(nodes.map(n => [n.region, { value: n.region, label: n.location || n.region }])).values())
   const columns = useMemo<DisplayColumn<Node>[]>(() => [
-    { id: 'select', label: '选择', render: n => <NodeSelectBox node={n} /> },
-    { id: 'name', label: '节点', defaultSortDir: 'asc', sortValue: n => n.name, render: n => <NodeLink node={n} search={listSearch} /> },
-    { id: 'status', label: '运行状态', defaultSortDir: 'asc', sortValue: n => n.enabled ? n.status : 'paused', render: n => <NodeStatusSummary node={n} /> },
-    { id: 'live', label: '实时速率', sortValue: n => n.live_fresh && n.live_rate_valid !== false ? n.download_bps + n.upload_bps : -1, render: n => <LiveRateSummary node={n} /> },
-    { id: 'billing', label: '月度配额', sortValue: n => n.billing.quota_bytes === '0' ? -1 : n.billing.used_percent, render: n => <BillingBar node={n} /> },
-    { id: 'protocol', label: '协议入口', sortValue: n => n.inbounds.filter(i => i.active).length, render: n => <ProtocolSummary node={n} /> },
-    { id: 'users', label: '授权用户', sortValue: n => n.users_count, render: n => <span className="tabular-nums">{n.users_count} 位</span> },
-    { id: 'preview', label: '快捷', render: n => <NodeQuickDrawerButton node={n} listSearch={listSearch} /> },
-  ], [listSearch])
+    { id: 'select', label: m.nodes.colSelect, header: <div className="flex items-center"><NodeSelectAllBox /></div>, render: n => <div className="flex items-center"><NodeSelectBox node={n} /></div> },
+    { id: 'name', label: m.nodes.colNode, defaultSortDir: 'asc', sortValue: n => n.name, render: n => <NodeLink node={n} search={listSearch} /> },
+    { id: 'status', label: m.nodes.colStatus, defaultSortDir: 'asc', sortValue: n => n.enabled ? n.status : 'paused', render: n => <NodeStatusSummary node={n} /> },
+    { id: 'live', label: m.nodes.colRate, sortValue: n => n.live_fresh && n.live_rate_valid !== false ? n.download_bps + n.upload_bps : -1, render: n => <LiveRateSummary node={n} /> },
+    { id: 'billing', label: m.nodes.colQuota, sortValue: n => n.billing.quota_bytes === '0' ? -1 : n.billing.used_percent, render: n => <BillingBar node={n} /> },
+    { id: 'protocol', label: m.nodes.colProtocol, sortValue: n => n.inbounds.filter(i => i.active).length, render: n => <ProtocolSummary node={n} /> },
+    { id: 'users', label: m.nodes.colUsers, sortValue: n => n.users_count, render: n => <span className="inline-block leading-5 tabular-nums text-xs">{n.users_count}</span> },
+    { id: 'preview', label: m.nodes.colActions, render: n => <NodeQuickDrawerButton node={n} listSearch={listSearch} /> },
+  ], [listSearch, m.nodes])
   return <div className="node-workspace">
-    <PageHeader title="节点与协议" description="查看连接状态与配额，进入单个节点管理协议和任务。" action={<div className="flex flex-wrap items-center gap-2">
+    <PageHeader title={m.nodes.title} description={m.nodes.description} action={<div className="flex flex-wrap items-center gap-2">
       <Segmented
-        aria-label="节点视图模式"
+        size="middle"
+        aria-label="切换视图"
         value={viewMode}
-        onChange={v => setViewMode(v as 'directory' | 'matrix')}
+        onChange={v => setViewMode(v as 'directory' | 'matrix' | 'routing')}
         options={[
-          { label: '节点目录', value: 'directory' },
-          { label: '舰队健康矩阵', value: 'matrix' },
+          { label: <span className="inline-flex items-center gap-1.5"><List size={14} />{m.nodes.viewDirectory}</span>, value: 'directory' },
+          { label: <span className="inline-flex items-center gap-1.5"><LayoutGrid size={14} />{m.nodes.viewMatrix}</span>, value: 'matrix' },
+          { label: <span className="inline-flex items-center gap-1.5"><Route size={14} />{m.nodes.viewRouting}</span>, value: 'routing' },
         ]}
       />
-      {nodes.length > 0 && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />批量配置下发</Button>}
+      {nodes.length > 0 && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />{m.nodes.batchConfig}</Button>}
       <GroupManagerButton nodes={nodes} />
-      <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />添加节点</Link>
+      <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />{m.nodes.addNode}</Link>
     </div>} />
     {batchConfigOpen && (
       <NodeBatchConfigModal
@@ -158,14 +167,12 @@ export function NodesPage() {
     )}
     {viewMode === 'matrix' ? (
       <NodeFleetMatrix listSearch={listSearch} />
+    ) : viewMode === 'routing' ? (
+      <RoutingTemplatesView />
     ) : <>
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <section className="panel node-directory overflow-hidden" aria-label="节点目录">
-      <header className="directory-head">
-        <h2><Server size={17} />节点目录</h2>
-        {query.data && !query.error && <span className="directory-count">匹配 <strong>{query.data.total}</strong> 台</span>}
-      </header>
-      <FilterBar placeholder="搜索节点名称或编号…" filters={filters} onChange={update} statuses={[['online', '在线'], ['degraded', '需关注'], ['offline', '失联或待登记']]} regions={regionOptions.length ? regionOptions : true} sort={true} />
+    <section className="panel node-directory overflow-hidden" aria-label={m.nodes.viewDirectory}>
+      <FilterBar placeholder={m.nodes.searchPlaceholder} filters={filters} onChange={update} statuses={[['online', m.status.online], ['degraded', m.status.degraded], ['offline', m.overview.offline]]} regions={regionOptions.length ? regionOptions : true} sort={true} />
       <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>
         {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
           {!compact ? (
@@ -178,7 +185,7 @@ export function NodesPage() {
                   <NodeQuickDrawerButton node={n} listSearch={listSearch} />
                   <NodeStatusBadge node={n} />
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground"><span>{controlState(n)}</span>{n.failover_isolated && <Tag color="warning" className="!m-0">已摘除订阅</Tag>}<NodeLatencySummaryBadge probe={n.endpoint_probe} /><DataFreshness quality={n.quality} compact /></div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">{n.failover_isolated && <Tag color="warning" className="!m-0">已隔离</Tag>}<NodeLatencySummaryBadge probe={n.endpoint_probe} /></div>
                 <dl className="grid grid-cols-2 gap-3 border-t pt-3">
                   <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
                   <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>

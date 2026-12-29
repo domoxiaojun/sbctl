@@ -88,10 +88,10 @@ test('节点页支持切换至多节点舰队健康矩阵并按问题筛选', as
   await page.goto('/nodes')
 
   // Default remains Node Directory.
-  await expect(page.getByRole('region', { name: '节点目录' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '列表' })).toBeVisible()
 
   // Switch to Fleet Health Matrix.
-  await page.getByText('舰队健康矩阵', { exact: true }).click()
+  await page.getByText('矩阵', { exact: true }).click()
   const matrix = page.getByRole('region', { name: '多节点舰队健康矩阵' })
   await expect(matrix).toBeVisible()
   await expect(matrix).toContainText('在线健康率')

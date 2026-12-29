@@ -108,6 +108,7 @@ export function NodeRoutingEditor({
   const [obRealitySid, setObRealitySid] = useState('')
   const [obWgPriv, setObWgPriv] = useState('')
   const [obWgPeerPub, setObWgPeerPub] = useState('')
+  const [obMembers, setObMembers] = useState<string[]>([])
   const [obDetour, setObDetour] = useState('')
   const [obTplName, setObTplName] = useState('')
   const [simTarget, setSimTarget] = useState('')
@@ -206,9 +207,10 @@ export function NodeRoutingEditor({
       realityShortId: obRealitySid,
       wgPrivateKey: obWgPriv,
       wgPeerPublicKey: obWgPeerPub,
+      members: obMembers,
       detour: obDetour,
     })
-  }, [builderMode, relayTarget, relayOptions, obKind, obTag, obServer, obPort, obUser, obPass, obUuid, obSni, obRealityPub, obRealitySid, obWgPriv, obWgPeerPub, obDetour])
+  }, [builderMode, relayTarget, relayOptions, obKind, obTag, obServer, obPort, obUser, obPass, obUuid, obSni, obRealityPub, obRealitySid, obWgPriv, obWgPeerPub, obMembers, obDetour])
 
   const saveObTplMutation = useMutation({
     mutationFn: () => api.saveProtocolTemplate({
@@ -440,6 +442,14 @@ export function NodeRoutingEditor({
                       { value: 'vless_reality', label: 'VLESS Reality' },
                       { value: 'shadowsocks', label: 'Shadowsocks 2022' },
                       { value: 'hysteria2', label: 'Hysteria2' },
+                      { value: 'tuic', label: 'TUIC v5' },
+                      { value: 'anytls', label: 'AnyTLS' },
+                      { value: 'trojan', label: 'Trojan' },
+                      { value: 'naive', label: 'NaiveProxy' },
+                      { value: 'shadowtls', label: 'ShadowTLS v3' },
+                      { value: 'ssh', label: 'SSH 免代理落地' },
+                      { value: 'urltest', label: 'URLTest 自动测速故障转移组' },
+                      { value: 'selector', label: 'Selector 手动策略组' },
                     ]}
                   />
                 </div>
@@ -454,19 +464,37 @@ export function NodeRoutingEditor({
                     allowClear
                     className="w-full"
                     placeholder="无"
+                    disabled={obKind === 'urltest' || obKind === 'selector'}
                     value={obDetour || undefined}
                     onChange={v => setObDetour(v ?? '')}
                     options={outboundTags.map(t => ({ value: t, label: t }))}
                   />
                 </div>
-                <div className="sm:col-span-2">
-                  <div className="mb-1 text-[11px] text-muted-foreground">目标服务器地址</div>
-                  <AntInput size="small" value={obServer} onChange={e => setObServer(e.target.value)} placeholder="例如：1.2.3.4 或 engage.cloudflareclient.com" />
-                </div>
-                <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">端口</div>
-                  <InputNumber size="small" min={1} max={65535} style={{ width: '100%' }} value={obPort} onChange={v => setObPort(Number(v) || 443)} />
-                </div>
+                {(obKind === 'urltest' || obKind === 'selector') ? (
+                  <div className="sm:col-span-3">
+                    <div className="mb-1 text-[11px] text-muted-foreground">策略组成员出站（多选）</div>
+                    <Select
+                      mode="multiple"
+                      size="small"
+                      className="w-full"
+                      placeholder="选择参与自动测速或切换的出站 tag"
+                      value={obMembers}
+                      onChange={setObMembers}
+                      options={outboundTags.map(t => ({ value: t, label: t }))}
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div className="sm:col-span-2">
+                      <div className="mb-1 text-[11px] text-muted-foreground">目标服务器地址</div>
+                      <AntInput size="small" value={obServer} onChange={e => setObServer(e.target.value)} placeholder="例如：1.2.3.4 或 engage.cloudflareclient.com" />
+                    </div>
+                    <div>
+                      <div className="mb-1 text-[11px] text-muted-foreground">端口</div>
+                      <InputNumber size="small" min={1} max={65535} style={{ width: '100%' }} value={obPort} onChange={v => setObPort(Number(v) || 443)} />
+                    </div>
+                  </>
+                )}
                 {(obKind === 'socks' || obKind === 'http') && (
                   <>
                     <div>
@@ -682,7 +710,7 @@ export function NodeRoutingEditor({
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 text-sm font-medium">
             <FlaskConical size={15} className="text-primary" />
-            <span>在线路由命中测试（零 SSH 模拟演算）</span>
+            <span>路由规则测试</span>
           </div>
           <span className="text-xs text-muted-foreground">按当前已同步快照顺序演算规则命中、出站去向与审计封禁</span>
         </div>

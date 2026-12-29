@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { exactBytes, formatBytes, totalBytes } from '@/lib/format'
 import { sharePercent } from '@/lib/connection-analysis'
 import { downloadTrafficCsv } from '@/lib/traffic'
-import { DataState, StaleErrorBanner } from './common'
+import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 
@@ -28,6 +28,8 @@ function csvCell(value: string | number) {
 export function ManagedUserTraffic({ node, from, to }: Props) {
   const [sort, setSort] = useState<SortState<UserSortKey>>({ key: 'total', dir: 'desc' })
   const [q, setQ] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [quotaFilter, setQuotaFilter] = useState('all')
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null)
   const handleSort = (column: UserSortKey, defaultDir: SortDir) => setSort(prev => toggleSort(prev, column, defaultDir))
   const params = { node, from, to, q: q.trim() || undefined }
@@ -45,7 +47,12 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
     const val = BigInt(totalBytes(r))
     return val > max ? val : max
   }, 0n) : 0n
-  const sortedRows = report ? sortRows(report.rows, sort, {
+  const filteredRows = (report?.rows ?? []).filter(row => {
+    if (statusFilter !== 'all' && row.status !== statusFilter) return false
+    if (quotaFilter === 'warning' && row.quota_state !== 'warning' && row.quota_state !== 'exceeded') return false
+    return true
+  })
+  const sortedRows = report ? sortRows(filteredRows, sort, {
     name: row => row.name || row.user_id,
     upload: row => BigInt(row.upload_bytes),
     download: row => BigInt(row.download_bytes),
@@ -90,6 +97,27 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
             onChange={e => setQ(e.target.value)}
           />
         </div>
+        <FilterSelect
+          label="按用户状态筛选"
+          triggerClassName="!h-8 !min-h-8 text-xs"
+          value={statusFilter}
+          onChange={setStatusFilter}
+          options={[
+            { value: 'all', label: '全部状态' },
+            { value: 'active', label: '已启用' },
+            { value: 'disabled', label: '已禁用' },
+          ]}
+        />
+        <FilterSelect
+          label="按配额状态筛选"
+          triggerClassName="!h-8 !min-h-8 text-xs"
+          value={quotaFilter}
+          onChange={setQuotaFilter}
+          options={[
+            { value: 'all', label: '全部配额' },
+            { value: 'warning', label: '预警 / 已超额' },
+          ]}
+        />
         {sortedRows.length > 0 && (
           <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={exportCsv}>
             <Download size={13} />导出用户 CSV

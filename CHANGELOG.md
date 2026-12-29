@@ -6,6 +6,25 @@
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-29
+
+### Added
+- **全局分流规则模板库与节点级自定义覆写**：
+  - 新增 `GET/POST /api/v1/routing/templates`、`POST /api/v1/routing/templates/{id}/delete`、`POST /api/v1/nodes/{id}/routing-binding`、`POST /api/v1/routing/sync`，内置通用分流模板与 9 个官方 `.srs` 规则集目录。
+  - 支持三层编译叠加（节点专属规则 → 按序绑定模板 + 抽象出站槽位映射 + 单条禁用 → 保留前置 `sniff`/`dns` 与手写规则），自动追踪节点 `已同步 / 待同步 / 未绑定` 状态并支持一键批量预检下发。
+- **单用户流量分析曲线与全量连接审计**：
+  - `traffic.db` 平滑扩展 `managed_usage_hours` 表与 `connections.user_id` 列及索引，新增 `GET /api/v1/users/{id}/traffic`、`GET /api/v1/users/{id}/connections` 与 `GET /api/v1/users/{id}/connections/export`（流式 UTF-8 BOM CSV）。
+  - 用户详情新增「流量分析」Tab，支持每日 / 每小时渐变面积曲线、协议排行、Top 域名排行、节点/规则分布、一键下钻至全量连接审计工作台（多维组合检索、仅看已拦截、分页、一键封禁处置与全量 CSV 导出）。
+- **全量 sing-box 协议、ACME 与配置段对齐**：
+  - 入站/首启/订阅导出补齐 `vless_tls`、`shadowsocks_legacy`、`2022-blake3-chacha20-poly1305`、`naive`、`shadowtls` v3、`socks`、`http`、`mixed`、`hysteria` v1、5 种传输层与 Multiplex；支持 `/nodes/new` 原生 ACME 自动签发证书与免填 IP/名称零门槛一键接入（VPS 首次回连自动识别并锁定公网 IP）。
+  - 节点配置编辑与批量下发开放全部 6 个 sing-box 配置段（新增 `endpoints` 与 `certificate` 并内置 WARP / Tailscale / DoH DNS / NTP 快捷模板）；出站向导扩充至 14 种（新增 `urltest`、`selector`、`ssh`、`naive`、`tuic`、`anytls`、`trojan`、`shadowtls`）。
+- **三语 i18n（简体中文 / 繁體中文 / English）**：
+  - 支持顶栏与「系统与安全 → 界面偏好」双入口实时切换，联动 Ant Design 与 `dayjs` 本地化。
+
+### Changed
+- **控制台 UI/UX 全面重构**：
+  - 全宽粘性液态玻璃顶栏、自定义双路由几何 S Logo、统一 `SF Pro Display / PingFang SC` 字体与深浅双主题色彩系统；全站清除原生 `<select>` 与冗余 AI 味文案；表格统一垂直居中、表头标准全选 Checkbox（含半选态）、上下文动态批量操作条与右对齐操作列；用户页补齐节点组 / 订阅状态 / 配额与到期多维筛选。
+
 ## [0.27.1] - 2026-12-29
 
 ### Changed

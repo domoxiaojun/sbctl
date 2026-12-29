@@ -131,7 +131,7 @@ test('管理通道失联的检查虽已结束，节点详情不能报告通过�
 
 test('详情、绑定和返回列表保留库存分页，页面刷新后保持节点分区', async ({ page }) => {
   await page.goto('/nodes?status=online&sort=name&page=2&page_size=8')
-  const inventory = page.getByRole('region', { name: '节点目录' })
+  const inventory = page.getByRole('region', { name: '列表' })
   await expect(inventory).toContainText('2 / 3 页')
   await inventory.getByRole('link').filter({ visible: true }).first().click()
   const views = page.getByRole('navigation', { name: '节点工作区' })

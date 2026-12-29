@@ -1,7 +1,8 @@
 import { Alert, Button, Space } from 'antd'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
-import { ArrowLeft, ArrowRight, FileClock, ListChecks, RefreshCw, RotateCcw } from 'lucide-react'
+import { motion } from 'motion/react'
+import { IconArrowLeft, IconArrowRight, IconClock, IconOperations, IconRefresh, IconRotate } from '@/components/ui/icons'
 import { api } from '@/api/client'
 import type { Operation } from '@/api/types'
 import { AuditLogPanel } from '@/components/business/audit-log-panel'
@@ -9,6 +10,7 @@ import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilt
 import { OperationProgress } from '@/components/business/operation-progress'
 import { StatusBadge } from '@/components/business/status'
 import { formatTime, operationNames } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 
 function opPollInterval(states: (string | undefined)[]): number | false {
@@ -42,6 +44,7 @@ function useOperationSearch() {
 }
 
 export function OperationsPage() {
+  const { m } = useI18n()
   const { ops_view: view = 'operations' } = useSearch({ strict: false })
   const { filters, update } = useFilters()
   const search = useOperationSearch()
@@ -53,20 +56,32 @@ export function OperationsPage() {
     refetchInterval: q => opPollInterval(q.state.data?.items.map(op => op.state) ?? []),
   })
   return <>
-    <PageHeader title="操作记录" description="追踪用户授权下发进度，并检索主控全部安全与运维审计日志。"
-      action={view === 'operations' ? <Button aria-label="刷新操作记录" icon={<RefreshCw size={15} />} loading={query.isFetching} onClick={() => { void query.refetch() }}><span className="hide-small">刷新</span></Button> : undefined}
+    <PageHeader title={m.operations.title} description={m.operations.description}
+      action={view === 'operations' ? <Button aria-label={m.common.refresh} icon={<IconRefresh size={14} />} loading={query.isFetching} onClick={() => { void query.refetch() }}><span className="hide-small">{m.common.refresh}</span></Button> : undefined}
     />
-    <nav aria-label="操作视图切换" className="mb-4 inline-grid grid-cols-2 gap-1 rounded-lg border bg-card p-1">
-      <Link to="/operations" search={{ ops_view: 'operations' }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
-        aria-current={view === 'operations' ? 'page' : false}
-        className={`flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1 text-sm font-medium ${view === 'operations' ? 'bg-accent text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
-        <ListChecks size={15} aria-hidden />执行进度
-      </Link>
-      <Link to="/operations" search={{ ops_view: 'audit' }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
-        aria-current={view === 'audit' ? 'page' : false}
-        className={`flex min-h-9 items-center justify-center gap-1.5 rounded-md px-3.5 py-1 text-sm font-medium ${view === 'audit' ? 'bg-accent text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
-        <FileClock size={15} aria-hidden />全局审计日志
-      </Link>
+    <nav aria-label="操作视图切换" className="mb-6 inline-grid grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl">
+      {([
+        { id: 'operations', label: m.operations.tabOps, Icon: IconOperations },
+        { id: 'audit', label: m.operations.tabAudit, Icon: IconClock },
+      ] as const).map(({ id, label, Icon }) => {
+        const selected = view === id
+        return (
+          <Link key={id} to="/operations" search={{ ops_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
+            aria-current={selected ? 'page' : false}
+            className={`relative flex min-h-9 items-center justify-center gap-2 rounded-xl px-4 py-1 text-[13px] font-medium transition-colors ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            {selected && (
+              <motion.span
+                layoutId="ops-subtab-pill"
+                className="dock-nav-pill !rounded-xl"
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                aria-hidden="true"
+              />
+            )}
+            <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={`relative z-10 ${selected ? 'text-primary' : ''}`} />
+            <span className="relative z-10">{label}</span>
+          </Link>
+        )
+      })}
     </nav>
     {view === 'audit' ? <AuditLogPanel /> : <>
       {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
@@ -108,7 +123,7 @@ export function OperationDetail() {
   const canRetry = !!op && !['completed', 'superseded'].includes(op.state)
 
   return <>
-    <Link to="/operations" search={search} className="back-link"><ArrowLeft size={16} />返回操作记录</Link>
+    <Link to="/operations" search={search} className="back-link"><IconArrowLeft size={15} />返回操作记录</Link>
     {!op ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
       <PageHeader
         title={`${operationNames[op.kind] ?? '操作'} · ${op.subject}`}
@@ -116,7 +131,7 @@ export function OperationDetail() {
         action={
           <Space size={8}>
             {canRetry && (
-              <Button size="small" type="primary" icon={<RotateCcw size={13} />} loading={retryMutation.isPending} onClick={() => retryMutation.mutate()}>
+              <Button size="small" type="primary" icon={<IconRotate size={13} />} loading={retryMutation.isPending} onClick={() => retryMutation.mutate()}>
                 立即重推未完成节点
               </Button>
             )}
@@ -134,7 +149,7 @@ export function OperationDetail() {
         <OperationProgress operation={op} detailed />
       </section>
       {op.user_id && <Link className="back-link mt-5" to="/users/$userId" params={{ userId: op.user_id }} search={{ user_view: 'access' }}>查看用户详情 →</Link>}
-      {!op.user_id && <Link className="back-link mt-5" to="/operations" search={search}>返回列表<ArrowRight size={15} /></Link>}
+      {!op.user_id && <Link className="back-link mt-5" to="/operations" search={search}>返回列表<IconArrowRight size={14} /></Link>}
     </>}
   </>
 }

@@ -1,5 +1,24 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 28">
-  <rect width="28" height="28" rx="6" fill="#abd2ff"/>
-  <path d="M3 16h5l3.1-8 5.1 13 3.2-7H25" fill="none" stroke="#10203a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="23" cy="8" r="1.5" fill="#10203a"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <defs>
+    <linearGradient id="sbctl-bg" x1="2" y1="2" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0066ff" />
+      <stop offset="55%" stop-color="#0ea5e9" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <linearGradient id="sbctl-sheen" x1="16" y1="1" x2="16" y2="16" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34" />
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0" />
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="30" height="30" rx="9" fill="url(#sbctl-bg)" />
+  <rect x="1.5" y="1.5" width="29" height="29" rx="8.5" stroke="url(#sbctl-sheen)" stroke-width="1" />
+  <path
+    d="M9.5 7.5H23.5L19.5 13.5H12.5L15.25 16H8.5L5.5 11.5C4.85 10.5 5.55 7.5 9.5 7.5Z"
+    fill="#ffffff"
+  />
+  <path
+    d="M22.5 24.5H8.5L12.5 18.5H19.5L16.75 16H23.5L26.5 20.5C27.15 21.5 26.45 24.5 22.5 24.5Z"
+    fill="#ffffff"
+    fill-opacity="0.78"
+  />
 </svg>

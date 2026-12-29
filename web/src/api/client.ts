@@ -289,6 +289,11 @@ export const api = {
   protocolTemplates: (signal?: AbortSignal) => request<Schema['ProtocolTemplateListResponse']>('/protocol-templates', 'GET', undefined, undefined, signal),
   saveProtocolTemplate: (body: Schema['SaveProtocolTemplateInput'], key: string) => request<Schema['ProtocolTemplateSaveResponse']>('/protocol-templates', 'POST', body, key),
   deleteProtocolTemplate: (id: string) => request<Schema['DeleteProtocolTemplateResponse']>(`/protocol-templates/${encodeURIComponent(id)}`, 'DELETE'),
+  routingTemplates: (signal?: AbortSignal) => request<Schema['RoutingTemplatesOverview']>('/routing/templates', 'GET', undefined, undefined, signal),
+  saveRoutingTemplate: (body: Schema['RoutingTemplate'], key: string) => request<Schema['RoutingTemplatesOverview']>('/routing/templates', 'POST', body, key),
+  deleteRoutingTemplate: (id: string, key: string) => request<Schema['RoutingTemplatesOverview']>(`/routing/templates/${encodeURIComponent(id)}/delete`, 'POST', {}, key),
+  updateNodeRoutingBinding: (nodeId: string, body: Schema['NodeRoutingBindingInput'], key: string) => request<Schema['RoutingTemplatesOverview']>(`/nodes/${encodeURIComponent(nodeId)}/routing-binding`, 'POST', body, key),
+  syncRoutingTemplates: (body: Schema['RoutingSyncInput'], key: string) => request<Schema['RoutingTemplatesOverview']>('/routing/sync', 'POST', body, key),
   operations: (f?: Filters, signal?: AbortSignal) => request<Schema['OperationPage']>(`/operations${query(f)}`, 'GET', undefined, undefined, signal),
   operation: (id: string, signal?: AbortSignal) => request<Schema['Operation']>(`/operations/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   retryOperation: (id: string, key: string) => request<Schema['OperationRetryResult']>(`/operations/${encodeURIComponent(id)}/retry`, 'POST', {}, key),
@@ -307,4 +312,87 @@ export const api = {
   subscriptionPublications: (id: string, revision?: number, signal?: AbortSignal) => request<Schema['SubscriptionPublications']>(`/users/${encodeURIComponent(id)}/subscription/publications${query({ revision })}`, 'GET', undefined, undefined, signal),
   subscriptionLink: (id: string, key: string) => request<Schema['SubscriptionLink']>(`/users/${encodeURIComponent(id)}/subscription-link`, 'POST', undefined, key),
   previewSubscription: (id: string, body: Schema['SubscriptionPreviewInput'], key: string) => request<Schema['SubscriptionPreview']>(`/users/${encodeURIComponent(id)}/subscription-preview`, 'POST', body, key),
+  userTraffic: (id: string, params: { granularity?: 'day' | 'hour'; days?: number; node?: string }, signal?: AbortSignal) => {
+    const qs = new URLSearchParams()
+    if (params.granularity) qs.set('granularity', params.granularity)
+    if (params.days) qs.set('days', String(params.days))
+    if (params.node) qs.set('node', params.node)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<Schema['UserTrafficDetail']>(`/users/${encodeURIComponent(id)}/traffic${suffix}`, 'GET', undefined, undefined, signal)
+  },
+  userConnections: (
+    id: string,
+    params: {
+      days?: number
+      q?: string
+      node?: string
+      protocol?: string
+      network?: string
+      domain?: string
+      source_ip?: string
+      destination_ip?: string
+      port?: string
+      outbound?: string
+      rule?: string
+      blocked?: boolean
+      sort?: 'started_at' | 'bytes' | 'download' | 'upload'
+      page?: number
+      page_size?: number
+    },
+    signal?: AbortSignal,
+  ) => {
+    const qs = new URLSearchParams()
+    if (params.days) qs.set('days', String(params.days))
+    if (params.q) qs.set('q', params.q)
+    if (params.node) qs.set('node', params.node)
+    if (params.protocol) qs.set('protocol', params.protocol)
+    if (params.network) qs.set('network', params.network)
+    if (params.domain) qs.set('domain', params.domain)
+    if (params.source_ip) qs.set('source_ip', params.source_ip)
+    if (params.destination_ip) qs.set('destination_ip', params.destination_ip)
+    if (params.port) qs.set('port', params.port)
+    if (params.outbound) qs.set('outbound', params.outbound)
+    if (params.rule) qs.set('rule', params.rule)
+    if (params.blocked) qs.set('blocked', 'true')
+    if (params.sort) qs.set('sort', params.sort)
+    if (params.page) qs.set('page', String(params.page))
+    if (params.page_size) qs.set('page_size', String(params.page_size))
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return request<Schema['UserConnectionsAuditPage']>(`/users/${encodeURIComponent(id)}/connections${suffix}`, 'GET', undefined, undefined, signal)
+  },
+  userConnectionsExportUrl: (
+    id: string,
+    params: {
+      days?: number
+      q?: string
+      node?: string
+      protocol?: string
+      network?: string
+      domain?: string
+      source_ip?: string
+      destination_ip?: string
+      port?: string
+      outbound?: string
+      rule?: string
+      blocked?: boolean
+      sort?: string
+    },
+  ) => {
+    const qs = new URLSearchParams()
+    if (params.days) qs.set('days', String(params.days))
+    if (params.q) qs.set('q', params.q)
+    if (params.node) qs.set('node', params.node)
+    if (params.protocol) qs.set('protocol', params.protocol)
+    if (params.network) qs.set('network', params.network)
+    if (params.domain) qs.set('domain', params.domain)
+    if (params.source_ip) qs.set('source_ip', params.source_ip)
+    if (params.destination_ip) qs.set('destination_ip', params.destination_ip)
+    if (params.port) qs.set('port', params.port)
+    if (params.outbound) qs.set('outbound', params.outbound)
+    if (params.rule) qs.set('rule', params.rule)
+    if (params.blocked) qs.set('blocked', 'true')
+    if (params.sort) qs.set('sort', params.sort)
+    const suffix = qs.toString() ? `?${qs.toString()}` : ''
+    return `/api/v1/users/${encodeURIComponent(id)}/connections/export${suffix}`
+  },
 }

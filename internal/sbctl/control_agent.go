@@ -2,6 +2,7 @@ package sbctl
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/netip"
@@ -85,7 +86,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 	subjects := reserveAgentRegisterAttempt(c.Settings, req.NodeID, source)
 	agentToken := token(48)
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		node := d.One("SELECT id,management_address FROM nodes WHERE id=?", req.NodeID)
+		node := d.One("SELECT id,management_address,public_host,connection_json FROM nodes WHERE id=?", req.NodeID)
 		if node == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
@@ -98,6 +99,26 @@ func (c *Control) AgentRegister(input M, source string) M {
 		}
 		if row == nil || err != nil || expires < timestamp() || row["used_at"] != nil {
 			fail("AGENT_REGISTRATION_INVALID", "Agent 注册码无效或已过期", 409)
+		}
+		// Auto-discover & lock VPS IP on first registration when enrolled without pre-filling IP.
+		if str(node["management_address"]) == "" && source != "" {
+			host := source
+			if h, _, splitErr := net.SplitHostPort(source); splitErr == nil {
+				host = h
+			}
+			if parsed, parseErr := netip.ParseAddr(strings.TrimSpace(host)); parseErr == nil {
+				peerIP := parsed.Unmap().String()
+				if d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", peerIP, req.NodeID) == nil {
+					var conn NodeConnection
+					_ = json.Unmarshal([]byte(str(node["connection_json"])), &conn)
+					conn.Address = peerIP
+					pubHost := str(node["public_host"])
+					if pubHost == "" && !parsed.Unmap().IsLoopback() && !parsed.Unmap().IsPrivate() {
+						pubHost = peerIP
+					}
+					d.Exec("UPDATE nodes SET management_address=?,public_host=?,connection_json=? WHERE id=?", peerIP, pubHost, string(canonical(conn)), req.NodeID)
+				}
+			}
 		}
 		d.Exec("DELETE FROM login_failures WHERE subject IN (?,?)", subjects...)
 		d.Exec("UPDATE agent_registrations SET used_at=? WHERE id=?", now(), row["id"])

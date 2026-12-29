@@ -2085,6 +2085,118 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/routing/templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listRoutingTemplates"];
+        put?: never;
+        post: operations["saveRoutingTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing/templates/{id}/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["deleteRoutingTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/nodes/{id}/routing-binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["updateNodeRoutingBinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing/sync": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["syncRoutingTemplates"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["getUserTrafficDetail"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["listUserConnectionsAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/{id}/connections/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["exportUserConnectionsAudit"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2906,7 +3018,7 @@ export interface components {
         ConfigChange: {
             base_hash: string;
             /** @enum {string} */
-            section: "log" | "dns" | "ntp" | "route";
+            section: "log" | "dns" | "ntp" | "route" | "endpoints" | "certificate";
             content: {
                 [key: string]: unknown;
             };
@@ -2926,6 +3038,12 @@ export interface components {
                     [key: string]: unknown;
                 };
                 route: {
+                    [key: string]: unknown;
+                };
+                endpoints?: {
+                    [key: string]: unknown;
+                };
+                certificate?: {
                     [key: string]: unknown;
                 };
             };
@@ -3163,9 +3281,13 @@ export interface components {
             /** @description 可选，在新节点生成首个 TLS 入口或为多协议预设提供共享 TLS 证书目录。仅启用预设协议时端口可为 0。 */
             anytls?: {
                 port: number;
-                certificate_path: string;
-                key_path: string;
+                certificate_path?: string;
+                key_path?: string;
                 mount_dir?: boolean;
+                /** @enum {string} */
+                tls_mode?: "files" | "acme";
+                acme_email?: string;
+                acme_data_dir?: string;
             };
             presets?: components["schemas"]["BootstrapInboundPreset"][];
             /** @description 可选 Linux 网卡名，留空仅采集代理流量。 */
@@ -3560,7 +3682,7 @@ export interface components {
         };
         BootstrapInboundPreset: {
             /** @enum {string} */
-            protocol: "vless_reality" | "shadowsocks_2022" | "tuic" | "hysteria2" | "trojan" | "vmess";
+            protocol: "vless_reality" | "vless_tls" | "shadowsocks_2022" | "shadowsocks_legacy" | "tuic" | "hysteria2" | "trojan" | "vmess" | "naive" | "shadowtls" | "socks" | "mixed";
             tag?: string;
             port: number;
             handshake_server?: string;
@@ -3573,6 +3695,9 @@ export interface components {
             private_key?: string;
             short_id?: string;
             server_password?: string;
+            obfs_password?: string;
+            masquerade?: string;
+            multiplex?: boolean;
         };
         AdminSecurity: {
             admin_id: string;
@@ -4535,6 +4660,198 @@ export interface components {
             totals_by_currency: components["schemas"]["FleetCostCurrencyTotal"][];
             nodes: components["schemas"]["FleetNodeCostItem"][];
             upcoming_renewals: components["schemas"]["FleetNodeCostItem"][];
+        };
+        RoutingRuleSet: {
+            tag: string;
+            /** @enum {string} */
+            type: "remote" | "local";
+            /** @enum {string} */
+            format: "binary" | "source";
+            url?: string;
+            path?: string;
+            download_detour?: string;
+            update_interval?: string;
+        };
+        RoutingTemplateRule: {
+            id: string;
+            name?: string;
+            enabled: boolean;
+            /** @enum {string} */
+            match_type: "domain_suffix" | "domain" | "domain_keyword" | "ip_cidr" | "rule_set" | "protocol" | "port" | "ip_is_private" | "inbound";
+            values?: string[];
+            /** @enum {string} */
+            action: "route" | "reject" | "sniff" | "hijack-dns" | "resolve";
+            outbound?: string;
+        };
+        RoutingTemplate: {
+            id: string;
+            name: string;
+            description?: string;
+            builtin?: boolean;
+            rule_sets: components["schemas"]["RoutingRuleSet"][];
+            rules: components["schemas"]["RoutingTemplateRule"][];
+            final_outbound?: string;
+            updated_at?: string;
+        };
+        NodeRoutingBinding: {
+            node_id: string;
+            template_ids: string[];
+            outbound_map: {
+                [key: string]: string;
+            };
+            disabled_rule_ids: string[];
+            custom_rules: components["schemas"]["RoutingTemplateRule"][];
+            final_outbound?: string;
+            updated_at?: string;
+        };
+        NodeRoutingBindingView: {
+            node_id: string;
+            node_name: string;
+            region: string;
+            location: string;
+            enabled: boolean;
+            agent_state: string;
+            binding: components["schemas"]["NodeRoutingBinding"];
+            /** @enum {string} */
+            sync_state: "unbound" | "synced" | "drifted";
+            compiled_rule_count: number;
+            rule_set_count: number;
+            active_slots: string[];
+            applied_at?: string;
+        };
+        RoutingRuleSetCatalogItem: {
+            tag: string;
+            name: string;
+            category: string;
+            format: string;
+            url: string;
+            description: string;
+        };
+        RoutingSyncResultItem: {
+            node_id: string;
+            /** @enum {string} */
+            status: "queued" | "skipped" | "failed";
+            job_id?: string;
+            message: string;
+        };
+        RoutingTemplatesOverview: {
+            templates: components["schemas"]["RoutingTemplate"][];
+            node_bindings: components["schemas"]["NodeRoutingBindingView"][];
+            drifted_count: number;
+            rule_set_catalog: components["schemas"]["RoutingRuleSetCatalogItem"][];
+            saved_template?: components["schemas"]["RoutingTemplate"];
+            binding?: components["schemas"]["NodeRoutingBinding"];
+            apply_result?: components["schemas"]["RoutingSyncResultItem"];
+            sync_results?: components["schemas"]["RoutingSyncResultItem"][];
+        };
+        NodeRoutingBindingInput: {
+            template_ids: string[];
+            outbound_map?: {
+                [key: string]: string;
+            };
+            disabled_rule_ids?: string[];
+            custom_rules?: components["schemas"]["RoutingTemplateRule"][];
+            final_outbound?: string;
+            apply?: boolean;
+        };
+        RoutingSyncInput: {
+            node_ids?: string[];
+        };
+        UserTrafficSummary: {
+            upload_bytes: string;
+            download_bytes: string;
+            total_bytes: string;
+            active_nodes: number;
+            connection_count: number;
+            attribution_available: boolean;
+        };
+        UserTrafficPoint: {
+            bucket: string;
+            stamp: string;
+            upload_bytes: string;
+            download_bytes: string;
+            total_bytes: string;
+        };
+        UserTrafficBucket: {
+            key: string;
+            label: string;
+            upload_bytes: string;
+            download_bytes: string;
+            total_bytes: string;
+            share_percent: number;
+            connections: number;
+        };
+        UserRecentConnection: {
+            node_id: string;
+            node_name: string;
+            connection_id: string;
+            inbound: string;
+            inbound_type: string;
+            network: string;
+            domain: string;
+            destination: string;
+            destination_ip?: string;
+            destination_port?: number;
+            outbound: string;
+            rule: string;
+            upload_bytes: string;
+            download_bytes: string;
+            started_at: string;
+            closed_at?: string;
+        };
+        UserTrafficDetail: {
+            user_id: string;
+            display_name: string;
+            /** @enum {string} */
+            granularity: "day" | "hour";
+            days: number;
+            from: string;
+            to: string;
+            timezone: string;
+            summary: components["schemas"]["UserTrafficSummary"];
+            series: components["schemas"]["UserTrafficPoint"][];
+            nodes: components["schemas"]["UserTrafficBucket"][];
+            protocols: components["schemas"]["UserTrafficBucket"][];
+            domains: components["schemas"]["UserTrafficBucket"][];
+            rules: components["schemas"]["UserTrafficBucket"][];
+            recent_connections: components["schemas"]["UserRecentConnection"][];
+        };
+        UserAuditConnection: {
+            node_id: string;
+            node_name: string;
+            connection_id: string;
+            inbound: string;
+            inbound_type: string;
+            network: string;
+            source_ip: string;
+            source_geo?: string;
+            domain: string;
+            destination: string;
+            destination_ip: string;
+            destination_port: number;
+            destination_geo?: string;
+            outbound: string;
+            outbound_type?: string;
+            rule: string;
+            blocked: boolean;
+            upload_bytes: string;
+            download_bytes: string;
+            total_bytes: string;
+            started_at: string;
+            closed_at?: string;
+        };
+        UserConnectionsAuditPage: {
+            user_id: string;
+            display_name: string;
+            from: string;
+            to: string;
+            page: number;
+            page_size: number;
+            total: number;
+            total_upload_bytes: string;
+            total_download_bytes: string;
+            total_bytes: string;
+            items: components["schemas"]["UserAuditConnection"][];
         };
     };
     responses: {
@@ -8891,6 +9208,228 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listRoutingTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplatesOverview"];
+                };
+            };
+        };
+    };
+    saveRoutingTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingTemplate"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplatesOverview"];
+                };
+            };
+        };
+    };
+    deleteRoutingTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplatesOverview"];
+                };
+            };
+        };
+    };
+    updateNodeRoutingBinding: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRoutingBindingInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplatesOverview"];
+                };
+            };
+        };
+    };
+    syncRoutingTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingSyncInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplatesOverview"];
+                };
+            };
+        };
+    };
+    getUserTrafficDetail: {
+        parameters: {
+            query?: {
+                granularity?: "day" | "hour";
+                days?: number;
+                node?: string;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserTrafficDetail"];
+                };
+            };
+        };
+    };
+    listUserConnectionsAudit: {
+        parameters: {
+            query?: {
+                days?: number;
+                from?: string;
+                to?: string;
+                q?: string;
+                node?: string;
+                protocol?: string;
+                network?: string;
+                domain?: string;
+                source_ip?: string;
+                destination_ip?: string;
+                port?: number;
+                outbound?: string;
+                rule?: string;
+                blocked?: string;
+                sort?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserConnectionsAuditPage"];
+                };
+            };
+        };
+    };
+    exportUserConnectionsAudit: {
+        parameters: {
+            query?: {
+                days?: number;
+                from?: string;
+                to?: string;
+                q?: string;
+                node?: string;
+                protocol?: string;
+                network?: string;
+                domain?: string;
+                source_ip?: string;
+                destination_ip?: string;
+                port?: number;
+                outbound?: string;
+                rule?: string;
+                blocked?: string;
+                sort?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description CSV export */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/csv": string;
                 };
             };
         };

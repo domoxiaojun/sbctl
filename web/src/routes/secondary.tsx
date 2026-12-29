@@ -2,7 +2,11 @@ import palette from '@/styles/palette.json'
 import { useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
-import { Activity, ArrowUpRight, BellRing, HardDriveDownload, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react'
+import { motion } from 'motion/react'
+import {
+  IconAlerts, IconArrowUpRight, IconDesktop, IconDownload, IconMoon,
+  IconPulse, IconShield, IconSun,
+} from '@/components/ui/icons'
 import { isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { AlertsCenter } from '@/components/business/alerts-center'
@@ -10,6 +14,7 @@ import { FilterSelect, KeyValue, PageHeader } from '@/components/business/common
 import { NotificationSettingsPanel } from '@/components/business/settings-notifications'
 import { SecuritySettings } from '@/components/business/settings-security'
 import { SettingsHeader, SystemMaintenance } from '@/components/business/settings-system'
+import { LOCALE_OPTIONS, useI18n, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
 
@@ -18,11 +23,11 @@ export function AlertsPage() {
 }
 
 const settingsViews = [
-  { id: 'health', title: '运行状态', icon: Activity },
-  { id: 'backup', title: '备份与恢复', icon: HardDriveDownload },
-  { id: 'notifications', title: '通知与订阅', icon: BellRing },
-  { id: 'security', title: '账号安全', icon: ShieldCheck },
-  { id: 'preferences', title: '界面偏好', icon: Monitor },
+  { id: 'health', key: 'tabHealth', icon: IconPulse },
+  { id: 'backup', key: 'tabBackup', icon: IconDownload },
+  { id: 'notifications', key: 'tabNotifications', icon: IconAlerts },
+  { id: 'security', key: 'tabSecurity', icon: IconShield },
+  { id: 'preferences', key: 'tabPreferences', icon: IconDesktop },
 ] as const
 
 function ThemeSample({ mode }: { mode: 'light' | 'dark' | 'system' }) {
@@ -40,36 +45,50 @@ function ThemeSample({ mode }: { mode: 'light' | 'dark' | 'system' }) {
 
 function PreferencesSettings() {
   const { theme, setTheme } = useTheme()
+  const { locale, setLocale, m } = useI18n()
   const { preference, label, setPreference } = useTimezone()
-  return <div className="grid items-stretch gap-4 xl:grid-cols-2">
-    <section className="panel flex flex-col" aria-label="界面外观与时区">
-      <SettingsHeader title="界面外观与时区" description="偏好只存于当前浏览器，不影响节点月账期。" />
-      <div className="flex-1 p-4 sm:p-5">
+  return <div className="grid items-stretch gap-6 xl:grid-cols-2">
+    <section className="panel flex flex-col" aria-label={m.settings.prefAppearanceTitle}>
+      <SettingsHeader title={m.settings.prefAppearanceTitle} description={m.settings.prefAppearanceDesc} />
+      <div className="flex-1 p-6">
         <div className="theme-options" role="group" aria-label="主题偏好">
-          {([{ id: 'light', name: '浅色', icon: Sun }, { id: 'dark', name: '深色', icon: Moon }, { id: 'system', name: '跟随系统', icon: Monitor }] as const).map(({ id, name, icon: Icon }) =>
+          {([
+            { id: 'light', name: m.settings.themeLight, icon: IconSun },
+            { id: 'dark', name: m.settings.themeDark, icon: IconMoon },
+            { id: 'system', name: m.settings.themeSystem, icon: IconDesktop },
+          ] as const).map(({ id, name, icon: Icon }) =>
             <button key={id} type="button" aria-pressed={theme === id} onClick={() => setTheme(id)}>
               <ThemeSample mode={id} />
-              <span className="theme-option-label"><Icon aria-hidden="true" size={14} />{name}</span>
+              <span className="theme-option-label"><Icon size={14} />{name}</span>
             </button>)}
         </div>
-        <dl className="mt-4">
-          <KeyValue label="界面语言">简体中文</KeyValue>
-          <KeyValue label="显示时区"><div className="min-w-0 max-w-xs"><FilterSelect label="界面显示时区" value={preference} onChange={setPreference} options={TIMEZONE_OPTIONS.map(option => ({ value: option.value, label: option.label }))} /></div></KeyValue>
+        <dl className="mt-5">
+          <KeyValue label={m.app.language}>
+            <div className="min-w-0 max-w-xs">
+              <FilterSelect
+                label={m.app.language}
+                value={locale}
+                onChange={v => setLocale(v as Locale)}
+                options={LOCALE_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
+              />
+            </div>
+          </KeyValue>
+          <KeyValue label={m.settings.timezone}><div className="min-w-0 max-w-xs"><FilterSelect label={m.settings.timezone} value={preference} onChange={setPreference} options={TIMEZONE_OPTIONS.map(option => ({ value: option.value, label: option.label }))} /></div></KeyValue>
         </dl>
       </div>
     </section>
-    <section className="panel flex flex-col" aria-label="当前环境">
-      <SettingsHeader title="当前环境" description="这里仅调整显示方式，运行配置在对应业务页面管理。" />
-      <div className="flex flex-1 flex-col p-4 sm:p-5">
+    <section className="panel flex flex-col" aria-label={m.settings.prefEnvTitle}>
+      <SettingsHeader title={m.settings.prefEnvTitle} description={m.settings.prefEnvDesc} />
+      <div className="flex flex-1 flex-col p-6">
         <dl>
           <KeyValue label="数据来源">{isDemo ? '本地演示数据' : '管理 API'}</KeyValue>
           <KeyValue label="统计更新">实时流 SSE 推送 · 健康状态每 15 秒刷新</KeyValue>
           <KeyValue label="时间显示">{label}</KeyValue>
         </dl>
-        <div className="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t pt-3.5 text-xs text-primary">
-          <Link to="/nodes" search={{}} className="inline-flex items-center gap-1 hover:underline">节点配置与检查<ArrowUpRight size={13} /></Link>
-          <Link to="/usage" search={{}} className="inline-flex items-center gap-1 hover:underline">流量与采样质量<ArrowUpRight size={13} /></Link>
-          <Link to="/operations" search={{}} className="inline-flex items-center gap-1 hover:underline">授权执行进度<ArrowUpRight size={13} /></Link>
+        <div className="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t border-border/50 pt-3.5 text-xs text-primary">
+          <Link to="/nodes" search={{}} className="inline-flex items-center gap-1 hover:underline">节点配置与检查<IconArrowUpRight size={13} /></Link>
+          <Link to="/usage" search={{}} className="inline-flex items-center gap-1 hover:underline">流量与采样质量<IconArrowUpRight size={13} /></Link>
+          <Link to="/operations" search={{}} className="inline-flex items-center gap-1 hover:underline">授权执行进度<IconArrowUpRight size={13} /></Link>
         </div>
       </div>
     </section>
@@ -77,20 +96,33 @@ function PreferencesSettings() {
 }
 
 export function SettingsPage() {
+  const { m } = useI18n()
   const { settings_view: view = 'health' } = useSearch({ strict: false })
   const adminId = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false }).data?.admin_id ?? ''
-  // Only keep one-time recovery codes in the current settings route. They are
-  // never written to storage or rendered on other settings views.
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
 
   return <>
-    <PageHeader title="系统与安全" description="查看主控状态、通知与订阅策略、备份和管理员账号。" />
-    <nav aria-label="设置分类" className="mb-4 grid grid-cols-2 gap-1 rounded-lg border bg-card p-1 sm:inline-grid sm:grid-cols-5">
-      {settingsViews.map(({ id, title, icon: Icon }) => <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
-        aria-current={view === id ? 'page' : false}
-        className={`flex min-h-10 items-center justify-center gap-1.5 rounded-md px-3 py-1 text-sm font-medium ${view === id ? 'bg-accent text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
-        <Icon size={15} aria-hidden />{title}
-      </Link>)}
+    <PageHeader title={m.settings.title} description={m.settings.description} />
+    <nav aria-label="设置分类" className="mb-6 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:inline-grid sm:grid-cols-5">
+      {settingsViews.map(({ id, key, icon: Icon }) => {
+        const selected = view === id
+        return (
+          <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
+            aria-current={selected ? 'page' : false}
+            className={`relative flex min-h-9 items-center justify-center gap-2 rounded-xl px-4 py-1 text-[13px] font-medium transition-colors ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            {selected && (
+              <motion.span
+                layoutId="settings-subtab-pill"
+                className="dock-nav-pill !rounded-xl"
+                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                aria-hidden="true"
+              />
+            )}
+            <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={`relative z-10 ${selected ? 'text-primary' : ''}`} />
+            <span className="relative z-10">{m.settings[key]}</span>
+          </Link>
+        )
+      })}
     </nav>
     {view === 'notifications' ? <NotificationSettingsPanel />
       : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />

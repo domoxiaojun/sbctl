@@ -515,7 +515,7 @@ function MultiDimAuditMatrix({
               )
             })}
           </ul>
-        ) : <p className="text-muted-foreground">{geoSide === 'destination_asns' ? '未命中 ASN 分布（请在「系统与安全 → 运行状态」拉取高精度 ASN 库）。' : '未命中离线 IP 库地理分布（可在「系统与安全 → 运行状态」核对离线 IP 库）。'}</p>}
+        ) : <p className="text-muted-foreground">{geoSide === 'destination_asns' ? '未命中 ASN 分布（可在「系统与安全 → 运行状态」更新离线 ASN 库）。' : '未命中离线 IP 库地理分布（可在「系统与安全 → 运行状态」核对离线 IP 库）。'}</p>}
       </div>
     </section>
   )
@@ -770,7 +770,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
               <div className="text-xs text-muted-foreground">留存窗口</div>
               <div className="mt-1 text-lg font-semibold tabular-nums">{report.retention_days} <span className="text-xs font-normal text-muted-foreground">天</span></div>
               <div className="mt-1 text-xs text-muted-foreground">
-                {outsideRetention ? '所选范围超出留存期，仅含留存部分' : '点击任意 IP / 域名 / 国家可一键下钻'}
+                {outsideRetention ? '所选范围超出留存期，仅含留存部分' : '点击 IP / 域名 / 国家可筛选明细'}
               </div>
             </div>
           </div>
@@ -924,7 +924,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
             </div>
           </div>
 
-          {report.ip_geolocation && <p className="text-xs text-muted-foreground">归属为离线库估计，不代表实际位置。全球高精 {geoLoadLabel[report.ip_geolocation.world]}{report.ip_geolocation.asn ? ` · ASN ${geoLoadLabel[report.ip_geolocation.asn]}` : ''} · 国内 IPv4 {geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 {geoLoadLabel[report.ip_geolocation.china_ipv6]}</p>}
+          {report.ip_geolocation && <p className="text-xs text-muted-foreground">归属为离线库估计，不代表实际位置。全球城市 {geoLoadLabel[report.ip_geolocation.world]}{report.ip_geolocation.asn ? ` · ASN ${geoLoadLabel[report.ip_geolocation.asn]}` : ''} · 国内 IPv4 {geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 {geoLoadLabel[report.ip_geolocation.china_ipv6]}</p>}
 
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             <h3 className="text-sm font-medium">连接明细</h3>

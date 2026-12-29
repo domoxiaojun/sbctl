@@ -15,9 +15,9 @@ export const geoLoadLabel: Record<Schema['IPGeolocationStatus']['world'], string
 }
 
 export const geoPrecisionLabel: Record<Schema['IPGeoDatabaseInfo']['precision'], { text: string; color: string }> = {
-  high: { text: '高精度城市', color: 'cyan' },
-  asn: { text: 'ASN 机房', color: 'purple' },
-  country_only: { text: '仅国家·非高精', color: 'warning' },
+  high: { text: '城市级', color: 'cyan' },
+  asn: { text: 'ASN / 运营商', color: 'blue' },
+  country_only: { text: '仅国家', color: 'warning' },
   none: { text: '未就绪', color: 'default' },
 }
 

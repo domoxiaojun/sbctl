@@ -615,6 +615,60 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 			sbOutbound = M{"type": "shadowsocks", "tag": name, "server": server, "server_port": port, "method": method, "password": clientPass}
 			userInfoEnc := base64.RawURLEncoding.EncodeToString([]byte(method + ":" + clientPass))
 			uri = fmt.Sprintf("ss://%s@%s:%d#%s", userInfoEnc, hostForURI(server), port, url.PathEscape(name))
+		case "naive":
+			user := str(e["user_id"])
+			if user == "" {
+				user = "user"
+			}
+			p = M{"name": name, "type": "http", "server": server, "port": port, "username": user, "password": password, "tls": true, "sni": sni}
+			sbOutbound = M{
+				"type": "http", "tag": name, "server": server, "server_port": port,
+				"username": user, "password": password,
+				"tls": M{"enabled": true, "server_name": sni},
+			}
+			uri = fmt.Sprintf("https://%s:%s@%s:%d#%s", url.QueryEscape(user), url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
+		case "shadowtls":
+			p = M{"name": name, "type": "ss", "server": server, "port": port, "cipher": "2022-blake3-aes-128-gcm", "password": password, "plugin": "shadow-tls", "plugin-opts": M{"host": sni, "password": password, "version": 3}}
+			sbOutbound = M{
+				"type": "shadowtls", "tag": name, "server": server, "server_port": port,
+				"version": 3, "password": password,
+				"tls": M{"enabled": true, "server_name": sni},
+			}
+			uri = fmt.Sprintf("shadowtls://%s@%s:%d?sni=%s&version=3#%s", url.QueryEscape(password), hostForURI(server), port, url.QueryEscape(sni), url.PathEscape(name))
+		case "socks", "mixed":
+			user := str(e["user_id"])
+			p = M{"name": name, "type": "socks5", "server": server, "port": port, "udp": true}
+			sbOutbound = M{"type": "socks", "tag": name, "server": server, "server_port": port, "version": "5"}
+			if user != "" && password != "" {
+				p["username"] = user
+				p["password"] = password
+				sbOutbound["username"] = user
+				sbOutbound["password"] = password
+				surge = append(surge, fmt.Sprintf("%s = socks5, %s, %d, username=%s, password=%s, udp-relay=true", name, server, port, user, password))
+				uri = fmt.Sprintf("socks5://%s:%s@%s:%d#%s", url.QueryEscape(user), url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
+			} else {
+				surge = append(surge, fmt.Sprintf("%s = socks5, %s, %d, udp-relay=true", name, server, port))
+				uri = fmt.Sprintf("socks5://%s:%d#%s", hostForURI(server), port, url.PathEscape(name))
+			}
+		case "http":
+			user := str(e["user_id"])
+			p = M{"name": name, "type": "http", "server": server, "port": port}
+			sbOutbound = M{"type": "http", "tag": name, "server": server, "server_port": port}
+			if user != "" && password != "" {
+				p["username"] = user
+				p["password"] = password
+				sbOutbound["username"] = user
+				sbOutbound["password"] = password
+				surge = append(surge, fmt.Sprintf("%s = http, %s, %d, username=%s, password=%s", name, server, port, user, password))
+				uri = fmt.Sprintf("http://%s:%s@%s:%d#%s", url.QueryEscape(user), url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
+			} else {
+				surge = append(surge, fmt.Sprintf("%s = http, %s, %d", name, server, port))
+				uri = fmt.Sprintf("http://%s:%d#%s", hostForURI(server), port, url.PathEscape(name))
+			}
+		case "hysteria":
+			p = M{"name": name, "type": "hysteria", "server": server, "port": port, "auth-str": password, "sni": sni, "up": "50 Mbps", "down": "200 Mbps"}
+			sbOutbound = M{"type": "hysteria", "tag": name, "server": server, "server_port": port, "auth_str": password, "up_mbps": 50, "down_mbps": 200, "tls": M{"enabled": true, "server_name": sni}}
+			uri = fmt.Sprintf("hysteria://%s:%d?auth=%s&peer=%s#%s", hostForURI(server), port, url.QueryEscape(password), url.QueryEscape(sni), url.PathEscape(name))
 		default:
 			fail("SUBSCRIPTION_INVALID", "协议不受支持")
 		}

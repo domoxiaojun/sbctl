@@ -458,7 +458,39 @@ func renderSingleContainerCompose(controlURL, nodeID, code string, draft NodeDra
 }
 
 func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBilling, controlURL string, options NodeBootstrapOptions) M {
-	draft.Validate()
+	if strings.TrimSpace(draft.ID) == "" {
+		draft.ID = identifier("node")
+	}
+	if strings.TrimSpace(draft.Name) == "" {
+		draft.Name = draft.ID
+	}
+	if strings.TrimSpace(draft.Region) == "" {
+		draft.Region = "unassigned"
+	}
+	if strings.TrimSpace(draft.Location) == "" {
+		draft.Location = "待识别"
+	}
+	if strings.TrimSpace(draft.GroupID) == "" {
+		draft.GroupID = "grp_unassigned"
+	}
+	if strings.TrimSpace(draft.GroupName) == "" {
+		draft.GroupName = "待分配"
+	}
+	if strings.TrimSpace(draft.Connection.Address) == "" {
+		if draft.ConfigDir == "" {
+			draft.ConfigDir = "/etc/sing-box"
+		}
+		validateConfigDir(draft.ConfigDir)
+		if draft.Container != "" && !containerName(draft.Container) {
+			fail("INVALID_REQUEST", "容器名格式无效", 422)
+		}
+		normalizeAndValidateNodeAddresses(&draft)
+		if draft.ServerName != "" && !match(`^[a-zA-Z0-9.-]{1,253}$`, draft.ServerName) {
+			fail("INVALID_REQUEST", "TLS 证书域名格式无效", 422)
+		}
+	} else {
+		draft.Validate()
+	}
 	validateNodeLabels(draft)
 	resolved := prepareBootstrapOptions(draft, options)
 	tls := resolved.AnyTLS
@@ -494,8 +526,10 @@ func (c *Control) EnrollNode(actor, key string, draft NodeDraft, billing *NodeBi
 			}
 			return
 		}
-		if other := d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", draft.Connection.Address, draft.ID); other != nil {
-			fail("NODE_EXISTS", "该管理地址已绑定其他节点", 409)
+		if draft.Connection.Address != "" {
+			if other := d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", draft.Connection.Address, draft.ID); other != nil {
+				fail("NODE_EXISTS", "该管理地址已绑定其他节点", 409)
+			}
 		}
 		existing := d.One("SELECT id FROM nodes WHERE id=?", draft.ID)
 		if existing != nil {

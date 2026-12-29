@@ -596,6 +596,17 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_node_started_order ON connections(node_id,started_at DESC,connection_id DESC)")
 			},
 		},
+		{
+			metaKey: "migration:user-traffic-analytics-v28",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='user_id'") == nil {
+					d.Exec("ALTER TABLE connections ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
+				}
+				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_user_time ON connections(user_id,started_at DESC) WHERE user_id<>''")
+				d.Exec("CREATE TABLE IF NOT EXISTS managed_usage_hours (hour TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(hour,node_id,user_id))")
+				d.Exec("CREATE INDEX IF NOT EXISTS managed_usage_hours_user ON managed_usage_hours(user_id,hour DESC)")
+			},
+		},
 	},
 }
 
@@ -725,6 +736,9 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 	}
 	if kind == "traffic" && d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='connections'") != nil && d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='source_ip'") == nil {
 		migrateConnectionSources(d)
+	}
+	if kind == "traffic" && d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='connections'") != nil && d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='user_id'") == nil {
+		d.Exec("ALTER TABLE connections ADD COLUMN user_id TEXT NOT NULL DEFAULT ''")
 	}
 
 	d.Exec(string(schema))

@@ -101,7 +101,7 @@ export function TrafficAuditPolicyModal({
       title={
         <div className="flex items-center gap-2 pr-6">
           <ShieldBan size={16} className="text-primary" />
-          <span>全局流量审计与一键封禁策略</span>
+          <span>流量审计与屏蔽规则</span>
           {data && <Tag color="blue" className="!m-0">{data.managed_rules_count} 条路由规则</Tag>}
         </div>
       }

@@ -85,20 +85,20 @@ export function NodeUpgradeButton({ node, image, configDir = '/etc/sing-box', la
             onChange={v => setMode(v as 'manual' | 'auto')}
             options={[
               { label: '固定摘要升级', value: 'manual' },
-              { label: '无人值守自动更新', value: 'auto' },
+              { label: '自动更新', value: 'auto' },
             ]}
           />
         </div>
         {releases.data?.agent_image && (
           <div className="rounded-md border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
-            <span className="font-medium text-foreground">官方版本雷达配套节点镜像：</span>
+            <span className="font-medium text-foreground">配套节点镜像：</span>
             <code className="break-all">{releases.data.agent_image}</code>
           </div>
         )}
         <Alert
           type="info"
           showIcon
-          title={mode === 'manual' ? '零丢配置安全升级步骤' : '节点无人值守自动更新（Opt-in）'}
+          title={mode === 'manual' ? '保留配置升级步骤' : '节点自动更新（按需开启）'}
           description={
             mode === 'manual'
               ? '命令会自动备份 config.json 并拉取官方固定摘要镜像重建容器；Agent 启动后自动重连主控，用户授权与流量账本不受影响。'

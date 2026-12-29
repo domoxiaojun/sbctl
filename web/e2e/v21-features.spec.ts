@@ -105,7 +105,7 @@ test('告警精准直达、节点矩阵视图 URL 持久化与 Cmd+K 高频动�
 
   // Matrix view persists in URL across reload
   await page.goto('/nodes')
-  await page.getByText('舰队健康矩阵').click()
+  await page.getByText('矩阵', { exact: true }).click()
   await expect(page).toHaveURL(/nodes_view=matrix/)
   await page.reload()
   await expect(page).toHaveURL(/nodes_view=matrix/)

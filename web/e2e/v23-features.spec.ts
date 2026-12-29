@@ -63,17 +63,17 @@ test('故障节点自动订阅隔离支持策略保存、节点详情提醒及�
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/settings?settings_view=health')
 
-  const failoverPanel = page.getByRole('region', { name: '故障节点自动订阅隔离与自愈' })
+  const failoverPanel = page.getByRole('region', { name: '故障节点自动隔离' })
   await expect(failoverPanel).toBeVisible()
 
   await failoverPanel.getByRole('switch', { name: '启用故障节点自动隔离' }).click()
   await failoverPanel.getByText('3 次', { exact: true }).click()
   await failoverPanel.getByRole('button', { name: '保存策略' }).click()
-  await expect(page.getByText('故障节点自动订阅自愈策略已保存')).toBeVisible()
+  await expect(page.getByText('故障隔离策略已保存')).toBeVisible()
 
   // Demo offline node is auto-isolated once enabled
-  await expect(failoverPanel.getByText(/当前处于订阅隔离中的节点/)).toBeVisible()
-  await expect(failoverPanel.getByText('已暂摘订阅').first()).toBeVisible()
+  await expect(failoverPanel.getByText(/隔离中的节点/)).toBeVisible()
+  await expect(failoverPanel.getByText('已隔离').first()).toBeVisible()
 
   // Jump into the isolated node detail and restore it from there
   const isolatedLink = failoverPanel.locator('ul a').first()

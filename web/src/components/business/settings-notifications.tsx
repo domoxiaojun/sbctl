@@ -215,7 +215,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
                 <Tag key={c} className="!m-0 font-mono text-[10px]">{c}</Tag>
               ))}
             </div>
-            <p className="text-[11px] text-muted-foreground">支持 Inline Keyboard 快捷按钮交互（如状态卡一键巡检/备份、用户卡一键重置流量与启停、告警卡一键确认）。</p>
+            <p className="text-[11px] text-muted-foreground">支持 Telegram 快捷按钮（巡检、备份、流量重置、告警确认）。</p>
           </div>
         )}
 
@@ -226,8 +226,8 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
             <Checkbox checked={events.alerts} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, alerts: e.target.checked })); setSaveNotice('') }}>故障告警与恢复（含详情）</Checkbox>
-            <Checkbox checked={events.failover} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, failover: e.target.checked })); setSaveNotice('') }}>故障节点自动摘除与自愈</Checkbox>
-            <Checkbox checked={events.upgrades} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, upgrades: e.target.checked })); setSaveNotice('') }}>新版本雷达提醒与升级回执</Checkbox>
+            <Checkbox checked={events.failover} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, failover: e.target.checked })); setSaveNotice('') }}>故障节点自动隔离</Checkbox>
+            <Checkbox checked={events.upgrades} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, upgrades: e.target.checked })); setSaveNotice('') }}>新版本提醒与升级回执</Checkbox>
             <Checkbox checked={events.backups} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, backups: e.target.checked })); setSaveNotice('') }}>异地容灾备份完成通知</Checkbox>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">

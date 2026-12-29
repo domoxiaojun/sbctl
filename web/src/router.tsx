@@ -5,8 +5,8 @@ import type { Filters } from './api/types'
 import { trafficSearch, type TrafficFilters } from './lib/traffic'
 import { searchText } from './lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
-const NODES_LIST_VIEWS = ['directory', 'matrix'] as const
-const USER_VIEWS = ['overview', 'access', 'audit'] as const
+const NODES_LIST_VIEWS = ['directory', 'matrix', 'routing'] as const
+const USER_VIEWS = ['overview', 'traffic', 'access', 'audit'] as const
 const OPS_VIEWS = ['operations', 'audit'] as const
 const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
 

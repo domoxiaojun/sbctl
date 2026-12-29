@@ -5,7 +5,7 @@ import "strings"
 // Sections of the sing-box configuration that can be replaced as a whole.
 // Inbounds belong to protocol management. Outbounds carry credentials, so they
 // are listed without them and modified individually via OutboundChange.
-var configSections = []string{"log", "dns", "ntp", "route"}
+var configSections = []string{"log", "dns", "ntp", "route", "endpoints", "certificate"}
 
 const (
 	maxConfigSection  = 200 * 1024
@@ -13,9 +13,9 @@ const (
 )
 
 var allowedOutboundTypes = []string{
-	"direct", "block", "socks", "http", "wireguard",
-	"vless", "vmess", "trojan", "hysteria2", "shadowsocks",
-	"tuic", "anytls", "urltest", "selector",
+	"direct", "block", "socks", "http", "wireguard", "ssh", "tor",
+	"vless", "vmess", "trojan", "hysteria2", "hysteria", "shadowsocks",
+	"shadowtls", "naive", "tuic", "anytls", "urltest", "selector",
 }
 
 type ConfigChange struct {

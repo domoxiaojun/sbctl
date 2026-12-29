@@ -5,6 +5,7 @@ import { CheckCircle2, Download, Layers, LoaderCircle, XCircle } from 'lucide-re
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
 import { Textarea } from '@/components/ui/textarea'
+import { useI18n } from '@/lib/i18n'
 import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 
@@ -21,6 +22,8 @@ type PushRow = {
 const SECTION_OPTIONS: { value: Section; label: string }[] = [
   { value: 'route', label: '路由 (route)' },
   { value: 'dns', label: 'DNS (dns)' },
+  { value: 'endpoints', label: '端点 (endpoints)' },
+  { value: 'certificate', label: '证书 (certificate)' },
   { value: 'log', label: '日志 (log)' },
   { value: 'ntp', label: 'NTP (ntp)' },
 ]
@@ -49,6 +52,7 @@ export function NodeBatchConfigModal({
   onClose: () => void
 }) {
   const client = useQueryClient()
+  const { m, t } = useI18n()
   const [section, setSection] = useState<Section>('route')
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
     initialSelectedIds && initialSelectedIds.length > 0 ? initialSelectedIds : nodes.map(n => n.id),
@@ -180,13 +184,13 @@ export function NodeBatchConfigModal({
       title={
         <div className="flex items-center gap-2 pr-6">
           <Layers size={16} className="text-primary" />
-          <span>多节点批量配置下发</span>
+          <span>{m.nodes.batchModalTitle}</span>
         </div>
       }
       footer={
         <Space>
           <AntButton disabled={running} onClick={onClose}>
-            {rows.length > 0 && !running ? '完成并关闭' : '取消'}
+            {rows.length > 0 && !running ? m.common.confirm : m.common.cancel}
           </AntButton>
           <AntButton
             type="primary"
@@ -194,14 +198,14 @@ export function NodeBatchConfigModal({
             disabled={running || !parsed.value || targets.length === 0}
             onClick={() => { void runPush() }}
           >
-            {running ? `正在下发 (${finished}/${rows.length})` : `下发到 ${targets.length} 台节点并验证`}
+            {running ? `${m.nodes.batchSubmitting} (${finished}/${rows.length})` : t(m.nodes.batchSubmit, { count: targets.length })}
           </AntButton>
         </Space>
       }
     >
       <div className="space-y-4 pt-1">
         <p className="text-xs leading-relaxed text-muted-foreground">
-          统一推送 <code>route</code>、<code>dns</code>、<code>log</code> 或 <code>ntp</code> 配置片段到多台节点。每台节点独立执行「读取基线 → 预检校验 → 生效重启」，单台失败自动回滚，不影响其他节点与协议用户。
+          {m.nodes.batchModalDesc}
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -229,7 +233,7 @@ export function NodeBatchConfigModal({
               disabled={running || !templateNodeId}
               onClick={() => { void loadTemplate() }}
             >
-              从节点导入模板
+              {m.nodes.batchImportBtn}
             </AntButton>
           </Space>
         </div>
@@ -237,7 +241,7 @@ export function NodeBatchConfigModal({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between">
             <label htmlFor="batch-config-json" className="text-xs font-medium">
-              目标 <code>{section}</code> JSON 配置
+              {t(m.nodes.batchTargetJson, { section })}
             </label>
             <AntButton
               size="small"
@@ -245,7 +249,7 @@ export function NodeBatchConfigModal({
               disabled={!parsed.value || running}
               onClick={() => { if (parsed.value) setJsonText(JSON.stringify(parsed.value, null, 2)) }}
             >
-              格式化 JSON
+              {m.common.formatJson}
             </AntButton>
           </div>
           <Textarea
@@ -263,10 +267,10 @@ export function NodeBatchConfigModal({
 
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium">目标节点（已选 {targets.length}/{nodes.length} 台）</span>
+            <span className="text-xs font-medium">{t(m.nodes.batchTargets, { selected: targets.length, total: nodes.length })}</span>
             <Space size={4}>
-              <AntButton size="small" type="link" disabled={running} onClick={() => setSelectedIds(nodes.map(n => n.id))}>全选</AntButton>
-              <AntButton size="small" type="link" disabled={running} onClick={() => setSelectedIds([])}>清空</AntButton>
+              <AntButton size="small" type="link" disabled={running} onClick={() => setSelectedIds(nodes.map(n => n.id))}>{m.common.selectAll}</AntButton>
+              <AntButton size="small" type="link" disabled={running} onClick={() => setSelectedIds([])}>{m.common.clear}</AntButton>
             </Space>
           </div>
           <div className="grid max-h-36 gap-1.5 overflow-y-auto rounded-lg border p-2.5 sm:grid-cols-2">

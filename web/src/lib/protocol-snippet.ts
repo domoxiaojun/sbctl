@@ -1,11 +1,17 @@
 export type ScratchProtocolKind =
   | 'vless_reality'
+  | 'vless_tls'
   | 'shadowsocks_2022'
+  | 'shadowsocks_legacy'
   | 'hysteria2'
   | 'tuic'
   | 'anytls'
   | 'trojan'
   | 'vmess'
+  | 'naive'
+  | 'shadowtls'
+  | 'socks'
+  | 'mixed'
 
 export type ScratchProtocolParams = {
   kind: ScratchProtocolKind
@@ -57,12 +63,18 @@ function randomPassword(len = 24): string {
 
 export const SCRATCH_PROTOCOL_OPTIONS: { value: ScratchProtocolKind; label: string; defaultTag: string; defaultPort: number; needsCert: boolean; summary: string }[] = [
   { value: 'vless_reality', label: 'VLESS + Reality (TCP)', defaultTag: 'vless-reality-in', defaultPort: 443, needsCert: false, summary: '免 TLS 证书，自动生成 X25519 私钥与 ShortID' },
+  { value: 'vless_tls', label: 'VLESS + WS/TLS (TCP)', defaultTag: 'vless-tls-in', defaultPort: 2053, needsCert: true, summary: '支持 WebSocket 与 CDN 中转，需 TLS 证书或 ACME' },
   { value: 'shadowsocks_2022', label: 'Shadowsocks 2022 (TCP+UDP)', defaultTag: 'ss2022-in', defaultPort: 8388, needsCert: false, summary: '免 TLS 证书，自动生成 Blake3 服务端主密钥' },
-  { value: 'anytls', label: 'AnyTLS (TCP)', defaultTag: 'anytls-in', defaultPort: 5443, needsCert: true, summary: '使用 VPS 已有 TLS 证书，适合多用户高并发' },
+  { value: 'shadowsocks_legacy', label: 'Shadowsocks 经典 (TCP+UDP)', defaultTag: 'ss-in', defaultPort: 8389, needsCert: false, summary: '兼容旧客户端的 AEAD 加密（aes-256-gcm）' },
+  { value: 'anytls', label: 'AnyTLS (TCP)', defaultTag: 'anytls-in', defaultPort: 5443, needsCert: true, summary: '使用 VPS 已有 TLS 证书或 ACME，适合多用户高并发' },
   { value: 'tuic', label: 'TUIC v5 (UDP)', defaultTag: 'tuic-in', defaultPort: 4443, needsCert: true, summary: 'QUIC/UDP 低延迟协议，需 TLS 证书' },
   { value: 'hysteria2', label: 'Hysteria2 (UDP)', defaultTag: 'hy2-in', defaultPort: 8443, needsCert: true, summary: '弱网抗丢包 UDP 协议，需 TLS 证书' },
   { value: 'trojan', label: 'Trojan (TCP)', defaultTag: 'trojan-in', defaultPort: 9443, needsCert: true, summary: '标准 TLS 伪装协议，客户端兼容性极佳' },
   { value: 'vmess', label: 'VMess + WS/TLS (TCP)', defaultTag: 'vmess-ws-in', defaultPort: 10443, needsCert: true, summary: '适合 CDN 中转与 WebSocket 场景' },
+  { value: 'naive', label: 'NaiveProxy (HTTPS/2)', defaultTag: 'naive-in', defaultPort: 11443, needsCert: true, summary: '标准 HTTP/2 TLS 流量伪装，需 TLS 证书或 ACME' },
+  { value: 'shadowtls', label: 'ShadowTLS v3 (TCP)', defaultTag: 'shadowtls-in', defaultPort: 12443, needsCert: false, summary: '免证书 TLS 握手伪装，可套壳 SS/Trojan' },
+  { value: 'socks', label: 'SOCKS5 (TCP+UDP)', defaultTag: 'socks-in', defaultPort: 1080, needsCert: false, summary: '通用 SOCKS5 入口，适合内网与落地中转' },
+  { value: 'mixed', label: 'Mixed HTTP/SOCKS (TCP+UDP)', defaultTag: 'mixed-in', defaultPort: 7890, needsCert: false, summary: '同时支持 HTTP 与 SOCKS5 的统一代理端口' },
 ]
 
 export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; object: Record<string, unknown>; publicKey?: string; notes: string[] } {
@@ -214,12 +226,97 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
       if (params.tlsMode === 'acme') notes.push(acmeHint)
       break
     }
+    case 'vless_tls': {
+      inbound = {
+        type: 'vless',
+        tag,
+        listen,
+        listen_port: port,
+        users: [{ name: 'local_user', uuid: params.overrideKeys?.uuid?.trim() || crypto.randomUUID() }],
+        transport: { type: 'ws', path: params.wsPath.trim() || '/vless' },
+        tls: buildTlsObject(['h2', 'http/1.1']),
+      }
+      if (params.tlsMode === 'acme') notes.push(acmeHint)
+      break
+    }
+    case 'shadowsocks_legacy': {
+      inbound = {
+        type: 'shadowsocks',
+        tag,
+        listen,
+        listen_port: port,
+        method: 'aes-256-gcm',
+        password: params.overrideKeys?.password?.trim() || randomPassword(24),
+        users: [],
+      }
+      break
+    }
+    case 'naive': {
+      inbound = {
+        type: 'naive',
+        tag,
+        listen,
+        listen_port: port,
+        users: [{ username: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
+        tls: buildTlsObject(['h2', 'http/1.1']),
+      }
+      if (params.tlsMode === 'acme') notes.push(acmeHint)
+      break
+    }
+    case 'shadowtls': {
+      const handshakeServer = params.handshakeServer.trim() || 'www.microsoft.com'
+      const handshakePort = Math.min(65535, Math.max(1, Math.trunc(params.handshakePort || 443)))
+      inbound = {
+        type: 'shadowtls',
+        tag,
+        listen,
+        listen_port: port,
+        version: 3,
+        users: [{ name: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
+        handshake: { server: handshakeServer, server_port: handshakePort },
+      }
+      break
+    }
+    case 'socks': {
+      inbound = {
+        type: 'socks',
+        tag,
+        listen,
+        listen_port: port,
+        users: [{ username: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(18) }],
+      }
+      break
+    }
+    case 'mixed': {
+      inbound = {
+        type: 'mixed',
+        tag,
+        listen,
+        listen_port: port,
+        users: [{ username: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(18) }],
+      }
+      break
+    }
   }
 
   return { json: JSON.stringify(inbound, null, 2), object: inbound, publicKey, notes }
 }
 
-export type OutboundBuilderKind = 'socks' | 'http' | 'wireguard' | 'vless_reality' | 'shadowsocks' | 'hysteria2'
+export type OutboundBuilderKind =
+  | 'socks'
+  | 'http'
+  | 'wireguard'
+  | 'vless_reality'
+  | 'shadowsocks'
+  | 'hysteria2'
+  | 'tuic'
+  | 'anytls'
+  | 'trojan'
+  | 'naive'
+  | 'shadowtls'
+  | 'ssh'
+  | 'urltest'
+  | 'selector'
 
 export function buildOutboundSnippet(params: {
   kind: OutboundBuilderKind
@@ -236,6 +333,7 @@ export function buildOutboundSnippet(params: {
   wgPrivateKey?: string
   wgPeerPublicKey?: string
   wgLocalAddress?: string
+  members?: string[]
   detour?: string
 }): { json: string; object: Record<string, unknown> } {
   const tag = params.tag.trim() || `${params.kind}-out`
@@ -302,6 +400,76 @@ export function buildOutboundSnippet(params: {
         password: params.password?.trim() || '<HY2_PASSWORD>',
         tls: { enabled: true, server_name: params.sni?.trim() || server },
         ...detour,
+      }
+      break
+    case 'tuic':
+      obj = {
+        type: 'tuic', tag, server, server_port: port,
+        uuid: params.uuid?.trim() || '<USER_UUID>',
+        password: params.password?.trim() || '<TUIC_PASSWORD>',
+        congestion_control: 'bbr',
+        tls: { enabled: true, server_name: params.sni?.trim() || server, alpn: ['h3'] },
+        ...detour,
+      }
+      break
+    case 'anytls':
+      obj = {
+        type: 'anytls', tag, server, server_port: port,
+        password: params.password?.trim() || '<ANYTLS_PASSWORD>',
+        tls: { enabled: true, server_name: params.sni?.trim() || server },
+        ...detour,
+      }
+      break
+    case 'trojan':
+      obj = {
+        type: 'trojan', tag, server, server_port: port,
+        password: params.password?.trim() || '<TROJAN_PASSWORD>',
+        tls: { enabled: true, server_name: params.sni?.trim() || server },
+        ...detour,
+      }
+      break
+    case 'naive':
+      obj = {
+        type: 'http', tag, server, server_port: port,
+        username: params.username?.trim() || 'user',
+        password: params.password?.trim() || '<NAIVE_PASSWORD>',
+        tls: { enabled: true, server_name: params.sni?.trim() || server },
+        ...detour,
+      }
+      break
+    case 'shadowtls':
+      obj = {
+        type: 'shadowtls', tag, server, server_port: port,
+        version: 3,
+        password: params.password?.trim() || '<SHADOWTLS_PASSWORD>',
+        tls: { enabled: true, server_name: params.sni?.trim() || 'www.microsoft.com', utls: { enabled: true, fingerprint: 'chrome' } },
+        ...detour,
+      }
+      break
+    case 'ssh':
+      obj = {
+        type: 'ssh', tag, server, server_port: port || 22,
+        user: params.username?.trim() || 'root',
+        password: params.password?.trim() || '<SSH_PASSWORD>',
+        ...detour,
+      }
+      break
+    case 'urltest':
+      obj = {
+        type: 'urltest',
+        tag,
+        outbounds: params.members?.length ? params.members : ['direct'],
+        url: 'https://www.gstatic.com/generate_204',
+        interval: '3m',
+        tolerance: 50,
+      }
+      break
+    case 'selector':
+      obj = {
+        type: 'selector',
+        tag,
+        outbounds: params.members?.length ? params.members : ['direct'],
+        default: params.members?.[0] || 'direct',
       }
       break
   }

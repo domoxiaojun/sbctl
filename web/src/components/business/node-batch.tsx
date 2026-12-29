@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { queryOptions, skipToken, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Activity, Layers, ListChecks, RefreshCw } from 'lucide-react'
@@ -6,6 +6,7 @@ import { api } from '@/api/client'
 import type { Filters, Node, Schema } from '@/api/types'
 import { nodeCheck } from '@/lib/node-check'
 import { acceptedNodeJob, uncertainNodeWrite } from '@/lib/node-job-receipts'
+import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -56,21 +57,51 @@ function outcome(kind: Kind, row: Row, job?: Job, unread = false): Outcome {
   }
   return { mark: state, note: job?.message || '任务已完成' }
 }
-const Selection = createContext<{ ids: string[]; toggle: (id: string, checked: boolean) => void }>({ ids: [], toggle: () => {} })
+const Selection = createContext<{
+  ids: string[]
+  toggle: (id: string, checked: boolean) => void
+  allChecked: boolean
+  indeterminate: boolean
+  disabled: boolean
+  toggleAll: (checked: boolean) => void
+}>({ ids: [], toggle: () => {}, allChecked: false, indeterminate: false, disabled: true, toggleAll: () => {} })
+
 export function NodeSelectBox({ node }: { node: Node }) {
   const { ids, toggle } = useContext(Selection)
   return <Checkbox aria-label={`选择 ${node.name} ${node.id}`} checked={ids.includes(node.id)} onCheckedChange={v => toggle(node.id, v === true)} />
 }
+
+export function NodeSelectAllBox() {
+  const { allChecked, indeterminate, disabled, toggleAll } = useContext(Selection)
+  const { m } = useI18n()
+  return (
+    <Checkbox
+      aria-label={m.nodes.selectAllPage}
+      checked={allChecked}
+      indeterminate={indeterminate}
+      disabled={disabled}
+      onCheckedChange={v => toggleAll(v === true)}
+    />
+  )
+}
+
 export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Node[]; scope: string; children: ReactNode; returnSearch: Filters }) {
-  const client = useQueryClient(), allId = useId()
+  const { m } = useI18n()
+  const client = useQueryClient()
   const [selected, setSelected] = useState<string[]>([]), [listed, setListed] = useState(scope), [confirming, setConfirming] = useState(false)
   const [batchConfigOpen, setBatchConfigOpen] = useState(false)
   const [probingBatch, setProbingBatch] = useState(false)
   // Paging or filtering shows another list; a selection made on the previous one must neither follow nor come back.
   if (listed !== scope) { setListed(scope); setSelected([]) }
   const toggle = useCallback((id: string, checked: boolean) => setSelected(old => checked ? [...old, id] : old.filter(v => v !== id)), [])
-  const selection = useMemo(() => ({ ids: selected, toggle }), [selected, toggle])
+  const toggleAll = useCallback((checked: boolean) => setSelected(checked ? nodes.map(n => n.id) : []), [nodes])
   const chosen = nodes.filter(n => selected.includes(n.id)), over = chosen.length > limit
+  const allChecked = nodes.length > 0 && chosen.length === nodes.length
+  const indeterminate = chosen.length > 0 && !allChecked
+  const selection = useMemo(
+    () => ({ ids: selected, toggle, allChecked, indeterminate, disabled: !nodes.length, toggleAll }),
+    [selected, toggle, allChecked, indeterminate, nodes.length, toggleAll],
+  )
   // The dialog confirms the live selection. Once nothing is left it closes for good instead of reopening with the next selection.
   if (confirming && !chosen.length) setConfirming(false)
   const run = useQuery<Run | null>({ queryKey: runKey, queryFn: skipToken }).data ?? null
@@ -158,11 +189,12 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
     }
   }
   return <Selection value={selection}>
-    <div className="border-b px-5 py-3 flex flex-wrap items-center gap-x-4 gap-y-2">
-      <label htmlFor={allId} className="flex min-h-10 items-center gap-3 text-sm cursor-pointer"><Checkbox id={allId} aria-label="全选本页节点" disabled={!nodes.length} checked={nodes.length > 0 && chosen.length === nodes.length} onCheckedChange={v => setSelected(v === true ? nodes.map(n => n.id) : [])} />全选本页</label>
-      {chosen.length > 0 ? <div role="group" aria-label="批量节点操作" className="flex flex-wrap items-center gap-2"><span role="status" className="mr-1 text-sm">已选 <strong className="tabular-nums">{chosen.length}</strong> 台</span><Button variant="outline" aria-label="批量检查所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => start('check')}><ListChecks />批量检查</Button><Button variant="outline" aria-label="批量重启所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => setConfirming(true)}><RefreshCw />批量重启</Button><Button variant="outline" aria-label="批量下发配置到所选节点" disabled={over || !chosen.length} onClick={() => setBatchConfigOpen(true)}><Layers />批量下发配置</Button><Button variant="outline" aria-label="批量延迟巡检所选节点" disabled={probingBatch || !chosen.length} onClick={() => { void runBatchProbe() }}><Activity className={probingBatch ? 'animate-pulse' : ''} />{probingBatch ? '巡检中…' : '批量测延迟'}</Button><Button variant="ghost" aria-label="取消选择节点" onClick={() => setSelected([])}>取消选择</Button></div> : <span className="text-xs text-muted-foreground">勾选节点后可批量检查、重启、下发配置或延迟巡检。</span>}
-      {over ? <p role="alert" className="field-error basis-full">最多同时选择 {limit} 台节点，请减少选择后再操作。</p> : busy && chosen.length > 0 && <p className="basis-full text-xs text-muted-foreground">批量任务进行中，全部结束后可再次提交。</p>}
-    </div>
+    {chosen.length > 0 && (
+      <div className="border-b border-[var(--soft-border)] bg-[var(--muted)]/25 px-6 py-2.5 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div role="group" aria-label="批量节点操作" className="flex flex-wrap items-center gap-2"><span role="status" className="mr-1 text-xs font-medium text-foreground">已选 <strong className="tabular-nums">{chosen.length}</strong> 台</span><Button size="sm" variant="outline" aria-label="批量检查所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => start('check')}><ListChecks />批量检查</Button><Button size="sm" variant="outline" aria-label="批量重启所选节点" disabled={blocked} focusableWhenDisabled className={dimmed} onClick={() => setConfirming(true)}><RefreshCw />批量重启</Button><Button size="sm" variant="outline" aria-label="批量下发配置到所选节点" disabled={over || !chosen.length} onClick={() => setBatchConfigOpen(true)}><Layers />{m.nodes.batchConfig}</Button><Button size="sm" variant="outline" aria-label="批量延迟巡检所选节点" disabled={probingBatch || !chosen.length} onClick={() => { void runBatchProbe() }}><Activity className={probingBatch ? 'animate-pulse' : ''} />{probingBatch ? '巡检中…' : '批量测延迟'}</Button><Button size="sm" variant="ghost" aria-label="取消选择节点" onClick={() => setSelected([])}>{m.common.cancel}</Button></div>
+        {over ? <p role="alert" className="field-error basis-full">最多同时选择 {limit} 台节点，请减少选择后再操作。</p> : busy && <p className="basis-full text-xs text-muted-foreground">批量任务进行中，全部结束后可再次提交。</p>}
+      </div>
+    )}
     {run && <section aria-label="批量任务进度" className="border-b p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 flex-1">

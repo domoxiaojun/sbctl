@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS history_hours (
 CREATE INDEX IF NOT EXISTS history_hours_dirty ON history_hours(node_id,hour) WHERE dirty=1;
 CREATE INDEX IF NOT EXISTS history_hours_hour ON history_hours(hour);
 CREATE TABLE IF NOT EXISTS connections (
- node_id TEXT NOT NULL, connection_id TEXT NOT NULL, inbound_id TEXT NOT NULL DEFAULT '', inbound_tag TEXT NOT NULL DEFAULT '',
+ node_id TEXT NOT NULL, connection_id TEXT NOT NULL, user_id TEXT NOT NULL DEFAULT '', inbound_id TEXT NOT NULL DEFAULT '', inbound_tag TEXT NOT NULL DEFAULT '',
  inbound_type TEXT NOT NULL DEFAULT '', network TEXT NOT NULL DEFAULT '', domain TEXT NOT NULL DEFAULT '',
  destination TEXT NOT NULL DEFAULT '', source TEXT NOT NULL DEFAULT '', outbound TEXT NOT NULL DEFAULT '',
  source_ip TEXT NOT NULL DEFAULT '', destination_ip TEXT NOT NULL DEFAULT '', destination_port INTEGER NOT NULL DEFAULT 0,
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS connections (
  started_at TEXT NOT NULL, closed_at TEXT NOT NULL DEFAULT '', observed_at TEXT NOT NULL,
  PRIMARY KEY(node_id, connection_id)
 );
+CREATE INDEX IF NOT EXISTS traffic_connections_user_time ON connections(user_id,started_at DESC) WHERE user_id<>'';
 CREATE INDEX IF NOT EXISTS traffic_connections_started ON connections(started_at);
 CREATE INDEX IF NOT EXISTS traffic_connections_started_order ON connections(started_at DESC,connection_id DESC,node_id DESC);
 CREATE INDEX IF NOT EXISTS traffic_connections_node_started ON connections(node_id,started_at DESC);
@@ -93,6 +94,11 @@ CREATE TABLE IF NOT EXISTS managed_usage_days (
  day TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,
  upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(day,node_id,user_id)
 );
+CREATE TABLE IF NOT EXISTS managed_usage_hours (
+ hour TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,
+ upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(hour,node_id,user_id)
+);
+CREATE INDEX IF NOT EXISTS managed_usage_hours_user ON managed_usage_hours(user_id,hour DESC);
 CREATE TABLE IF NOT EXISTS managed_usage_coverage (
  day TEXT NOT NULL,node_id TEXT NOT NULL,covered_from TEXT NOT NULL,covered_to TEXT NOT NULL,
  incomplete INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(day,node_id)

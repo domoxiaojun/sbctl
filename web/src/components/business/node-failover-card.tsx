@@ -1,14 +1,16 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Alert, Button, Segmented, Switch, Tag } from 'antd'
-import { Activity, RotateCcw, Save } from 'lucide-react'
+import { Alert, Button, Segmented, Switch } from 'antd'
 import { api } from '@/api/client'
 import { SettingsHeader } from '@/components/business/settings-system'
+import { IconPulse, IconRotate, IconSave } from '@/components/ui/icons'
 import { formatTime } from '@/lib/format'
+import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 
 export function NodeFailoverCard() {
+  const { m } = useI18n()
   const client = useQueryClient()
   const query = useQuery({
     queryKey: ['node-failover-policy'],
@@ -35,7 +37,7 @@ export function NodeFailoverCard() {
       agent_offline_minutes: effectiveOffline,
     }, crypto.randomUUID()),
     onSuccess: async res => {
-      toast.success('故障节点自动订阅自愈策略已保存')
+      toast.success('故障隔离策略已保存')
       setEnabledDraft(null)
       setProbeDraft(null)
       setOfflineDraft(null)
@@ -48,7 +50,7 @@ export function NodeFailoverCard() {
   const clearMutation = useMutation({
     mutationFn: (nodeId: string) => api.clearNodeFailover(nodeId, crypto.randomUUID()),
     onSuccess: async res => {
-      toast.success(`已将节点放回订阅（刷新 ${res.refreshed_users} 位用户）`)
+      toast.success(`已恢复节点订阅分发（影响 ${res.refreshed_users} 位用户）`)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node-failover-policy'] }),
         client.invalidateQueries({ queryKey: ['nodes'] }),
@@ -61,31 +63,31 @@ export function NodeFailoverCard() {
   if (!data) return null
 
   return (
-    <section className="panel mt-4" aria-label="故障节点自动订阅隔离与自愈">
+    <section className="panel mt-6" aria-label={m.settings.failoverTitle}>
       <SettingsHeader
-        title="故障节点自动订阅摘除与自愈"
-        description="节点连续巡检不可达或 Agent 长时间失联时，自动从用户订阅暂摘该节点（保留原凭据不吊销），恢复后自动放回并推送 Telegram 通知。"
+        title={m.settings.failoverTitle}
+        description={m.settings.failoverDesc}
         action={
           <Button
             size="small"
             type="primary"
-            icon={<Save size={13} />}
+            icon={<IconSave size={13} />}
             loading={saveMutation.isPending}
             disabled={!dirty}
             onClick={() => saveMutation.mutate()}
           >
-            保存策略
+            {m.common.savePolicy}
           </Button>
         }
       />
-      <div className="space-y-4 p-4 sm:p-5 text-xs">
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5 rounded-lg border bg-muted/15 px-3.5 py-3">
+      <div className="panel-section-bar text-xs">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
           <label className="inline-flex items-center gap-2 cursor-pointer">
             <Switch size="small" checked={effectiveEnabled} onChange={setEnabledDraft} aria-label="启用故障节点自动隔离" />
-            <span className="font-medium text-foreground">启用自动故障隔离与自愈</span>
+            <span className="font-medium text-foreground">启用自动隔离</span>
           </label>
           <div className="inline-flex items-center gap-2">
-            <span className="text-muted-foreground">连续巡检失败阈值</span>
+            <span className="text-muted-foreground">连续探测失败</span>
             <Segmented
               size="small"
               value={effectiveProbe}
@@ -99,7 +101,7 @@ export function NodeFailoverCard() {
             />
           </div>
           <div className="inline-flex items-center gap-2">
-            <span className="text-muted-foreground">Agent 心跳离线超时</span>
+            <span className="text-muted-foreground">Agent 离线超时</span>
             <Segmented
               size="small"
               value={effectiveOffline}
@@ -113,40 +115,46 @@ export function NodeFailoverCard() {
             />
           </div>
         </div>
+      </div>
 
+      <div className="px-6 py-4 text-xs space-y-3">
         {data.isolated_nodes.length > 0 ? (
           <div className="space-y-2">
-            <div className="flex items-center gap-1.5 font-medium text-warning">
-              <Activity size={14} />
-              <span>当前处于订阅隔离中的节点（{data.isolated_nodes.length}）</span>
+            <div className="flex items-center gap-2 font-medium text-warning">
+              <IconPulse size={14} />
+              <span>隔离中的节点（{data.isolated_nodes.length}）</span>
             </div>
             <ul className="divide-y rounded-lg border">
               {data.isolated_nodes.map(item => (
-                <li key={item.node_id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
+                <li key={item.node_id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
+                      <span className="status-dot" data-tone="warn" />
                       <Link to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="font-medium text-foreground hover:text-primary hover:underline">
                         {item.node_name}
                       </Link>
-                      <Tag color="warning" className="!m-0">已暂摘订阅</Tag>
-                      <span className="text-muted-foreground">{formatTime(item.isolated_at, true)}</span>
+                      <span className="text-warning">已隔离</span>
+                      <span className="text-muted-foreground tabular-nums">{formatTime(item.isolated_at, true)}</span>
                     </div>
                     <p className="mt-0.5 text-muted-foreground">{item.reason}</p>
                   </div>
                   <Button
                     size="small"
-                    icon={<RotateCcw size={12} />}
+                    icon={<IconRotate size={12} />}
                     loading={clearMutation.isPending && clearMutation.variables === item.node_id}
                     onClick={() => clearMutation.mutate(item.node_id)}
                   >
-                    手动放回订阅
+                    恢复分发
                   </Button>
                 </li>
               ))}
             </ul>
           </div>
         ) : (
-          <p className="text-muted-foreground">当前没有被自动隔离的故障节点，全部启用节点均正常参与订阅发布。</p>
+          <p className="flex items-center gap-2 text-muted-foreground">
+            <span className="status-dot" data-tone="ok" />
+            <span>当前无隔离节点，所有已启用节点均正常参与订阅分发。</span>
+          </p>
         )}
 
         {saveMutation.error && <Alert type="error" showIcon title={saveMutation.error.message} />}

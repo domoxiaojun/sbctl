@@ -573,6 +573,27 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("GET /api/v1/protocol-templates", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.ListProtocolTemplates())
 	})
+	auth("GET /api/v1/routing/templates", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.RoutingTemplatesOverview())
+	})
+	auth("POST /api/v1/routing/templates", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input RoutingTemplate
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveRoutingTemplate(input, str(a["admin_id"])))
+	})
+	auth("POST /api/v1/routing/templates/{id}/delete", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.DeleteRoutingTemplate(r.PathValue("id"), str(a["admin_id"])))
+	})
+	auth("POST /api/v1/nodes/{id}/routing-binding", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input NodeRoutingBindingInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.UpdateNodeRoutingBinding(r.PathValue("id"), input, str(a["admin_id"])))
+	})
+	auth("POST /api/v1/routing/sync", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input RoutingSyncInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SyncRoutingTemplates(input, str(a["admin_id"])))
+	})
 	auth("POST /api/v1/protocol-templates", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input SaveProtocolTemplateInput
 		decode(requestBody(w, r), &input)
@@ -962,6 +983,15 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 			rows = d.Rows("SELECT action,summary,created_at FROM audit WHERE target_id=? ORDER BY id DESC LIMIT 30", r.PathValue("id"))
 		})
 		jsonResponse(w, 200, rows)
+	})
+	auth("GET /api/v1/users/{id}/traffic", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.UserTrafficDetail(r.PathValue("id"), r.URL.Query()))
+	})
+	auth("GET /api/v1/users/{id}/connections", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.UserConnectionsAudit(r.PathValue("id"), r.URL.Query(), c.geo()))
+	})
+	auth("GET /api/v1/users/{id}/connections/export", func(w http.ResponseWriter, r *http.Request, a M) {
+		v.ExportUserConnectionsCSV(w, r.PathValue("id"), r.URL.Query(), c.geo())
 	})
 	auth("GET /api/v1/users/{id}/subscription", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.Subscription(r.PathValue("id")))

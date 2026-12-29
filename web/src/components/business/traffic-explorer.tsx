@@ -35,7 +35,7 @@ function LedgerSearch({ q, scope, update }: { q?: string; scope: NonNullable<Tra
   }, [composing, draft, q, update])
   return <div className="relative min-w-0 grow basis-56">
     <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={15} aria-hidden />
-    <Input className="h-10 pl-9" aria-label="搜索流量记录" maxLength={100}
+    <Input className="h-9 pl-9" aria-label="搜索流量记录" maxLength={100}
       placeholder={scope === 'inbounds' ? '入口、协议或端口' : scope === 'outbounds' ? '出站标签，如 direct / warp' : '用户名称'}
       value={draft} onChange={event => setDraft(event.target.value)}
       onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
@@ -108,8 +108,8 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
             disabled={query.isFetching || !!error} onClick={() => { void refresh() }}>{query.isFetching ? '正在刷新' : '刷新统计'}</Button>
         </div>
       </div>
-      <div className="space-y-2.5 px-3 py-3 sm:px-4">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className="space-y-2.5 px-4 py-3.5 sm:px-5">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
           <TrafficNodeSelector nodes={options} node={search.node} onChange={node => {
             if (node !== search.node) change({ node, protocol: undefined, outbound: undefined, local_user: undefined })
           }} />

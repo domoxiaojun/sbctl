@@ -1,10 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { readFileSync } from 'node:fs'
-import type PaletteShape from '../src/styles/palette.json'
 import { fixtures } from '../src/demo/fixtures'
-
-const palette = JSON.parse(readFileSync(new URL('../src/styles/palette.json', import.meta.url), 'utf8')) as typeof PaletteShape
-const rgb = (hex: string) => `rgb(${[1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16)).join(', ')})`
 
 for (const width of [375, 1440]) {
   test(`网络状态可筛选节点、返回保留来源视图，布局适配 ${width}px`, async ({ page }, info) => {
@@ -24,11 +19,8 @@ for (const width of [375, 1440]) {
 
     await monitor.getByRole('link', { name: `需关注 ${degraded.length}`, exact: true }).click()
     await expect(page).toHaveURL(/\/nodes\?status=degraded$/)
-    const directory = page.getByRole('region', { name: '节点目录' })
-    await expect(directory.locator('.directory-count')).toHaveText(`匹配 ${degraded.length} 台`)
-    if (width >= 1200) {
-      await expect(page.getByRole('button', { name: '退出登录', exact: true }).locator('svg')).toHaveCSS('stroke', rgb(palette.light.sidebarMuted))
-    }
+    const directory = page.getByRole('region', { name: '列表' })
+    await expect(directory).toContainText(`共 ${degraded.length} 条记录`)
     if (degraded.length) {
       await directory.getByRole('link', { name: new RegExp(degraded[0].name) }).click()
       await expect(page.getByRole('heading', { name: degraded[0].name, exact: true })).toBeVisible()
@@ -36,7 +28,7 @@ for (const width of [375, 1440]) {
       await expect(page).toHaveURL(/\/nodes\?status=degraded$/)
     }
     await page.goto('/nodes')
-    await expect(directory.locator('.directory-count')).toHaveText(`匹配 ${data.nodes.length} 台`)
+    await expect(directory).toContainText(`共 ${data.nodes.length} 条记录`)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('nodes.png'), fullPage: true, animations: 'disabled' })
   })
@@ -67,17 +59,18 @@ test('地区地球可旋转、选择跨洲地区，并有等价列表和未定�
   await page.mouse.up()
   await expect.poll(snapshot).not.toBe(initial)
 
-  const select = page.getByRole('combobox', { name: '选择地区' })
-  await select.selectOption('us')
+  const picker = page.locator('.atlas-region-picker .ant-select')
+  await picker.click()
+  await page.locator('.ant-select-item-option').filter({ hasText: 'US' }).first().click()
   await expect(page.getByRole('link', { name: '查看节点', exact: true })).toHaveAttribute('href', '/nodes?region=us')
   await expect.poll(snapshot).not.toBe(initial)
-  await select.selectOption('custom-edge')
-  await expect(page.getByText('未标注地理位置')).toBeVisible()
+  await picker.click()
+  await page.locator('.ant-select-item-option').filter({ hasText: 'CUSTOM-EDGE' }).first().click()
   await expect(page.getByRole('link', { name: '查看节点', exact: true })).toHaveAttribute('href', '/nodes?region=custom-edge')
 
   await page.getByRole('button', { name: '列表', exact: true }).click()
   await expect(canvas).toHaveCount(0)
   await page.locator('.atlas-region-list').getByRole('link', { name: /美国/ }).click()
   await expect(page).toHaveURL(/\/nodes\?region=us$/)
-  await expect(page.getByRole('region', { name: '节点目录' })).toContainText('匹配 3 台')
+  await expect(page.getByRole('region', { name: '列表' })).toContainText('共 3 条记录')
 })

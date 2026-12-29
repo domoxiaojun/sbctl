@@ -96,11 +96,11 @@ test('节点页支持多节点批量配置下发与延迟巡检', async ({ page 
   await expect(page.locator('tbody tr').filter({ hasText: '在线' }).first()).toContainText(/\d+ ms/)
 
   // Open multi-node batch config push modal directly from NodesPage header.
-  await page.getByRole('button', { name: '批量配置下发' }).click()
+  await page.getByRole('button', { name: '批量更新配置' }).click()
   const modal = page.getByRole('dialog')
-  await expect(modal).toContainText('多节点批量配置下发')
+  await expect(modal).toContainText('批量更新节点配置')
 
-  await modal.getByRole('button', { name: '从节点导入模板' }).click()
+  await modal.getByRole('button', { name: '从节点导入' }).click()
   await expect(modal.getByLabel('批量配置 JSON')).not.toHaveValue('')
 
   // Select 2 nodes from the current page and push.
@@ -108,7 +108,7 @@ test('节点页支持多节点批量配置下发与延迟巡检', async ({ page 
   const nodeCheckboxes = modal.locator('label input[type="checkbox"]')
   await nodeCheckboxes.nth(0).check()
   await nodeCheckboxes.nth(1).check()
-  await modal.getByRole('button', { name: '下发到 2 台节点并验证' }).click()
+  await modal.getByRole('button', { name: '应用到 2 台节点' }).click()
 
   await expect(modal.getByText('已生效并通过健康检查')).toHaveCount(2, { timeout: 15_000 })
   await modal.getByRole('button', { name: '完成并关闭' }).click()

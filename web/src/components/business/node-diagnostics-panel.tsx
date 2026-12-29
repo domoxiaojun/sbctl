@@ -173,7 +173,7 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <ScrollText size={16} className="text-primary" />
-              <span>节点运行日志（零 SSH 排障）</span>
+              <span>节点运行日志</span>
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               直接经加密管理通道拉取最近脱敏 sing-box 运行日志，无需登录 VPS 执行 docker logs。

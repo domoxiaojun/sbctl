@@ -28,8 +28,11 @@ type BootstrapInboundPreset struct {
 	Method          string `json:"method,omitempty"`
 	UpMbps          int    `json:"up_mbps,omitempty"`
 	DownMbps        int    `json:"down_mbps,omitempty"`
+	ObfsPassword    string `json:"obfs_password,omitempty"`
+	Masquerade      string `json:"masquerade,omitempty"`
 	TransportType   string `json:"transport_type,omitempty"`
 	TransportPath   string `json:"transport_path,omitempty"`
+	Multiplex       bool   `json:"multiplex,omitempty"`
 	PrivateKey      string `json:"private_key,omitempty"`
 	ShortID         string `json:"short_id,omitempty"`
 	ServerPassword  string `json:"server_password,omitempty"`
@@ -43,9 +46,16 @@ type NodeBootstrapOptions struct {
 
 type BootstrapAnyTLS struct {
 	Port            int    `json:"port"`
-	CertificatePath string `json:"certificate_path"`
-	KeyPath         string `json:"key_path"`
+	TLSMode         string `json:"tls_mode,omitempty"` // "files" (default) | "acme"
+	CertificatePath string `json:"certificate_path,omitempty"`
+	KeyPath         string `json:"key_path,omitempty"`
+	ACMEEmail       string `json:"acme_email,omitempty"`
+	ACMEDataDir     string `json:"acme_data_dir,omitempty"`
 	MountDir        bool   `json:"mount_dir,omitempty"`
+}
+
+func (b *BootstrapAnyTLS) isACME() bool {
+	return b != nil && strings.EqualFold(strings.TrimSpace(b.TLSMode), "acme")
 }
 
 func (b *BootstrapAnyTLS) validate(draft NodeDraft, allowZeroPort ...bool) {
@@ -58,6 +68,15 @@ func (b *BootstrapAnyTLS) validate(draft NodeDraft, allowZeroPort ...bool) {
 		host = draft.PublicHost
 	}
 	portValid := (b.Port >= 1 && b.Port <= 65535) || (zeroOK && b.Port == 0)
+	if b.isACME() {
+		if draft.PublicHost == "" || !match(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$`, host) || len(host) > 253 || !portValid {
+			fail("INVALID_REQUEST", "ACME 自动签发需要有效的公网域名和端口", 422)
+		}
+		if b.ACMEEmail != "" && (len(b.ACMEEmail) > 160 || !strings.Contains(b.ACMEEmail, "@")) {
+			fail("INVALID_REQUEST", "ACME 邮箱格式无效", 422)
+		}
+		return
+	}
 	if draft.PublicHost == "" || !match(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$`, host) || len(host) > 253 || !portValid || b.CertificatePath == b.KeyPath {
 		fail("INVALID_REQUEST", "TLS 入口需要公网地址、有效证书域名、端口和独立的 PEM 证书与私钥路径", 422)
 	}
@@ -69,7 +88,7 @@ func (b *BootstrapAnyTLS) validate(draft NodeDraft, allowZeroPort ...bool) {
 }
 
 func (b *BootstrapAnyTLS) containerCertPaths() (string, string) {
-	if b == nil {
+	if b == nil || b.isACME() {
 		return "", ""
 	}
 	if !b.MountDir {
@@ -86,8 +105,31 @@ func (b *BootstrapAnyTLS) containerCertPaths() (string, string) {
 	return "/run/sbctl-tls/certdir/" + filepath.Base(cert), "/run/sbctl-tls/keydir/" + filepath.Base(key)
 }
 
+func (b *BootstrapAnyTLS) buildTLSConfig(host string, alpn []string) M {
+	if b.isACME() {
+		acme := M{
+			"domain":         []string{host},
+			"data_directory": firstNonEmpty(strings.TrimSpace(b.ACMEDataDir), "/etc/sing-box/acme"),
+		}
+		if email := strings.TrimSpace(b.ACMEEmail); email != "" {
+			acme["email"] = email
+		}
+		tlsCfg := M{"enabled": true, "server_name": host, "acme": acme}
+		if len(alpn) > 0 {
+			tlsCfg["alpn"] = alpn
+		}
+		return tlsCfg
+	}
+	certPath, keyPath := b.containerCertPaths()
+	tlsCfg := M{"enabled": true, "server_name": host, "certificate_path": certPath, "key_path": keyPath}
+	if len(alpn) > 0 {
+		tlsCfg["alpn"] = alpn
+	}
+	return tlsCfg
+}
+
 func (b *BootstrapAnyTLS) mounts() string {
-	if b == nil {
+	if b == nil || b.isACME() {
 		return ""
 	}
 	var mounts strings.Builder
@@ -176,6 +218,9 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 			if p.PrivateKey == "" || p.ShortID == "" {
 				p.PrivateKey, p.ShortID = generateRealityKeypair()
 			}
+		case "vless_tls":
+			defaultTag = "vless-tls-in"
+			needsTLS = true
 		case "shadowsocks_2022":
 			defaultTag = "ss2022-in"
 			usesUDP = true
@@ -186,13 +231,25 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 			switch p.Method {
 			case "2022-blake3-aes-128-gcm":
 				keyLen = 16
-			case "2022-blake3-aes-256-gcm":
+			case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
 				keyLen = 32
 			default:
-				fail("INVALID_REQUEST", "Shadowsocks 2022 加密方式仅支持 2022-blake3-aes-128-gcm 或 2022-blake3-aes-256-gcm", 422)
+				fail("INVALID_REQUEST", "Shadowsocks 2022 加密方式仅支持 2022-blake3-aes-128-gcm、2022-blake3-aes-256-gcm 或 2022-blake3-chacha20-poly1305", 422)
 			}
 			if p.ServerPassword == "" {
 				p.ServerPassword = base64.StdEncoding.EncodeToString(random(keyLen))
+			}
+		case "shadowsocks_legacy":
+			defaultTag = "ss-in"
+			usesUDP = true
+			if p.Method == "" {
+				p.Method = "aes-256-gcm"
+			}
+			if !contains([]string{"aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305"}, p.Method) {
+				fail("INVALID_REQUEST", "Shadowsocks 经典加密仅支持 aes-128-gcm、aes-256-gcm 或 chacha20-ietf-poly1305", 422)
+			}
+			if p.ServerPassword == "" {
+				p.ServerPassword = base64.RawURLEncoding.EncodeToString(random(18))
 			}
 		case "tuic":
 			defaultTag = "tuic-in"
@@ -208,6 +265,26 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 			needsTLS = true
 		case "vmess":
 			defaultTag = "vmess-in"
+		case "naive":
+			defaultTag = "naive-in"
+			needsTLS = true
+		case "shadowtls":
+			defaultTag = "shadowtls-in"
+			if p.HandshakeServer == "" {
+				p.HandshakeServer = "www.microsoft.com"
+			}
+			if !match(`^[a-zA-Z0-9.-]{1,253}$`, p.HandshakeServer) {
+				fail("INVALID_REQUEST", "ShadowTLS 握手域名格式无效", 422)
+			}
+			if p.HandshakePort == 0 {
+				p.HandshakePort = 443
+			}
+		case "socks":
+			defaultTag = "socks-in"
+			usesUDP = true
+		case "mixed":
+			defaultTag = "mixed-in"
+			usesUDP = true
 		default:
 			fail("INVALID_REQUEST", "不支持的首启协议预设: "+p.Protocol, 422)
 		}
@@ -218,8 +295,8 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 		if needsTLS && options.AnyTLS == nil {
 			fail("INVALID_REQUEST", p.Protocol+" 需要提供服务器 PEM 证书与私钥路径", 422)
 		}
-		if p.TransportType != "" && !contains([]string{"ws", "grpc", "httpupgrade"}, p.TransportType) {
-			fail("INVALID_REQUEST", "传输层仅支持 ws、grpc 或 httpupgrade", 422)
+		if p.TransportType != "" && !contains([]string{"ws", "grpc", "httpupgrade", "http", "quic"}, p.TransportType) {
+			fail("INVALID_REQUEST", "传输层仅支持 ws、grpc、httpupgrade、http 或 quic", 422)
 		}
 		if p.Tag == "" {
 			p.Tag = defaultTag
@@ -253,16 +330,15 @@ func initialNodeConfig(draft NodeDraft, options NodeBootstrapOptions) M {
 	if host == "" {
 		host = draft.PublicHost
 	}
-	certPath, keyPath := options.AnyTLS.containerCertPaths()
 	if options.AnyTLS != nil && options.AnyTLS.Port > 0 {
 		inbounds = append(inbounds, M{
 			"type": "anytls", "tag": "anytls-in", "listen": "::", "listen_port": options.AnyTLS.Port, "users": []any{},
-			"tls": M{"enabled": true, "server_name": host, "certificate_path": certPath, "key_path": keyPath, "alpn": []string{"http/1.1"}},
+			"tls": options.AnyTLS.buildTLSConfig(host, []string{"http/1.1"}),
 		})
 	}
 	applyTransport := func(in M, p BootstrapInboundPreset) {
 		switch p.TransportType {
-		case "ws", "httpupgrade":
+		case "ws", "httpupgrade", "http":
 			path := p.TransportPath
 			if path == "" {
 				path = "/"
@@ -274,6 +350,11 @@ func initialNodeConfig(draft NodeDraft, options NodeBootstrapOptions) M {
 				svc = "sbctl-grpc"
 			}
 			in["transport"] = M{"type": "grpc", "service_name": svc}
+		case "quic":
+			in["transport"] = M{"type": "quic"}
+		}
+		if p.Multiplex {
+			in["multiplex"] = M{"enabled": true, "padding": true}
 		}
 	}
 	for _, p := range options.Presets {
@@ -286,21 +367,32 @@ func initialNodeConfig(draft NodeDraft, options NodeBootstrapOptions) M {
 					"reality": M{"enabled": true, "handshake": M{"server": p.HandshakeServer, "server_port": p.HandshakePort}, "private_key": p.PrivateKey, "short_id": []string{p.ShortID}},
 				},
 			})
-		case "shadowsocks_2022":
-			inbounds = append(inbounds, M{
+		case "vless_tls":
+			in := M{
+				"type": "vless", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{},
+				"tls": options.AnyTLS.buildTLSConfig(host, []string{"h2", "http/1.1"}),
+			}
+			applyTransport(in, p)
+			inbounds = append(inbounds, in)
+		case "shadowsocks_2022", "shadowsocks_legacy":
+			in := M{
 				"type": "shadowsocks", "tag": p.Tag, "listen": "::", "listen_port": p.Port,
 				"method": p.Method, "password": p.ServerPassword, "users": []any{},
-			})
+			}
+			if p.Multiplex {
+				in["multiplex"] = M{"enabled": true, "padding": true}
+			}
+			inbounds = append(inbounds, in)
 		case "tuic":
 			inbounds = append(inbounds, M{
 				"type": "tuic", "tag": p.Tag, "listen": "::", "listen_port": p.Port,
 				"congestion_control": "bbr", "users": []any{},
-				"tls": M{"enabled": true, "server_name": host, "certificate_path": certPath, "key_path": keyPath, "alpn": []string{"h3"}},
+				"tls": options.AnyTLS.buildTLSConfig(host, []string{"h3"}),
 			})
 		case "hysteria2":
 			in := M{
 				"type": "hysteria2", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{},
-				"tls": M{"enabled": true, "server_name": host, "certificate_path": certPath, "key_path": keyPath, "alpn": []string{"h3"}},
+				"tls": options.AnyTLS.buildTLSConfig(host, []string{"h3"}),
 			}
 			if p.UpMbps > 0 {
 				in["up_mbps"] = p.UpMbps
@@ -308,21 +400,46 @@ func initialNodeConfig(draft NodeDraft, options NodeBootstrapOptions) M {
 			if p.DownMbps > 0 {
 				in["down_mbps"] = p.DownMbps
 			}
+			if strings.TrimSpace(p.ObfsPassword) != "" {
+				in["obfs"] = M{"type": "salamander", "password": strings.TrimSpace(p.ObfsPassword)}
+			}
+			if strings.TrimSpace(p.Masquerade) != "" {
+				in["masquerade"] = strings.TrimSpace(p.Masquerade)
+			}
 			inbounds = append(inbounds, in)
 		case "trojan":
 			in := M{
 				"type": "trojan", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{},
-				"tls": M{"enabled": true, "server_name": host, "certificate_path": certPath, "key_path": keyPath, "alpn": []string{"http/1.1"}},
+				"tls": options.AnyTLS.buildTLSConfig(host, []string{"http/1.1"}),
 			}
 			applyTransport(in, p)
 			inbounds = append(inbounds, in)
 		case "vmess":
 			in := M{"type": "vmess", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{}}
 			if options.AnyTLS != nil {
-				in["tls"] = M{"enabled": true, "server_name": host, "certificate_path": certPath, "key_path": keyPath, "alpn": []string{"http/1.1"}}
+				in["tls"] = options.AnyTLS.buildTLSConfig(host, []string{"http/1.1"})
 			}
 			applyTransport(in, p)
 			inbounds = append(inbounds, in)
+		case "naive":
+			inbounds = append(inbounds, M{
+				"type": "naive", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{},
+				"tls": options.AnyTLS.buildTLSConfig(host, []string{"h2", "http/1.1"}),
+			})
+		case "shadowtls":
+			inbounds = append(inbounds, M{
+				"type": "shadowtls", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "version": 3,
+				"users":     []any{},
+				"handshake": M{"server": p.HandshakeServer, "server_port": p.HandshakePort},
+			})
+		case "socks":
+			inbounds = append(inbounds, M{
+				"type": "socks", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{},
+			})
+		case "mixed":
+			inbounds = append(inbounds, M{
+				"type": "mixed", "tag": p.Tag, "listen": "::", "listen_port": p.Port, "users": []any{},
+			})
 		}
 	}
 	if len(inbounds) > 0 {
