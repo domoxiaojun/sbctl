@@ -111,6 +111,7 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
   ].filter(Boolean).join(' · ')
   const outboundMeta = [row.outbound_type, row.rule].filter(Boolean).join(' · ')
   const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
+  const totalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
 
   return <tr className="border-b align-top hover:bg-muted/25 last:border-0">
     <td className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">
@@ -194,8 +195,9 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
       {row.chain.length > 1 && <small className="block text-muted-foreground">{row.chain.join(' → ')}</small>}
     </td>
     <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums sm:px-3">
-      <div title={exactBytes(row.upload_bytes)}><span aria-label="上传" className="text-muted-foreground">↑</span> {formatBytes(row.upload_bytes)}</div>
-      <div title={exactBytes(row.download_bytes)}><span aria-label="下载" className="text-muted-foreground">↓</span> {formatBytes(row.download_bytes)}</div>
+      <div className="font-semibold text-foreground" title={`总流量 ${exactBytes(totalBytes)}`}>{formatBytes(totalBytes)}</div>
+      <div className="text-xs text-muted-foreground" title={exactBytes(row.upload_bytes)}><span aria-label="上传">↑</span> {formatBytes(row.upload_bytes)}</div>
+      <div className="text-xs text-muted-foreground" title={exactBytes(row.download_bytes)}><span aria-label="下载">↓</span> {formatBytes(row.download_bytes)}</div>
     </td>
   </tr>
 }

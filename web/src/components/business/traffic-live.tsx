@@ -344,7 +344,10 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                       </td>
                       <td className="py-2 pr-3">{item.outbound || '—'} <span className="text-muted-foreground">({item.rule || '规则未知'})</span></td>
                       <td className="py-2 pr-3 tabular-nums whitespace-nowrap">{item.upload_bps !== undefined || item.download_bps !== undefined ? <>↓ {item.download_bps === undefined ? '未知' : formatRate(item.download_bps)} · ↑ {item.upload_bps === undefined ? '未知' : formatRate(item.upload_bps)}</> : '等待采样'}</td>
-                      <td className="py-2 pr-3 tabular-nums whitespace-nowrap">↑ {formatBytes(item.upload_bytes)} · ↓ {formatBytes(item.download_bytes)}</td>
+                      <td className="py-2 pr-3 tabular-nums whitespace-nowrap">
+                        <div className="font-semibold text-foreground">{formatBytes(String(BigInt(item.upload_bytes || '0') + BigInt(item.download_bytes || '0')))}</div>
+                        <div className="text-[11px] text-muted-foreground">↑ {formatBytes(item.upload_bytes)} · ↓ {formatBytes(item.download_bytes)}</div>
+                      </td>
                       <td className="py-2 whitespace-nowrap text-muted-foreground">{formatTime(item.started_at, true)}</td>
                     </tr>
                   )
