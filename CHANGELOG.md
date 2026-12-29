@@ -6,6 +6,9 @@
 
 ## [Unreleased]
 
+### Changed
+- **项目与默认节点镜像基准整理**：默认一键部署节点镜像摘要对齐至 `ghcr.io/domoxiaojun/sing-box:v1.14.4-sbctl.9`（支持连接级用户归属与 `endpoints`/`certificate` 6 配置段热更新）；清理未使用的 `web/src/components/ui/badge.tsx` 并全面同步 `AGENTS.md`、`README.md`、`docs/*` 至 `v0.28.0` 现行架构与能力。
+
 ## [0.28.0] - 2026-12-29
 
 ### Added

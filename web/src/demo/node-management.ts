@@ -1,6 +1,6 @@
 import type { Schema } from '../api/types'
 type NodeState = { nodes: Schema['Node'][]; groups: Schema['Group'][]; users?: Schema['User'][]; operations?: Schema['Operation'][]; authorizedNodes?: Record<string, string[]>; nodeConfigHistory?: Record<string, Schema['NodeConfigHistoryItem'][]> }
-const demoImage = 'ghcr.io/domoxiaojun/sing-box@sha256:08665846f88a6a63dc085ade8e13a420eb1da287b804a9e7292b88f2118082d8'
+const demoImage = 'ghcr.io/domoxiaojun/sing-box@sha256:a26a49de1e36555581440bafc8be501520128fbefdc68156b3f0ca752ff2bf4c'
 const demoInstallCommand = "printf '%s\\n' '演示模式：请在真实主控的快速部署页生成目标 VPS 的部署命令。'"
 const defaultBilling = (): Schema['NodeBilling'] => ({ quota_bytes: '0', reset_day: 1, accounting_mode: 'both', warn_percent: 80, source: 'inbounds', cycle_timezone: 'Asia/Singapore', auto_drain_percent: 0, monthly_cost: 0, currency: 'USD', billing_cycle: 'monthly', renew_at: '', auto_renew: false, renew_remind_days: 7 })
 export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<Storage, 'getItem' | 'setItem'>) {

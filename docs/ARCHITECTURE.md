@@ -26,9 +26,9 @@ flowchart LR
 
 | 组件 | 入口/镜像 | 职责 |
 | --- | --- | --- |
-| **主控 API（`api`）** | `cmd/sbctl` (`sbctl serve`) | 托管内嵌 React 控制台、管理 API、后台异步 `Worker`、`AgentHub` 内存唤醒信道、SSE 实时流量流、告警 Webhook 与定时维护任务 |
-| **公开订阅（`subscriptions`）** | `cmd/sbctl` (`sbctl subscriptions`) | 以独立低权限 UID (`10003`) 只读提供五合一纯节点列表订阅，不挂载 `control.db` 与 `master.key` |
-| **受管节点（`sing-box`）** | `ghcr.io/domoxiaojun/sing-box` | 单容器内嵌 `sbctlagent.Supervisor` 与 `sbctlstats`：首次用一次性注册码换取持久 Token，经长轮询接收配置与维护命令、执行预检/热重载/回滚并上报实时与历史遥测 |
+| **主控 API（`api`）** | `cmd/sbctl` (`sbctl serve`) | 托管内嵌 React 控制台（三语 i18n）、管理 API、后台异步 `Worker`、`AgentHub` 内存唤醒信道、SSE 实时流量流、分流模板编译、告警 Webhook / Telegram 双向机器人与定时维护任务 |
+| **公开订阅（`subscriptions`）** | `cmd/sbctl` (`sbctl subscriptions`) | 以独立低权限 UID (`10003`) 只读提供五合一纯节点列表订阅与只读自助门户，不挂载 `control.db` 与 `master.key` |
+| **受管节点（`sing-box`）** | `ghcr.io/domoxiaojun/sing-box` | 单容器内嵌 `sbctlagent.Supervisor` 与 `sbctlstats`：首次用一次性注册码换取持久 Token（支持零填项自动识别锁定 IP），经长轮询接收 6 配置段/入站/出站变更与日志/资源诊断指令、执行预检/热重载/回滚并上报带用户归属的实时与历史遥测 |
 
 ## 3. 核心数据流
 
@@ -43,8 +43,8 @@ flowchart LR
 ### 3.2 流量统计与实时监控
 - **实时层**：节点内存维护滑动窗口上下行速率与活跃连接；无 SSE 观察者时每 5 秒上报，有管理页订阅 `/api/v1/traffic/live/stream` 时切换至 1.5 秒高频推送；同时保存 7 天内分钟级回看。
 - **持久层（`traffic.db`）**：
-  - 入口（`inbounds`）、出站（`outbounds`）、节点本地用户（`local`）与授权用户（`managed_users`）四维度独立建账，互不混淆或相加。
-  - 小时明细保留约 62 天，日报长期保留；连接明细默认保留 90 天（有界裁剪 50 万行），支持按来源 IP、目标域名/IP、端口、协议、入口、出站与规则组合分析，可选只读挂载离线 IP 地理库。
+  - 入口（`inbounds`）、出站（`outbounds`）、节点本地用户（`local`）与授权用户（`managed_users`，含按日 `managed_usage_days` 与按小时 `managed_usage_hours`）四维度独立建账，互不混淆或相加。
+  - 小时明细保留约 62 天（用户小时粒度保留 14 天），日报长期保留；连接明细（含 `user_id` 用户归属索引）默认保留 90 天（有界裁剪 50 万行），支持 17 维组合筛选、单用户全量审计与 CSV 导出，并内置 4 槽离线 IP 归属地与 ASN 引擎。
   - 节点账本发生重装/换卷时触发 `LEDGER_CHANGED` 断档保护，由管理员确认账本换代后延续历史累计与配额统计。
 
 ## 4. 数据与安全边界

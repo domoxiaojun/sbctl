@@ -6,24 +6,25 @@ Compact structural map for AI coding agents. Detailed conventions live in [CLAUD
 
 | Domain | Primary Files | Key Tables / Globals |
 | --- | --- | --- |
-| Entry & HTTP API | `cmd/sbctl/main.go`, `cli.go`, `api.go` | Routes (`AdminOnlyAPI`, `AgentAPI`, `PublicAPIWithOptions`), `protect`, gzip |
+| Entry & HTTP API | `cmd/sbctl/main.go`, `cli.go`, `api.go`, `transport.go` | Routes (`AdminOnlyAPI`, `AgentAPI`, `PublicAPIWithOptions`), `protect`, gzip |
 | Storage & Migrations | `database.go`, `schema/control.sql`, `schema/traffic.sql` | `dbPool`, `schemaMigrations`, `incrementalVacuum` |
-| Auth, Crypto & Key Rotation | `security.go`, `totp.go`, `key_rotation.go` | `Vault` (AES-GCM), `admins`, `sessions`, `admin_totp`, `login_failures`, `meta` (`enc:`) |
+| Auth, Crypto & Key Rotation | `security.go`, `totp.go`, `key_rotation.go`, `agent_allowlist.go` | `Vault` (AES-GCM), `admins`, `sessions`, `admin_totp`, `login_failures`, `meta` (`enc:`) |
 | Core Control & Views | `control.go`, `views.go`, `common.go`, `wire.go` | `fail`/`check`/`Attempt`, `decode`/`decodeTrusted`, `Views`, `Paginate`, `telemetryCache` |
-| Agent Channel & Hub | `control_agent.go`, `node_bootstrap.go` | `AgentHub` (`hubRegistry`), `agents`, `agent_registrations`, `agent_commands` |
-| Background Worker | `worker.go`, `telemetry_export.go` | `outbox`, `operations`, `operation_targets`, `Reconcile`, `Claim`, `Deliver` |
-| Nodes, Protocols & Config | `node_management.go`, `node_lifecycle.go`, `node_actions.go`, `node_ops.go`, `protocol_management.go`, `config.go`, `config_management.go`, `config_sync.go`, `config_history.go`, `inbound_retirement.go`, `inbound_verification.go` | `nodes`, `node_management`, `node_jobs`, `node_catalog`, `node_config_snapshots`, `node_config_history` |
-| Users, Grants, Quotas & Subscriptions | `user_management.go`, `user_grants.go`, `user_quota.go`, `group_management.go`, `subscriptions.go`, `subscription_history.go` | `users`, `groups`, `group_nodes`, `grants`, `user_inbound_grants`, `credentials`, `revocations`, `subscriptions`, `subscription_publications`, `PublicStore` |
-| Traffic, Connections & Billing | `traffic.go`, `traffic_history.go`, `traffic_history_series.go`, `connection_report.go`, `connection_sync.go`, `connection_retention.go`, `connection_targets.go`, `live_minutes.go`, `live_targets.go`, `managed_traffic.go`, `history_attribution.go`, `billing.go`, `host_interface.go`, `ip_geolocation.go` | `snapshots`, `connections`, `connection_day_revisions`, `live_minutes`, `history_days/hours`, `host_interfaces`, `managed_usage_*` |
-| Alerts, Ops, Backup & Metrics | `alert_webhook.go`, `backup.go`, `operations_health.go`, `observability.go`, `acceptance.go` | `alerts`, `alert_webhook_*`, `globalMetrics` |
+| Agent Channel & Hub | `control_agent.go`, `control_agent_hub.go`, `node_bootstrap.go` | `AgentHub` (`hubRegistry`), `agents`, `agent_registrations`, `agent_commands` |
+| Background Worker & Ops | `worker.go`, `telemetry_export.go`, `node_failover.go`, `system_upgrade.go`, `updater_daemon.go` | `outbox`, `operations`, `operation_targets`, `Reconcile`, `Claim`, `Deliver` |
+| Nodes, Protocols, Routing & Config | `node_management.go`, `node_lifecycle.go`, `node_actions.go`, `node_ops.go`, `node_inspection.go`, `node_diagnostics.go`, `protocol_management.go`, `protocol_discovery.go`, `protocol_templates.go`, `routing_templates.go`, `config.go`, `config_management.go`, `config_sync.go`, `config_history.go`, `inbound_retirement.go`, `inbound_upgrade.go`, `inbound_verification.go` | `nodes`, `node_management`, `node_jobs`, `node_catalog`, `node_config_snapshots`, `node_config_history`, `routing_templates`, `node_routing_bindings` |
+| Users, Grants, Quotas & Subscriptions | `user_management.go`, `user_grants.go`, `user_quota.go`, `user_plans.go`, `group_management.go`, `subscriptions.go`, `subscription_profiles.go`, `subscription_history.go`, `subscriptions_portal.go`, `subscriptions_store.go`, `qr_svg.go` | `users`, `groups`, `group_nodes`, `grants`, `user_inbound_grants`, `inbound_grant_exclusions`, `credentials`, `revocations`, `subscriptions`, `subscription_publications`, `PublicStore` |
+| Traffic, Audit, Geo & Billing | `traffic.go`, `traffic_history.go`, `traffic_history_series.go`, `connection_report.go`, `connection_audit.go`, `connection_sync.go`, `connection_retention.go`, `connection_targets.go`, `audit_rules.go`, `live_minutes.go`, `live_targets.go`, `local_activity.go`, `managed_traffic.go`, `user_traffic_analytics.go`, `history_attribution.go`, `billing.go`, `host_interface.go`, `statistics_config.go`, `ip_geolocation.go`, `ip_geo_updater.go` | `snapshots`, `connections` (`user_id`), `connection_day_revisions`, `live_minutes`, `history_days/hours`, `host_interfaces`, `managed_usage_days/hours` |
+| Alerts, Telegram, Backup & Metrics | `alert_webhook.go`, `telegram_bot.go`, `telegram_ops.go`, `backup.go`, `backup_policy.go`, `backup_remote.go`, `operations_health.go`, `observability.go`, `acceptance.go` | `alerts`, `alert_webhook_*`, `globalMetrics` |
 
 ## 2. Frontend Map (`web/src/`)
 
 - **API & Types**: `api/client.ts` (sole HTTP client), `api/types.ts`, `api/generated/schema.d.ts` (generated from `contracts/openapi.json`).
-- **Demo Backend (DEV only)**: `demo/{transport,fixtures,node-management,traffic,subscription-publications,components-page}.ts`.
+- **Demo Backend (DEV only)**: `demo/{transport,fixtures,node-management,traffic,routing-templates,user-traffic,subscription-publications,components-page}.ts`.
 - **Routes**: `routes/{shell,overview,nodes,users,usage,operations,secondary}.tsx`, `router.tsx`.
-- **Business Components**: `components/business/*`, `components/atlas/*`.
-- **UI & Lib**: Converging on `antd` (v6); avoid adding new `components/ui/*` thin wrappers. Utilities in `lib/{format,timezone,traffic,quota,grants,node-jobs,pending-request,backup-request}.ts`.
+- **Business Components**: `components/business/*` (incl. `routing-templates-view.tsx`, `user-traffic-analytics.tsx`, `node-routing-editor.tsx`, `node-setup.tsx`, `node-config.tsx`, `traffic-connections.tsx`), `components/atlas/*`.
+- **i18n**: `lib/i18n.tsx` + `locales/{zh-CN,zh-TW,en-US}.ts` (synced with Ant Design & `dayjs`).
+- **UI & Lib**: Converging on `antd` (v6) + Phosphor Duotone (`components/ui/icons.tsx`); avoid adding new `components/ui/*` thin wrappers. Utilities in `lib/{format,timezone,traffic,quota,grants,node-jobs,node-draft,protocol-snippet,ip-geo,pending-request,backup-request}.ts`.
 
 ## 3. Five-Point Contract & Agent Sync Checklist
 

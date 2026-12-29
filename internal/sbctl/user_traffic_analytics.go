@@ -369,13 +369,13 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 	}
 
 	return M{
-		"user_id":     userID,
+		"user_id":      userID,
 		"display_name": displayName,
-		"granularity": granularity,
-		"days":        days,
-		"from":        fromStamp,
-		"to":          toStamp,
-		"timezone":    trafficZone.String(),
+		"granularity":  granularity,
+		"days":         days,
+		"from":         fromStamp,
+		"to":           toStamp,
+		"timezone":     trafficZone.String(),
 		"summary": M{
 			"upload_bytes":          totalUp.String(),
 			"download_bytes":        totalDown.String(),

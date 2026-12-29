@@ -9,18 +9,18 @@ import (
 )
 
 const (
-	routingTemplatesMetaKey        = "routing-templates"
-	routingNodeBindingsMetaKey     = "routing-node-bindings"
-	routingNodeAppliedMetaPrefix   = "routing-node-applied:"
-	maxRoutingTemplates            = 64
-	maxRoutingRulesPerTemplate     = 200
-	maxRoutingRuleSetsPerTemplate  = 64
-	maxRoutingCustomRulesPerNode   = 100
+	routingTemplatesMetaKey       = "routing-templates"
+	routingNodeBindingsMetaKey    = "routing-node-bindings"
+	routingNodeAppliedMetaPrefix  = "routing-node-applied:"
+	maxRoutingTemplates           = 64
+	maxRoutingRulesPerTemplate    = 200
+	maxRoutingRuleSetsPerTemplate = 64
+	maxRoutingCustomRulesPerNode  = 100
 )
 
 type RoutingRuleSet struct {
 	Tag            string `json:"tag"`
-	Type           string `json:"type"` // "remote" | "local"
+	Type           string `json:"type"`   // "remote" | "local"
 	Format         string `json:"format"` // "binary" | "source"
 	URL            string `json:"url,omitempty"`
 	Path           string `json:"path,omitempty"`

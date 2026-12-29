@@ -24,11 +24,15 @@
 
 ## 核心能力
 
-- **总览（Network Atlas）**：全局运行摘要、地区分布地球、待办告警、全网实时上下行吞吐与活跃连接数。
-- **节点与协议**：零 SSH 一键生成单容器部署命令或接管在线容器；支持 **AnyTLS、TUIC v5、VLESS（TLS/Reality+Vision）、VMess、Trojan、Hysteria2、Shadowsocks（2022/AEAD）** 七协议核心矩阵；支持免证书/共享 TLS 首启预设与目录挂载（`mount_dir` 兼容自动续期）、`route`/`dns`/`log`/`ntp` 配置片段热重载与回滚、TLS 证书到期检测、Web 确认账本换代（`LEDGER_CHANGED`）、节点月度流量配额与可选宿主机网卡 RX/TX 观测。
-- **用户与授权**：单用户与批量创建（1–50 位）、节点组授权与变更影响预览、禁用/重新启用/归档/删除、到期时间与流量配额闭环（80% 预警、100% 自动禁用与吊销、`quota-reset` 重置）；交付五合一纯节点列表订阅（`surge.conf`、`mihomo.yaml`、`proxies.yaml`、`sing-box.json`、`v2ray.txt`），响应头附带实时 `Subscription-Userinfo` 与 `Profile-Update-Interval: 24`，支持订阅版本发布明细对比。
-- **流量与实时监控**：SSE 实时速率与活跃连接、分钟回看（7 天内 1/6/24 小时）、历史连接多维分析（按来源 IP、目标域名/IP、端口、协议、入口、出站、规则筛选与排行，支持离线 IP 地理归属库）、协议入口/出站/本地用户/授权用户多维度累计与按小时（62 天）/按日/按月趋势，支持 UTF-8 BOM CSV 导出。
-- **运维与安全**：操作审计、告警中心与 HMAC-SHA256 签名 Webhook（含恢复通知）；「系统与安全」中心集中展示健康体检（`/readyz`、`/api/v1/system/health`）、在线一键备份、修改密码、撤销其他会话与 RFC 6238 TOTP 两步验证（含恢复码与 `sbctl reset-totp` CLI 应急恢复）。
+- **总览（Network Atlas）**：全局运行摘要、地区分布地球、待办告警、全网实时上下行吞吐与活跃连接数，以及舰队 VPS 成本与续费雷达。
+- **节点、协议与分流规则**：
+  - **零填项一键接入**：所有表单项均可留空直接生成一次性部署命令，VPS 首次回连自动识别并锁定来源 IP；亦支持接管已有单容器。
+  - **全量 sing-box 对齐**：支持 14 种入站协议（AnyTLS、TUIC v5、VLESS TLS/Reality+Vision、VMess、Trojan、Hysteria2/Hysteria、Shadowsocks 2022/经典、NaiveProxy、ShadowTLS v3、SOCKS5、HTTP、Mixed、Direct）、5 种传输层与 Multiplex、原生 ACME 自动签发证书、14 种出站向导与 6 大配置段（`route`/`dns`/`log`/`ntp`/`endpoints`/`certificate`）热重载、历史快照回滚与在线路由命中模拟器。
+  - **全局分流规则模板库**：内置通用模板与 9 个官方 `.srs` 规则集目录，支持节点级三层叠加覆写、抽象出站槽位映射与一键批量预检下发。
+  - **零 SSH 观测与运维**：节点主机/内核资源监控（CPU/内存/磁盘/FD）、脱敏实时日志流、TLS 证书到期检测、入口延迟巡检、自动故障隔离与恢复、月度流量配额与宿主机网卡 RX/TX 观测。
+- **用户与授权**：单用户与批量创建（1–50 位）、套餐模板、节点组/单协议细粒度授权与变更预览、禁用/重新启用/归档/删除、到期时间与流量配额闭环（80% 预警、100% 自动禁用与吊销、`quota-reset` 重置）；交付五合一纯节点列表订阅（`surge.conf`、`mihomo.yaml`、`proxies.yaml`、`sing-box.json`、`v2ray.txt`）与只读用户自助门户（`/s/{token}/portal`），响应头附带实时 `Subscription-Userinfo` 与 `Profile-Update-Interval: 24`。
+- **流量分析与全量连接审计**：SSE 实时速率与活跃连接、分钟回看（7 天内 1/6/24 小时）、17 维历史连接审计与行内一键封禁（支持 4 槽离线 IP 归属地与 ASN 引擎）、**单用户流量分析**（每日/每小时面积曲线、协议/域名/节点/规则排行、下钻全量连接明细检索与流式 UTF-8 BOM CSV 导出）。
+- **运维、安全与多语言**：操作与全局审计日志、告警中心、HMAC-SHA256 Webhook 与 **Telegram 双向掌上控制台**；「系统与安全」中心集中提供健康体检、在线与定时备份/异地远端备份/免 SSH 隔离恢复验证、主控平滑升级、动态 Agent 来源白名单、RFC 6238 TOTP 两步验证，以及简体中文 / 繁體中文 / English 实时切换。
 
 ## 本地开发与验证
 
