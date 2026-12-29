@@ -29,7 +29,7 @@ for (const width of [375, 1440]) test(`板块职责、协议清单和双向跳�
   }
   await expect(page.getByRole('heading', { name: '节点与协议' })).toBeVisible()
   await page.getByRole('textbox', { name: '搜索节点名称或编号…' }).fill(n.name)
-  await expect(page.locator('#main-content')).toContainText('19 个入口')
+  await expect(page.locator('#main-content')).toContainText('19 入口')
   await expect(page.locator('#main-content')).not.toContainText('受管用户累计')
   await page.getByRole('link', { name: new RegExp(n.name) }).filter({ visible: true }).first().click()
   await page.getByRole('navigation', { name: '节点工作区' }).getByRole('button', { name: '配置与协议' }).click()

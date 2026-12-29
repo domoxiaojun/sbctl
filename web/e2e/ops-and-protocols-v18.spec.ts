@@ -111,7 +111,7 @@ test('节点页支持多节点批量配置下发与延迟巡检', async ({ page 
   await modal.getByRole('button', { name: '应用到 2 台节点' }).click()
 
   await expect(modal.getByText('已生效并通过健康检查')).toHaveCount(2, { timeout: 15_000 })
-  await modal.getByRole('button', { name: '完成并关闭' }).click()
+  await modal.getByRole('button', { name: /确\s*认/ }).click()
 
   // Probe endpoint latency on Node detail (Status & Config tabs).
   await page.goto('/nodes/sg-01')

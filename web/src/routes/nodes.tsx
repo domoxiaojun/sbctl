@@ -179,6 +179,12 @@ export function NodesPage() {
             <div className="desktop-table"><DataTable data={nodes} columns={columns} rowId={n => n.id} /></div>
           ) : (
             <div className="mobile-cards">
+              {nodes.length > 0 && (
+                <div className="flex items-center gap-2 border-b border-[var(--soft-border)] px-4 py-2.5 text-xs text-muted-foreground">
+                  <NodeSelectAllBox />
+                  <span>{m.nodes.selectAllPage}</span>
+                </div>
+              )}
               {nodes.map(n => <article className="mobile-record space-y-3 !p-4" key={n.id}>
                 <div className="flex items-center gap-3">
                   <NodeSelectBox node={n} /><div className="min-w-0 flex-1"><NodeLink node={n} search={listSearch} /></div>

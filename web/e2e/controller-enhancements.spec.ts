@@ -4,7 +4,7 @@ test('全局 Cmd/Ctrl+K 命令面板、通知与订阅命名配置、用户快�
   await page.goto('/')
 
   // 1. 打开全局快捷命令面板（顶部按钮 & 搜索跳转至「通知与订阅」）
-  await page.getByRole('button', { name: '快捷搜索命令面板' }).click()
+  await page.getByRole('button', { name: /快捷搜索/ }).click()
   const paletteInput = page.getByPlaceholder('搜索页面、节点、用户或快捷操作…')
   await expect(paletteInput).toBeVisible()
   await paletteInput.fill('通知与订阅')

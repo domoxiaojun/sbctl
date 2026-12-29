@@ -72,6 +72,6 @@ test('配置片段：预检失败时保留编辑内容并提示原因', async ({
 test('配置片段在手机宽度下不溢出', async ({ page }) => {
  await page.setViewportSize({ width: 375, height: 900 })
  const panel = await openSections(page)
- await expect(panel.getByRole('group', { name: '配置片段' }).getByRole('button')).toHaveCount(4)
+ await expect(panel.getByRole('group', { name: '配置片段' }).getByRole('button')).toHaveCount(6)
  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

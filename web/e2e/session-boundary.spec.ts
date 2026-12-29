@@ -12,7 +12,7 @@ test('会话过期后退出仍清除工作区，重新登录保留设置深链',
     return route.fulfill({ json: { admin_id: 'test', display_name: '测试', csrf_token: method === 'POST' ? 'second' : 'first' } })
   })
   await page.goto('http://127.0.0.1:14186/settings?settings_view=preferences')
-  const preferences = page.getByRole('region', { name: '界面外观与时区' })
+  const preferences = page.getByRole('region', { name: '外观与语言' })
   await expect(preferences).toBeVisible()
   await page.evaluate(key => sessionStorage.setItem(key, 'test-draft'), key)
   await page.getByRole('button', { name: '退出登录', exact: true }).click()

@@ -5,7 +5,7 @@ test('全局总览展示舰队 VPS 成本与续费雷达，节点页展示主机
   await page.goto('/')
 
   // 1. Overview VPS Cost & Renewal Radar
-  const costCard = page.getByRole('region', { name: '舰队成本与续费雷达' })
+  const costCard = page.getByRole('region', { name: '节点费用与续费' })
   await expect(costCard).toBeVisible()
   await expect(costCard).toContainText('USD')
   await expect(costCard).toContainText('30 天内待续费')

@@ -325,7 +325,7 @@ test('首次采样时总览、节点和分钟报表保留连接数，账期显�
   await page.goto('/')
   const card = page.locator('.metric-card').filter({ hasText: '实时总吞吐' })
   await expect(card).toContainText('等待下一次速率采样')
-  await expect(card).toContainText('2 活跃连接')
+  await expect(card).toContainText('活跃连接 2')
   await expect(card).not.toContainText('0 B/s')
   await page.goto(`/nodes/${node.id}`)
   await expect(page.getByText('等待下一次速率采样', { exact: true })).toBeVisible()

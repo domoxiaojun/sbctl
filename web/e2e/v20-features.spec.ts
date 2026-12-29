@@ -45,7 +45,7 @@ test('节点详情支持可视化分流编排、ACME 续签助手与安全升级
   await page.goto('/nodes/sg-01?node_view=config')
   await page.getByRole('button', { name: '升级节点镜像' }).click()
   const upgradeModal = page.getByRole('dialog')
-  await expect(upgradeModal).toContainText('零丢配置安全升级步骤')
+  await expect(upgradeModal).toContainText('保留配置升级步骤')
   await expect(upgradeModal).toContainText('docker compose pull')
   await upgradeModal.getByRole('button', { name: '关闭', exact: true }).last().click()
 
@@ -63,13 +63,13 @@ test('运行状态页支持流量库连接留存期配置与一键空间压缩',
   await page.goto('/settings?settings_view=health')
 
   const healthPanel = page.getByRole('region', { name: '系统健康' })
-  await expect(healthPanel).toContainText('条连接')
-  await expect(healthPanel.getByText('流量库留存策略与空间压缩')).toBeVisible()
+  await expect(healthPanel).toContainText('traffic')
+  await expect(healthPanel.getByText('流量库留存与空间清理')).toBeVisible()
 
   await healthPanel.getByText('30 天').click()
   await healthPanel.getByRole('button', { name: '应用留存期' }).click()
   await expect(healthPanel).toContainText('已将连接明细留存期更新为 30 天')
 
-  await healthPanel.getByRole('button', { name: '清理并压缩空间' }).click()
+  await healthPanel.getByRole('button', { name: '清理压缩' }).click()
   await expect(healthPanel).toContainText('空间压缩完成')
 })

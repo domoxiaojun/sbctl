@@ -58,7 +58,7 @@ test('备份列表支持在线下载与删除，并保护当前已验证恢复�
   // Attempting to delete the newest (verified) backup should be blocked
   await backupPanel.getByRole('button', { name: '删除' }).first().click()
   await page.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByText(/当前已验证的恢复点受保护/)).toBeVisible()
+  await expect(page.getByText(/当前已验证的恢复点受保护，不可直接删除/)).toBeVisible()
 
   // Deleting the second (older, unverified) backup should succeed
   await backupPanel.getByRole('button', { name: '删除' }).nth(1).click()
@@ -99,7 +99,7 @@ test('操作记录支持全局审计日志检索与失败任务一键重推', as
   }, data)
 
   await page.goto('/operations')
-  await page.getByRole('link', { name: '全局审计日志' }).click()
+  await page.getByRole('link', { name: '审计日志' }).click()
   await expect(page).toHaveURL(/ops_view=audit/)
   const auditSection = page.getByRole('region', { name: '全局审计日志' })
   await expect(auditSection).toBeVisible()

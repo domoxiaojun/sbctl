@@ -112,7 +112,7 @@ function Breadcrumb({ pathname }: { pathname: string }) {
   if (!objectName) return null
   const [currentLabel, parentLabel] = setup ? ['Setup', objectName] : [objectName, undefined]
   return <div className="console-subbar">
-    <nav className="console-breadcrumb" aria-label="Breadcrumb"><ol>
+    <nav className="console-breadcrumb" aria-label="当前位置"><ol>
       {active && <li><Link to={active.to} activeOptions={{ exact: true }} search={old => ({
         q: old.q, status: old.status, region: old.region, sort: old.sort, archived: old.archived, page: old.page, page_size: old.page_size,
       })}>{m.nav[active.key]}</Link><IconChevronRight size={12} /></li>}

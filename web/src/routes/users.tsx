@@ -132,25 +132,32 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
   const clear = () => setSelected([])
   if (!items.length) return <DataState />
   return <>
-    {selectedUsers.length > 0 && (
+    {(selectedUsers.length > 0 || (toArchive.length > 0 && !stale)) && (
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--muted)]/25 px-6 py-2.5" role="group" aria-label="批量选择">
-        <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>
-        {!stale && <BatchEditUsersButton users={selectedUsers} onDone={clear} />}
-        {!stale && <BatchResetUsersQuotaButton users={selectedUsers} onDone={clear} />}
-        {!stale && <BatchToggleUsersButton users={selectedUsers} mode="enable" onDone={clear} />}
-        {!stale && <BatchToggleUsersButton users={selectedUsers} mode="disable" onDone={clear} />}
-        {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
-        {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
+        {selectedUsers.length > 0 && <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>}
         {!!toArchive.length && !allSelected && <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
-          {search.archived === 'true' ? '选已归档' : '选可归档'}
+          {search.archived === 'true' ? '选择本页已归档用户' : '选择本页可归档用户'}
         </Button>}
-        <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>
+        {selectedUsers.length > 0 && <>
+          {!stale && <BatchEditUsersButton users={selectedUsers} onDone={clear} />}
+          {!stale && <BatchResetUsersQuotaButton users={selectedUsers} onDone={clear} />}
+          {!stale && <BatchToggleUsersButton users={selectedUsers} mode="enable" onDone={clear} />}
+          {!stale && <BatchToggleUsersButton users={selectedUsers} mode="disable" onDone={clear} />}
+          {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
+          {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
+          <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>
+        </>}
       </div>
     )}
     {!compact ? (
       <div className="desktop-table"><DataTable data={items} columns={columns} rowId={user => user.id} /></div>
     ) : (
-      <div className="mobile-cards" aria-label="用户列表">{items.map(user => <article className="mobile-record" key={user.id}>
+      <div className="mobile-cards" aria-label="用户列表">
+        <div className="flex items-center justify-between border-b border-[var(--soft-border)] px-4 py-2.5 text-xs text-muted-foreground">
+          <div className="flex items-center gap-2">{selectAllHeader}<span>全选本页</span></div>
+          {selectedUsers.length > 0 && <span className="tabular-nums text-foreground">已选 {selectedUsers.length} 位</span>}
+        </div>
+        {items.map(user => <article className="mobile-record" key={user.id}>
         <div className="flex min-w-0 items-start justify-between gap-3">
           <UserIdentity user={user} search={search} />
           {selection(user)}

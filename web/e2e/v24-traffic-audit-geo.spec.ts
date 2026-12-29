@@ -84,8 +84,8 @@ test('系统运行状态页支持离线 IP 归属地与 ASN 库状态查看、�
   await expect(geoCard).toBeVisible()
   await expect(geoCard.getByText('全球城市库')).toBeVisible()
   await expect(geoCard.getByText('全球 ASN 库')).toBeVisible()
-  await expect(geoCard.getByText(/GeoLite2-City/)).toBeVisible()
-  await expect(geoCard.getByText(/GeoLite2-ASN/)).toBeVisible()
+  await expect(geoCard.getByText(/GeoLite2-City/).first()).toBeVisible()
+  await expect(geoCard.getByText(/GeoLite2-ASN/).first()).toBeVisible()
 
   await geoCard.getByRole('button', { name: '热重载' }).click()
   await expect(page.getByText(/离线 IP 库已热重载/)).toBeVisible()

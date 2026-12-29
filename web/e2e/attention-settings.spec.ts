@@ -18,7 +18,7 @@ for (const width of [375, 1440]) test(`总览区分实际待处理告警和不�
   await seed(page, data)
   await page.goto('/')
   const attention = page.getByRole('region', { name: '待办与告警' })
-  await expect(attention).toContainText('2 项操作尚未结束')
+  await expect(attention).toContainText('2 项操作进行中')
   await expect(attention).toContainText('部分完成 1 项')
   await expect(attention).toContainText(data.alerts[0].title)
   await expect(attention).not.toContainText(data.alerts[1].title)

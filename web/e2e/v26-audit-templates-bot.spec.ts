@@ -15,7 +15,7 @@ test('流量审查支持目标 ASN 透视、全局审查封禁策略弹窗与行
   // Open Global Audit Policy modal & save
   await region.getByRole('button', { name: /审查封禁规则/ }).click()
   const modal = page.getByRole('dialog')
-  await expect(modal.getByText('全局流量审计与一键封禁策略')).toBeVisible()
+  await expect(modal.getByText('流量审计与屏蔽规则')).toBeVisible()
   await modal.getByRole('button', { name: /保存并热同步全部节点/ }).click()
   await expect(page.getByText(/全局审计策略已保存/)).toBeVisible()
   await modal.getByRole('button', { name: '关 闭' }).or(modal.getByRole('button', { name: '关闭' })).first().click()

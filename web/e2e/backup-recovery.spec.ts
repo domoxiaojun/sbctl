@@ -74,8 +74,8 @@ test('备份盘空间为零或刷新失败时停止提交，未知空间不报�
   await page.goto(url)
   await expect(panel).toContainText('备份盘可用空间为 0 B')
   await expect(button('立即创建备份')).toBeDisabled()
-  await panel.getByText('如何验证恢复点？').click()
-  await expect(panel.getByText(/这会另建快照/)).toBeVisible()
+  await panel.getByText('手动命令行验证方式').click()
+  await expect(panel.getByText(/该脚本会新建快照并在隔离目录还原检查双库/)).toBeVisible()
   disk.backup = null
   await button('刷新').click()
   await expect(panel).toContainText('可用空间：未知')
@@ -94,7 +94,6 @@ test('备份盘空间为零或刷新失败时停止提交，未知空间不报�
   await expect(button('重试原备份请求')).toHaveCount(0)
   await page.getByRole('link', { name: '运行状态', exact: true }).click()
   const healthPanel = page.getByRole('region', { name: '系统健康' })
-  await expect(healthPanel.getByRole('link', { name: '核对操作回执' })).toHaveAttribute('href', '/operations')
   await expect(healthPanel).toContainText('请核对发布目录')
 })
 

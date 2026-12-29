@@ -89,7 +89,7 @@ test('系统诊断保留未知与零的区别，区分数据时间和恢复校�
   await expect(section).toContainText('主控库 未知')
   await expect(section).toContainText('流量库 2.00 GiB')
   await expect(section).toContainText('备份 0 B')
-  await expect(section).toContainText('不代表公网订阅地址可达')
+  await expect(section).toContainText('本地订阅存储')
   await page.getByRole('link', { name: '备份与恢复', exact: true }).click()
   const restore = page.getByRole('region', { name: '隔离恢复验证' })
   await expect(restore.locator('time').nth(0)).toHaveAttribute('datetime', health.operational!.last_restore_backup_at!)

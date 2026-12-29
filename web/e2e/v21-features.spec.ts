@@ -14,7 +14,7 @@ test('备份与恢复支持面板托管自动备份策略与一键隔离恢复�
 
   const verifySection = page.getByRole('region', { name: '隔离恢复验证' })
   await expect(verifySection).toBeVisible()
-  await verifySection.getByRole('button', { name: '一键验证恢复点' }).click()
+  await verifySection.getByRole('button', { name: '验证恢复点' }).click()
   await expect(verifySection).toContainText('已完成隔离恢复验证')
   await expect(verifySection).toContainText('已验证备份的数据时间')
 })
@@ -111,7 +111,7 @@ test('告警精准直达、节点矩阵视图 URL 持久化与 Cmd+K 高频动�
   await expect(page).toHaveURL(/nodes_view=matrix/)
 
   // Command palette includes v0.21.0 quick actions
-  await page.getByRole('button', { name: '快捷搜索命令面板' }).click()
+  await page.getByRole('button', { name: /快捷搜索/ }).click()
   const palette = page.getByRole('dialog')
   await expect(palette.getByText('添加新用户')).toBeVisible()
   await expect(palette.getByText('一键全节点延迟巡检')).toBeVisible()

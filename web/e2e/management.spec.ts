@@ -132,7 +132,7 @@ for (const width of [375, 1440]) test(`用户资料、订阅重置和归档恢�
   user.status = 'active'; user.subscription_state = 'published'
   await page.addInitScript(data => sessionStorage.setItem('sbctl-f0-synthetic-state-v1', JSON.stringify({ ...data, requests: {}, signedIn: true })), data)
   await page.goto('/users')
-  await page.getByRole('textbox', { name: '搜索用户名称…' }).fill(user.id)
+  await page.getByRole('textbox', { name: '搜索用户名或备注…' }).fill(user.id)
   await page.getByRole('link', { name: '管理详情：' + user.display_name, exact: true }).click()
   const userNav = page.getByRole('navigation', { name: '用户详情导航' })
   const access = userNav.getByRole('button', { name: '访问与交付', exact: true })
@@ -193,7 +193,7 @@ for (const width of [375, 1440]) test(`用户资料、订阅重置和归档恢�
   await expect(page.getByRole('button', { name: '恢复归档', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '重新启用', exact: true })).toHaveCount(0)
   await page.getByRole('link', { name: '返回用户列表' }).click()
-  await page.getByRole('textbox', { name: '搜索用户名称…' }).fill(user.id)
+  await page.getByRole('textbox', { name: '搜索用户名或备注…' }).fill(user.id)
   await expect(page.getByText('共 0 条记录')).toBeVisible()
   await page.getByRole('combobox', { name: '用户归档范围' }).click()
   await page.getByRole('option', { name: '已归档用户', exact: true }).click()
