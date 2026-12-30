@@ -14,6 +14,8 @@ type UserMetadata struct {
 	ExpiresAt       *string `json:"expires_at,omitempty"`
 	QuotaLimitBytes string  `json:"quota_limit_bytes,omitempty"`
 	QuotaResetDay   *int    `json:"quota_reset_day,omitempty"`
+	MaxOnlineIPs    *int    `json:"max_online_ips,omitempty"`
+	IPLimitAction   string  `json:"ip_limit_action,omitempty"`
 	AutoReenable    bool    `json:"auto_reenable,omitempty"`
 }
 
@@ -121,7 +123,7 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 }
 
 func userManagement(d *DB, id string) M {
-	u := d.One("SELECT u.*,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", id)
+	u := d.One("SELECT u.*,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.quota_reset_cycle,'') AS quota_reset_cycle,COALESCE(m.max_online_ips,0) AS max_online_ips,COALESCE(NULLIF(m.ip_limit_action,''),'alert') AS ip_limit_action FROM users u LEFT JOIN user_management m ON m.user_id=u.id WHERE u.id=?", id)
 	if u == nil {
 		fail("NOT_FOUND", "用户不存在", 404)
 	}
@@ -171,8 +173,21 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 					nextResetCycle = userQuotaCycleKey(time.Now(), nextResetDay)
 				}
 			}
+			nextMaxIPs := int(integer(u["max_online_ips"]))
+			if req.MaxOnlineIPs != nil {
+				if *req.MaxOnlineIPs < 0 || *req.MaxOnlineIPs > 1000 {
+					fail("INVALID_REQUEST", "并发在线 IP 上限须在 0 到 1000 之间", 422)
+				}
+				nextMaxIPs = *req.MaxOnlineIPs
+			}
+			nextIPAction := str(u["ip_limit_action"])
+			if strings.TrimSpace(req.IPLimitAction) != "" {
+				nextIPAction = normalizeIPLimitAction(req.IPLimitAction)
+			} else if nextIPAction == "" {
+				nextIPAction = "alert"
+			}
 			d.Exec("UPDATE users SET display_name=?,note=? WHERE id=?", req.DisplayName, req.Note, id)
-			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", id, *req.Version+1, expVal, req.QuotaLimitBytes, nextResetDay, nextResetCycle)
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle,max_online_ips,ip_limit_action) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET version=excluded.version,expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle,max_online_ips=excluded.max_online_ips,ip_limit_action=excluded.ip_limit_action", id, *req.Version+1, expVal, req.QuotaLimitBytes, nextResetDay, nextResetCycle, nextMaxIPs, nextIPAction)
 			if totalsErr == nil {
 				base := loadUserQuotaBaselines(d, id)[id]
 				q := computeUserQuotaView(rawTotals[id], base, req.QuotaLimitBytes)

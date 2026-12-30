@@ -33,6 +33,8 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
   const [expiresLocal, setExpiresLocal] = useState(() => toLocalInput(user.expires_at))
   const [quotaGib, setQuotaGib] = useState(() => quotaBytesToGib(user.quota_limit_bytes))
   const [quotaResetDay, setQuotaResetDay] = useState(() => user.quota_reset_day ?? 0)
+  const [maxOnlineIps, setMaxOnlineIps] = useState(() => String(user.max_online_ips ?? 0))
+  const [ipLimitAction, setIpLimitAction] = useState<'alert' | 'disable'>(() => (user.ip_limit_action === 'disable' ? 'disable' : 'alert'))
   const [autoReenable, setAutoReenable] = useState(false)
   const [key, setKey] = useState('')
   const refresh = useUserRefresh(), id = useId()
@@ -47,6 +49,8 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
       expires_at: parseDateTimeLocalInput(expiresLocal, undefined, original.expires_at),
       quota_limit_bytes: gibToQuotaBytes(quotaGib),
       quota_reset_day: quotaResetDay,
+      max_online_ips: Math.max(0, Math.min(1000, Number.parseInt(maxOnlineIps || '0', 10) || 0)),
+      ip_limit_action: ipLimitAction,
       ...(canAutoReenable && autoReenable ? { auto_reenable: true } : {}),
     }, key),
     onSuccess: async res => {
@@ -63,6 +67,8 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
     setExpiresLocal(toLocalInput(user.expires_at))
     setQuotaGib(quotaBytesToGib(user.quota_limit_bytes))
     setQuotaResetDay(user.quota_reset_day ?? 0)
+    setMaxOnlineIps(String(user.max_online_ips ?? 0))
+    setIpLimitAction(user.ip_limit_action === 'disable' ? 'disable' : 'alert')
     setAutoReenable(user.status === 'disabled' && !user.archived)
     setKey(crypto.randomUUID())
     edit.reset()
@@ -102,6 +108,33 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
             </div>
           </div>
           <QuotaResetDayField id={`${id}-reset-day`} value={quotaResetDay} onChange={next => { setQuotaResetDay(next); setKey(crypto.randomUUID()) }} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div className="field">
+              <Label htmlFor={`${id}-max-ips`}>并发在线 IP 上限</Label>
+              <Input
+                id={`${id}-max-ips`}
+                type="number"
+                min="0"
+                max="1000"
+                step="1"
+                value={maxOnlineIps}
+                onChange={e => { setMaxOnlineIps(e.target.value); setKey(crypto.randomUUID()) }}
+              />
+              <p className="text-xs text-muted-foreground">0 表示不限制；跨全节点统计去重来源 IP。</p>
+            </div>
+            <div className="field">
+              <Label htmlFor={`${id}-ip-action`}>超限处置策略</Label>
+              <select
+                id={`${id}-ip-action`}
+                className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs"
+                value={ipLimitAction}
+                onChange={e => { setIpLimitAction(e.target.value === 'disable' ? 'disable' : 'alert'); setKey(crypto.randomUUID()) }}
+              >
+                <option value="alert">仅触发告警（保留访问）</option>
+                <option value="disable">自动停用并吊销订阅</option>
+              </select>
+            </div>
+          </div>
           <div className="field">
             <Label htmlFor={`${id}-note`}>备注</Label>
             <Textarea id={`${id}-note`} value={note} maxLength={160} onChange={e => { setNote(e.target.value); setKey(crypto.randomUUID()) }} />

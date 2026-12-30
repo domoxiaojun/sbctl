@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -95,7 +96,7 @@ func isPrivateOrLocalAddr(addr netip.Addr) bool {
 	return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || tlsProbeCGNAT.Contains(addr)
 }
 
-func evaluateRouteRule(rule M, domain string, hasIP bool, addr netip.Addr, port int, network, proto, inbound string) (matched bool, reason string, skippedRuleSet bool) {
+func evaluateRouteRule(rule M, domain string, hasIP bool, addr netip.Addr, port int, network, proto, inbound string, geo *connectionGeo) (matched bool, reason string, skippedRuleSet bool) {
 	if len(rule) == 0 {
 		return false, "", false
 	}
@@ -271,8 +272,15 @@ func evaluateRouteRule(rule M, domain string, hasIP bool, addr netip.Addr, port 
 	}
 
 	if rs := stringListField(rule["rule_set"]); len(rs) > 0 {
-		// Remote/compiled SRS rule sets cannot be evaluated locally without the binary set.
-		return false, "含外部 rule_set(" + strings.Join(rs, ",") + ")，离线模拟跳过", true
+		checks++
+		matchedSet, knownAny := matchOfflineBuiltinRuleSets(rs, domain, addr, hasIP, geo)
+		if matchedSet != "" {
+			reasons = append(reasons, "rule_set="+matchedSet+"（离线字典命中）")
+		} else if knownAny {
+			return boolean(rule["invert"]), "rule_set(" + strings.Join(rs, ",") + ") 离线字典未命中", false
+		} else {
+			return false, "含外部自定义 rule_set(" + strings.Join(rs, ",") + ")，离线模拟跳过", true
+		}
 	}
 
 	if checks == 0 {
@@ -402,7 +410,7 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 				action = "route"
 			}
 		}
-		ok, reason, skippedRS := evaluateRouteRule(rule, domain, hasIP, addr, input.Port, network, proto, inbound)
+		ok, reason, skippedRS := evaluateRouteRule(rule, domain, hasIP, addr, input.Port, network, proto, inbound, c.geo())
 		if skippedRS {
 			warnings = append(warnings, fmt.Sprintf("规则 #%d 引用了外部 rule_set，离线模拟器无法展开其内容。", idx+1))
 		}
@@ -733,6 +741,7 @@ func (c *Control) NodeHostMetrics(nodeID string, refresh bool) M {
 	latest, history, ok := c.hub().NodeHostMetricsSnapshot(nodeID)
 	supported := ok
 	msg := ""
+	acmeStatus := loadNodeACMEStatusCache(nodeID)
 	if (!ok || refresh) && online {
 		var rpcRes M
 		err := Attempt(func() {
@@ -742,6 +751,16 @@ func (c *Control) NodeHostMetrics(nodeID string, refresh bool) M {
 			}, false)
 		})
 		if err == nil {
+			if rawAcme := array(rpcRes["acme_status"]); len(rawAcme) > 0 {
+				parsedAcme := make([]M, 0, len(rawAcme))
+				for _, item := range rawAcme {
+					if m := mapping(item); m != nil {
+						parsedAcme = append(parsedAcme, m)
+					}
+				}
+				saveNodeACMEStatusCache(nodeID, parsedAcme)
+				acmeStatus = parsedAcme
+			}
 			if sample, valid := parseHostMetricsSample(rpcRes, time.Now().UTC()); valid {
 				c.hub().RecordHostMetrics(nodeID, sample, time.Now().UTC())
 				latest, history, ok = c.hub().NodeHostMetricsSnapshot(nodeID)
@@ -770,13 +789,86 @@ func (c *Control) NodeHostMetrics(nodeID string, refresh bool) M {
 		history = []HostMetricsSample{}
 	}
 	return M{
-		"node_id":   nodeID,
-		"supported": supported,
-		"available": ok,
-		"message":   msg,
-		"latest":    latest,
-		"history":   history,
+		"node_id":     nodeID,
+		"supported":   supported,
+		"available":   ok,
+		"message":     msg,
+		"latest":      latest,
+		"history":     history,
+		"acme_status": acmeStatus,
 	}
+}
+
+// matchOfflineBuiltinRuleSets provides best-effort offline evaluation for well-known
+// SagerNet official rule_set tags so operators can verify common AI/CN/Ads/Streaming rules.
+func matchOfflineBuiltinRuleSets(tags []string, domain string, addr netip.Addr, hasIP bool, geo *connectionGeo) (matchedTag string, knownAny bool) {
+	domainSets := map[string][]string{
+		"geosite-openai":           {"openai.com", "chatgpt.com", "oaistatic.com", "oaiusercontent.com", "sora.com"},
+		"geosite-anthropic":        {"anthropic.com", "claude.ai", "claude.com"},
+		"geosite-google":           {"google.com", "googleapis.com", "gstatic.com", "googleusercontent.com", "gmail.com"},
+		"geosite-youtube":          {"youtube.com", "youtu.be", "googlevideo.com", "ytimg.com"},
+		"geosite-netflix":          {"netflix.com", "nflxvideo.net", "nflximg.net", "nflxso.net", "fast.com"},
+		"geosite-disney":           {"disneyplus.com", "disney-plus.net", "bamgrid.com"},
+		"geosite-telegram":         {"telegram.org", "t.me", "tdesktop.com", "telegra.ph"},
+		"geosite-cn":               {"cn", "baidu.com", "qq.com", "weixin.qq.com", "taobao.com", "tmall.com", "jd.com", "bilibili.com", "zhihu.com", "163.com", "weibo.com", "douyin.com", "alipay.com", "aliyun.com"},
+		"geosite-category-ads-all": {"doubleclick.net", "googlesyndication.com", "googleadservices.com", "adservice.google.com", "adnxs.com", "cpro.baidu.com", "pos.baidu.com"},
+		"geosite-private":          {"localhost", "local", "lan", "home.arpa", "internal"},
+	}
+	for _, rawTag := range tags {
+		tag := strings.ToLower(strings.TrimSpace(rawTag))
+		if tag == "geoip-private" {
+			knownAny = true
+			if hasIP && isPrivateOrLocalAddr(addr) {
+				return rawTag, true
+			}
+			continue
+		}
+		if tag == "geoip-cn" {
+			knownAny = true
+			if hasIP && !isPrivateOrLocalAddr(addr) && geo != nil {
+				if loc := geo.lookupLocation(addr.String()); strings.EqualFold(loc.countryCode, "CN") {
+					return rawTag, true
+				}
+			}
+			continue
+		}
+		if suffixes, ok := domainSets[tag]; ok {
+			knownAny = true
+			if domain != "" {
+				for _, suf := range suffixes {
+					if domain == suf || strings.HasSuffix(domain, "."+suf) {
+						return rawTag, true
+					}
+				}
+			}
+		}
+	}
+	return "", knownAny
+}
+
+var (
+	nodeACMECacheMu sync.RWMutex
+	nodeACMECache   = map[string][]M{}
+)
+
+func loadNodeACMEStatusCache(nodeID string) []M {
+	nodeACMECacheMu.RLock()
+	defer nodeACMECacheMu.RUnlock()
+	list := nodeACMECache[nodeID]
+	if list == nil {
+		return []M{}
+	}
+	out := make([]M, len(list))
+	copy(out, list)
+	return out
+}
+
+func saveNodeACMEStatusCache(nodeID string, list []M) {
+	nodeACMECacheMu.Lock()
+	defer nodeACMECacheMu.Unlock()
+	out := make([]M, len(list))
+	copy(out, list)
+	nodeACMECache[nodeID] = out
 }
 
 func resolveAlert(d *DB, dedupeKey string) {

@@ -565,6 +565,17 @@ var schemaMigrations = map[string][]schemaMigration{
 				}
 			},
 		},
+		{
+			metaKey: "migration:user-ip-limit-v29",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('user_management') WHERE name='max_online_ips'") == nil {
+					d.Exec("ALTER TABLE user_management ADD COLUMN max_online_ips INTEGER NOT NULL DEFAULT 0")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('user_management') WHERE name='ip_limit_action'") == nil {
+					d.Exec("ALTER TABLE user_management ADD COLUMN ip_limit_action TEXT NOT NULL DEFAULT 'alert'")
+				}
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {

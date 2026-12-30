@@ -2197,6 +2197,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/system/backup/remote/snapshots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Off-Site Remote Backup Snapshots */
+        get: operations["get__system_backup_remote_snapshots"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/system/backup/remote/pull": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pull Remote Backup Snapshot to Local Directory */
+        post: operations["post__system_backup_remote_pull"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing/templates/{id}/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Routing Template Version History */
+        get: operations["getRoutingTemplateHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing/templates/{id}/rollback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rollback Routing Template to a Previous Revision */
+        post: operations["rollbackRoutingTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/routing/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Per-Node Routing Diff Before Sync */
+        post: operations["previewRoutingSync"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2266,6 +2351,9 @@ export interface components {
             quota_limit_bytes?: string;
             /** Quota Reset Day */
             quota_reset_day?: number;
+            max_online_ips?: number;
+            /** @enum {string} */
+            ip_limit_action?: "alert" | "disable";
         };
         /** DisableUser */
         DisableUser: {
@@ -2641,6 +2729,11 @@ export interface components {
              */
             quota_state: "unconfigured" | "normal" | "warning" | "exceeded" | "unknown";
             subscription_generation: number;
+            max_online_ips?: number;
+            /** @enum {string} */
+            ip_limit_action?: "alert" | "disable";
+            online_ip_count?: number;
+            online_ips?: string[];
         };
         /** UserPage */
         UserPage: {
@@ -2926,6 +3019,9 @@ export interface components {
             quota_limit_bytes?: string;
             quota_reset_day?: number;
             auto_reenable?: boolean;
+            max_online_ips?: number;
+            /** @enum {string} */
+            ip_limit_action?: "alert" | "disable";
         };
         UserVersion: {
             id: string;
@@ -4632,6 +4728,7 @@ export interface components {
             message: string;
             latest: components["schemas"]["HostMetricsSample"] | null;
             history: components["schemas"]["HostMetricsSample"][];
+            acme_status?: components["schemas"]["NodeACMECertificateStatus"][];
         };
         FleetCostCurrencyTotal: {
             currency: string;
@@ -4744,6 +4841,7 @@ export interface components {
             binding?: components["schemas"]["NodeRoutingBinding"];
             apply_result?: components["schemas"]["RoutingSyncResultItem"];
             sync_results?: components["schemas"]["RoutingSyncResultItem"][];
+            restored_template?: components["schemas"]["RoutingTemplate"];
         };
         NodeRoutingBindingInput: {
             template_ids: string[];
@@ -4853,6 +4951,86 @@ export interface components {
             total_download_bytes: string;
             total_bytes: string;
             items: components["schemas"]["UserAuditConnection"][];
+        };
+        NodeACMECertificateStatus: {
+            inbound_tag: string;
+            domains: string[];
+            data_directory?: string;
+            /** @enum {string} */
+            status: "valid" | "expiring" | "expired" | "pending";
+            subject?: string;
+            issuer?: string;
+            not_before?: string;
+            not_after?: string;
+            days_left?: number;
+            error?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        RemoteBackupSnapshotItem: {
+            name: string;
+            file_name: string;
+            size_bytes: number;
+            modified_at?: string;
+        };
+        RemoteBackupSnapshotList: {
+            provider: string;
+            enabled: boolean;
+            items: components["schemas"]["RemoteBackupSnapshotItem"][];
+            message?: string;
+        };
+        RemoteBackupPullInput: {
+            file_name: string;
+            verify?: boolean;
+        };
+        RemoteBackupPullResult: {
+            pulled: boolean;
+            provider: string;
+            snapshot: string;
+            directory: string;
+            size_bytes: number;
+            verified: boolean;
+            verification?: {
+                [key: string]: unknown;
+            };
+        };
+        RoutingTemplateRevision: {
+            revision_id: string;
+            template_id: string;
+            saved_at: string;
+            saved_by: string;
+            note?: string;
+            rule_count: number;
+            set_count: number;
+            snapshot: components["schemas"]["RoutingTemplate"];
+        };
+        RoutingTemplateHistoryResult: {
+            template_id: string;
+            revisions: components["schemas"]["RoutingTemplateRevision"][];
+        };
+        RoutingTemplateRollbackInput: {
+            revision_id: string;
+        };
+        RoutingSyncPreviewItem: {
+            node_id: string;
+            node_name: string;
+            agent_online: boolean;
+            has_snapshot: boolean;
+            changed: boolean;
+            rule_count_before: number;
+            rule_count_after: number;
+            rule_set_count: number;
+            added_rules: string[];
+            removed_rules: string[];
+            current_route?: {
+                [key: string]: unknown;
+            } | null;
+            next_route?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        RoutingSyncPreviewResult: {
+            previews: components["schemas"]["RoutingSyncPreviewItem"][];
         };
     };
     responses: {
@@ -9443,6 +9621,127 @@ export interface operations {
                     "text/csv": string;
                 };
             };
+        };
+    };
+    get__system_backup_remote_snapshots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteBackupSnapshotList"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__system_backup_remote_pull: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RemoteBackupPullInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RemoteBackupPullResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    getRoutingTemplateHistory: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplateHistoryResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    rollbackRoutingTemplate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingTemplateRollbackInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingTemplatesOverview"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    previewRoutingSync: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RoutingSyncInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RoutingSyncPreviewResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
         };
     };
 }

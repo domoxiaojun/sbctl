@@ -6,13 +6,28 @@
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-30
+
 ### Added
+- **分流模板 Diff 预览、版本历史与一键回滚**：
+  - 新增 `POST /api/v1/routing/preview`、`GET /api/v1/routing/templates/{id}/history`、`POST /api/v1/routing/templates/{id}/rollback`，支持同步前逐节点查看规则增删差异、留存最多 20 个历史修订版本并一键回滚；离线路由模拟器补齐 10 个官方 SagerNet `rule_set` 内置匹配。
+- **远端备份在线快照清单与一键拉回/校验**：
+  - 新增 `GET /api/v1/system/backup/remote/snapshots` 与 `POST /api/v1/system/backup/remote/pull`，支持浏览 S3/R2 与 WebDAV 远端备份压缩包并安全拉回本地备份目录（可选立即执行完整性校验）。
+- **用户并发在线 IP 上限与超限处置**：
+  - `user_management` 新增 `max_online_ips` 与 `ip_limit_action`（`alert` / `disable`），实时跨全节点汇总活跃连接去重来源 IP，超限时自动告警或停用吊销订阅。
+- **节点原生 ACME 自动证书状态监测**：
+  - 配套节点镜像 `v1.14.4-sbctl.10` 上报 `tls.acme.data_directory` 证书签发/剩余天数状态，主控主机资源面板直观展示各入站 ACME 证书健康状态。
+- **全量三语 i18n（控制台 + 用户自助门户）**：
+  - 全控制台业务面板、弹窗、抽屉与 Toast 提示全面支持 `简体中文 / 繁體中文 / English` 实时切换（`zh-CN` 保持原样零回归）；用户自助订阅门户 `/s/{token}/portal` 新增浏览器语言自动识别与顶部三语切换器。
 - **L4 端口转发连接标识与一键排除过滤（`exclude_direct`）**：
-  - 后端 `/api/v1/traffic/connections`、`export.csv` 与 `/api/v1/users/{id}/{traffic,connections,connections/export}` 新增 `exclude_direct` 查询参数，`TrafficAuditInsights` 新增 `direct_connections` 计数。
-  - 前端历史连接明细、实时活跃连接与单用户连接审计自动为 `inbound_type=direct` 的 L4 端口转发连接标注 `L4 转发` 标记与说明，并提供一键「隐藏 L4 转发」筛选开关，避免落地服务器地址干扰域名排行与审计统计。
+  - 后端 `/api/v1/traffic/connections`、`export.csv` 与 `/api/v1/users/{id}/{traffic,connections,connections/export}` 新增 `exclude_direct` 查询参数，节点端实时目标排行自动跳过 `direct` 入站，前端提供一键「隐藏 L4 转发」筛选开关。
 
 ### Changed
-- **项目与默认节点镜像基准整理**：默认一键部署节点镜像摘要对齐至 `ghcr.io/domoxiaojun/sing-box:v1.14.4-sbctl.9`（支持连接级用户归属与 `endpoints`/`certificate` 6 配置段热更新）；清理未使用的 `web/src/components/ui/badge.tsx` 并全面同步 `AGENTS.md`、`README.md`、`docs/*` 至 `v0.28.0` 现行架构与能力。
+- **配套节点镜像升级至 `v1.14.4-sbctl.10`**：默认一键部署镜像摘要升级至 `ghcr.io/domoxiaojun/sing-box@sha256:988128627075107b5f374e474e4114cba3f1b51627e78162ff3496acecb50d95`，新增节点侧 `outbound_change`、`protocol_change(create_raw)`、14 协议全量凭据映射与原生 ACME 预设。
+- **退役后端 Tailscale 二进制依赖**：清理 `DiscoveryExport` 对 `/usr/bin/tailscale` 主机命令的调用，保留 `discovery_file` 兼容结构。
+
+### Fixed
+- 修复分流模板总览、同步与预览在读取 `nodes` 状态列与 `node_config_snapshots` 加密快照时的 SQL 列名映射问题。
 
 ## [0.28.0] - 2026-12-29
 

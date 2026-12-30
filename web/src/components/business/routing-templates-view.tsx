@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Checkbox, Drawer, Empty, Input, Modal, Popconfirm, Select, Space, Switch, Tag } from 'antd'
-import { Copy, Edit3, Plus, RefreshCw, Route, Send, Sliders, Trash2 } from 'lucide-react'
+import { Copy, Edit3, Eye, History, Plus, RefreshCw, RotateCcw, Route, Send, Sliders, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from '@/components/business/common'
@@ -499,6 +499,33 @@ export function RoutingTemplatesView() {
   })
   const [editingTemplate, setEditingTemplate] = useState<RoutingTemplate | null>(null)
   const [editingNode, setEditingNode] = useState<NodeBindingView | null>(null)
+  const [historyTemplate, setHistoryTemplate] = useState<RoutingTemplate | null>(null)
+  const [diffPreview, setDiffPreview] = useState<{ nodeIds?: string[]; items: Schema['RoutingSyncPreviewItem'][] } | null>(null)
+
+  const historyQuery = useQuery({
+    queryKey: ['routing-template-history', historyTemplate?.id],
+    queryFn: ({ signal }) => api.routingTemplateHistory(historyTemplate!.id, signal),
+    enabled: !!historyTemplate,
+  })
+
+  const rollbackTpl = useMutation({
+    mutationFn: ({ id, revisionId }: { id: string; revisionId: string }) =>
+      api.rollbackRoutingTemplate(id, revisionId, crypto.randomUUID()),
+    onSuccess: async data => {
+      client.setQueryData(['routing-templates'], data)
+      await client.invalidateQueries({ queryKey: ['routing-template-history', historyTemplate?.id] })
+      toast.success('已回滚模板至所选历史版本')
+    },
+    onError: err => toast.error(err.message),
+  })
+
+  const previewSync = useMutation({
+    mutationFn: (nodeIds?: string[]) => api.previewRoutingSync(nodeIds ? { node_ids: nodeIds } : {}),
+    onSuccess: (res, nodeIds) => {
+      setDiffPreview({ nodeIds, items: res.previews })
+    },
+    onError: err => toast.error(err.message),
+  })
 
   const saveTpl = useMutation({
     mutationFn: (tpl: RoutingTemplate) => api.saveRoutingTemplate(tpl, crypto.randomUUID()),
@@ -605,6 +632,14 @@ export function RoutingTemplatesView() {
                   <AntButton
                     size="small"
                     type="text"
+                    icon={<History size={13} />}
+                    onClick={() => setHistoryTemplate(tpl)}
+                  >
+                    历史
+                  </AntButton>
+                  <AntButton
+                    size="small"
+                    type="text"
                     icon={<Copy size={13} />}
                     onClick={() =>
                       setEditingTemplate({
@@ -654,6 +689,13 @@ export function RoutingTemplatesView() {
           <Space>
             <AntButton icon={<RefreshCw size={13} />} loading={query.isFetching} onClick={() => { void query.refetch() }}>
               刷新
+            </AntButton>
+            <AntButton
+              icon={<Eye size={13} />}
+              loading={previewSync.isPending}
+              onClick={() => previewSync.mutate(undefined)}
+            >
+              同步前 Diff 预览
             </AntButton>
             <AntButton
               type="primary"
@@ -754,6 +796,109 @@ export function RoutingTemplatesView() {
           onSave={(nodeId, input) => saveBinding.mutate({ nodeId, input })}
         />
       )}
+
+      <Drawer
+        open={!!historyTemplate}
+        size="large"
+        title={historyTemplate ? `模板版本历史：${historyTemplate.name}` : ''}
+        onClose={() => setHistoryTemplate(null)}
+      >
+        {historyQuery.isPending ? (
+          <DataState loading error={null} retry={() => { void historyQuery.refetch() }} />
+        ) : !historyQuery.data?.revisions.length ? (
+          <Empty description="暂无历史修订记录（编辑保存后将自动留存）" />
+        ) : (
+          <div className="space-y-3">
+            {historyQuery.data.revisions.map((rev, idx) => (
+              <div key={rev.revision_id} className="rounded-lg border border-[var(--soft-border)] bg-muted/15 p-3.5 text-xs space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <code className="font-mono text-foreground">{rev.revision_id}</code>
+                    {idx === 0 && <Tag color="blue" className="!m-0">最新</Tag>}
+                  </div>
+                  <Popconfirm
+                    title="确认回滚到此版本？"
+                    description="回滚后将生成新的修订记录，需要点击同步才会下发至节点。"
+                    okText="回滚"
+                    cancelText="取消"
+                    onConfirm={() => rollbackTpl.mutate({ id: historyTemplate!.id, revisionId: rev.revision_id })}
+                  >
+                    <AntButton size="small" icon={<RotateCcw size={12} />} loading={rollbackTpl.isPending}>
+                      回滚到此版
+                    </AntButton>
+                  </Popconfirm>
+                </div>
+                <div className="text-muted-foreground">
+                  {rev.saved_at} · 操作人 {rev.saved_by} · {rev.rule_count} 条规则 / {rev.set_count} 个规则集
+                  {rev.note ? ` · ${rev.note}` : ''}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </Drawer>
+
+      <Modal
+        open={!!diffPreview}
+        width={760}
+        title="同步前逐节点路由变更预览 (Diff)"
+        okText="确认下发同步"
+        cancelText="关闭"
+        confirmLoading={syncAll.isPending}
+        okButtonProps={{ disabled: !diffPreview?.items.some(i => i.changed && i.agent_online) }}
+        onOk={() => {
+          const targets = diffPreview?.items.filter(i => i.changed).map(i => i.node_id)
+          setDiffPreview(null)
+          if (targets && targets.length > 0) syncAll.mutate(targets)
+        }}
+        onCancel={() => setDiffPreview(null)}
+      >
+        {!diffPreview?.items.length ? (
+          <Empty description="当前无已绑定分流规则的节点" />
+        ) : (
+          <div className="max-h-[60vh] overflow-y-auto space-y-3 pt-2 text-xs">
+            {diffPreview.items.map(item => (
+              <div key={item.node_id} className="rounded-lg border border-[var(--soft-border)] bg-muted/15 p-3.5 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <strong className="text-sm text-foreground">{item.node_name}</strong>
+                    <code className="text-muted-foreground">{item.node_id}</code>
+                    <Tag color={item.agent_online ? 'success' : 'default'} className="!m-0">
+                      {item.agent_online ? 'Agent 在线' : 'Agent 离线'}
+                    </Tag>
+                  </div>
+                  <Space size={6}>
+                    <Tag color={item.changed ? 'warning' : 'success'} className="!m-0">
+                      {item.changed ? '有变更' : '无差异'}
+                    </Tag>
+                    <span className="text-muted-foreground tabular-nums">
+                      规则 {item.rule_count_before} → {item.rule_count_after} · 规则集 {item.rule_set_count}
+                    </span>
+                  </Space>
+                </div>
+                {item.added_rules.length > 0 && (
+                  <div className="space-y-1">
+                    {item.added_rules.map((r, i) => (
+                      <div key={i} className="rounded bg-emerald-500/10 px-2 py-1 font-mono text-[11px] text-emerald-400">
+                        + {r}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {item.removed_rules.length > 0 && (
+                  <div className="space-y-1">
+                    {item.removed_rules.map((r, i) => (
+                      <div key={i} className="rounded bg-rose-500/10 px-2 py-1 font-mono text-[11px] text-rose-400">
+                        - {r}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

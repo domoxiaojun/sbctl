@@ -208,20 +208,27 @@ footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
   <div class="head">
     <div>
       <h1>%s</h1>
-      <div class="k">个人只读订阅门户 · 请勿将本页链接分享给他人</div>
+      <div class="k" data-i18n="portal_sub">个人只读订阅门户 · 请勿将本页链接分享给他人</div>
     </div>
-    <span class="badge">● 订阅生效中 · %d 个节点</span>
+    <div class="row">
+      <span class="badge" id="portal-badge">● 订阅生效中 · %d 个节点</span>
+      <select id="portal-lang" aria-label="Language" style="height:28px;font-size:12px">
+        <option value="zh-CN">简体中文</option>
+        <option value="zh-TW">繁體中文</option>
+        <option value="en-US">English</option>
+      </select>
+    </div>
   </div>
 
   <div class="grid">
     <div class="card">
-      <div class="k">已用流量 / 配额</div>
+      <div class="k" data-i18n="quota_label">已用流量 / 配额</div>
       <div class="v">%s</div>
       <div class="bar"><i style="width:%.1f%%;background:%s"></i></div>
-      <div class="sub">↑ 上传 %s · ↓ 下载 %s</div>
+      <div class="sub">↑ <span data-i18n="up">上传</span> %s · ↓ <span data-i18n="down">下载</span> %s</div>
     </div>
     <div class="card">
-      <div class="k">账号有效期</div>
+      <div class="k" data-i18n="expiry_label">账号有效期</div>
       <div class="v">%s</div>
       <div class="sub">%s</div>
       <div class="sub">%s</div>
@@ -229,21 +236,21 @@ footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
   </div>
 
   <section class="card sec">
-    <h2>快速导入客户端（纯节点列表）</h2>
-    <div class="k">本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。</div>
+    <h2 data-i18n="quick_import">快速导入客户端（纯节点列表）</h2>
+    <div class="k" data-i18n="quick_import_desc">本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。</div>
     <div class="imports" id="import-btns"></div>
   </section>
 
   <section class="card sec">
-    <h2>订阅链接与子订阅筛选</h2>
+    <h2 data-i18n="sub_links">订阅链接与子订阅筛选</h2>
     <div class="row" style="margin-bottom:12px">
-      <select id="f-region" aria-label="按地区筛选"><option value="">全部地区</option></select>
-      <select id="f-proto" aria-label="按协议筛选"><option value="">全部协议</option></select>
+      <select id="f-region" aria-label="按地区筛选"><option value="" data-i18n="all_regions">全部地区</option></select>
+      <select id="f-proto" aria-label="按协议筛选"><option value="" data-i18n="all_protos">全部协议</option></select>
       <select id="f-stack" aria-label="按地址族筛选">
-        <option value="">全部协议栈</option>
-        <option value="ipv4">仅 IPv4</option>
-        <option value="ipv6">仅 IPv6</option>
-        <option value="dual">双栈主域名</option>
+        <option value="" data-i18n="all_stacks">全部协议栈</option>
+        <option value="ipv4" data-i18n="ipv4_only">仅 IPv4</option>
+        <option value="ipv6" data-i18n="ipv6_only">仅 IPv6</option>
+        <option value="dual" data-i18n="dual_stack">双栈主域名</option>
       </select>
       <span class="k" id="match-count"></span>
     </div>
@@ -251,15 +258,105 @@ footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
   </section>
 
   <section class="card sec">
-    <h2>当前可用节点（%d）</h2>
+    <h2 id="nodes-heading">当前可用节点（%d）</h2>
     <div class="tags" id="node-tags"></div>
   </section>
 
-  <footer>由 sbctl 提供的只读状态页 · 页面内不含管理接口</footer>
+  <footer data-i18n="footer">个人只读状态页 · 页面内不含管理接口</footer>
 </div>
 <div class="toast" id="toast" role="status"></div>
 <script>
 const DATA = %s;
+const I18N = {
+  'zh-CN': {
+    portal_sub: '个人只读订阅门户 · 请勿将本页链接分享给他人',
+    badge: n => '● 订阅生效中 · ' + n + ' 个节点',
+    quota_label: '已用流量 / 配额', up: '上传', down: '下载', expiry_label: '账号有效期',
+    quick_import: '快速导入客户端（纯节点列表）',
+    quick_import_desc: '本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。',
+    sub_links: '订阅链接与子订阅筛选',
+    all_regions: '全部地区', all_protos: '全部协议', all_stacks: '全部协议栈',
+    ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6', dual_stack: '双栈主域名',
+    matched: (a, b) => '已匹配 ' + a + ' / ' + b + ' 个节点',
+    nodes_heading: n => '当前可用节点（' + n + '）',
+    imp_clash: '一键导入 Clash / Mihomo', imp_sb: '一键导入 sing-box',
+    imp_sr: '一键导入 Shadowrocket', imp_surge: '一键导入 Surge',
+    fmt_adaptive: '自适应节点列表（自动识别客户端）',
+    copy_link: '复制链接', copied: '已复制 ', manual_copy: '请手动复制 ',
+    show_qr: '扫码二维码', hide_qr: '隐藏二维码', qr_tip: '使用手机代理客户端扫码导入',
+    footer: '个人只读状态页 · 页面内不含管理接口'
+  },
+  'zh-TW': {
+    portal_sub: '個人唯讀訂閱入口 · 請勿將本頁連結分享給他人',
+    badge: n => '● 訂閱生效中 · ' + n + ' 個節點',
+    quota_label: '已用流量 / 配額', up: '上傳', down: '下載', expiry_label: '帳號有效期',
+    quick_import: '快速匯入用戶端（純節點列表）',
+    quick_import_desc: '本訂閱僅提供純淨節點列表（Nodelist），分流規則由用戶端自行維護。',
+    sub_links: '訂閱連結與子訂閱篩選',
+    all_regions: '全部地區', all_protos: '全部協議', all_stacks: '全部協議棧',
+    ipv4_only: '僅 IPv4', ipv6_only: '僅 IPv6', dual_stack: '雙棧主網域',
+    matched: (a, b) => '已符合 ' + a + ' / ' + b + ' 個節點',
+    nodes_heading: n => '目前可用節點（' + n + '）',
+    imp_clash: '一鍵匯入 Clash / Mihomo', imp_sb: '一鍵匯入 sing-box',
+    imp_sr: '一鍵匯入 Shadowrocket', imp_surge: '一鍵匯入 Surge',
+    fmt_adaptive: '自適應節點列表（自動識別用戶端）',
+    copy_link: '複製連結', copied: '已複製 ', manual_copy: '請手動複製 ',
+    show_qr: '掃碼二維碼', hide_qr: '隱藏二維碼', qr_tip: '使用手機代理用戶端掃碼匯入',
+    footer: '個人唯讀狀態頁 · 頁面內不含管理介面'
+  },
+  'en-US': {
+    portal_sub: 'Personal read-only subscription portal · Do not share this link',
+    badge: n => '● Active · ' + n + ' nodes',
+    quota_label: 'Traffic Used / Quota', up: 'Upload', down: 'Download', expiry_label: 'Expiration',
+    quick_import: 'Quick Client Import (Nodelist)',
+    quick_import_desc: 'This subscription delivers clean proxy nodes only; routing rules are managed by your client.',
+    sub_links: 'Subscription URLs & Filters',
+    all_regions: 'All Regions', all_protos: 'All Protocols', all_stacks: 'All Stacks',
+    ipv4_only: 'IPv4 Only', ipv6_only: 'IPv6 Only', dual_stack: 'Dual-stack Host',
+    matched: (a, b) => 'Matched ' + a + ' / ' + b + ' nodes',
+    nodes_heading: n => 'Available Nodes (' + n + ')',
+    imp_clash: 'Import to Clash / Mihomo', imp_sb: 'Import to sing-box',
+    imp_sr: 'Import to Shadowrocket', imp_surge: 'Import to Surge',
+    fmt_adaptive: 'Adaptive Nodelist (Auto-detect Client)',
+    copy_link: 'Copy URL', copied: 'Copied ', manual_copy: 'Copy manually: ',
+    show_qr: 'QR Code', hide_qr: 'Hide QR', qr_tip: 'Scan with your mobile proxy client',
+    footer: 'Read-only personal status page · No admin APIs exposed'
+  }
+};
+function detectLang() {
+  try {
+    const saved = localStorage.getItem('portal_lang');
+    if (saved && I18N[saved]) return saved;
+  } catch {}
+  const nav = (navigator.language || 'zh-CN').toLowerCase();
+  if (nav.startsWith('zh-tw') || nav.startsWith('zh-hk') || nav.startsWith('zh-hant')) return 'zh-TW';
+  if (nav.startsWith('zh')) return 'zh-CN';
+  return 'en-US';
+}
+let curLang = detectLang();
+const selLang = document.getElementById('portal-lang');
+if (selLang) {
+  selLang.value = curLang;
+  selLang.addEventListener('change', () => {
+    curLang = selLang.value;
+    try { localStorage.setItem('portal_lang', curLang); } catch {}
+    applyStaticI18n();
+    render();
+  });
+}
+function L() { return I18N[curLang] || I18N['zh-CN']; }
+function applyStaticI18n() {
+  const dict = L();
+  document.documentElement.lang = curLang;
+  document.querySelectorAll('[data-i18n]').forEach(el => {
+    const k = el.getAttribute('data-i18n');
+    if (typeof dict[k] === 'string') el.textContent = dict[k];
+  });
+  const b = document.getElementById('portal-badge');
+  if (b) b.textContent = dict.badge((DATA.nodes || []).length);
+  const nh = document.getElementById('nodes-heading');
+  if (nh) nh.textContent = dict.nodes_heading((DATA.nodes || []).length);
+}
 const base = (DATA.origin || location.origin) + DATA.basePath;
 const toast = msg => {
   const el = document.getElementById('toast');
@@ -269,8 +366,8 @@ const toast = msg => {
   window.__t = setTimeout(() => el.classList.remove('show'), 1800);
 };
 const copyStr = async (txt, label) => {
-  try { await navigator.clipboard.writeText(txt); toast('已复制 ' + label); }
-  catch { prompt('请手动复制 ' + label, txt); }
+  try { await navigator.clipboard.writeText(txt); toast(L().copied + label); }
+  catch { prompt(L().manual_copy + label, txt); }
 };
 const b64 = s => {
   const bytes = new TextEncoder().encode(s);
@@ -306,7 +403,8 @@ function render() {
     }
     return true;
   });
-  document.getElementById('match-count').textContent = '已匹配 ' + matched.length + ' / ' + (DATA.nodes || []).length + ' 个节点';
+  const dict = L();
+  document.getElementById('match-count').textContent = dict.matched(matched.length, (DATA.nodes || []).length);
 
   const mihomoUrl = base + '/mihomo.yaml' + qs;
   const sbUrl = base + '/sing-box.json' + qs;
@@ -315,10 +413,10 @@ function render() {
   const adaptiveUrl = base + qs;
 
   const imports = [
-    ['一键导入 Clash / Mihomo', 'clash://install-config?url=' + encodeURIComponent(mihomoUrl) + '&name=' + encodeURIComponent(DATA.name)],
-    ['一键导入 sing-box', 'sing-box://import-remote-profile?url=' + encodeURIComponent(sbUrl) + '#' + encodeURIComponent(DATA.name)],
-    ['一键导入 Shadowrocket', 'shadowrocket://add/sub://' + b64(v2Url) + '?remark=' + encodeURIComponent(DATA.name)],
-    ['一键导入 Surge', 'surge:///install-config?url=' + encodeURIComponent(surgeUrl)],
+    [dict.imp_clash, 'clash://install-config?url=' + encodeURIComponent(mihomoUrl) + '&name=' + encodeURIComponent(DATA.name)],
+    [dict.imp_sb, 'sing-box://import-remote-profile?url=' + encodeURIComponent(sbUrl) + '#' + encodeURIComponent(DATA.name)],
+    [dict.imp_sr, 'shadowrocket://add/sub://' + b64(v2Url) + '?remark=' + encodeURIComponent(DATA.name)],
+    [dict.imp_surge, 'surge:///install-config?url=' + encodeURIComponent(surgeUrl)],
   ];
   const impWrap = document.getElementById('import-btns');
   impWrap.innerHTML = '';
@@ -331,7 +429,7 @@ function render() {
   });
 
   const formats = [
-    ['自适应节点列表（自动识别客户端）', adaptiveUrl, 'adaptive'],
+    [dict.fmt_adaptive, adaptiveUrl, 'adaptive'],
     ['Mihomo / Clash Nodelist (proxies)', mihomoUrl, 'mihomo.yaml'],
     ['Surge Proxy List', surgeUrl, 'surge.conf'],
     ['sing-box Outbounds JSON', sbUrl, 'sing-box.json'],
@@ -357,12 +455,12 @@ function render() {
     btn.type = 'button';
     btn.className = 'btn';
     btn.style.flex = '1';
-    btn.textContent = '复制链接';
+    btn.textContent = dict.copy_link;
     btn.onclick = () => copyStr(url, label);
     const qrBtn = document.createElement('button');
     qrBtn.type = 'button';
     qrBtn.className = 'btn';
-    qrBtn.textContent = '扫码二维码';
+    qrBtn.textContent = dict.show_qr;
     const qrWrap = document.createElement('div');
     qrWrap.className = 'qr-panel';
     qrWrap.style.display = 'none';
@@ -371,19 +469,19 @@ function render() {
         const qp = new URLSearchParams(qs ? qs.slice(1) : '');
         qp.set('format', fmtKey);
         const img = document.createElement('img');
-        img.alt = label + ' 二维码';
+        img.alt = label + ' QR';
         img.src = DATA.basePath + '/qr.svg?' + qp.toString();
         const cap = document.createElement('span');
         cap.className = 'k';
-        cap.textContent = '使用手机代理客户端扫码导入';
+        cap.textContent = L().qr_tip;
         qrWrap.innerHTML = '';
         qrWrap.appendChild(img);
         qrWrap.appendChild(cap);
         qrWrap.style.display = 'flex';
-        qrBtn.textContent = '隐藏二维码';
+        qrBtn.textContent = L().hide_qr;
       } else {
         qrWrap.style.display = 'none';
-        qrBtn.textContent = '扫码二维码';
+        qrBtn.textContent = L().show_qr;
       }
     };
     actions.appendChild(btn);
@@ -406,6 +504,7 @@ function render() {
 }
 
 [selReg, selProto, selStack].forEach(el => el.addEventListener('change', render));
+applyStaticI18n();
 render();
 </script>
 </body>

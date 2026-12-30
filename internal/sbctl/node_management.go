@@ -3,7 +3,6 @@ package sbctl
 import (
 	"fmt"
 	"net/netip"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -907,29 +906,14 @@ func (w *Worker) RunNodeJob(job M) {
 	}
 }
 func DiscoveryExport(path string) {
-	raw := object(runCommand([]string{"/usr/bin/tailscale", "status", "--json"}, nil, 10*time.Second))
-	hosts := []M{}
-	for _, value := range mapping(raw["Peer"]) {
-		p := mapping(value)
-		addresses := stringsOf(p["TailscaleIPs"])
-		selected := ""
-		for _, addr := range addresses {
-			ip, e := netip.ParseAddr(addr)
-			if e == nil && ip.Is4() {
-				selected = addr
-				break
-			}
-		}
-		if selected == "" && len(addresses) > 0 {
-			selected = addresses[0]
-		}
-		if selected == "" {
-			continue
-		}
-		hosts = append(hosts, M{"name": str(p["HostName"]), "address": selected, "online": boolean(p["Online"]), "os": str(p["OS"])})
-	}
-	sort.Slice(hosts, func(i, j int) bool { return str(hosts[i]["name"]) < str(hosts[j]["name"]) })
-	atomicWrite(path, canonical(M{"sampled_at": now(), "state": str(raw["BackendState"]), "hosts": hosts}), 0644)
+	// Legacy Tailscale host discovery binary (/usr/bin/tailscale) has been retired.
+	// Preserve a clean discovery snapshot file so callers or health scripts expecting
+	// discovery_file remain backward-compatible without requiring a tailscale daemon.
+	atomicWrite(path, canonical(M{
+		"sampled_at": now(),
+		"state":      "retired",
+		"hosts":      []M{},
+	}), 0644)
 }
 func (c *Control) Discovery() M {
 	var snapshot M

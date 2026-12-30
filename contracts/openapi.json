@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.28.0",
+    "version": "0.29.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -7076,6 +7076,161 @@
           }
         }
       }
+    },
+    "/api/v1/system/backup/remote/snapshots": {
+      "get": {
+        "summary": "List Off-Site Remote Backup Snapshots",
+        "operationId": "get__system_backup_remote_snapshots",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteBackupSnapshotList"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/v1/system/backup/remote/pull": {
+      "post": {
+        "summary": "Pull Remote Backup Snapshot to Local Directory",
+        "operationId": "post__system_backup_remote_pull",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RemoteBackupPullInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemoteBackupPullResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/v1/routing/templates/{id}/history": {
+      "get": {
+        "summary": "List Routing Template Version History",
+        "operationId": "getRoutingTemplateHistory",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplateHistoryResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/v1/routing/templates/{id}/rollback": {
+      "post": {
+        "summary": "Rollback Routing Template to a Previous Revision",
+        "operationId": "rollbackRoutingTemplate",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingTemplateRollbackInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingTemplatesOverview"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
+    },
+    "/api/v1/routing/preview": {
+      "post": {
+        "summary": "Preview Per-Node Routing Diff Before Sync",
+        "operationId": "previewRoutingSync",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RoutingSyncInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RoutingSyncPreviewResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7267,6 +7422,18 @@
             "minimum": 0,
             "maximum": 31,
             "title": "Quota Reset Day"
+          },
+          "max_online_ips": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "ip_limit_action": {
+            "type": "string",
+            "enum": [
+              "alert",
+              "disable"
+            ]
           }
         },
         "additionalProperties": false,
@@ -8451,6 +8618,27 @@
           },
           "subscription_generation": {
             "type": "integer"
+          },
+          "max_online_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ip_limit_action": {
+            "type": "string",
+            "enum": [
+              "alert",
+              "disable"
+            ]
+          },
+          "online_ip_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "online_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false,
@@ -9717,6 +9905,18 @@
           },
           "auto_reenable": {
             "type": "boolean"
+          },
+          "max_online_ips": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1000
+          },
+          "ip_limit_action": {
+            "type": "string",
+            "enum": [
+              "alert",
+              "disable"
+            ]
           }
         },
         "required": [
@@ -17293,6 +17493,12 @@
             "items": {
               "$ref": "#/components/schemas/HostMetricsSample"
             }
+          },
+          "acme_status": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NodeACMECertificateStatus"
+            }
           }
         },
         "required": [
@@ -17779,6 +17985,9 @@
             "items": {
               "$ref": "#/components/schemas/RoutingSyncResultItem"
             }
+          },
+          "restored_template": {
+            "$ref": "#/components/schemas/RoutingTemplate"
           }
         },
         "required": [
@@ -18235,6 +18444,326 @@
           "total_download_bytes",
           "total_bytes",
           "items"
+        ],
+        "additionalProperties": false
+      },
+      "NodeACMECertificateStatus": {
+        "type": "object",
+        "properties": {
+          "inbound_tag": {
+            "type": "string"
+          },
+          "domains": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data_directory": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "valid",
+              "expiring",
+              "expired",
+              "pending"
+            ]
+          },
+          "subject": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "not_before": {
+            "type": "string"
+          },
+          "not_after": {
+            "type": "string"
+          },
+          "days_left": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "inbound_tag",
+          "domains",
+          "status"
+        ],
+        "additionalProperties": true
+      },
+      "RemoteBackupSnapshotItem": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "file_name": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "modified_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "file_name",
+          "size_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "RemoteBackupSnapshotList": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "type": "string"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RemoteBackupSnapshotItem"
+            }
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "enabled",
+          "items"
+        ],
+        "additionalProperties": false
+      },
+      "RemoteBackupPullInput": {
+        "type": "object",
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "verify": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "file_name"
+        ],
+        "additionalProperties": false
+      },
+      "RemoteBackupPullResult": {
+        "type": "object",
+        "properties": {
+          "pulled": {
+            "type": "boolean"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "verified": {
+            "type": "boolean"
+          },
+          "verification": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "pulled",
+          "provider",
+          "snapshot",
+          "directory",
+          "size_bytes",
+          "verified"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingTemplateRevision": {
+        "type": "object",
+        "properties": {
+          "revision_id": {
+            "type": "string"
+          },
+          "template_id": {
+            "type": "string"
+          },
+          "saved_at": {
+            "type": "string"
+          },
+          "saved_by": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          },
+          "rule_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "set_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "snapshot": {
+            "$ref": "#/components/schemas/RoutingTemplate"
+          }
+        },
+        "required": [
+          "revision_id",
+          "template_id",
+          "saved_at",
+          "saved_by",
+          "rule_count",
+          "set_count",
+          "snapshot"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingTemplateHistoryResult": {
+        "type": "object",
+        "properties": {
+          "template_id": {
+            "type": "string"
+          },
+          "revisions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingTemplateRevision"
+            }
+          }
+        },
+        "required": [
+          "template_id",
+          "revisions"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingTemplateRollbackInput": {
+        "type": "object",
+        "properties": {
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "revision_id"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingSyncPreviewItem": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "node_name": {
+            "type": "string"
+          },
+          "agent_online": {
+            "type": "boolean"
+          },
+          "has_snapshot": {
+            "type": "boolean"
+          },
+          "changed": {
+            "type": "boolean"
+          },
+          "rule_count_before": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rule_count_after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rule_set_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "added_rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "removed_rules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "current_route": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "next_route": {
+            "anyOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "node_id",
+          "node_name",
+          "agent_online",
+          "has_snapshot",
+          "changed",
+          "rule_count_before",
+          "rule_count_after",
+          "rule_set_count",
+          "added_rules",
+          "removed_rules"
+        ],
+        "additionalProperties": false
+      },
+      "RoutingSyncPreviewResult": {
+        "type": "object",
+        "properties": {
+          "previews": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoutingSyncPreviewItem"
+            }
+          }
+        },
+        "required": [
+          "previews"
         ],
         "additionalProperties": false
       }

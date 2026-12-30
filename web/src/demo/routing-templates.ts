@@ -63,6 +63,21 @@ const initialTemplates: RoutingTemplate[] = [
 ]
 
 let demoTemplates: RoutingTemplate[] = structuredClone(initialTemplates)
+const demoTemplateHistory: Record<string, Schema['RoutingTemplateRevision'][]> = Object.fromEntries(
+  initialTemplates.map(t => [
+    t.id,
+    [{
+      revision_id: `rtrev_init_${t.id}`,
+      template_id: t.id,
+      saved_at: t.updated_at ?? '2026-12-29T04:00:00Z',
+      saved_by: 'admin',
+      note: '初始内置版本',
+      rule_count: t.rules.length,
+      set_count: t.rule_sets.length,
+      snapshot: structuredClone(t),
+    }],
+  ]),
+)
 const demoBindings: Record<string, NodeRoutingBinding> = {
   'de-01': { node_id: 'de-01', template_ids: ['tpl-standard', 'tpl-ai-unlock'], outbound_map: { unlock: 'warp-out' }, disabled_rule_ids: [], custom_rules: [], final_outbound: 'direct', updated_at: '2026-12-29T04:10:00Z' },
   'us-01': { node_id: 'us-01', template_ids: ['tpl-standard', 'tpl-abuse-shield'], outbound_map: {}, disabled_rule_ids: [], custom_rules: [{ id: 'us-01-c1', name: '内部监控直连', enabled: true, match_type: 'domain_suffix', values: ['internal.example'], action: 'route', outbound: 'direct' }], final_outbound: 'direct', updated_at: '2026-12-29T04:10:00Z' },
@@ -149,7 +164,75 @@ export function demoSaveRoutingTemplate(input: RoutingTemplate, nodes: Node[]): 
   } else {
     demoTemplates = [...demoTemplates, saved]
   }
+  const rev: Schema['RoutingTemplateRevision'] = {
+    revision_id: `rtrev_${Date.now()}`,
+    template_id: id,
+    saved_at: saved.updated_at ?? new Date().toISOString(),
+    saved_by: 'admin',
+    note: existing ? '编辑保存' : '新建模板',
+    rule_count: saved.rules.length,
+    set_count: saved.rule_sets.length,
+    snapshot: structuredClone(saved),
+  }
+  demoTemplateHistory[id] = [rev, ...(demoTemplateHistory[id] ?? [])].slice(0, 20)
   return { ...buildDemoRoutingOverview(nodes), saved_template: saved }
+}
+
+export function demoRoutingTemplateHistory(id: string): Schema['RoutingTemplateHistoryResult'] {
+  return { template_id: id, revisions: structuredClone(demoTemplateHistory[id] ?? []) }
+}
+
+export function demoRollbackRoutingTemplate(id: string, revisionId: string, nodes: Node[]): RoutingTemplatesOverview {
+  const list = demoTemplateHistory[id] ?? []
+  const found = list.find(r => r.revision_id === revisionId)
+  if (!found) return buildDemoRoutingOverview(nodes)
+  const restored: RoutingTemplate = { ...structuredClone(found.snapshot), id, updated_at: new Date().toISOString() }
+  demoTemplates = demoTemplates.some(t => t.id === id)
+    ? demoTemplates.map(t => (t.id === id ? restored : t))
+    : [...demoTemplates, restored]
+  demoTemplateHistory[id] = [
+    {
+      revision_id: `rtrev_rb_${Date.now()}`,
+      template_id: id,
+      saved_at: restored.updated_at!,
+      saved_by: 'admin',
+      note: `回滚至版本 ${revisionId}`,
+      rule_count: restored.rules.length,
+      set_count: restored.rule_sets.length,
+      snapshot: structuredClone(restored),
+    },
+    ...list,
+  ].slice(0, 20)
+  return { ...buildDemoRoutingOverview(nodes), restored_template: restored }
+}
+
+export function demoPreviewRoutingSync(input: Schema['RoutingSyncInput'], nodes: Node[]): Schema['RoutingSyncPreviewResult'] {
+  const overview = buildDemoRoutingOverview(nodes)
+  const targetIds = input.node_ids?.length
+    ? input.node_ids
+    : overview.node_bindings.filter(b => b.binding.template_ids.length > 0 || b.binding.custom_rules.length > 0).map(b => b.node_id)
+  const previews: Schema['RoutingSyncPreviewItem'][] = targetIds.map(nid => {
+    const view = overview.node_bindings.find(b => b.node_id === nid)
+    const node = nodes.find(n => n.id === nid)
+    const changed = view?.sync_state === 'drifted'
+    const ruleAfter = view?.compiled_rule_count ?? 0
+    const ruleBefore = changed ? Math.max(0, ruleAfter - 1) : ruleAfter
+    return {
+      node_id: nid,
+      node_name: node?.name ?? nid,
+      agent_online: node?.agent_state === 'online',
+      has_snapshot: true,
+      changed,
+      rule_count_before: ruleBefore,
+      rule_count_after: ruleAfter,
+      rule_set_count: view?.rule_set_count ?? 0,
+      added_rules: changed ? ['rule_set=geosite-openai ⇒ route→warp-out'] : [],
+      removed_rules: [],
+      current_route: { final: view?.binding.final_outbound || 'direct', rules: [] },
+      next_route: { final: view?.binding.final_outbound || 'direct', rules: [{ rule_set: ['geosite-openai'], outbound: 'warp-out' }] },
+    }
+  })
+  return { previews }
 }
 
 export function demoDeleteRoutingTemplate(id: string, nodes: Node[]): RoutingTemplatesOverview {

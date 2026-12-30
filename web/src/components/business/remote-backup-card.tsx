@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, InputNumber, Segmented, Space, Switch, Tag } from 'antd'
-import { CloudUpload, Save } from 'lucide-react'
+import { CloudDownload, CloudUpload, RefreshCw, Save, ShieldCheck } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { SettingsHeader } from '@/components/business/settings-system'
@@ -28,6 +28,26 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
   const [s3SecretKey, setS3SecretKey] = useState('')
   const [keepRemote, setKeepRemote] = useState(data.keep_remote)
   const [syncResult, setSyncResult] = useState<Schema['RemoteBackupSyncResult'] | null>(null)
+  const [pullResult, setPullResult] = useState<Schema['RemoteBackupPullResult'] | null>(null)
+
+  const canBrowseRemote = data.enabled && (data.provider === 's3' || data.provider === 'webdav')
+  const remoteListQuery = useQuery({
+    queryKey: ['remote-backup-snapshots', data.provider],
+    queryFn: ({ signal }) => api.remoteBackupSnapshots(signal),
+    enabled: canBrowseRemote,
+    retry: false,
+  })
+
+  const pullMutation = useMutation({
+    mutationFn: ({ fileName, verify }: { fileName: string; verify: boolean }) =>
+      api.pullRemoteBackupSnapshot({ file_name: fileName, verify }, crypto.randomUUID()),
+    onSuccess: async res => {
+      setPullResult(res)
+      toast.success(res.verified ? `已拉回并校验快照 ${res.snapshot}` : `已拉回快照 ${res.snapshot} 至本地目录`)
+      await client.invalidateQueries({ queryKey: ['system-health'] })
+    },
+    onError: err => toast.error(err.message),
+  })
 
   const saveMutation = useMutation({
     mutationFn: () => api.saveRemoteBackupSettings({
@@ -222,6 +242,71 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
             title={syncResult.message}
             description={`大小 ${formatBytes(String(syncResult.size_bytes))} · 目标 ${syncResult.remote_target}`}
           />
+        )}
+
+        {canBrowseRemote && (
+          <div className="space-y-2.5 rounded-lg border bg-muted/15 p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-sm font-medium text-foreground">远端快照清单与一键拉回</div>
+                <p className="text-xs text-muted-foreground">列出 {data.provider.toUpperCase()} 存储中的历史备份压缩包，可直接拉回本地备份目录并执行完整性校验。</p>
+              </div>
+              <Button
+                size="small"
+                icon={<RefreshCw size={12} />}
+                loading={remoteListQuery.isFetching}
+                onClick={() => { void remoteListQuery.refetch() }}
+              >
+                刷新远端列表
+              </Button>
+            </div>
+            {remoteListQuery.error && <Alert type="warning" showIcon title={remoteListQuery.error.message} />}
+            {pullResult && (
+              <Alert
+                type="success"
+                showIcon
+                title={`已拉回快照 ${pullResult.snapshot}${pullResult.verified ? '（已完成校验）' : ''}`}
+                description={`本地目录：${pullResult.directory} · 大小 ${formatBytes(String(pullResult.size_bytes))}`}
+              />
+            )}
+            {remoteListQuery.data && remoteListQuery.data.items.length === 0 && (
+              <p className="text-xs text-muted-foreground">{remoteListQuery.data.message || '远端目录暂无 .tar.gz 备份快照。'}</p>
+            )}
+            {remoteListQuery.data && remoteListQuery.data.items.length > 0 && (
+              <div className="divide-y divide-[var(--soft-border)] rounded-md border bg-card">
+                {remoteListQuery.data.items.map(item => (
+                  <div key={item.file_name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <code className="text-xs font-medium text-foreground">{item.name}</code>
+                      <div className="text-[11px] text-muted-foreground tabular-nums">
+                        {formatBytes(String(item.size_bytes))}{item.modified_at ? ` · ${item.modified_at}` : ''}
+                      </div>
+                    </div>
+                    <Space size={6}>
+                      <Button
+                        size="small"
+                        icon={<CloudDownload size={12} />}
+                        loading={pullMutation.isPending}
+                        onClick={() => { setPullResult(null); pullMutation.mutate({ fileName: item.file_name, verify: false }) }}
+                      >
+                        拉回本地
+                      </Button>
+                      <Button
+                        size="small"
+                        type="primary"
+                        ghost
+                        icon={<ShieldCheck size={12} />}
+                        loading={pullMutation.isPending}
+                        onClick={() => { setPullResult(null); pullMutation.mutate({ fileName: item.file_name, verify: true }) }}
+                      >
+                        拉回并校验
+                      </Button>
+                    </Space>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </section>

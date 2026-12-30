@@ -467,7 +467,7 @@ func (v Views) usersWhere(filterID string) []M {
 	directGrants := map[string][]EndpointGrant{}
 	activeEndpoints := map[string][]M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
+		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.max_online_ips,0) AS max_online_ips,COALESCE(NULLIF(m.ip_limit_action,''),'alert') AS ip_limit_action FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
 		baselines = loadUserQuotaBaselines(d, filterID)
 		for _, r := range d.Rows("SELECT * FROM grants WHERE (?='' OR user_id=?)", filterID, filterID) {
 			id := str(r["user_id"])
@@ -510,6 +510,7 @@ func (v Views) usersWhere(filterID string) []M {
 			})
 		}
 	})
+	onlineIPsByUser := ActiveUserOnlineIPs(v.Settings)
 	for _, u := range users {
 		id := str(u["id"])
 		u["archived"] = u["archived_at"] != nil
@@ -527,6 +528,10 @@ func (v Views) usersWhere(filterID string) []M {
 		if ae == nil {
 			ae = []M{}
 		}
+		ips := onlineIPsByUser[id]
+		if ips == nil {
+			ips = []string{}
+		}
 		merge(u, M{
 			"group_ids":            unique(grants[id]),
 			"direct_grants":        dg,
@@ -539,6 +544,8 @@ func (v Views) usersWhere(filterID string) []M {
 			"quota_used_bytes":     q.Used.String(),
 			"quota_used_percent":   q.UsedPercent,
 			"quota_state":          q.State,
+			"online_ip_count":      len(ips),
+			"online_ips":           ips,
 		})
 	}
 	return users

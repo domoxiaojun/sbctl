@@ -307,13 +307,23 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		}
 		uid := identifier("usr")
 		d.Exec("INSERT INTO users VALUES (?,?,?,?,?,?)", uid, req.DisplayName, req.Note, "provisioning", 1, now())
-		if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") || req.QuotaResetDay > 0 {
+		if req.MaxOnlineIPs < 0 || req.MaxOnlineIPs > 1000 {
+			fail("INVALID_REQUEST", "并发在线 IP 上限须在 0 至 1000 之间", 422)
+		}
+		ipAct := strings.ToLower(strings.TrimSpace(req.IPLimitAction))
+		if ipAct == "" {
+			ipAct = "alert"
+		}
+		if ipAct != "alert" && ipAct != "disable" {
+			fail("INVALID_REQUEST", "超限处置策略仅支持 alert 或 disable", 422)
+		}
+		if req.ExpiresAt != nil || (req.QuotaLimitBytes != "" && req.QuotaLimitBytes != "0") || req.QuotaResetDay > 0 || req.MaxOnlineIPs > 0 || ipAct != "alert" {
 			var expVal any
 			if req.ExpiresAt != nil {
 				expVal = *req.ExpiresAt
 			}
 			cycle := userQuotaCycleKey(time.Now(), req.QuotaResetDay)
-			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle) VALUES (?,0,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle", uid, expVal, req.QuotaLimitBytes, req.QuotaResetDay, cycle)
+			d.Exec("INSERT INTO user_management(user_id,version,expires_at,quota_limit_bytes,quota_reset_day,quota_reset_cycle,max_online_ips,ip_limit_action) VALUES (?,0,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET expires_at=excluded.expires_at,quota_limit_bytes=excluded.quota_limit_bytes,quota_reset_day=excluded.quota_reset_day,quota_reset_cycle=excluded.quota_reset_cycle,max_online_ips=excluded.max_online_ips,ip_limit_action=excluded.ip_limit_action", uid, expVal, req.QuotaLimitBytes, req.QuotaResetDay, cycle, req.MaxOnlineIPs, ipAct)
 		}
 		for _, g := range unique(req.GroupIDs) {
 			d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)

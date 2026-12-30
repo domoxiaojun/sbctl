@@ -9,14 +9,61 @@ import (
 )
 
 const (
-	routingTemplatesMetaKey       = "routing-templates"
-	routingNodeBindingsMetaKey    = "routing-node-bindings"
-	routingNodeAppliedMetaPrefix  = "routing-node-applied:"
-	maxRoutingTemplates           = 64
-	maxRoutingRulesPerTemplate    = 200
-	maxRoutingRuleSetsPerTemplate = 64
-	maxRoutingCustomRulesPerNode  = 100
+	routingTemplatesMetaKey        = "routing-templates"
+	routingTemplateHistoryMetaKey  = "routing-template-history"
+	routingNodeBindingsMetaKey     = "routing-node-bindings"
+	routingNodeAppliedMetaPrefix   = "routing-node-applied:"
+	maxRoutingTemplates            = 64
+	maxRoutingTemplateHistoryPerID = 20
+	maxRoutingRulesPerTemplate     = 200
+	maxRoutingRuleSetsPerTemplate  = 64
+	maxRoutingCustomRulesPerNode   = 100
 )
+
+type RoutingTemplateRevision struct {
+	RevisionID string          `json:"revision_id"`
+	TemplateID string          `json:"template_id"`
+	SavedAt    string          `json:"saved_at"`
+	SavedBy    string          `json:"saved_by"`
+	Note       string          `json:"note"`
+	RuleCount  int             `json:"rule_count"`
+	SetCount   int             `json:"rule_set_count"`
+	Snapshot   RoutingTemplate `json:"snapshot"`
+}
+
+func loadRoutingTemplateHistory(d *DB) map[string][]RoutingTemplateRevision {
+	raw := str(d.Value("SELECT value FROM meta WHERE key=?", routingTemplateHistoryMetaKey))
+	out := map[string][]RoutingTemplateRevision{}
+	if raw != "" {
+		_ = json.Unmarshal([]byte(raw), &out)
+	}
+	return out
+}
+
+func saveRoutingTemplateHistory(d *DB, hist map[string][]RoutingTemplateRevision) {
+	d.Exec("INSERT INTO meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", routingTemplateHistoryMetaKey, string(canonical(hist)))
+}
+
+func recordRoutingTemplateRevision(d *DB, tpl RoutingTemplate, actor, note string) {
+	hist := loadRoutingTemplateHistory(d)
+	list := hist[tpl.ID]
+	rev := RoutingTemplateRevision{
+		RevisionID: identifier("rtrev"),
+		TemplateID: tpl.ID,
+		SavedAt:    now(),
+		SavedBy:    actor,
+		Note:       note,
+		RuleCount:  len(tpl.Rules),
+		SetCount:   len(tpl.RuleSets),
+		Snapshot:   tpl,
+	}
+	list = append([]RoutingTemplateRevision{rev}, list...)
+	if len(list) > maxRoutingTemplateHistoryPerID {
+		list = list[:maxRoutingTemplateHistoryPerID]
+	}
+	hist[tpl.ID] = list
+	saveRoutingTemplateHistory(d, hist)
+}
 
 type RoutingRuleSet struct {
 	Tag            string `json:"tag"`
@@ -731,7 +778,7 @@ func (c *Control) RoutingTemplatesOverview() M {
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		templates := loadRoutingTemplates(d)
 		bindings := loadNodeRoutingBindings(d)
-		nodes := d.Rows("SELECT id,name,region,location,enabled,agent_state FROM nodes ORDER BY created_at DESC, id ASC")
+		nodes := d.Rows("SELECT n.id,n.name,n.region,n.location,n.enabled,COALESCE(a.state,'offline') AS agent_state,COALESCE(a.last_seen,'') AS agent_last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.created_at DESC, n.id ASC")
 		nodeViews := make([]M, 0, len(nodes))
 		driftedCount := 0
 		for _, row := range nodes {
@@ -767,7 +814,7 @@ func (c *Control) RoutingTemplatesOverview() M {
 				"region":              str(row["region"]),
 				"location":            str(row["location"]),
 				"enabled":             integer(row["enabled"]) != 0,
-				"agent_state":         str(row["agent_state"]),
+				"agent_state":         func() string { if agentOnline(str(row["agent_state"]), str(row["agent_last_seen"])) { return "online" }; return "offline" }(),
 				"binding":             b,
 				"sync_state":          syncState,
 				"compiled_rule_count": len(plan.Rules),
@@ -807,6 +854,7 @@ func (c *Control) SaveRoutingTemplate(in RoutingTemplate, actor string) M {
 			list = append(list, tpl)
 		}
 		saveRoutingTemplates(d, list)
+		recordRoutingTemplateRevision(d, tpl, actor, fmt.Sprintf("保存 %d 条规则 / %d 个规则集", len(tpl.Rules), len(tpl.RuleSets)))
 		audit(d, actor, "save_routing_template", tpl.ID, fmt.Sprintf("保存分流规则模板 %s（%d 条规则，%d 个规则集）", tpl.Name, len(tpl.Rules), len(tpl.RuleSets)))
 	})
 	out = c.RoutingTemplatesOverview()
@@ -856,26 +904,26 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 	var binding NodeRoutingBinding
 	var prev *storedRoutingNodeApplied
 	var hasNode bool
-	var agentOnline bool
+	var isAgentOnline bool
 	var baseHash string
 	var currentRoute M
 	var draft NodeDraft
 	var expectedVersion int64
 
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row := d.One("SELECT id,name,region,location,public_host,public_ipv4,public_ipv6,subscription_address_mode,agent_state,config_version FROM nodes WHERE id=?", nodeID)
+		row := d.One("SELECT n.id,n.name,n.region,n.location,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.revision,COALESCE(a.state,'offline') AS agent_state,COALESCE(a.last_seen,'') AS agent_last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id WHERE n.id=?", nodeID)
 		if row == nil {
 			return
 		}
 		hasNode = true
-		agentOnline = str(row["agent_state"]) == "online"
+		isAgentOnline = agentOnline(str(row["agent_state"]), str(row["agent_last_seen"]))
 		templates = loadRoutingTemplates(d)
 		bindings := loadNodeRoutingBindings(d)
 		binding = bindings[nodeID]
 		binding.NodeID = nodeID
 		prev = loadRoutingNodeApplied(d, nodeID)
 
-		expectedVersion = integer(row["config_version"])
+		expectedVersion = integer(row["revision"])
 		mgmt := d.One("SELECT version,draft_json FROM node_management WHERE node_id=?", nodeID)
 		if mgmt != nil {
 			if v := integer(mgmt["version"]); v > 0 {
@@ -898,13 +946,13 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 				draft.ConfigDir = "/etc/sing-box"
 			}
 		}
-		snap := d.One("SELECT base_hash,sections_json FROM node_config_snapshots WHERE node_id=?", nodeID)
+		snap := d.One("SELECT semantic_hash,config_ciphertext FROM node_config_snapshots WHERE node_id=?", nodeID)
 		if snap != nil {
-			baseHash = str(snap["base_hash"])
-			var sections map[string]M
-			_ = json.Unmarshal([]byte(str(snap["sections_json"])), &sections)
-			if sections != nil && sections["route"] != nil {
-				currentRoute = sections["route"]
+			baseHash = str(snap["semantic_hash"])
+			if rawCipher := str(snap["config_ciphertext"]); rawCipher != "" {
+				if cfg := mapping(c.Vault.Decrypt(rawCipher)); cfg != nil && cfg["route"] != nil {
+					currentRoute = mapping(cfg["route"])
+				}
 			}
 		}
 	})
@@ -912,7 +960,7 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 	if !hasNode {
 		return M{"node_id": nodeID, "status": "failed", "message": "节点不存在"}
 	}
-	if !agentOnline {
+	if !isAgentOnline {
 		return M{"node_id": nodeID, "status": "skipped", "message": "节点 Agent 离线，已保存绑定配置，上线后可一键同步"}
 	}
 	if baseHash == "" {
@@ -1059,4 +1107,183 @@ func (c *Control) SyncRoutingTemplates(in RoutingSyncInput, actor string) M {
 	out := c.RoutingTemplatesOverview()
 	out["sync_results"] = results
 	return out
+}
+
+func (c *Control) RoutingTemplateHistory(templateID string) M {
+	templateID = strings.TrimSpace(templateID)
+	if templateID == "" {
+		fail("INVALID_REQUEST", "模板 ID 不能为空", 422)
+	}
+	var revisions []RoutingTemplateRevision
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		revisions = loadRoutingTemplateHistory(d)[templateID]
+	})
+	if revisions == nil {
+		revisions = []RoutingTemplateRevision{}
+	}
+	return M{"template_id": templateID, "revisions": revisions}
+}
+
+func (c *Control) RollbackRoutingTemplate(templateID, revisionID, actor string) M {
+	templateID = strings.TrimSpace(templateID)
+	revisionID = strings.TrimSpace(revisionID)
+	if templateID == "" || revisionID == "" {
+		fail("INVALID_REQUEST", "模板 ID 与版本号不能为空", 422)
+	}
+	var restored RoutingTemplate
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		hist := loadRoutingTemplateHistory(d)
+		var target *RoutingTemplateRevision
+		for i := range hist[templateID] {
+			if hist[templateID][i].RevisionID == revisionID {
+				target = &hist[templateID][i]
+				break
+			}
+		}
+		if target == nil {
+			fail("NOT_FOUND", "未找到该模板的历史版本", 404)
+		}
+		restored = normalizeRoutingTemplate(target.Snapshot)
+		restored.ID = templateID
+		restored.UpdatedAt = now()
+		list := loadRoutingTemplates(d)
+		replaced := false
+		for i := range list {
+			if list[i].ID == templateID {
+				restored.Builtin = list[i].Builtin
+				list[i] = restored
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			list = append(list, restored)
+		}
+		saveRoutingTemplates(d, list)
+		recordRoutingTemplateRevision(d, restored, actor, "回滚至版本 "+revisionID)
+		audit(d, actor, "rollback_routing_template", templateID, "将分流模板 "+templateID+" 回滚至版本 "+revisionID)
+	})
+	out := c.RoutingTemplatesOverview()
+	out["restored_template"] = restored
+	return out
+}
+
+func (c *Control) PreviewRoutingSync(in RoutingSyncInput) M {
+	targetIDs := make([]string, 0, len(in.NodeIDs))
+	if len(in.NodeIDs) > 0 {
+		seen := map[string]bool{}
+		for _, id := range in.NodeIDs {
+			id = strings.TrimSpace(id)
+			if id != "" && !seen[id] {
+				seen[id] = true
+				targetIDs = append(targetIDs, id)
+			}
+		}
+	}
+	previews := make([]M, 0)
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		templates := loadRoutingTemplates(d)
+		bindings := loadNodeRoutingBindings(d)
+		rows := d.Rows("SELECT n.id,n.name,COALESCE(a.state,'offline') AS agent_state,COALESCE(a.last_seen,'') AS agent_last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.name ASC")
+		if len(targetIDs) == 0 {
+			for _, r := range rows {
+				nid := str(r["id"])
+				b := bindings[nid]
+				if len(b.TemplateIDs) > 0 || len(b.CustomRules) > 0 {
+					targetIDs = append(targetIDs, nid)
+				}
+			}
+		}
+		nodeMeta := map[string]M{}
+		for _, r := range rows {
+			nodeMeta[str(r["id"])] = r
+		}
+		for _, nid := range targetIDs {
+			meta := nodeMeta[nid]
+			if meta == nil {
+				continue
+			}
+			b := bindings[nid]
+			b.NodeID = nid
+			prev := loadRoutingNodeApplied(d, nid)
+			var currentRoute M
+			hasSnap := false
+			if snap := d.One("SELECT semantic_hash,config_ciphertext FROM node_config_snapshots WHERE node_id=?", nid); snap != nil && str(snap["semantic_hash"]) != "" {
+				hasSnap = true
+				if rawCipher := str(snap["config_ciphertext"]); rawCipher != "" {
+					if cfg := mapping(c.Vault.Decrypt(rawCipher)); cfg != nil && cfg["route"] != nil {
+						currentRoute = mapping(cfg["route"])
+					}
+				}
+			}
+			plan := compileNodeRoutingPlan(templates, b)
+			nextRoute, _, _ := mergeCompiledRoutingIntoRoute(currentRoute, prev, plan)
+
+			curRules := array(currentRoute["rules"])
+			nextRules := array(nextRoute["rules"])
+			curSet := map[string]bool{}
+			for _, r := range curRules {
+				curSet[string(canonical(r))] = true
+			}
+			nextSet := map[string]bool{}
+			added := make([]string, 0)
+			for _, r := range nextRules {
+				sig := string(canonical(r))
+				nextSet[sig] = true
+				if !curSet[sig] {
+					added = append(added, summarizeRouteRule(mapping(r)))
+				}
+			}
+			removed := make([]string, 0)
+			for _, r := range curRules {
+				sig := string(canonical(r))
+				if !nextSet[sig] {
+					removed = append(removed, summarizeRouteRule(mapping(r)))
+				}
+			}
+			changed := string(canonical(currentRoute)) != string(canonical(nextRoute))
+			previews = append(previews, M{
+				"node_id":           nid,
+				"node_name":         str(meta["name"]),
+				"agent_online":      agentOnline(str(meta["agent_state"]), str(meta["agent_last_seen"])),
+				"has_snapshot":      hasSnap,
+				"changed":           changed,
+				"rule_count_before": len(curRules),
+				"rule_count_after":  len(nextRules),
+				"rule_set_count":    len(array(nextRoute["rule_set"])),
+				"added_rules":       added,
+				"removed_rules":     removed,
+				"current_route":     currentRoute,
+				"next_route":        nextRoute,
+			})
+		}
+	})
+	return M{"previews": previews}
+}
+
+func summarizeRouteRule(r M) string {
+	if r == nil {
+		return "{}"
+	}
+	parts := []string{}
+	for _, k := range []string{"domain", "domain_suffix", "domain_keyword", "ip_cidr", "rule_set", "port", "protocol", "inbound"} {
+		if vals := stringListField(r[k]); len(vals) > 0 {
+			label := strings.Join(vals, ",")
+			if len(label) > 48 {
+				label = label[:45] + "..."
+			}
+			parts = append(parts, k+"="+label)
+		}
+	}
+	if r["ip_is_private"] != nil && boolean(r["ip_is_private"]) {
+		parts = append(parts, "ip_is_private=true")
+	}
+	act := str(r["action"])
+	if act == "" {
+		act = "route→" + str(r["outbound"])
+	}
+	if len(parts) == 0 {
+		return act
+	}
+	return strings.Join(parts, " & ") + " ⇒ " + act
 }

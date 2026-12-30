@@ -3,7 +3,16 @@ import { demoPublications, recordDemoPublication } from './subscription-publicat
 import { fixtures } from './fixtures'
 import { demoGeoLookup, demoHostInterface, demoManagedUserTraffic, demoTraffic, demoTrafficConnections, demoTrafficLive, demoTrafficMinutes } from './traffic'
 import { createNodeManagementDemo } from './node-management'
-import { buildDemoRoutingOverview, demoDeleteRoutingTemplate, demoSaveRoutingTemplate, demoSyncRoutingTemplates, demoUpdateNodeRoutingBinding } from './routing-templates'
+import {
+  buildDemoRoutingOverview,
+  demoDeleteRoutingTemplate,
+  demoPreviewRoutingSync,
+  demoRollbackRoutingTemplate,
+  demoRoutingTemplateHistory,
+  demoSaveRoutingTemplate,
+  demoSyncRoutingTemplates,
+  demoUpdateNodeRoutingBinding,
+} from './routing-templates'
 import { buildDemoUserConnectionsAudit, buildDemoUserTrafficDetail } from './user-traffic'
 
 type DemoNotificationState = {
@@ -395,8 +404,8 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
   for (const user of state.users) if (!state.publications?.[user.id]) recordPublication(user)
   state.security ??= { password: 'demo-password-1234', totpEnabled: false, recoveryCodes: [], updatedAt: null, otherSessions: 1 }
   state.backups ??= [
-    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.28.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
-    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.28.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
+    { name: 'sbctl-20261206T030000Z-0002', path: '/data/backups/sbctl-20261206T030000Z-0002', created_at: new Date(now() - 86400_000).toISOString(), version: '0.29.0', incomplete: false, audit_sequence: 42, size_bytes: 2_480_128 },
+    { name: 'sbctl-20261205T030000Z-0001', path: '/data/backups/sbctl-20261205T030000Z-0001', created_at: new Date(now() - 2 * 86400_000).toISOString(), version: '0.29.0', incomplete: false, audit_sequence: 35, size_bytes: 2_310_400 },
   ]
   state.backupPolicy ??= { interval_hours: 0, keep_count: 14, last_auto_backup_at: null, next_auto_backup_at: null }
   state.upgradePolicy ??= { enabled: false, check_interval_hours: 24, auto_verify_backup: true, last_upgrade_at: null }
@@ -575,7 +584,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const backups = state.backups ?? []
       const backupTotalBytes = backups.reduce((sum, item) => sum + (item.size_bytes ?? 0), 0)
       const result: Schema['SystemHealth'] = {
-        version: '0.28.0',
+        version: '0.29.0',
         sqlite: '3.49.1',
         journal: 'wal',
         uptime_seconds: 86_420,
@@ -613,13 +622,13 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     }
     if (p === '/system/releases' && method === 'GET') {
       const result: Schema['SystemReleaseStatus'] = {
-        current_version: '0.28.0',
-        latest_version: '0.28.0',
+        current_version: '0.29.0',
+        latest_version: '0.29.0',
         update_available: false,
         release_url: 'https://github.com/domoxiaojun/sbctl/releases/tag/v0.28.0',
         published_at: new Date(now() - 7200_000).toISOString(),
         controller_image: 'ghcr.io/domoxiaojun/sbctl@sha256:f538a72fe583ffad7278891f750de1d9d4ef86eca12dada7d6af1a0fbae9148d',
-        agent_image: 'ghcr.io/domoxiaojun/sing-box@sha256:a26a49de1e36555581440bafc8be501520128fbefdc68156b3f0ca752ff2bf4c',
+        agent_image: 'ghcr.io/domoxiaojun/sing-box@sha256:988128627075107b5f374e474e4114cba3f1b51627e78162ff3496acecb50d95',
         checked_at: new Date(now()).toISOString(),
         source: url.searchParams.get('refresh') === '1' ? 'github' : 'cached',
         updater_configured: true,
@@ -642,7 +651,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
     if (p === '/system/upgrade' && method === 'POST') {
       const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
       const snapName = `sbctl-${ts}-9999`
-      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.28.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
+      const snap: Schema['SystemBackupItem'] = { name: snapName, path: `/data/backups/${snapName}`, created_at: new Date(now()).toISOString(), version: '0.29.0', incomplete: false, audit_sequence: 50, size_bytes: 2_621_440 }
       state.backups = [snap, ...(state.backups ?? [])]
       const targetImage = body?.target_image || 'ghcr.io/domoxiaojun/sbctl@sha256:525b3d59a8b4d4ef03cd2c1db687da3fd15999de5fb69511519ae8c7cad0037f'
       const targetVersion = body?.target_version || '0.22.0'
@@ -801,7 +810,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       if (!target || body?.create_fresh) {
         const ts = new Date(now()).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z')
         const name = `sbctl-${ts}-${String((state.backups?.length ?? 0) + 1).padStart(4, '0')}`
-        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.28.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+        target = { name, path: `/data/backups/${name}`, created_at: new Date(now()).toISOString(), version: '0.29.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
         state.backups = [target, ...(state.backups ?? [])].slice(0, keep)
         created_new = true
       }
@@ -1032,6 +1041,33 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result }; save(); return json(result)
     }
+    if (p === '/system/backup/remote/snapshots' && method === 'GET') {
+      const r = state.remoteBackup!
+      if (!r.enabled || (r.provider !== 's3' && r.provider !== 'webdav')) {
+        return json({ provider: r.provider, enabled: r.enabled, items: [], message: '仅 S3 与 WebDAV 远端备份支持在线浏览快照清单' } satisfies Schema['RemoteBackupSnapshotList'])
+      }
+      const items: Schema['RemoteBackupSnapshotItem'][] = (state.backups ?? []).slice(0, 5).map(b => ({
+        name: b.name,
+        file_name: `${b.name}.tar.gz`,
+        size_bytes: b.size_bytes ?? 2_480_128,
+        modified_at: b.created_at,
+      }))
+      return json({ provider: r.provider, enabled: true, items } satisfies Schema['RemoteBackupSnapshotList'])
+    }
+    if (p === '/system/backup/remote/pull' && method === 'POST') {
+      const r = state.remoteBackup!
+      const fileName = String(body?.file_name ?? '').trim()
+      const snapName = fileName.replace(/\.tar\.gz$/, '')
+      if (!snapName) return fail('INVALID_REQUEST', '远端快照文件名无效', 422)
+      return json({
+        pulled: true,
+        provider: r.provider || 's3',
+        snapshot: snapName,
+        directory: `/var/lib/sbctl/backups/${snapName}`,
+        size_bytes: 2_480_128,
+        verified: Boolean(body?.verify),
+      } satisfies Schema['RemoteBackupPullResult'])
+    }
     if (p === '/settings/failover' && method === 'GET') {
       syncDemoFailoverFlags()
       return json(failoverPolicyView())
@@ -1147,9 +1183,20 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const id = decodeURIComponent(p.split('/')[3])
       return json(demoDeleteRoutingTemplate(id, state.nodes))
     }
+    if (method === 'GET' && /^\/routing\/templates\/[^/]+\/history$/.test(p)) {
+      const id = decodeURIComponent(p.split('/')[3])
+      return json(demoRoutingTemplateHistory(id))
+    }
+    if (method === 'POST' && /^\/routing\/templates\/[^/]+\/rollback$/.test(p)) {
+      const id = decodeURIComponent(p.split('/')[3])
+      return json(demoRollbackRoutingTemplate(id, String(body?.revision_id ?? ''), state.nodes))
+    }
     if (method === 'POST' && /^\/nodes\/[^/]+\/routing-binding$/.test(p)) {
       const nodeId = decodeURIComponent(p.split('/')[2])
       return json(demoUpdateNodeRoutingBinding(nodeId, body as unknown as Schema['NodeRoutingBindingInput'], state.nodes))
+    }
+    if (p === '/routing/preview' && method === 'POST') {
+      return json(demoPreviewRoutingSync((body ?? {}) as unknown as Schema['RoutingSyncInput'], state.nodes))
     }
     if (p === '/routing/sync' && method === 'POST') {
       return json(demoSyncRoutingTemplates((body ?? {}) as unknown as Schema['RoutingSyncInput'], state.nodes))
@@ -1294,7 +1341,20 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
           uptime_sec: 86400 * 14 + idx * 60,
         }
       })
-      return json({ node_id: nodeId, supported: true, available: true, message: '', latest: history[history.length - 1], history } satisfies Schema['NodeHostMetricsResult'])
+      const acme_status: Schema['NodeACMECertificateStatus'][] = [
+        {
+          inbound_tag: 'anytls-443',
+          domains: [`${nodeId}.example.com`],
+          data_directory: '/var/lib/sing-box/acme',
+          status: 'valid',
+          subject: `${nodeId}.example.com`,
+          issuer: "Let's Encrypt E6",
+          not_before: new Date(tNow - 24 * 86400_000).toISOString(),
+          not_after: new Date(tNow + 66 * 86400_000).toISOString(),
+          days_left: 66,
+        },
+      ]
+      return json({ node_id: nodeId, supported: true, available: true, message: '', latest: history[history.length - 1], history, acme_status } satisfies Schema['NodeHostMetricsResult'])
     }
     if (method === 'POST' && /^\/nodes\/[^/]+\/config\/history\/\d+\/rollback$/.test(p)) {
       const parts = p.split('/')
@@ -1371,7 +1431,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
       const name = `sbctl-${ts}-${String(state.backups?.length ?? 1).padStart(4, '0')}`
       const dir = `/data/backups/${name}`
       const keep = state.backupPolicy?.keep_count ?? 14
-      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.28.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
+      const item: Schema['SystemBackupItem'] = { name, path: dir, created_at: new Date(now()).toISOString(), version: '0.29.0', incomplete: false, audit_sequence: 42 + (state.backups?.length ?? 0), size_bytes: 2_621_440 }
       state.backups = [item, ...(state.backups ?? [])].slice(0, keep)
       const result: Schema['SystemBackupResult'] = { directory: dir, created_at: item.created_at, backups: state.backups }
       state.managementRequests ??= {}; state.managementRequests[key!] = { signature, result, status: 201 }; save(); return json(result, 201)
@@ -1650,7 +1710,7 @@ export function createDemoService(storage?: Pick<Storage, 'getItem' | 'setItem'>
           appendAudit(u.id, 'enable_user', reasonText)
           return opId
         }
-        if(p.endsWith('/metadata')){if(user.metadata_version!==body.version)return fail('STALE_REVISION','用户资料已变化，请重新打开编辑',409);user.display_name=body.display_name.trim();user.note=body.note;user.expires_at=body.expires_at||null;user.quota_limit_bytes=body.quota_limit_bytes||'0';if(typeof body.quota_reset_day==='number')user.quota_reset_day=body.quota_reset_day;recomputeUserQuota(user);user.metadata_version++;const res:Schema['UserMetadataSaveResult']={saved:true,version:user.metadata_version};if(body.auto_reenable && user.status==='disabled'){const opId=tryAutoReenableDemoUser(user,'更新有效期或配额后自动重新启用');if(opId){res.reenabled=true;res.operation_id=opId}else{res.reenabled=false}}result=res;appendAudit(user.id,'edit_user','编辑用户名称、备注与配额有效期')}
+        if(p.endsWith('/metadata')){if(user.metadata_version!==body.version)return fail('STALE_REVISION','用户资料已变化，请重新打开编辑',409);user.display_name=body.display_name.trim();user.note=body.note;user.expires_at=body.expires_at||null;user.quota_limit_bytes=body.quota_limit_bytes||'0';if(typeof body.quota_reset_day==='number')user.quota_reset_day=body.quota_reset_day;if(typeof body.max_online_ips==='number')user.max_online_ips=body.max_online_ips;if(typeof body.ip_limit_action==='string')user.ip_limit_action=body.ip_limit_action as 'alert'|'disable';recomputeUserQuota(user);user.metadata_version++;const res:Schema['UserMetadataSaveResult']={saved:true,version:user.metadata_version};if(body.auto_reenable && user.status==='disabled'){const opId=tryAutoReenableDemoUser(user,'更新有效期或配额后自动重新启用');if(opId){res.reenabled=true;res.operation_id=opId}else{res.reenabled=false}}result=res;appendAudit(user.id,'edit_user','编辑用户名称、备注与配额有效期')}
         else if(p.endsWith('/quota-reset')){if(user.metadata_version!==body?.version)return fail('STALE_REVISION','用户资料已变化，请重新打开操作',409);if(!body?.reason?.trim())return fail('INVALID_REQUEST','请填写重置原因。',422);user.quota_upload_bytes='0';user.quota_download_bytes='0';recomputeUserQuota(user);user.metadata_version++;const res:Schema['QuotaResetResult']={saved:true,version:user.metadata_version,quota_used_bytes:'0'};if(body.auto_reenable && user.status==='disabled'){const opId=tryAutoReenableDemoUser(user,'重置已用流量后自动重新启用');if(opId){res.reenabled=true;res.operation_id=opId}else{res.reenabled=false}}result=res;appendAudit(user.id,'reset_user_quota',body.reason.trim())}
         else {if(user.revision!==body.revision || user.subscription_generation!==body.generation)return fail('STALE_REVISION','订阅已变化，请刷新',409);if(user.status!=='active' || user.subscription_state!=='published')return fail('NOT_READY','订阅未发布或用户已禁用',409);user.subscription_generation++;state.linkRevisions??={};state.linkRevisions[user.id]=(state.linkRevisions[user.id]??user.revision)+1;result={saved:true,generation:user.subscription_generation};appendAudit(user.id,'reset_subscription',body.reason);recordPublication(user)}
       }

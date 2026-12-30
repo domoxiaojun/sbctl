@@ -69,6 +69,11 @@ function UserLimit({ user, evaluatedAt }: { user: User; evaluatedAt: number }) {
     {user.quota_state === 'exceeded' && <div className="text-destructive">配额已用完</div>}
     {user.quota_state === 'warning' && <div className="text-warning">接近配额上限</div>}
     {(user.quota_reset_day ?? 0) > 0 && <div className="text-muted-foreground">每月 {user.quota_reset_day} 日重置</div>}
+    {((user.max_online_ips ?? 0) > 0 || (user.online_ip_count ?? 0) > 0) && (
+      <div className={(user.max_online_ips ?? 0) > 0 && (user.online_ip_count ?? 0) > (user.max_online_ips ?? 0) ? 'text-destructive tabular-nums' : 'text-muted-foreground tabular-nums'}>
+        在线 IP {user.online_ip_count ?? 0}{(user.max_online_ips ?? 0) > 0 ? ` / ${user.max_online_ips}` : ''}
+      </div>
+    )}
     <div className={expired ? 'text-destructive' : 'text-muted-foreground'}>
       {expires ? (expired ? '已到期 ' : '到期 ') + formatTime(expires) : '永久有效'}
     </div>
@@ -299,6 +304,17 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
           <KeyValue label="自动重置">{(user.quota_reset_day ?? 0) > 0
             ? <Tag color="blue" className="!m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag>
             : <span className="text-muted-foreground">未开启</span>}</KeyValue>
+          <KeyValue label="并发在线 IP">
+            <span className="tabular-nums">
+              当前 {user.online_ip_count ?? 0} 个
+              {(user.max_online_ips ?? 0) > 0
+                ? ` / 上限 ${user.max_online_ips}（超限${user.ip_limit_action === 'disable' ? '自动停用' : '触发告警'}）`
+                : ' · 不限制'}
+            </span>
+            {user.online_ips && user.online_ips.length > 0 && (
+              <span className="block text-xs font-mono text-muted-foreground">{user.online_ips.slice(0, 6).join(', ')}{user.online_ips.length > 6 ? ` 等 ${user.online_ips.length} 个` : ''}</span>
+            )}
+          </KeyValue>
           <KeyValue label="已用流量">{usageKnown ? <>
             <span className="tabular-nums">{formatBytes(user.quota_used_bytes)}</span>
             <span className="block text-xs text-muted-foreground">上传 {formatBytes(user.quota_upload_bytes)} · 下载 {formatBytes(user.quota_download_bytes)}</span>

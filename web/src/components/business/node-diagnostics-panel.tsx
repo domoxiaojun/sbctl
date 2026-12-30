@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Input as AntInput, Progress, Select, Space, Switch, Tag } from 'antd'
-import { Check, Copy, Cpu, HardDrive, MemoryStick, RefreshCw, ScrollText, Terminal } from 'lucide-react'
+import { Check, Copy, Cpu, HardDrive, MemoryStick, RefreshCw, ScrollText, ShieldCheck, Terminal } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
@@ -163,6 +163,35 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
                 <span>占用 {fdPct}%</span>
                 <span>运行 {formatUptime(latest.uptime_sec)}</span>
               </div>
+            </div>
+          </div>
+        )}
+        {metrics?.acme_status && metrics.acme_status.length > 0 && (
+          <div className="space-y-2.5 border-t border-[var(--soft-border)] pt-4">
+            <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+              <ShieldCheck size={14} className="text-primary" />
+              <span>节点原生 ACME 自动证书状态</span>
+            </div>
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              {metrics.acme_status.map(cert => {
+                const color = cert.status === 'valid' ? 'success' : cert.status === 'expiring' ? 'warning' : cert.status === 'expired' ? 'error' : 'processing'
+                const label = cert.status === 'valid' ? '有效' : cert.status === 'expiring' ? '即将过期' : cert.status === 'expired' ? '已过期' : '签发中'
+                return (
+                  <div key={cert.inbound_tag} className="rounded-lg border bg-muted/15 px-3.5 py-2.5 text-xs space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-medium text-foreground truncate">{cert.domains.join(', ') || cert.inbound_tag}</span>
+                      <Tag color={color} className="!m-0 shrink-0">{label}</Tag>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                      <span>入站 {cert.inbound_tag}{cert.issuer ? ` · ${cert.issuer}` : ''}</span>
+                      {typeof cert.days_left === 'number' && cert.not_after && (
+                        <span className="tabular-nums">剩余 {cert.days_left} 天</span>
+                      )}
+                    </div>
+                    {cert.error && <div className="text-[11px] text-destructive">{cert.error}</div>}
+                  </div>
+                )
+              })}
             </div>
           </div>
         )}

@@ -466,6 +466,15 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		}
 		jsonResponse(w, 200, c.SyncRemoteBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
+	auth("GET /api/v1/system/backup/remote/snapshots", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.ListRemoteBackupSnapshots())
+	})
+	auth("POST /api/v1/system/backup/remote/pull", func(w http.ResponseWriter, r *http.Request, a M) {
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
+		var input RemoteBackupPullInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.PullRemoteBackupSnapshot(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
 	auth("POST /api/v1/system/backup/policy", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input BackupPolicyInput
 		decode(requestBody(w, r), &input)
@@ -584,10 +593,25 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 	auth("POST /api/v1/routing/templates/{id}/delete", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.DeleteRoutingTemplate(r.PathValue("id"), str(a["admin_id"])))
 	})
+	auth("GET /api/v1/routing/templates/{id}/history", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.RoutingTemplateHistory(r.PathValue("id")))
+	})
+	auth("POST /api/v1/routing/templates/{id}/rollback", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input struct {
+			RevisionID string `json:"revision_id"`
+		}
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.RollbackRoutingTemplate(r.PathValue("id"), input.RevisionID, str(a["admin_id"])))
+	})
 	auth("POST /api/v1/nodes/{id}/routing-binding", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input NodeRoutingBindingInput
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 200, c.UpdateNodeRoutingBinding(r.PathValue("id"), input, str(a["admin_id"])))
+	})
+	auth("POST /api/v1/routing/preview", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input RoutingSyncInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.PreviewRoutingSync(input))
 	})
 	auth("POST /api/v1/routing/sync", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input RoutingSyncInput

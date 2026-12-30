@@ -273,7 +273,7 @@ function ConsoleLayout(account: AccountProps) {
               selectedKeys: [locale],
               items: LOCALE_OPTIONS.map(opt => ({
                 key: opt.value,
-                label: opt.label,
+                label: <span data-no-i18n="">{opt.label}</span>,
                 onClick: () => setLocale(opt.value),
               })),
             }}

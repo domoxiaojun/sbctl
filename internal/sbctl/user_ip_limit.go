@@ -1,0 +1,144 @@
+package sbctl
+
+import (
+	"fmt"
+	"html"
+	"sort"
+	"strings"
+	"time"
+)
+
+func isSnapshotFresh(sampledAt string, staleSeconds int) bool {
+	if strings.TrimSpace(sampledAt) == "" {
+		return false
+	}
+	if staleSeconds <= 0 {
+		staleSeconds = 90
+	}
+	ok := false
+	_ = Attempt(func() {
+		ok = time.Since(stamp(sampledAt)) <= time.Duration(staleSeconds)*time.Second
+	})
+	return ok
+}
+
+func normalizeIPLimitAction(action string) string {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case "", "alert":
+		return "alert"
+	case "disable":
+		return "disable"
+	default:
+		fail("INVALID_REQUEST", "超限动作仅支持 alert 或 disable", 422)
+		return "alert"
+	}
+}
+
+// ActiveUserOnlineIPs aggregates deduplicated live source IPs per user_id across
+// all fresh active connections in traffic.db.
+func ActiveUserOnlineIPs(s Settings) map[string][]string {
+	out := map[string][]string{}
+	if !exists(s.TrafficDB) {
+		return out
+	}
+	perUser := map[string]map[string]struct{}{}
+	_ = Attempt(func() {
+		transaction(s.TrafficDB, false, func(d *DB) {
+			rows := d.Rows("SELECT user_id,source_ip,source,observed_at FROM connections WHERE closed_at='' AND user_id<>''")
+			for _, r := range rows {
+				if !isSnapshotFresh(str(r["observed_at"]), s.StaleSeconds) {
+					continue
+				}
+				uid := strings.TrimSpace(str(r["user_id"]))
+				if !strings.HasPrefix(uid, "usr_") {
+					continue
+				}
+				srcIP := strings.TrimSpace(str(r["source_ip"]))
+				if srcIP == "" {
+					srcIP = observedSourceIP(str(r["source"]))
+				}
+				if srcIP == "" {
+					continue
+				}
+				set := perUser[uid]
+				if set == nil {
+					set = map[string]struct{}{}
+					perUser[uid] = set
+				}
+				set[srcIP] = struct{}{}
+			}
+		})
+	})
+	for uid, set := range perUser {
+		ips := make([]string, 0, len(set))
+		for ip := range set {
+			ips = append(ips, ip)
+		}
+		sort.Strings(ips)
+		out[uid] = ips
+	}
+	return out
+}
+
+// reconcileUserOnlineIPLimits evaluates configured max_online_ips limits against
+// real-time active connections across the fleet, emitting alerts and optionally
+// disabling accounts that exceed their concurrent IP threshold.
+func reconcileUserOnlineIPLimits(c *Control) {
+	if c == nil {
+		return
+	}
+	onlineMap := ActiveUserOnlineIPs(c.Settings)
+	type breach struct {
+		uid      string
+		name     string
+		revision int64
+		limit    int
+		action   string
+		ips      []string
+	}
+	var breaches []breach
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		rows := d.Rows(`SELECT u.id,u.display_name,u.status,u.revision,COALESCE(m.max_online_ips,0) AS max_online_ips,COALESCE(NULLIF(m.ip_limit_action,''),'alert') AS ip_limit_action
+			FROM users u JOIN user_management m ON m.user_id=u.id WHERE m.archived_at IS NULL`)
+		for _, r := range rows {
+			uid := str(r["id"])
+			limit := int(integer(r["max_online_ips"]))
+			key := "user-ip-limit:" + uid
+			if limit <= 0 || str(r["status"]) != "active" {
+				resolveAlert(d, key)
+				continue
+			}
+			ips := onlineMap[uid]
+			if len(ips) <= limit {
+				resolveAlert(d, key)
+				continue
+			}
+			name := str(r["display_name"])
+			if name == "" {
+				name = uid
+			}
+			act := normalizeIPLimitAction(str(r["ip_limit_action"]))
+			desc := fmt.Sprintf("用户 %s 当前同时在线 %d 个不同来源 IP（上限 %d）：%s", name, len(ips), limit, strings.Join(ips, ", "))
+			severity := "warning"
+			if act == "disable" {
+				severity = "high"
+			}
+			alert(d, key, fmt.Sprintf("用户 %s 并发在线 IP 超限", name), desc, severity, "")
+			breaches = append(breaches, breach{uid: uid, name: name, revision: integer(r["revision"]), limit: limit, action: act, ips: ips})
+		}
+	})
+	for _, b := range breaches {
+		if b.action == "disable" {
+			rev := b.revision
+			_ = Attempt(func() {
+				c.DisableUser("system-ip-limit", "ip-limit-"+b.uid+"-"+now()[:13], b.uid, DisableUser{
+					Revision: &rev,
+					Reason:   fmt.Sprintf("并发在线 IP 达到 %d（上限 %d），自动停用", len(b.ips), b.limit),
+				})
+			})
+			plain := fmt.Sprintf("用户 %s 并发在线 IP 达到 %d（上限 %d），已自动停用并吊销订阅", b.name, len(b.ips), b.limit)
+			htmlMsg := fmt.Sprintf("• 用户：<b>%s</b>\n• 在线 IP：%d / 上限 %d (<code>%s</code>)\n• 处置：已自动停用并吊销", html.EscapeString(b.name), len(b.ips), b.limit, html.EscapeString(strings.Join(b.ips, ", ")))
+			c.notifyOpsEventAsync("alerts", "🚨 用户并发 IP 超限已自动停用", htmlMsg, plain)
+		}
+	}
+}

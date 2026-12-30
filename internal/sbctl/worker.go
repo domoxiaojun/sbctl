@@ -1285,6 +1285,9 @@ func (w *Worker) checkNodeResourceAndRenewalAlerts() {
 			reconcileNodeRenewalAlertsTx(d, time.Now())
 		})
 	})
+	_ = Attempt(func() {
+		reconcileUserOnlineIPLimits(w.Control)
+	})
 }
 
 func (w *Worker) pruneControlHistory() {

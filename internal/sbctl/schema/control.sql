@@ -117,7 +117,8 @@ CREATE TABLE IF NOT EXISTS node_jobs (
 CREATE TABLE IF NOT EXISTS user_management (
  user_id TEXT PRIMARY KEY REFERENCES users(id), version INTEGER NOT NULL DEFAULT 0, archived_at TEXT,
  expires_at TEXT, quota_limit_bytes TEXT NOT NULL DEFAULT '0',
- quota_reset_day INTEGER NOT NULL DEFAULT 0, quota_reset_cycle TEXT NOT NULL DEFAULT ''
+ quota_reset_day INTEGER NOT NULL DEFAULT 0, quota_reset_cycle TEXT NOT NULL DEFAULT '',
+ max_online_ips INTEGER NOT NULL DEFAULT 0, ip_limit_action TEXT NOT NULL DEFAULT 'alert'
 );
 CREATE TABLE IF NOT EXISTS user_quota_baselines (
  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,

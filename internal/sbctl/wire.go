@@ -390,6 +390,8 @@ type CreateUser struct {
 	ExpiresAt       *string         `json:"expires_at,omitempty"`
 	QuotaLimitBytes string          `json:"quota_limit_bytes,omitempty"`
 	QuotaResetDay   int             `json:"quota_reset_day,omitempty"`
+	MaxOnlineIPs    int             `json:"max_online_ips,omitempty"`
+	IPLimitAction   string          `json:"ip_limit_action,omitempty"`
 }
 
 func (c *CreateUser) Validate() {
