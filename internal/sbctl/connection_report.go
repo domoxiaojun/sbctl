@@ -194,6 +194,15 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 			fail("INVALID_REQUEST", "IP 地址族参数无效", 422)
 		}
 	}
+	if val := strings.TrimSpace(q.Get("exclude_direct")); val != "" {
+		switch strings.ToLower(val) {
+		case "1", "true":
+			f.conditions += " AND LOWER(COALESCE(inbound_type,''))<>'direct'"
+		case "0", "false":
+		default:
+			fail("INVALID_REQUEST", "排除 L4 转发参数无效", 422)
+		}
+	}
 	if val := strings.ToUpper(strings.TrimSpace(q.Get("source_country"))); val != "" {
 		if !match(`^[A-Z][A-Z0-9_-]{1,23}$`, val) {
 			fail("INVALID_REQUEST", "来源国家/地区代码无效", 422)

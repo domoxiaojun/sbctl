@@ -312,11 +312,12 @@ export const api = {
   subscriptionPublications: (id: string, revision?: number, signal?: AbortSignal) => request<Schema['SubscriptionPublications']>(`/users/${encodeURIComponent(id)}/subscription/publications${query({ revision })}`, 'GET', undefined, undefined, signal),
   subscriptionLink: (id: string, key: string) => request<Schema['SubscriptionLink']>(`/users/${encodeURIComponent(id)}/subscription-link`, 'POST', undefined, key),
   previewSubscription: (id: string, body: Schema['SubscriptionPreviewInput'], key: string) => request<Schema['SubscriptionPreview']>(`/users/${encodeURIComponent(id)}/subscription-preview`, 'POST', body, key),
-  userTraffic: (id: string, params: { granularity?: 'day' | 'hour'; days?: number; node?: string }, signal?: AbortSignal) => {
+  userTraffic: (id: string, params: { granularity?: 'day' | 'hour'; days?: number; node?: string; exclude_direct?: boolean }, signal?: AbortSignal) => {
     const qs = new URLSearchParams()
     if (params.granularity) qs.set('granularity', params.granularity)
     if (params.days) qs.set('days', String(params.days))
     if (params.node) qs.set('node', params.node)
+    if (params.exclude_direct) qs.set('exclude_direct', 'true')
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return request<Schema['UserTrafficDetail']>(`/users/${encodeURIComponent(id)}/traffic${suffix}`, 'GET', undefined, undefined, signal)
   },
@@ -335,6 +336,7 @@ export const api = {
       outbound?: string
       rule?: string
       blocked?: boolean
+      exclude_direct?: boolean
       sort?: 'started_at' | 'bytes' | 'download' | 'upload'
       page?: number
       page_size?: number
@@ -354,6 +356,7 @@ export const api = {
     if (params.outbound) qs.set('outbound', params.outbound)
     if (params.rule) qs.set('rule', params.rule)
     if (params.blocked) qs.set('blocked', 'true')
+    if (params.exclude_direct) qs.set('exclude_direct', 'true')
     if (params.sort) qs.set('sort', params.sort)
     if (params.page) qs.set('page', String(params.page))
     if (params.page_size) qs.set('page_size', String(params.page_size))
@@ -375,6 +378,7 @@ export const api = {
       outbound?: string
       rule?: string
       blocked?: boolean
+      exclude_direct?: boolean
       sort?: string
     },
   ) => {
@@ -391,6 +395,7 @@ export const api = {
     if (params.outbound) qs.set('outbound', params.outbound)
     if (params.rule) qs.set('rule', params.rule)
     if (params.blocked) qs.set('blocked', 'true')
+    if (params.exclude_direct) qs.set('exclude_direct', 'true')
     if (params.sort) qs.set('sort', params.sort)
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return `/api/v1/users/${encodeURIComponent(id)}/connections/export${suffix}`

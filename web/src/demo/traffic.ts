@@ -222,6 +222,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
   const direction = params.get('direction') || ''
   const portGroup = params.get('port_group') || ''
   const ipVersion = params.get('ip_version') || ''
+  const excludeDirect = params.get('exclude_direct') === '1' || params.get('exclude_direct') === 'true'
   const srcCountry = (params.get('source_country') || '').toUpperCase()
   const dstCountry = (params.get('destination_country') || '').toUpperCase()
   const normAsn = (v: string | null) => {
@@ -271,6 +272,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
     if (portGroup && DEMO_PORT_GROUPS[portGroup] && !DEMO_PORT_GROUPS[portGroup](port)) continue
     if (ipVersion === 'ipv4' && ip.includes(':')) continue
     if (ipVersion === 'ipv6' && !ip.includes(':')) continue
+    if (excludeDirect && row.inbound_type.toLowerCase() === 'direct') continue
     if (srcCountry && (row.source_geo?.country_code ?? '') !== srcCountry) continue
     if (dstCountry && (row.destination_geo?.country_code ?? '') !== dstCountry) continue
     if (srcAsn && (row.source_geo?.asn ? `AS${row.source_geo.asn}` : '') !== srcAsn) continue
@@ -329,9 +331,10 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
 
   // Compute audit_insights
   const uniqSrc = new Set<string>(), uniqDom = new Set<string>(), uniqDst = new Set<string>()
-  let tcpCnt = 0, udpCnt = 0, v4Cnt = 0, v6Cnt = 0, upHeavyCnt = 0, sensCnt = 0, blockCnt = 0, largeCnt = 0, longCnt = 0
+  let tcpCnt = 0, udpCnt = 0, v4Cnt = 0, v6Cnt = 0, upHeavyCnt = 0, sensCnt = 0, blockCnt = 0, largeCnt = 0, longCnt = 0, directCnt = 0
   let tcpB = 0n, udpB = 0n, v4B = 0n, v6B = 0n, upHeavyB = 0n, sensB = 0n, blockB = 0n, largeB = 0n
   for (const item of items) {
+    if (item.inbound_type.toLowerCase() === 'direct') directCnt++
     if (item.source_ip) uniqSrc.add(item.source_ip)
     if (item.domain) uniqDom.add(item.domain)
     if (item.destination_ip) uniqDst.add(item.destination_ip)
@@ -352,6 +355,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
     sensitive_port_connections: sensCnt, sensitive_port_bytes: sensB.toString(),
     blocked_connections: blockCnt, blocked_bytes: blockB.toString(),
     large_connections: largeCnt, large_bytes: largeB.toString(), long_connections: longCnt,
+    direct_connections: directCnt,
   }
 
   const interval = params.get('trend_by'), buckets = new Map<string, { timestamp: string; connections: number; upload_bytes: string; download_bytes: string }>()

@@ -140,6 +140,7 @@ type auditInsightAccumulator struct {
 	largeCnt    int64
 	largeBytes  *big.Int
 	longCnt     int64
+	directCnt   int64
 }
 
 func newAuditInsightAccumulator() *auditInsightAccumulator {
@@ -158,7 +159,10 @@ func newAuditInsightAccumulator() *auditInsightAccumulator {
 	}
 }
 
-func (a *auditInsightAccumulator) observe(network, sourceIP, domain, destIP string, destPort int64, outboundType, outbound string, up, down int64, startedAt, closedAt string) {
+func (a *auditInsightAccumulator) observe(inboundType, network, sourceIP, domain, destIP string, destPort int64, outboundType, outbound string, up, down int64, startedAt, closedAt string) {
+	if strings.EqualFold(strings.TrimSpace(inboundType), "direct") {
+		a.directCnt++
+	}
 	if sourceIP != "" {
 		a.sourceIPs[sourceIP] = struct{}{}
 	}
@@ -229,6 +233,7 @@ func (a *auditInsightAccumulator) result() M {
 		"large_connections":          a.largeCnt,
 		"large_bytes":                a.largeBytes.String(),
 		"long_connections":           a.longCnt,
+		"direct_connections":         a.directCnt,
 	}
 }
 
@@ -238,15 +243,15 @@ func computeConnectionAuditInsights(d *DB, f connectionQuery) M {
 		return acc.result()
 	}
 	rows, err := d.conn.QueryContext(context.Background(),
-		"SELECT network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
+		"SELECT inbound_type,network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
 		f.bounds(f.start, f.end)...)
 	check(err)
 	defer rows.Close()
 	for rows.Next() {
-		var network, sourceIP, domain, destIP, outboundType, outbound, startedAt, closedAt string
+		var inboundType, network, sourceIP, domain, destIP, outboundType, outbound, startedAt, closedAt string
 		var destPort, up, down int64
-		check(rows.Scan(&network, &sourceIP, &domain, &destIP, &destPort, &outboundType, &outbound, &up, &down, &startedAt, &closedAt))
-		acc.observe(network, sourceIP, domain, destIP, destPort, outboundType, outbound, up, down, startedAt, closedAt)
+		check(rows.Scan(&inboundType, &network, &sourceIP, &domain, &destIP, &destPort, &outboundType, &outbound, &up, &down, &startedAt, &closedAt))
+		acc.observe(inboundType, network, sourceIP, domain, destIP, destPort, outboundType, outbound, up, down, startedAt, closedAt)
 	}
 	check(rows.Err())
 	return acc.result()
@@ -499,7 +504,7 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		startedAt := str(r["started_at"])
 		closedAt := str(r["closed_at"])
 		destPort := integer(r["destination_port"])
-		acc.observe(str(r["network"]), str(r["source_ip"]), str(r["domain"]), str(r["destination_ip"]), destPort, str(r["outbound_type"]), str(r["outbound"]), up, down, startedAt, closedAt)
+		acc.observe(str(r["inbound_type"]), str(r["network"]), str(r["source_ip"]), str(r["domain"]), str(r["destination_ip"]), destPort, str(r["outbound_type"]), str(r["outbound"]), up, down, startedAt, closedAt)
 
 		if f.trend != "" && len(startedAt) >= 19 {
 			if ts, err := time.Parse("2006-01-02T15:04:05", startedAt[:19]); err == nil {

@@ -242,6 +242,7 @@ export function buildDemoUserConnectionsAudit(
   const outbound = (qs.get('outbound') ?? '').trim()
   const rule = (qs.get('rule') ?? '').trim().toLowerCase()
   const blockedOnly = qs.get('blocked') === 'true'
+  const excludeDirect = qs.get('exclude_direct') === 'true' || qs.get('exclude_direct') === '1'
   const sort = (qs.get('sort') ?? 'started_at').trim().toLowerCase()
   const page = Math.max(1, Number(qs.get('page') ?? 1) || 1)
   const pageSize = Math.min(200, Math.max(1, Number(qs.get('page_size') ?? 20) || 20))
@@ -257,6 +258,7 @@ export function buildDemoUserConnectionsAudit(
     if (outbound && item.outbound !== outbound) return false
     if (rule && !item.rule.toLowerCase().includes(rule)) return false
     if (blockedOnly && !item.blocked) return false
+    if (excludeDirect && item.inbound_type.toLowerCase() === 'direct') return false
     if (q) {
       const hay = `${item.domain} ${item.destination} ${item.destination_ip} ${item.source_ip} ${item.source_geo ?? ''} ${item.destination_geo ?? ''} ${item.inbound} ${item.inbound_type} ${item.outbound} ${item.rule}`.toLowerCase()
       if (!hay.includes(q)) return false

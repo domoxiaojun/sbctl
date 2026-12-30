@@ -36,6 +36,7 @@ export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDime
   conn_min_duration?: number
   conn_direction?: TrafficDirection
   conn_port_group?: PortGroup
+  conn_exclude_direct?: boolean
   conn_dimension?: Dimension
   conn_metric?: Metric
   conn_trend?: 'hour' | 'day'
@@ -68,6 +69,7 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   if (Number.isSafeInteger(minDur) && minDur > 0) search.conn_min_duration = minDur
   if (raw.conn_direction === 'upload_heavy' || raw.conn_direction === 'download_heavy') search.conn_direction = raw.conn_direction
   if (['web', 'dns', 'ssh_rdp', 'mail', 'sensitive', 'high_ports'].includes(String(raw.conn_port_group))) search.conn_port_group = raw.conn_port_group as PortGroup
+  if (raw.conn_exclude_direct === true || raw.conn_exclude_direct === '1' || raw.conn_exclude_direct === 'true') search.conn_exclude_direct = true
   if (typeof raw.conn_dimension === 'string' && Object.hasOwn(dimensions, raw.conn_dimension)) search.conn_dimension = raw.conn_dimension as Dimension
   if (typeof raw.conn_metric === 'string' && Object.hasOwn(metrics, raw.conn_metric)) search.conn_metric = raw.conn_metric as Metric
   if (raw.conn_trend === 'hour' || raw.conn_trend === 'day') search.conn_trend = raw.conn_trend

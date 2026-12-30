@@ -4336,6 +4336,7 @@ export interface components {
             large_connections: number;
             large_bytes: string;
             long_connections: number;
+            direct_connections?: number;
         };
         ManagedUserNodeBreakdown: {
             node_id: string;
@@ -6482,6 +6483,8 @@ export interface operations {
                 source_asn?: string;
                 /** @description 按目标 IP 归属 ASN 筛选（如 AS13335 或 13335） */
                 destination_asn?: string;
+                /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
+                exclude_direct?: boolean;
             };
             header?: never;
             path?: never;
@@ -8649,6 +8652,8 @@ export interface operations {
                 source_asn?: string;
                 /** @description 按目标 IP 归属 ASN 筛选（如 AS13335 或 13335） */
                 destination_asn?: string;
+                /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
+                exclude_direct?: boolean;
             };
             header?: never;
             path?: never;
@@ -9334,6 +9339,8 @@ export interface operations {
                 granularity?: "day" | "hour";
                 days?: number;
                 node?: string;
+                /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
+                exclude_direct?: boolean;
             };
             header?: never;
             path: {
@@ -9374,6 +9381,8 @@ export interface operations {
                 sort?: string;
                 page?: number;
                 page_size?: number;
+                /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
+                exclude_direct?: boolean;
             };
             header?: never;
             path: {
@@ -9414,6 +9423,8 @@ export interface operations {
                 sort?: string;
                 page?: number;
                 page_size?: number;
+                /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
+                exclude_direct?: boolean;
             };
             header?: never;
             path: {

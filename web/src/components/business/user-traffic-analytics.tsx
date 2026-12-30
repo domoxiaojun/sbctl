@@ -110,6 +110,7 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
   const [auditDestIp, setAuditDestIp] = useState('')
   const [auditRule, setAuditRule] = useState('')
   const [auditBlockedOnly, setAuditBlockedOnly] = useState(false)
+  const [excludeDirect, setExcludeDirect] = useState(false)
   const [auditSort, setAuditSort] = useState<AuditSort>('started_at')
   const [auditPage, setAuditPage] = useState(1)
   const [auditPageSize, setAuditPageSize] = useState(20)
@@ -122,9 +123,9 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
   })
 
   const query = useQuery({
-    queryKey: ['user-traffic-detail', userId, granularity, days, nodeFilter],
+    queryKey: ['user-traffic-detail', userId, granularity, days, nodeFilter, excludeDirect],
     queryFn: ({ signal }) =>
-      api.userTraffic(userId, { granularity, days, ...(nodeFilter ? { node: nodeFilter } : {}) }, signal),
+      api.userTraffic(userId, { granularity, days, ...(nodeFilter ? { node: nodeFilter } : {}), ...(excludeDirect ? { exclude_direct: true } : {}) }, signal),
   })
 
   const auditParams = useMemo(() => ({
@@ -138,10 +139,11 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
     ...(auditDestIp ? { destination_ip: auditDestIp } : {}),
     ...(auditRule ? { rule: auditRule } : {}),
     ...(auditBlockedOnly ? { blocked: true } : {}),
+    ...(excludeDirect ? { exclude_direct: true } : {}),
     sort: auditSort,
     page: auditPage,
     page_size: auditPageSize,
-  }), [granularity, days, auditQ, nodeFilter, auditProtocol, auditNetwork, auditDomain, auditSourceIp, auditDestIp, auditRule, auditBlockedOnly, auditSort, auditPage, auditPageSize])
+  }), [granularity, days, auditQ, nodeFilter, auditProtocol, auditNetwork, auditDomain, auditSourceIp, auditDestIp, auditRule, auditBlockedOnly, excludeDirect, auditSort, auditPage, auditPageSize])
 
   const auditQuery = useQuery({
     queryKey: ['user-connections-audit', userId, auditParams],
@@ -185,6 +187,7 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
     setAuditDestIp('')
     setAuditRule('')
     setAuditBlockedOnly(false)
+    setExcludeDirect(false)
     setAuditSort('started_at')
     setAuditPage(1)
   }
@@ -244,7 +247,7 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
     return bucket.length >= 10 ? bucket.slice(5, 10).replace('-', '/') : bucket
   }
 
-  const hasAuditChips = !!(auditQ || auditProtocol || auditNetwork || auditDomain || auditSourceIp || auditDestIp || auditRule || auditBlockedOnly)
+  const hasAuditChips = !!(auditQ || auditProtocol || auditNetwork || auditDomain || auditSourceIp || auditDestIp || auditRule || auditBlockedOnly || excludeDirect)
 
   if (!data) {
     return <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />
@@ -303,6 +306,14 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
           />
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          <label className="inline-flex items-center gap-2 rounded-lg border border-[var(--soft-border)] px-3 h-8 text-xs cursor-pointer select-none" title="排除 inbound_type=direct 的 L4 端口转发连接">
+            <Switch
+              size="small"
+              checked={excludeDirect}
+              onChange={v => { setExcludeDirect(v); setAuditPage(1) }}
+            />
+            <span>隐藏 L4 转发</span>
+          </label>
           <Select
             className="w-44"
             value={nodeFilter}
@@ -662,6 +673,7 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
                     {auditQuery.data.items.map(conn => {
                       const blockTarget = conn.domain || conn.destination_ip
                       const blockKind: 'domain' | 'ip_cidr' = conn.domain ? 'domain' : 'ip_cidr'
+                      const isL4Forward = (conn.inbound_type || '').toLowerCase() === 'direct'
                       return (
                         <tr key={`${conn.node_id}:${conn.connection_id}`} className="hover:bg-[var(--muted)]/20">
                           <td className="py-3.5 pl-6 pr-3 whitespace-nowrap tabular-nums text-muted-foreground align-middle">
@@ -712,6 +724,15 @@ export function UserTrafficAnalytics({ userId }: { userId: string }) {
                               )}
                               {conn.destination_port > 0 && (
                                 <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">:{conn.destination_port}</span>
+                              )}
+                              {isL4Forward && (
+                                <Tag
+                                  color="orange"
+                                  title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
+                                  className="!m-0 shrink-0 text-[10px] leading-4"
+                                >
+                                  L4 转发
+                                </Tag>
                               )}
                             </div>
                             <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-muted-foreground truncate">

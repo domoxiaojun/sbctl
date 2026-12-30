@@ -99,6 +99,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const [showActive, setShowActive] = useState(false)
   const [activeFilter, setActiveFilter] = useState('')
   const [activeNet, setActiveNet] = useState<'all' | 'tcp' | 'udp'>('all')
+  const [hideDirect, setHideDirect] = useState(false)
   const [activeSort, setActiveSort] = useState<SortState<ActiveConnSortKey>>({ key: 'bps', dir: 'desc' })
   const handleActiveSort = (column: ActiveConnSortKey, defaultDir: SortDir) => setActiveSort(prev => toggleSort(prev, column, defaultDir))
   const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
@@ -220,6 +221,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
     const raw = live?.active_items ?? []
     const q = activeFilter.trim().toLowerCase()
     const filtered = raw.filter(item => {
+      if (hideDirect && (item.inbound_type || '').toLowerCase() === 'direct') return false
       if (activeNet !== 'all' && (item.network || '').toLowerCase() !== activeNet) return false
       if (!q) return true
       const srcIp = item.source_ip || normalizeIpLiteral(item.source)
@@ -238,7 +240,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
       bytes: item => BigInt(item.upload_bytes) + BigInt(item.download_bytes),
       started_at: item => Date.parse(item.started_at || '') || 0,
     }, item => item.connection_id)
-  }, [live?.active_items, activeFilter, activeNet, activeSort])
+  }, [live?.active_items, activeFilter, activeNet, hideDirect, activeSort])
 
   if (!live) return <section className="rounded-lg border bg-card p-4 text-sm text-muted-foreground" aria-live="polite">{!online ? '网络离线，无法读取实时遥测' : fallback.isError ? '实时遥测暂时无法连接' : '正在读取实时遥测…'}</section>
   const hasSamples = live.fresh_node_count > 0
@@ -296,6 +298,16 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                 onChange={v => setActiveNet(v as 'all' | 'tcp' | 'udp')}
                 options={[{ value: 'all', label: '全部协议' }, { value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]}
               />
+              <Button
+                type="button"
+                size="sm"
+                variant={hideDirect ? 'default' : 'outline'}
+                aria-pressed={hideDirect}
+                className="h-8 px-2.5 text-xs"
+                onClick={() => setHideDirect(v => !v)}
+              >
+                隐藏 L4 转发
+              </Button>
             </div>
           </div>
           <div className="overflow-x-auto">
@@ -316,6 +328,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                   const srcIp = item.source_ip || normalizeIpLiteral(item.source)
                   const dstIp = item.destination_ip || normalizeIpLiteral(item.destination)
                   const svc = portServiceInfo(item.destination_port)
+                  const isL4Forward = (item.inbound_type || '').toLowerCase() === 'direct'
                   return (
                     <tr className="border-b align-top last:border-0 hover:bg-muted/25" key={`${item.node_id}/${item.connection_id}`}>
                       <td className="py-2 pr-3 max-w-44">
@@ -333,6 +346,15 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                       <td className="py-2 pr-3 max-w-64 break-all">
                         <div className="flex flex-wrap items-center gap-1.5">
                           {item.domain ? <button type="button" className="text-primary hover:underline font-medium text-left" onClick={() => onDrill('domains', item.domain)}>{item.domain}</button> : <span>域名未知</span>}
+                          {isL4Forward && (
+                            <Tag
+                              color="orange"
+                              title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
+                              className="!m-0 text-[10px] leading-4"
+                            >
+                              L4 转发
+                            </Tag>
+                          )}
                           <QuickBlockTrigger domain={item.domain} destinationIp={dstIp} destinationPort={item.destination_port} nodeId={item.node_id} />
                         </div>
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-muted-foreground">
@@ -353,7 +375,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
                   )
                 })}
                 {!filteredActive.length && (
-                  <tr><td colSpan={7} className="py-4 text-center text-muted-foreground">{activeFilter || activeNet !== 'all' ? '没有匹配筛选条件的活跃连接。' : '当前没有活跃传输连接。'}</td></tr>
+                  <tr><td colSpan={7} className="py-4 text-center text-muted-foreground">{activeFilter || activeNet !== 'all' || hideDirect ? '没有匹配筛选条件的活跃连接。' : '当前没有活跃传输连接。'}</td></tr>
                 )}
               </tbody>
             </table>

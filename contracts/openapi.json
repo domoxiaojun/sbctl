@@ -2471,6 +2471,14 @@
               "type": "string"
             },
             "description": "按目标 IP 归属 ASN 筛选（如 AS13335 或 13335）"
+          },
+          {
+            "name": "exclude_direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
           }
         ],
         "responses": {
@@ -5697,6 +5705,14 @@
               "type": "string"
             },
             "description": "按目标 IP 归属 ASN 筛选（如 AS13335 或 13335）"
+          },
+          {
+            "name": "exclude_direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
           }
         ],
         "responses": {
@@ -6729,6 +6745,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "exclude_direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
           }
         ],
         "responses": {
@@ -6875,6 +6899,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "exclude_direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
           }
         ],
         "responses": {
@@ -7021,6 +7053,14 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "exclude_direct",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
           }
         ],
         "responses": {
@@ -15964,6 +16004,10 @@
             "pattern": "^[0-9]+$"
           },
           "long_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "direct_connections": {
             "type": "integer",
             "minimum": 0
           }

@@ -6,6 +6,11 @@
 
 ## [Unreleased]
 
+### Added
+- **L4 端口转发连接标识与一键排除过滤（`exclude_direct`）**：
+  - 后端 `/api/v1/traffic/connections`、`export.csv` 与 `/api/v1/users/{id}/{traffic,connections,connections/export}` 新增 `exclude_direct` 查询参数，`TrafficAuditInsights` 新增 `direct_connections` 计数。
+  - 前端历史连接明细、实时活跃连接与单用户连接审计自动为 `inbound_type=direct` 的 L4 端口转发连接标注 `L4 转发` 标记与说明，并提供一键「隐藏 L4 转发」筛选开关，避免落地服务器地址干扰域名排行与审计统计。
+
 ### Changed
 - **项目与默认节点镜像基准整理**：默认一键部署节点镜像摘要对齐至 `ghcr.io/domoxiaojun/sing-box:v1.14.4-sbctl.9`（支持连接级用户归属与 `endpoints`/`certificate` 6 配置段热更新）；清理未使用的 `web/src/components/ui/badge.tsx` 并全面同步 `AGENTS.md`、`README.md`、`docs/*` 至 `v0.28.0` 现行架构与能力。
 

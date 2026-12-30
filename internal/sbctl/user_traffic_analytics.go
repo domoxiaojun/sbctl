@@ -84,6 +84,7 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 	if nodeFilter != "" {
 		validIdentity(nodeFilter)
 	}
+	excludeDirect := strings.EqualFold(strings.TrimSpace(q.Get("exclude_direct")), "true") || strings.TrimSpace(q.Get("exclude_direct")) == "1"
 
 	days := 14
 	if granularity == "hour" {
@@ -233,6 +234,9 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 				if nodeFilter != "" {
 					where += " AND node_id=?"
 					args = append(args, nodeFilter)
+				}
+				if excludeDirect {
+					where += " AND LOWER(COALESCE(inbound_type,''))<>'direct'"
 				}
 
 				// Summary count
@@ -499,6 +503,9 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 	}
 	if strings.EqualFold(strings.TrimSpace(q.Get("blocked")), "true") {
 		conds = append(conds, "(LOWER(outbound)='block' OR LOWER(outbound_type) IN ('block','reject') OR LOWER(rule) LIKE '%reject%')")
+	}
+	if strings.EqualFold(strings.TrimSpace(q.Get("exclude_direct")), "true") || strings.TrimSpace(q.Get("exclude_direct")) == "1" {
+		conds = append(conds, "LOWER(COALESCE(inbound_type,''))<>'direct'")
 	}
 	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" {
 		pat := "%" + search + "%"

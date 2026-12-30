@@ -111,6 +111,7 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
   ].filter(Boolean).join(' · ')
   const outboundMeta = [row.outbound_type, row.rule].filter(Boolean).join(' · ')
   const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
+  const isL4Forward = (row.inbound_type || '').toLowerCase() === 'direct'
   const totalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
 
   return <tr className="border-b align-top hover:bg-muted/25 last:border-0">
@@ -151,6 +152,15 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
         ) : (
           <span className="text-muted-foreground">未记录目标</span>
         )}
+        {isL4Forward && (
+          <Tag
+            color="orange"
+            title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
+            className="!m-0 text-[10px] leading-4"
+          >
+            L4 转发
+          </Tag>
+        )}
         {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
         {!blocked && <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />}
       </div>
@@ -174,6 +184,7 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
           来源 IP {row.source_ip || '未记录'}{row.source_geo ? `（${formatGeoLocation(row.source_geo)}）` : ''}<br />
           原始来源地址 {row.source || '未记录'}<br />
           路由规则 {row.rule || '未记录'}
+          {isL4Forward && <><br /><span className="text-warning">L4 转发说明：direct 端口转发仅可见下一跳/落地服务器；查看最终访问域名请将落地机接入面板或改用 L7 代理中转。</span></>}
         </p>
         {row.source_geo && <p className="mt-1 text-xs"><GeoHint label="来源 IP" geo={row.source_geo} /></p>}
         <p className="mt-1 break-all text-xs text-muted-foreground lg:hidden">
@@ -246,7 +257,7 @@ function ConnectionFilterBar({
   }
 
   const hasAuditChips = Boolean(
-    search.conn_q || search.conn_min_bytes || search.conn_min_duration || search.conn_direction || search.conn_port_group,
+    search.conn_q || search.conn_min_bytes || search.conn_min_duration || search.conn_direction || search.conn_port_group || search.conn_exclude_direct,
   )
   const hasAnyChip = activeFilters.length > 0 || hasAuditChips
 
@@ -258,6 +269,7 @@ function ConnectionFilterBar({
       conn_min_duration: undefined,
       conn_direction: undefined,
       conn_port_group: undefined,
+      conn_exclude_direct: undefined,
     })
   }
 
@@ -322,6 +334,11 @@ function ConnectionFilterBar({
         {search.conn_port_group && (
           <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_port_group: undefined })} aria-label="移除端口分组条件">
             <span>端口分组：{portGroupLabels[search.conn_port_group]}</span> ×
+          </Button>
+        )}
+        {search.conn_exclude_direct && (
+          <Button variant="secondary" className="h-8 max-w-full text-xs" size="sm" onClick={() => onChange({ conn_exclude_direct: undefined })} aria-label="移除隐藏 L4 转发条件">
+            <span>已隐藏 L4 转发</span> ×
           </Button>
         )}
         {activeFilters.map(d => (
@@ -557,6 +574,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
     min_duration_sec: search.conn_min_duration,
     direction: search.conn_direction,
     port_group: search.conn_port_group,
+    exclude_direct: search.conn_exclude_direct ? '1' : undefined,
     from: search.from, to: search.to, match: 'exact',
     sort: sortKey, order: sortOrder,
   }
@@ -645,6 +663,13 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
       count: insights?.udp_connections,
       active: search.conn_network === 'udp',
       apply: () => change({ conn_network: search.conn_network === 'udp' ? undefined : 'udp' }),
+    },
+    {
+      id: 'exclude_direct',
+      label: '隐藏 L4 转发',
+      count: search.conn_exclude_direct ? undefined : insights?.direct_connections,
+      active: Boolean(search.conn_exclude_direct),
+      apply: () => change({ conn_exclude_direct: search.conn_exclude_direct ? undefined : true }),
     },
   ]
 
@@ -835,8 +860,9 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
           </div>
 
           {singleDomainHint && <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/35 px-3 py-2 text-xs text-muted-foreground">
-            <span>当前仅归属到 1 个域名（常见于端口转发或单一上游目标），可切换按来源 IP 或入站标签查看分布。</span>
-            <div className="flex gap-1.5">
+            <span>当前仅归属到 1 个域名（常见于 L4 端口转发或单一上游目标），可隐藏 L4 转发或切换按来源 IP / 入站标签查看分布。</span>
+            <div className="flex flex-wrap gap-1.5">
+              {!search.conn_exclude_direct && <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => change({ conn_exclude_direct: true })}>隐藏 L4 转发</Button>}
               <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => change({ conn_dimension: 'source_ips' })}>按来源 IP</Button>
               <Button type="button" size="sm" variant="outline" className="h-7 text-xs" onClick={() => change({ conn_dimension: 'inbounds' })}>按入站标签</Button>
             </div>
