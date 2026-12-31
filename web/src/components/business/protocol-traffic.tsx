@@ -62,12 +62,12 @@ export function TrafficLedgerTable({ nodes, scope, sort, from, to }: {
     <div className="min-w-0 overflow-x-auto">
       <table className="w-full text-left text-xs sm:text-sm">
         <thead className="border-b bg-muted/60 text-muted-foreground"><tr>
-          <SortableTh column="name" label="统计对象" sort={colSort} onSort={handleSort} defaultDir="asc" className="px-3 py-2" />
+          <SortableTh column="name" label="名称" sort={colSort} onSort={handleSort} defaultDir="asc" className="px-3 py-2" />
           <SortableTh column="node" label="节点" sort={colSort} onSort={handleSort} defaultDir="asc" className="hidden px-3 py-2 sm:table-cell" />
           <SortableTh column="upload" label="上传" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 lg:table-cell" />
           <SortableTh column="download" label="下载" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 lg:table-cell" />
           <SortableTh column="total" label="合计" sort={colSort} onSort={handleSort} className="px-3 py-2" />
-          <SortableTh column="started_at" label="首次纳入采集" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 xl:table-cell" />
+          <SortableTh column="started_at" label="开始统计" sort={colSort} onSort={handleSort} className="hidden px-3 py-2 xl:table-cell" />
         </tr></thead>
         <tbody className="divide-y">{items.map(row => {
           const nodeLink = <Link to="/nodes/$nodeId" params={{ nodeId: row.node }} search={{}} className="break-all text-primary hover:underline">{row.nodeName}</Link>
@@ -78,8 +78,8 @@ export function TrafficLedgerTable({ nodes, scope, sort, from, to }: {
               {scope === 'inbounds' && <Link to="/usage" search={sourceIpDrill(row.node, row.name, { from, to })}
                 className="inline-flex min-h-9 items-center text-xs font-medium text-primary hover:underline" aria-label={`查看 ${row.name} 来源 IP 排行`}>来源 IP 排行 ↗</Link>}
               <span className="mt-1 block text-xs sm:hidden">{nodeLink}</span>
-              <details className="mt-1 xl:hidden"><summary className="min-h-8 cursor-pointer py-1 text-xs text-primary">采集记录</summary>
-                <p className="pb-1 text-xs text-muted-foreground">首次纳入采集 {formatTime(row.started_at || row.quality.started_at)}</p>
+              <details className="mt-1 xl:hidden"><summary className="min-h-8 cursor-pointer py-1 text-xs text-primary">统计信息</summary>
+                <p className="pb-1 text-xs text-muted-foreground">开始统计 {formatTime(row.started_at || row.quality.started_at)}</p>
                 <DataFreshness quality={row.quality} compact />
               </details>
             </td>

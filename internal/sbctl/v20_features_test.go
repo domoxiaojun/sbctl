@@ -62,7 +62,7 @@ func TestV20CustomRulesPortalAndStorageContracts(t *testing.T) {
 		t.Fatalf("sing-box-profile.json unmarshal failed: %v", err)
 	}
 	sbJSON := files["sing-box-profile.json"]
-	if !strings.Contains(sbJSON, ".openai.com") || !strings.Contains(sbJSON, `"action": "reject"`) || !strings.Contains(sbJSON, `"198.51.100.0/24"`) {
+	if !strings.Contains(sbJSON, `"openai.com"`) || !strings.Contains(sbJSON, `"action": "reject"`) || !strings.Contains(sbJSON, `"198.51.100.0/24"`) {
 		t.Fatalf("expected custom rules in sing-box-profile.json, got %s", sbJSON)
 	}
 

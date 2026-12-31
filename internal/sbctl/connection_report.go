@@ -100,11 +100,21 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 			}
 		}
 	}
+	if filterNodes := parseNodeFilter(q); len(filterNodes) > 0 {
+		clause, nodeArgs := nodeSQLIn("node_id", filterNodes)
+		f.conditions += " AND " + clause
+		f.args = append(f.args, nodeArgs...)
+	}
+	if uid := strings.TrimSpace(q.Get("user_id")); uid != "" {
+		validIdentity(uid)
+		f.conditions += " AND user_id=?"
+		f.args = append(f.args, uid)
+	}
 	exact := connectionChoice(q, "match", "contains", "contains", "exact") == "exact"
 	for _, filter := range []struct {
 		key, col string
 		exact    bool
-	}{{"node", "node_id", true}, {"protocol", "inbound_type", true}, {"network", "network", true}, {"outbound_type", "outbound_type", true}, {"inbound", "inbound_tag", false}, {"outbound", "outbound", false}, {"domain", "domain", false}, {"destination", "destination", false}, {"rule", "rule", false}, {"source", "source", false}} {
+	}{{"protocol", "inbound_type", true}, {"network", "network", true}, {"outbound_type", "outbound_type", true}, {"inbound", "inbound_tag", false}, {"outbound", "outbound", false}, {"domain", "domain", false}, {"destination", "destination", false}, {"rule", "rule", false}, {"source", "source", false}} {
 		value := strings.TrimSpace(q.Get(filter.key))
 		if value == "" {
 			continue
@@ -721,7 +731,7 @@ func (v Views) TrafficConnections(q url.Values) M {
 
 func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	f := parseConnectionQuery(q)
-	retentionDays := v.Settings.connectionRetentionDays()
+	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	f.dbPath = v.Settings.TrafficDB
 	f.sealedStart = f.start
 	if q.Get("from") == "" {
@@ -754,9 +764,10 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
 		gapSQL := "SELECT node_id FROM connection_cursors WHERE history_gap<>0"
 		gapArgs := []any{}
-		if node := q.Get("node"); node != "" {
-			gapSQL += " AND node_id=?"
-			gapArgs = append(gapArgs, node)
+		if filterNodes := parseNodeFilter(q); len(filterNodes) > 0 {
+			clause, nArgs := nodeSQLIn("node_id", filterNodes)
+			gapSQL += " AND " + clause
+			gapArgs = append(gapArgs, nArgs...)
 		}
 		gapSQL += " ORDER BY node_id"
 		gapNodes := []string{}

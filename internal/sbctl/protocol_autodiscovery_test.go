@@ -133,3 +133,59 @@ func TestDiscoveredProtocolPreservesExistingGrants(t *testing.T) {
 		t.Fatalf("expected user %s provisioned into vmess-join-in users: %#v", userID, vmessIn["users"])
 	}
 }
+
+func TestEmptyUsersInboundAutoDiscoveredAndGrantable(t *testing.T) {
+	t.Parallel()
+	c, w, b, userID := syncFixture(t)
+
+	// Hand-written inbounds with zero users (empty users[]) must be auto-discovered
+	// into the node's subscription protocol list and support adding users directly.
+	writeManual(b, func(doc M) {
+		doc["inbounds"] = append(array(doc["inbounds"]),
+			M{
+				"type":        "vmess",
+				"tag":         "empty-vmess-in",
+				"listen":      "::",
+				"listen_port": 25443,
+				"users":       []any{},
+			},
+			M{
+				"type":        "shadowsocks",
+				"tag":         "empty-ss-in",
+				"listen":      "::",
+				"listen_port": 25444,
+				"method":      "aes-256-gcm",
+				"users":       []any{},
+			},
+		)
+	}, true)
+	w.SyncConfigSnapshots()
+	w.SyncProtocolCatalogs()
+
+	discovered := map[string]string{}
+	for _, ep := range b.a.Settings.Endpoints {
+		discovered[ep.Tag] = ep.InboundID
+	}
+	if discovered["empty-vmess-in"] == "" || discovered["empty-ss-in"] == "" {
+		t.Fatalf("expected zero-user hand-written inbounds auto-discovered, got %#v", discovered)
+	}
+
+	c.UpdateInboundUsers("admin", "grant-empty-vmess-001", "node_hk", discovered["empty-vmess-in"], UpdateInboundUsersInput{AddUserIDs: []string{userID}})
+	for w.Step() {
+	}
+
+	liveCfg := object(read(filepath.Join(b.a.Settings.ConfigDir, "config.json")))
+	vmessIn := findInbound(liveCfg, "empty-vmess-in")
+	if vmessIn == nil {
+		t.Fatal("expected empty-vmess-in in live config")
+	}
+	found := false
+	for _, ru := range array(vmessIn["users"]) {
+		if str(mapping(ru)["name"]) == userID {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected panel user %s added to zero-user inbound, got %#v", userID, vmessIn["users"])
+	}
+}

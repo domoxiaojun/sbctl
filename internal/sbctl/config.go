@@ -49,10 +49,10 @@ type Settings struct {
 	MaxUsers                  int      `toml:"max_users"`
 	StaleSeconds              int      `toml:"stale_seconds"`
 	SyncSeconds               int      `toml:"sync_seconds"`
-	LegacySSHDir              string   `toml:"ssh_dir,omitempty"`
+	LegacySSHDir              string   `toml:"ssh_dir,omitempty"`        // Deprecated: kept only for legacy server.toml DisallowUnknownFields compatibility.
 	WebDir                    string   `toml:"web_dir"`
 	InventoryFile             string   `toml:"inventory_file"`
-	DiscoveryFile             string   `toml:"discovery_file"`
+	DiscoveryFile             string   `toml:"discovery_file,omitempty"` // Deprecated: kept only for legacy server.toml DisallowUnknownFields compatibility.
 	TrustedProxies            []string `toml:"trusted_proxies"`
 	AgentAllowedCIDRs         []string `toml:"agent_allowed_cidrs"`
 	AgentListen               string   `toml:"agent_listen,omitempty"`
@@ -356,10 +356,11 @@ func isGrantableInbound(in M) bool {
 		return boolean(mapping(in["tls"])["enabled"])
 	case "shadowsocks":
 		method := str(in["method"])
+		_, hasUsers := in["users"]
 		if strings.HasPrefix(method, "2022-") {
-			return str(in["password"]) != "" || len(array(in["users"])) > 0
+			return str(in["password"]) != "" || hasUsers
 		}
-		return boolean(in["managed"]) || len(array(in["users"])) > 0
+		return boolean(in["managed"]) || hasUsers
 	default:
 		return true
 	}
@@ -429,7 +430,9 @@ func populateEndpointFromInbound(ep *Endpoint, in M, preferCurrentSNI bool) {
 		ep.SNI = inSNI
 	}
 	if ep.SNI == "" && tlsEnabled {
-		ep.SNI = ep.Server
+		if _, parseErr := netip.ParseAddr(ep.Server); parseErr != nil {
+			ep.SNI = ep.Server
+		}
 	}
 	if !tlsEnabled && p != "anytls" && p != "tuic" {
 		ep.SNI = ""
@@ -546,7 +549,7 @@ func (e *Endpoint) Validate() {
 	if e.InboundID != "" {
 		validIdentity(e.InboundID)
 	}
-	if e.ALPN == nil && (e.Protocol == "anytls" || e.Protocol == "tuic") {
+	if e.ALPN == nil && e.Protocol == "tuic" {
 		e.ALPN = []string{"h3"}
 	}
 	for _, a := range e.ALPN {

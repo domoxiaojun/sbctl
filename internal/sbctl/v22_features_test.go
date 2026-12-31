@@ -85,15 +85,13 @@ func newV22APITestHelper(t *testing.T, c *Control, handler http.Handler) (func(m
 	return callAPI, validateOpenAPI
 }
 
-func TestV22InboundUpgradeLocalPasswordsAndCapabilities(t *testing.T) {
+func TestV22NodeConfigLocalUsersZeroSecretLeakage(t *testing.T) {
 	t.Parallel()
 	c := testControl(t)
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
-	w := NewWorker(c, &fakeTransport{})
 	handler := AdminOnlyAPI(c)
 	callAPI, validateOpenAPI := newV22APITestHelper(t, c, handler)
 
-	// Find the pre-registered test node and its managed inbound.
 	var nodeID, managedInbID, managedTag string
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		n := d.One("SELECT id,endpoints_json FROM nodes ORDER BY id LIMIT 1")
@@ -103,10 +101,6 @@ func TestV22InboundUpgradeLocalPasswordsAndCapabilities(t *testing.T) {
 		managedTag = eps[0].Tag
 	})
 
-	// Seed node_catalog + node_config_snapshots with:
-	// 1) managed inbound containing named + unnamed local passwords (and 1 panel user usr_existing)
-	// 2) unmanaged grantable SS2022 single-password inbound -> auto_join_and_promote
-	// 3) unmanaged legacy SS aes-256-gcm single-password inbound -> needs_multiuser_config
 	rawConfig := M{
 		"inbounds": []any{
 			M{
@@ -119,13 +113,6 @@ func TestV22InboundUpgradeLocalPasswordsAndCapabilities(t *testing.T) {
 					M{"name": "", "password": "secret-unnamed-plaintext"},
 					M{"name": "usr_already_panel", "password": "secret-panel-user"},
 				},
-			},
-			M{
-				"type":        "shadowsocks",
-				"tag":         "ss2022-single",
-				"listen_port": 8388,
-				"method":      "2022-blake3-aes-128-gcm",
-				"password":    "AAAAAAAAAAAAAAAAAAAAAA==",
 			},
 			M{
 				"type":        "shadowsocks",
@@ -156,20 +143,6 @@ func TestV22InboundUpgradeLocalPasswordsAndCapabilities(t *testing.T) {
 				"enabled":     true,
 			},
 			M{
-				"inbound_id":  "inb_ss2022_single",
-				"tag":         "ss2022-single",
-				"protocol":    "shadowsocks",
-				"listen":      "::",
-				"method":      "2022-blake3-aes-128-gcm",
-				"port":        8388,
-				"tls":         false,
-				"user_count":  0,
-				"target_host": "",
-				"target_port": 0,
-				"managed":     false,
-				"enabled":     true,
-			},
-			M{
 				"inbound_id":  "inb_ss_legacy_single",
 				"tag":         "ss-legacy-single",
 				"protocol":    "shadowsocks",
@@ -196,88 +169,25 @@ func TestV22InboundUpgradeLocalPasswordsAndCapabilities(t *testing.T) {
 			nodeID, string(canonical(catalog)), tsNow)
 	})
 
-	// 1. Inspect NodeConfig and verify local_entries, upgrade_capability, and zero secret leakage.
 	cfgRec := callAPI("GET", "/api/v1/nodes/"+nodeID+"/config", nil, "")
 	if strings.Contains(cfgRec.Body.String(), "secret-alice-plaintext") || strings.Contains(cfgRec.Body.String(), "legacy-secret-do-not-leak") {
 		t.Fatalf("plaintext local password leaked in NodeConfig response!")
 	}
 	cfgObj := validateOpenAPI("/api/v1/nodes/{id}/config", "get", cfgRec)
 	items := array(mapping(cfgObj["protocol_catalog"])["items"])
-	if len(items) != 3 {
-		t.Fatalf("expected 3 catalog items, got %d", len(items))
+	if len(items) != 2 {
+		t.Fatalf("expected 2 catalog items, got %d", len(items))
 	}
 	byTag := map[string]M{}
 	for _, raw := range items {
 		m := mapping(raw)
 		byTag[str(m["tag"])] = m
 	}
-	managedItem := byTag[managedTag]
-	if str(managedItem["upgrade_capability"]) != "ready_to_promote" {
-		t.Fatalf("expected ready_to_promote on managed inbound, got %v", managedItem["upgrade_capability"])
+	if len(array(byTag[managedTag]["local_users"])) != 2 {
+		t.Fatalf("expected 2 local_users (named + unnamed, excluding usr_), got %#v", byTag[managedTag]["local_users"])
 	}
-	if len(array(managedItem["local_entries"])) != 2 {
-		t.Fatalf("expected 2 local_entries (named + unnamed, excluding usr_), got %#v", managedItem["local_entries"])
-	}
-	if str(byTag["ss2022-single"]["upgrade_capability"]) != "auto_join_and_promote" {
-		t.Fatalf("expected auto_join_and_promote on ss2022-single, got %v", byTag["ss2022-single"]["upgrade_capability"])
-	}
-	if str(byTag["ss-legacy-single"]["upgrade_capability"]) != "needs_multiuser_config" {
-		t.Fatalf("expected needs_multiuser_config on ss-legacy-single, got %v", byTag["ss-legacy-single"]["upgrade_capability"])
-	}
-
-	// 2. Create an existing panel user (with no direct inbound grant yet) to test attach_user.
-	existingOp := c.CreateUser("admin", "v22-pre-existing-user01", CreateUser{
-		DisplayName: "老用户Bob",
-		GroupIDs:    []string{"grp_hk"},
-	}, nil)
-	for w.Step() {
-	}
-	w.Reconcile()
-	var existingUID string
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		existingUID = str(d.Value("SELECT user_id FROM operations WHERE id=?", existingOp["operation_id"]))
-	})
-
-	// 3. Upgrade local entries into panel user-level accounts (1 create_user + 1 attach_user).
-	upRec := callAPI("POST", "/api/v1/nodes/"+nodeID+"/inbounds/"+managedInbID+"/upgrade-users", M{
-		"items": []M{
-			{
-				"local_name":        "legacy_alice",
-				"action":            "create_user",
-				"display_name":      "Alice (升级用户)",
-				"quota_limit_bytes": "107374182400",
-				"quota_reset_day":   1,
-			},
-			{
-				"local_name":     "未命名 #1",
-				"action":         "attach_user",
-				"target_user_id": existingUID,
-			},
-		},
-		"reason": "将旧本地密码升级为面板用户级托管",
-	}, "v22-upgrade-inbound-0001")
-	upObj := validateOpenAPI("/api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users", "post", upRec)
-	createdUsers := array(upObj["created_users"])
-	attachedUsers := array(upObj["attached_users"])
-	if len(createdUsers) != 1 || len(attachedUsers) != 1 {
-		t.Fatalf("expected 1 created + 1 attached user, got %#v", upObj)
-	}
-	newUID := str(mapping(createdUsers[0])["id"])
-	if newUID == "" {
-		t.Fatalf("expected non-empty new user id")
-	}
-
-	// Run worker -> new user gets active credentials + published subscription!
-	for w.Step() {
-	}
-	w.Reconcile()
-	var subState, userStatus string
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		userStatus = str(d.Value("SELECT status FROM users WHERE id=?", newUID))
-		subState = str(d.Value("SELECT state FROM subscriptions WHERE user_id=?", newUID))
-	})
-	if userStatus != "active" || subState != "published" {
-		t.Fatalf("expected upgraded user active+published, got status=%s sub=%s", userStatus, subState)
+	if len(array(byTag["ss-legacy-single"]["local_users"])) != 1 {
+		t.Fatalf("expected 1 single-password marker in local_users, got %#v", byTag["ss-legacy-single"]["local_users"])
 	}
 }
 

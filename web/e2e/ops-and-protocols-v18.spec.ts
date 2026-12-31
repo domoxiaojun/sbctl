@@ -8,7 +8,6 @@ test('新增协议支持从零生成 VLESS Reality 与 SS2022 入站 JSON 片段
   await page.getByRole('button', { name: '新增协议入口' }).click()
 
   const dialog = page.getByRole('dialog')
-  await dialog.getByText('从零生成新协议配置').click()
 
   const preview = dialog.getByLabel('生成的协议 JSON 片段')
   await expect(preview).toContainText('"type": "vless"')
@@ -38,15 +37,14 @@ test('协议入口默认自动纳入托管，不再显示手动或批量加入�
 
   await page.getByRole('button', { name: '新增协议入口' }).click()
   const editor = page.getByRole('dialog')
-  await editor.getByLabel('入口标签').fill('auto-managed-anytls')
+  await editor.getByLabel('入口标签 (tag)').fill('auto-managed-vless')
   await editor.getByLabel('监听端口').fill('15443')
-  await editor.getByRole('button', { name: '生成随机密码' }).click()
-  await editor.getByRole('button', { name: '确认新增' }).click()
-  await expect(editor).toContainText('协议新增任务已提交')
+  await editor.getByRole('button', { name: '直接下发至节点并热重载' }).click()
+  await expect(editor).toContainText('新协议入口已提交下发')
   await editor.getByRole('button', { name: '关闭', exact: true }).last().click()
 
   await expect(page.getByText(/批量加入订阅|尚未加入订阅托管/)).toHaveCount(0)
-  await expect(page.locator('tbody tr', { hasText: 'auto-managed-anytls' }).getByRole('button', { name: /管理用户/ })).toBeVisible()
+  await expect(page.locator('tbody tr', { hasText: 'auto-managed-vless' }).getByRole('button', { name: /管理用户/ })).toBeVisible()
 })
 
 test('用户详情支持单节点分享扫码与单协议快捷移除', async ({ page }) => {
@@ -109,6 +107,7 @@ test('节点页支持多节点批量配置下发与延迟巡检', async ({ page 
   await nodeCheckboxes.nth(0).check()
   await nodeCheckboxes.nth(1).check()
   await modal.getByRole('button', { name: '应用到 2 台节点' }).click()
+  await page.getByRole('button', { name: '确认下发' }).click()
 
   await expect(modal.getByText('已生效并通过健康检查')).toHaveCount(2, { timeout: 15_000 })
   await modal.getByRole('button', { name: /确\s*认/ }).click()
@@ -116,7 +115,7 @@ test('节点页支持多节点批量配置下发与延迟巡检', async ({ page 
   // Probe endpoint latency on Node detail (Status & Config tabs).
   await page.goto('/nodes/sg-01')
   await page.getByRole('button', { name: '测延迟' }).click()
-  await expect(page.getByText(/入口延迟巡检完成/)).toBeVisible()
+  await expect(page.getByText(/延迟测试完成/)).toBeVisible()
 
   await page.goto('/nodes/sg-01?node_view=config')
   await page.getByRole('button', { name: '延迟巡检' }).click()

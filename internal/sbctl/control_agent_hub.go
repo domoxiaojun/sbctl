@@ -123,6 +123,8 @@ type AgentHub struct {
 	liveFrames            map[string]cachedLiveFrame
 	allowlistMu           sync.RWMutex
 	allowlistValid        bool
+	allowlistGen          uint64
+	allowlistAt           time.Time
 	allowlistSnap         agentAllowlistSnapshot
 	startedAt             time.Time
 	workerRunning         atomic.Bool
@@ -166,21 +168,32 @@ func (h *AgentHub) stopWorker() {
 	h.workerRunning.Store(false)
 }
 
-func (h *AgentHub) getAgentAllowlist(loader func() agentAllowlistSnapshot) agentAllowlistSnapshot {
+func (h *AgentHub) getAgentAllowlist(loader func() (agentAllowlistSnapshot, error)) agentAllowlistSnapshot {
 	if h == nil {
-		return loader()
+		snap, _ := loader()
+		return snap
 	}
+	nowTime := time.Now()
 	h.allowlistMu.RLock()
-	if h.allowlistValid {
+	if h.allowlistValid && nowTime.Sub(h.allowlistAt) < 60*time.Second {
 		snap := h.allowlistSnap
 		h.allowlistMu.RUnlock()
 		return snap
 	}
+	gen := h.allowlistGen
+	fallback := h.allowlistSnap
 	h.allowlistMu.RUnlock()
-	snap := loader()
+	snap, err := loader()
+	if err != nil {
+		// Never poison the cache with an empty zero snapshot on transient SQLite errors.
+		return fallback
+	}
 	h.allowlistMu.Lock()
-	h.allowlistSnap = snap
-	h.allowlistValid = true
+	if h.allowlistGen == gen {
+		h.allowlistSnap = snap
+		h.allowlistAt = time.Now()
+		h.allowlistValid = true
+	}
 	h.allowlistMu.Unlock()
 	return snap
 }
@@ -190,6 +203,7 @@ func (h *AgentHub) invalidateAgentAllowlist() {
 		return
 	}
 	h.allowlistMu.Lock()
+	h.allowlistGen++
 	h.allowlistValid = false
 	h.allowlistSnap = agentAllowlistSnapshot{}
 	h.allowlistMu.Unlock()
@@ -406,6 +420,9 @@ func (h *AgentHub) resetNode(nodeID string, registered bool) {
 		delete(h.pollSessions, nodeID)
 	}
 	delete(h.liveNodes, nodeID)
+	delete(h.hostMetrics, nodeID)
+	delete(h.pendingHealthNodes, nodeID)
+	delete(h.lastHealthQueued, nodeID)
 	if registered {
 		h.liveNodes[nodeID] = &NodeLiveState{registeredAt: time.Now().UTC()}
 	}

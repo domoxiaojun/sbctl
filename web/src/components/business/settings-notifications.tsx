@@ -7,7 +7,7 @@ import type { Schema } from '@/api/types'
 import { Label } from '@/components/ui/label'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { SettingsHeader } from '@/components/business/settings-system'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 type NodeOrder = NonNullable<Schema['NotificationSettings']['subscription_node_order']>
@@ -43,7 +43,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const [saveNotice, setSaveNotice] = useState('')
   const [testResult, setTestResult] = useState<Schema['NotificationTestResult'] | null>(null)
 
-  const saveMutation = useMutation({
+  const saveAlertMutation = useMutation({
     mutationFn: () => api.saveNotificationSettings({
       enabled,
       format,
@@ -53,9 +53,10 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       notify_events: events,
       digest_hour: digestHour,
       telegram_bot_enabled: telegramBotEnabled,
-      subscription_naming: naming,
-      subscription_node_order: nodeOrder,
-    }, crypto.randomUUID()),
+      // Preserve server baseline for subscription card so unsaved right-card edits are never accidentally committed.
+      subscription_naming: data.subscription_naming,
+      subscription_node_order: data.subscription_node_order ?? 'default',
+    }, generateIdempotencyKey()),
     onSuccess: async saved => {
       setBotTokenInput('')
       setUrlInput('')
@@ -68,10 +69,8 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       setEvents(saved.notify_events ?? DEFAULT_EVENTS)
       setDigestHour(saved.digest_hour ?? 9)
       setTelegramBotEnabled(saved.telegram_bot_enabled ?? false)
-      setNaming(saved.subscription_naming)
-      setNodeOrder(saved.subscription_node_order ?? 'default')
-      setSaveNotice('设置已保存；若更改了订阅节点命名或排序方式，活跃用户的节点列表订阅已在后台自动刷新。')
-      toast.success('通知与订阅设置已保存')
+      setSaveNotice('告警推送通道设置已保存。')
+      toast.success('告警推送通道设置已保存')
       setTestResult(null)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['notification-settings'] }),
@@ -80,8 +79,33 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
     },
   })
 
+  const saveSubMutation = useMutation({
+    mutationFn: () => api.saveNotificationSettings({
+      // Preserve server baseline for alert channel card so unsaved left-card edits are never accidentally committed.
+      enabled: data.enabled,
+      format: data.format,
+      chat_id: data.chat_id,
+      notify_events: data.notify_events ?? DEFAULT_EVENTS,
+      digest_hour: data.digest_hour ?? 9,
+      telegram_bot_enabled: data.telegram_bot_enabled ?? false,
+      subscription_naming: naming,
+      subscription_node_order: nodeOrder,
+    }, generateIdempotencyKey()),
+    onSuccess: async saved => {
+      setNaming(saved.subscription_naming)
+      setNodeOrder(saved.subscription_node_order ?? 'default')
+      setSaveNotice('订阅节点命名与排序设置已保存，活跃用户的节点列表订阅已在后台自动刷新。')
+      toast.success('订阅节点列表设置已保存')
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['notification-settings'] }),
+        client.invalidateQueries({ queryKey: ['system-health'] }),
+      ])
+    },
+  })
+  const saveMutation = saveAlertMutation
+
   const testMutation = useMutation({
-    mutationFn: () => api.testNotificationSettings(crypto.randomUUID()),
+    mutationFn: () => api.testNotificationSettings(generateIdempotencyKey()),
     onSuccess: res => {
       setTestResult(res)
       if (res.delivered) toast.success(res.message)
@@ -90,7 +114,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   })
 
   const digestMutation = useMutation({
-    mutationFn: () => api.sendNotificationDigest(crypto.randomUUID()),
+    mutationFn: () => api.sendNotificationDigest(generateIdempotencyKey()),
     onSuccess: async res => {
       setTestResult(res)
       if (res.delivered) toast.success(`每日运维简报已推送：${res.message}`)
@@ -227,12 +251,12 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
             <Checkbox checked={events.alerts} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, alerts: e.target.checked })); setSaveNotice('') }}>故障告警与恢复（含详情）</Checkbox>
             <Checkbox checked={events.failover} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, failover: e.target.checked })); setSaveNotice('') }}>故障节点自动隔离</Checkbox>
-            <Checkbox checked={events.upgrades} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, upgrades: e.target.checked })); setSaveNotice('') }}>新版本提醒与升级回执</Checkbox>
+            <Checkbox checked={events.upgrades} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, upgrades: e.target.checked })); setSaveNotice('') }}>新版本与升级结果提醒</Checkbox>
             <Checkbox checked={events.backups} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, backups: e.target.checked })); setSaveNotice('') }}>异地容灾备份完成通知</Checkbox>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
             <Checkbox checked={events.digest} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, digest: e.target.checked })); setSaveNotice('') }}>
-              每日定时发送舰队运维简报（Asia/Shanghai）
+              每日定时发送节点日报（Asia/Shanghai）
             </Checkbox>
             <Select
               size="small"
@@ -341,7 +365,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           更改并保存后，系统将自动重新生成所有活跃用户的纯节点列表订阅（<code>mihomo.yaml</code> / <code>surge.conf</code> / <code>sing-box.json</code> / <code>v2ray.txt</code>）。
         </p>
 
-        <Button type="primary" loading={saveMutation.isPending} disabled={busy || !subSettingsChanged} onClick={() => { setSaveNotice(''); saveMutation.mutate() }}>
+        <Button type="primary" loading={saveSubMutation.isPending} disabled={busy || saveSubMutation.isPending || !subSettingsChanged} onClick={() => { setSaveNotice(''); saveSubMutation.mutate() }}>
           应用订阅设置
         </Button>
         {data.updated_at && <p className="text-xs text-muted-foreground">最近保存：{formatTime(data.updated_at, true)}</p>}
@@ -355,6 +379,6 @@ export function NotificationSettingsPanel() {
   if (!query.data) return <section className="panel"><DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /></section>
   return <>
     {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <NotificationSettingsEditor data={query.data} />
+    <NotificationSettingsEditor key={query.data.updated_at || 'initial'} data={query.data} />
   </>
 }

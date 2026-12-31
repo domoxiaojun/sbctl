@@ -10,14 +10,14 @@ for (const width of [375, 1440]) {
       ...value, requests: {}, signedIn: true,
     })), data)
     await page.goto('/')
-    const monitor = page.getByRole('region', { name: '网络状态', exact: true })
+    const monitor = page.getByRole('region', { name: '节点状态', exact: true })
     const degraded = data.nodes.filter(node => node.status === 'degraded')
-    await expect(monitor.getByRole('link', { name: `需关注 ${degraded.length}`, exact: true })).toBeVisible()
+    await expect(monitor.getByRole('link', { name: `异常 ${degraded.length}`, exact: true })).toBeVisible()
     await expect(monitor.locator('.atlas-health-figure')).toHaveText(`${data.nodes.filter(n => n.status === 'online').length}/${data.nodes.length}`)
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
     if (process.env.SBCTL_CAPTURE_CONSOLE === '1') await page.screenshot({ path: info.outputPath('overview.png'), fullPage: true, animations: 'disabled' })
 
-    await monitor.getByRole('link', { name: `需关注 ${degraded.length}`, exact: true }).click()
+    await monitor.getByRole('link', { name: `异常 ${degraded.length}`, exact: true }).click()
     await expect(page).toHaveURL(/\/nodes\?status=degraded$/)
     const directory = page.getByRole('region', { name: '列表' })
     await expect(directory).toContainText(`共 ${degraded.length} 条记录`)

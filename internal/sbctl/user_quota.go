@@ -650,7 +650,7 @@ func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int, nowTim
 				return
 			}
 			for _, nid := range orderedNodeIDs {
-				if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", nid)) > 0 {
+				if hasMutatingNodeJob(d, nid) {
 					return
 				}
 			}

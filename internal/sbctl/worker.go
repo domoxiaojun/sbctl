@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -18,6 +19,9 @@ type Worker struct {
 	backupRunning      atomic.Bool
 	upgradeRunning     atomic.Bool
 	ipGeoUpdateRunning atomic.Bool
+	digestRunning      atomic.Bool
+	inFlightMu         sync.Mutex
+	inFlightNodeJobs   map[string]bool
 }
 
 func NewWorker(c *Control, t Transport) *Worker {
@@ -29,7 +33,7 @@ func NewWorker(c *Control, t Transport) *Worker {
 func (w *Worker) Claim() M {
 	var out M
 	ts := timestamp()
-	const claimSQL = "SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','restart','verify_inbounds') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1"
+	const claimSQL = "SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','outbound_change','restart','verify_inbounds') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1"
 	hasCandidate := false
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
 		hasCandidate = d.One(claimSQL, ts, ts, ts, ts) != nil
@@ -454,10 +458,13 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 			}
 			if !time.Now().Before(nextDigestCheckAt) {
 				nextDigestCheckAt = time.Now().Add(5 * time.Minute)
-				go func() {
-					defer recoverRuntimePanic("worker_daily_digest")
-					w.Control.maybeSendScheduledDigest(time.Now())
-				}()
+				if !w.digestRunning.Swap(true) {
+					go func() {
+						defer w.digestRunning.Store(false)
+						defer recoverRuntimePanic("worker_daily_digest")
+						w.Control.maybeSendScheduledDigest(time.Now())
+					}()
+				}
 			}
 			if !time.Now().Before(nextIPGeoCheckAt) {
 				nextIPGeoCheckAt = time.Now().Add(30 * time.Minute)
@@ -474,10 +481,12 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				w.checkAuditViolationAlerts()
 				w.checkNodeResourceAndRenewalAlerts()
 			}
-			if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
-				start(false, func() {
-					w.runTargetedNodeHealthChecks(ctx, queuedNodes)
-				})
+			if running < parallel {
+				if queuedNodes := hub.DrainNodeHealthChecks(); len(queuedNodes) > 0 {
+					start(false, func() {
+						w.runTargetedNodeHealthChecks(ctx, queuedNodes)
+					})
+				}
 			}
 		})
 		delay := time.Second
@@ -1105,10 +1114,9 @@ func (w *Worker) Reconcile() {
 			case "exceeded":
 				alert(d, billingKey, sourceLabel+"用量已达月配额", "本周期已记录的"+sourceLabel+"用量已达到或超过设定配额", "high", id)
 			case "warning":
-				if !allowDowngrade && b["completeness"] == "partial" && d.One("SELECT 1 FROM alerts WHERE dedupe_key=? AND severity='high' AND state<>'resolved'", billingKey) != nil {
-					continue
+				if allowDowngrade || b["completeness"] != "partial" || d.One("SELECT 1 FROM alerts WHERE dedupe_key=? AND severity='high' AND state<>'resolved'", billingKey) == nil {
+					alert(d, billingKey, sourceLabel+"用量接近月配额", "本周期已记录的"+sourceLabel+"用量已达到预警阈值", "medium", id)
 				}
-				alert(d, billingKey, sourceLabel+"用量接近月配额", "本周期已记录的"+sourceLabel+"用量已达到预警阈值", "medium", id)
 			case "normal", "unconfigured":
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", billingKey)
 			}

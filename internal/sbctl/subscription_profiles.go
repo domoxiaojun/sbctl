@@ -162,10 +162,8 @@ func singBoxCustomRouteRules(raw string) []M {
 		case "DOMAIN":
 			rule["domain"] = []string{r.Value}
 		case "DOMAIN-SUFFIX":
-			sfx := r.Value
-			if !strings.HasPrefix(sfx, ".") {
-				sfx = "." + sfx
-			}
+			// sing-box domain_suffix natively matches both root domain and subdomains without a leading dot.
+			sfx := strings.TrimPrefix(r.Value, ".")
 			rule["domain_suffix"] = []string{sfx}
 		case "DOMAIN-KEYWORD":
 			rule["domain_keyword"] = []string{r.Value}
@@ -421,9 +419,13 @@ func normalizeProtocolFilter(raw string) string {
 func parseSubscriptionFilter(q url.Values) SubscriptionFilter {
 	splitList := func(raw string, transform func(string) string) []string {
 		out := []string{}
+		seen := map[string]bool{}
 		for _, part := range strings.Split(raw, ",") {
+			if len(out) >= 20 {
+				break
+			}
 			v := strings.TrimSpace(part)
-			if v == "" {
+			if v == "" || len(v) > 64 {
 				continue
 			}
 			if transform != nil {
@@ -431,7 +433,8 @@ func parseSubscriptionFilter(q url.Values) SubscriptionFilter {
 			} else {
 				v = strings.ToLower(v)
 			}
-			if v != "" && !contains(out, v) {
+			if v != "" && !seen[v] {
+				seen[v] = true
 				out = append(out, v)
 			}
 		}
@@ -441,11 +444,15 @@ func parseSubscriptionFilter(q url.Values) SubscriptionFilter {
 	if stack != "" && !contains([]string{"ipv4", "ipv6", "dual"}, stack) {
 		fail("INVALID_REQUEST", "stack 筛选参数仅支持 ipv4、ipv6 或 dual", 422)
 	}
+	queryText := strings.ToLower(strings.TrimSpace(q.Get("q")))
+	if len(queryText) > 128 {
+		queryText = queryText[:128]
+	}
 	return SubscriptionFilter{
 		Regions:   splitList(q.Get("region"), nil),
 		Protocols: splitList(q.Get("protocol"), normalizeProtocolFilter),
 		Stack:     stack,
-		Query:     strings.ToLower(strings.TrimSpace(q.Get("q"))),
+		Query:     queryText,
 	}
 }
 
@@ -772,7 +779,22 @@ func redactSubscriptionContent(format string, raw []byte) string {
 					}
 				}
 			}
-			out = append(out, uriSecretRE.ReplaceAllString(line, "${1}••••••${3}"))
+			redacted := uriSecretRE.ReplaceAllString(line, "${1}••••••${3}")
+			if parsed, err := url.Parse(redacted); err == nil && parsed.RawQuery != "" {
+				qVals := parsed.Query()
+				changed := false
+				for _, sk := range []string{"auth", "obfs-password", "password", "sid", "pbk", "token", "key"} {
+					if qVals.Has(sk) {
+						qVals.Set(sk, "••••••")
+						changed = true
+					}
+				}
+				if changed {
+					parsed.RawQuery = qVals.Encode()
+					redacted = parsed.String()
+				}
+			}
+			out = append(out, redacted)
 		}
 		return strings.Join(out, "\n") + "\n"
 	}

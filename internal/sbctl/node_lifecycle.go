@@ -361,7 +361,12 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM agents WHERE node_id=?", id)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE node_id=? AND state<>'resolved'", id)
 		d.Exec("UPDATE alerts SET node_id=NULL WHERE node_id=?", id)
-		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "endpoint-probe:"+id, "endpoint-probe-fail-streak:"+id, failoverIsolatedMetaPrefix+id)
+		d.Exec("DELETE FROM meta WHERE key IN (?,?,?,?,?,?,?,?,?,?)", "auto-drain:"+id, "inbound-probe:"+id, "billing-basis:"+id, "tls-check:"+id, "endpoint-probe:"+id, "endpoint-probe-fail-streak:"+id, failoverIsolatedMetaPrefix+id, "failover-cleared-at:"+id, routingNodeAppliedMetaPrefix+id, trafficAuditNodeAppliedPrefix+id)
+		bindings := loadNodeRoutingBindings(d)
+		if _, existsBinding := bindings[id]; existsBinding {
+			delete(bindings, id)
+			saveNodeRoutingBindings(d, bindings)
+		}
 		d.Exec("DELETE FROM nodes WHERE id=?", id)
 		out = M{"deleted": true, "node_id": id}
 		c.remember(d, actor, key, path, req, out, 200, false)
@@ -369,6 +374,8 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 	})
 	if !replayed {
 		c.hub().removeNode(id)
+		deleteNodeACMEStatusCache(id)
+		dropBufferedLiveMinutes(c.Settings.TrafficDB, id)
 		c.invalidateAgentAllowlist()
 		c.hub().invalidatePublish("")
 		_ = os.Remove(c.Settings.ControlDB + ".node-" + hash([]byte(id)) + ".lock")

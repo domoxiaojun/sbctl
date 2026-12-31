@@ -32,8 +32,14 @@ var sensitiveConfigKeys = map[string]bool{
 	"key":             true,
 	"short_id":        true,
 	"short_ids":       true,
-	"obfs_password":   true,
-	"server_password": true,
+	"obfs_password":       true,
+	"server_password":     true,
+	"authorization":       true,
+	"proxy_authorization": true,
+	"cookie":              true,
+	"set_cookie":          true,
+	"credential":          true,
+	"credentials":         true,
 }
 
 var safeConfigKeyAllowlist = map[string]bool{
@@ -51,19 +57,19 @@ var safeConfigKeyAllowlist = map[string]bool{
 }
 
 func isSensitiveConfigKey(key string) bool {
-	lower := strings.ToLower(strings.TrimSpace(key))
+	lower := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(key)), "-", "_")
 	if lower == "" || safeConfigKeyAllowlist[lower] {
 		return false
 	}
 	if sensitiveConfigKeys[lower] {
 		return true
 	}
-	for _, suffix := range []string{"_password", "_passwd", "_secret", "_token", "_private_key", "_auth_key", "_api_key", "_hmac_key", "_preshared_key", "_pre_shared_key", "_shared_key", "_encryption_key", "_signing_key", "_access_key", "_secret_key", "_tls_key", "_certificate_key", "_key"} {
+	for _, suffix := range []string{"_password", "_passwd", "_secret", "_token", "_private_key", "_auth_key", "_api_key", "_hmac_key", "_preshared_key", "_pre_shared_key", "_shared_key", "_encryption_key", "_signing_key", "_access_key", "_secret_key", "_tls_key", "_certificate_key", "_key", "_authorization", "_credential", "_credentials", "_cookie"} {
 		if strings.HasSuffix(lower, suffix) {
 			return true
 		}
 	}
-	for _, sub := range []string{"secret", "password", "passwd", "private_key", "api_token", "access_key_secret"} {
+	for _, sub := range []string{"secret", "password", "passwd", "private_key", "api_token", "access_key_secret", "authorization"} {
 		if strings.Contains(lower, sub) {
 			return true
 		}
@@ -235,13 +241,13 @@ func containsRedactedPlaceholder(v any) bool {
 	return false
 }
 
-// RollbackNodeConfigHistory rolls back one safe configuration section (route/dns/log/ntp)
-// from a stored historical snapshot by submitting a validated config_change node job.
+// RollbackNodeConfigHistory rolls back one safe configuration section
+// (route/dns/log/ntp/endpoints/certificate) from a stored historical snapshot by submitting a validated config_change node job.
 func (c *Control) RollbackNodeConfigHistory(actor, key, nodeID string, historyID int64, section string) M {
 	validIdentity(nodeID)
 	section = strings.ToLower(strings.TrimSpace(section))
 	if !contains(configSections, section) {
-		fail("INVALID_REQUEST", "仅支持回滚 route、dns、log 或 ntp 配置片段", 422)
+		fail("INVALID_REQUEST", "仅支持回滚 route、dns、log、ntp、endpoints 或 certificate 配置片段", 422)
 	}
 	if historyID <= 0 {
 		fail("INVALID_REQUEST", "历史快照标识无效", 422)
@@ -249,13 +255,15 @@ func (c *Control) RollbackNodeConfigHistory(actor, key, nodeID string, historyID
 
 	var (
 		eventSeq int64
-		target   M
+		target   any
 		baseHash string
 		draft    NodeDraft
 		version  int64
 	)
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		if d.One("SELECT 1 FROM nodes WHERE id=?", nodeID) == nil {
+		var ok bool
+		draft, version, ok = loadNodeDraftAndVersionTx(d, nodeID)
+		if !ok {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
 		hRow := d.One("SELECT id,event_seq,config_json FROM node_config_history WHERE node_id=? AND id=?", nodeID, historyID)
@@ -271,8 +279,8 @@ func (c *Control) RollbackNodeConfigHistory(actor, key, nodeID string, historyID
 				decodeTrusted([]byte(raw), &histCfg)
 			}
 		}
-		secVal := mapping(histCfg[section])
-		if len(secVal) == 0 {
+		secVal := configSectionValue(section, histCfg[section])
+		if configSectionEmpty(secVal) {
 			fail("INVALID_REQUEST", fmt.Sprintf("快照 #%d 不包含可回滚的 %s 配置片段", eventSeq, section), 422)
 		}
 		if containsRedactedPlaceholder(secVal) {
@@ -285,16 +293,8 @@ func (c *Control) RollbackNodeConfigHistory(actor, key, nodeID string, historyID
 			fail("CONFLICT", "节点当前尚未上报完整配置基线，请先刷新节点配置", 409)
 		}
 		curCfg := mapping(c.Vault.Decrypt(str(snap["config_ciphertext"])))
-		curSections := M{}
-		for _, s := range configSections {
-			curSections[s] = mapping(curCfg[s])
-		}
-		baseHash = digest(curSections)
+		baseHash = configSectionsHash(curCfg)
 	})
-
-	cfgView := c.NodeConfig(nodeID)
-	decode(canonical(cfgView["draft"]), &draft)
-	version = integer(cfgView["version"])
 
 	jobRes := c.SubmitNodeJob(actor, key, NodeJobInput{
 		Kind:            "config_change",

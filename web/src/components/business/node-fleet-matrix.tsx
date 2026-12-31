@@ -150,7 +150,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
   }
 
   return (
-    <section className="space-y-4" aria-label="多节点舰队健康矩阵">
+    <section className="space-y-4" aria-label="多节点健康矩阵">
       <div className="grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
@@ -164,7 +164,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
         </div>
         <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>全网平均入口延迟</span>
+            <span>平均入口延迟</span>
             <Gauge size={15} className="text-primary" />
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-2">
@@ -174,24 +174,24 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
         </div>
         <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>版本一致性与灰度</span>
+            <span>版本一致性</span>
             <Cpu size={15} className="text-primary" />
           </div>
           <div className="mt-2 space-y-1 text-xs">
             <div className="truncate">最新内核：<code>{latestEngine || '—'}</code></div>
             <div className="text-muted-foreground">
-              {kpi.versionSkew > 0 ? <span className="text-warning">{kpi.versionSkew} 台版本落后于最新基准</span> : '全舰队版本已对齐'}
+              {kpi.versionSkew > 0 ? <span className="text-warning">{kpi.versionSkew} 台版本待更新</span> : '所有节点版本一致'}
             </div>
           </div>
         </div>
         <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>配额与配置风险</span>
+            <span>配额与同步状态</span>
             <AlertTriangle size={15} className={kpi.quotaWarn + kpi.drift > 0 ? 'text-warning' : 'text-muted-foreground'} />
           </div>
           <div className="mt-2 flex flex-wrap gap-2 text-xs">
             <Tag color={kpi.quotaWarn > 0 ? 'warning' : 'default'} className="!m-0">配额预警 {kpi.quotaWarn}</Tag>
-            <Tag color={kpi.drift > 0 ? 'error' : 'default'} className="!m-0">配置漂移 {kpi.drift}</Tag>
+            <Tag color={kpi.drift > 0 ? 'error' : 'default'} className="!m-0">配置不同步 {kpi.drift}</Tag>
           </div>
         </div>
       </div>
@@ -216,7 +216,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
               ['offline', `离线/异常 (${allNodes.filter(n => !n.enabled || n.status !== 'online' || n.agent_state !== 'online').length})`],
               ['high_latency', `高延迟 (${kpi.highLatency})`],
               ['quota_warn', `配额预警 (${kpi.quotaWarn})`],
-              ['drift', `配置漂移 (${kpi.drift})`],
+              ['drift', `配置不同步 (${kpi.drift})`],
               ['version_skew', `版本落后 (${kpi.versionSkew})`],
             ] as const).map(([key, label]) => (
               <button

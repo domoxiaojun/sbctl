@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { fixtures } from '../src/demo/fixtures'
 
-test('已有协议入口本地密码可一键升级为面板用户级托管并输出订阅链接', async ({ page }) => {
+test('协议入口列表不再展示已下线的本地密码升级横幅', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 })
   await page.goto('/nodes/hk-01?node_view=config')
 
@@ -9,19 +9,8 @@ test('已有协议入口本地密码可一键升级为面板用户级托管并�
   await expect(loadBtn).toBeVisible()
   await loadBtn.click()
 
-  await expect(page.getByText(/包含节点本地密码，可一键升级为用户级托管/)).toBeVisible({ timeout: 10_000 })
-  await page.getByRole('button', { name: /^升级为用户级 \(2\)$/ }).first().click()
-
-  const modal = page.getByRole('dialog')
-  await expect(modal).toBeVisible()
-  await expect(modal.getByText('legacy_alice')).toBeVisible()
-  await expect(modal.getByText('未命名 #1')).toBeVisible()
-
-  await modal.getByRole('button', { name: /确认升级 2 项为用户级/ }).click()
-  await expect(modal.getByText(/升级已提交：新建 2 位用户/)).toBeVisible({ timeout: 10_000 })
-  await expect(modal.getByRole('button', { name: '复制全部链接' })).toBeVisible({ timeout: 10_000 })
-  await expect(modal.getByRole('button', { name: '导出 CSV' })).toBeVisible()
-  await modal.getByRole('button', { name: '完成' }).click()
+  await expect(page.getByRole('region', { name: '协议入口' })).toBeVisible()
+  await expect(page.getByText(/包含节点本地密码，可一键升级为用户级托管/)).toHaveCount(0)
 })
 
 test('系统运行状态支持版本检查、自动升级策略与安全升级', async ({ page }) => {
@@ -103,7 +92,7 @@ test('操作记录支持全局审计日志检索与失败任务一键重推', as
   await expect(page).toHaveURL(/ops_view=audit/)
   const auditSection = page.getByRole('region', { name: '全局审计日志' })
   await expect(auditSection).toBeVisible()
-  await expect(auditSection.getByText('upgrade_inbound_users')).toBeVisible()
+  await expect(auditSection.getByText('升级入口用户')).toBeVisible()
   await expect(auditSection.getByRole('button', { name: '导出 CSV' })).toBeEnabled()
 
   // Navigate to failed operation detail and click retry

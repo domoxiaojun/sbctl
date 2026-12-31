@@ -5,8 +5,10 @@ import type { Filters } from './api/types'
 import { trafficSearch, type TrafficFilters } from './lib/traffic'
 import { searchText } from './lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
-const NODES_LIST_VIEWS = ['directory', 'matrix', 'routing'] as const
+const NODES_LIST_VIEWS = ['directory', 'matrix', 'routing', 'outbounds'] as const
 const USER_VIEWS = ['overview', 'traffic', 'access', 'audit'] as const
+const USER_SUB_STATES = ['published', 'pending', 'revoked', 'revoke_pending'] as const
+const USER_ATTENTIONS = ['expiring_7d', 'expired', 'quota_warning', 'quota_exceeded', 'ip_exceeded', 'unlimited', 'limited'] as const
 const OPS_VIEWS = ['operations', 'audit'] as const
 const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
 
@@ -30,6 +32,9 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
     page_size: [8, 20, 50].includes(size) ? size : undefined,
     status: searchText(raw.status, 32),
     region: searchText(raw.region, 80),
+    group_id: searchText(raw.group_id, 80),
+    subscription_state: allowed(raw.subscription_state, USER_SUB_STATES),
+    attention: allowed(raw.attention, USER_ATTENTIONS),
     sort: allowed(raw.sort, ['name', 'bytes', 'created'] as const),
     node_view: allowed(raw.node_view, NODE_VIEWS),
     nodes_view: allowed(raw.nodes_view, NODES_LIST_VIEWS),
@@ -56,6 +61,5 @@ const operations = createRoute({ getParentRoute: () => root, path: '/operations'
 const operation = createRoute({ getParentRoute: () => root, path: '/operations/$operationId', component: lazyRouteComponent(() => import('./routes/operations'), 'OperationDetail') })
 const alerts = createRoute({ getParentRoute: () => root, path: '/alerts', component: lazyRouteComponent(() => import('./routes/secondary'), 'AlertsPage') })
 const settings = createRoute({ getParentRoute: () => root, path: '/settings', component: lazyRouteComponent(() => import('./routes/secondary'), 'SettingsPage') })
-const components = createRoute({ getParentRoute: () => root, path: '/components', component: import.meta.env.DEV ? lazyRouteComponent(() => import('./demo/components-page')) : () => <DataState title="页面不可用" /> })
-export const router = createRouter({ routeTree: root.addChildren([overview, nodes, node, newNode, setupNode, users, user, usage, operations, operation, alerts, settings, components]), defaultPreload: 'intent', scrollRestoration: true, defaultPendingComponent: () => <DataState loading /> })
+export const router = createRouter({ routeTree: root.addChildren([overview, nodes, node, newNode, setupNode, users, user, usage, operations, operation, alerts, settings]), defaultPreload: 'intent', scrollRestoration: true, defaultPendingComponent: () => <DataState loading /> })
 declare module '@tanstack/react-router' { interface Register { router: typeof router } }

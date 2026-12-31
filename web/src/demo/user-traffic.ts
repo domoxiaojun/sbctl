@@ -20,23 +20,29 @@ function makeRng(seed: number) {
 export function buildDemoUserTrafficDetail(
   user: User,
   nodes: Node[],
-  params: { granularity: 'day' | 'hour'; days: number; node?: string },
+  params: { granularity: 'day' | 'hour'; days: number; node?: string; from?: string; to?: string },
 ): Schema['UserTrafficDetail'] {
-  const { granularity, days, node: nodeFilter } = params
-  const rand = makeRng(hashSeed(`${user.id}:${granularity}:${days}:${nodeFilter ?? ''}`))
-  const now = Date.now()
-  const activeNodes = (nodeFilter ? nodes.filter(n => n.id === nodeFilter) : nodes.slice(0, Math.max(1, Math.min(4, user.node_count || 3))))
+  const { granularity, node: nodeFilter, from, to } = params
+  const filterSet = nodeFilter ? new Set(nodeFilter.split(',').map(s => s.trim()).filter(Boolean)) : null
+  const days = from && to
+    ? Math.max(1, Math.min(90, Math.round((Date.parse(to) - Date.parse(from)) / 86400_000) + 1))
+    : params.days
+  const rand = makeRng(hashSeed(`${user.id}:${granularity}:${days}:${from ?? ''}:${to ?? ''}:${nodeFilter ?? ''}`))
+  const now = to ? Date.parse(`${to}T23:00:00+08:00`) : Date.now()
+  const activeNodes = (filterSet && filterSet.size > 0
+    ? nodes.filter(n => filterSet.has(n.id))
+    : nodes.slice(0, Math.max(1, Math.min(4, user.node_count || 3))))
   const series: Schema['UserTrafficPoint'][] = []
 
   let totalUp = 0n
   let totalDown = 0n
-  const count = granularity === 'hour' ? days * 24 : days
+  const count = granularity === 'hour' ? Math.min(days, 7) * 24 : days
   const stepMs = granularity === 'hour' ? 3600_000 : 86400_000
   const endMs = granularity === 'hour'
     ? Math.floor(now / 3600_000) * 3600_000
     : Math.floor(now / 86400_000) * 86400_000
 
-  const scale = nodeFilter ? 0.45 : 1
+  const scale = filterSet && filterSet.size > 0 ? Math.min(1, 0.35 * filterSet.size) : 1
   for (let i = count - 1; i >= 0; i--) {
     const t = new Date(endMs - i * stepMs)
     const hourFactor = granularity === 'hour'

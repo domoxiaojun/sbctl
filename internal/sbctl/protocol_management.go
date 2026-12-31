@@ -84,6 +84,22 @@ func (p *ProtocolChange) Validate() {
 		if _, err := netip.ParseAddr(listen); err != nil {
 			fail("INVALID_REQUEST", "入站配置中的 listen 必须是有效的 IPv4 或 IPv6 地址", 422)
 		}
+		for _, rawUser := range array(p.RawInbound["users"]) {
+			um := mapping(rawUser)
+			for _, field := range []string{"name", "username"} {
+				uName := strings.TrimSpace(str(um[field]))
+				if strings.HasPrefix(uName, "usr_") || uName == "sys_probe" {
+					fail("INVALID_REQUEST", "raw_inbound.users 不允许使用主控保留用户前缀 usr_* 或 sys_probe", 422)
+				}
+			}
+		}
+		if tlsMap := mapping(p.RawInbound["tls"]); len(tlsMap) > 0 {
+			for _, pf := range []string{"certificate_path", "key_path"} {
+				if pVal := strings.TrimSpace(str(tlsMap[pf])); pVal != "" && strings.Contains(pVal, "..") {
+					fail("INVALID_REQUEST", "入站 TLS 证书路径不允许包含 ..", 422)
+				}
+			}
+		}
 		return
 	}
 	if p.RawInbound != nil {

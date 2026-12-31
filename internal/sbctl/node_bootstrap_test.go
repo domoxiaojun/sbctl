@@ -56,8 +56,9 @@ func TestBootstrapFilesProtectExistingState(t *testing.T) {
 	if err := prepare("one"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(mustRead(config), `"users":[]`) || !strings.Contains(mustRead(config), `"certificate_path":"/run/sbctl-tls/cert.pem"`) {
-		t.Fatal("bootstrap did not write an authenticated TLS template")
+	rawBootCfg := mustRead(config)
+	if !strings.Contains(rawBootCfg, "\n  \"inbounds\"") || !strings.Contains(rawBootCfg, `"users": []`) || !strings.Contains(rawBootCfg, `"certificate_path": "/run/sbctl-tls/cert.pem"`) {
+		t.Fatal("bootstrap did not write an authenticated pretty-printed TLS template")
 	}
 	compose := mustRead(filepath.Join(project, "compose.yaml"))
 	if strings.Count(compose, "read_only: true") != 2 || !strings.Contains(compose, "certificate $$X.pem") || !strings.Contains(compose, bootstrapImage) {

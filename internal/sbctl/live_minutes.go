@@ -30,6 +30,7 @@ type pendingLiveMinute struct {
 
 var liveMinuteBuffer = struct {
 	sync.Mutex
+	flushMu    sync.Mutex
 	pending    map[liveMinuteBufKey]*pendingLiveMinute
 	lastPruned map[string]int64
 }{
@@ -100,6 +101,8 @@ func flushPendingLiveMinutes(dbPath string) {
 	if dbPath == "" {
 		return
 	}
+	liveMinuteBuffer.flushMu.Lock()
+	defer liveMinuteBuffer.flushMu.Unlock()
 	type flushItem struct {
 		key liveMinuteBufKey
 		val *pendingLiveMinute
@@ -134,7 +137,61 @@ func flushPendingLiveMinutes(dbPath string) {
 			pruneLiveMinutesIfDue(d, dbPath, maxReceived)
 		})
 	}); err != nil {
+		// Re-merge failed items back into buffer (bounded) so transient SQLite errors do not lose samples.
+		liveMinuteBuffer.Lock()
+		for _, it := range items {
+			if len(liveMinuteBuffer.pending) >= 4096 {
+				break
+			}
+			if cur, existsCur := liveMinuteBuffer.pending[it.key]; existsCur {
+				cur.samples += it.val.samples
+				cur.baselineSamples += it.val.baselineSamples
+				cur.upSum += it.val.upSum
+				cur.downSum += it.val.downSum
+				cur.activeSum += it.val.activeSum
+				if it.val.upPeak > cur.upPeak {
+					cur.upPeak = it.val.upPeak
+				}
+				if it.val.downPeak > cur.downPeak {
+					cur.downPeak = it.val.downPeak
+				}
+				if it.val.lastNS > cur.lastNS {
+					cur.lastNS = it.val.lastNS
+				}
+			} else {
+				liveMinuteBuffer.pending[it.key] = it.val
+			}
+		}
+		liveMinuteBuffer.Unlock()
 		logInternalError("flush_live_minutes", err)
+	}
+}
+
+func flushNodePendingLiveMinutesTx(d *DB, dbPath, node string) {
+	if dbPath == "" || node == "" {
+		return
+	}
+	type flushItem struct {
+		key liveMinuteBufKey
+		val *pendingLiveMinute
+	}
+	var items []flushItem
+	liveMinuteBuffer.Lock()
+	for k, v := range liveMinuteBuffer.pending {
+		if k.dbPath == dbPath && k.node == node {
+			items = append(items, flushItem{key: k, val: v})
+			delete(liveMinuteBuffer.pending, k)
+		}
+	}
+	liveMinuteBuffer.Unlock()
+	for _, it := range items {
+		v := it.val
+		d.Exec(`INSERT INTO live_minutes(node_id,minute,last_ns,samples,baseline_samples,upload_sum,download_sum,active_sum,upload_peak,download_peak)
+ VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,minute) DO UPDATE SET last_ns=excluded.last_ns,samples=live_minutes.samples+excluded.samples,baseline_samples=live_minutes.baseline_samples+excluded.baseline_samples,
+ upload_sum=live_minutes.upload_sum+excluded.upload_sum,download_sum=live_minutes.download_sum+excluded.download_sum,
+ active_sum=live_minutes.active_sum+excluded.active_sum,upload_peak=max(live_minutes.upload_peak,excluded.upload_peak),
+ download_peak=max(live_minutes.download_peak,excluded.download_peak) WHERE excluded.last_ns>live_minutes.last_ns`,
+			it.key.node, it.key.minute, v.lastNS, v.samples, v.baselineSamples, v.upSum, v.downSum, v.activeSum, v.upPeak, v.downPeak)
 	}
 }
 
@@ -172,10 +229,7 @@ func recordLiveMinute(d *DB, node string, s *liveSample, received time.Time) {
 }
 
 func (v Views) liveMinutes(q url.Values, nowTime time.Time) M {
-	node := q.Get("node")
-	if node != "" {
-		validIdentity(node)
-	}
+	filterNodes := parseNodeFilter(q)
 	minutes := 60
 	if raw := q.Get("minutes"); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -202,7 +256,7 @@ func (v Views) liveMinutes(q url.Values, nowTime time.Time) M {
 	if start.Before(oldest) {
 		start = oldest
 	}
-	nodes := v.liveNodeIDs(node)
+	nodes := v.liveNodeIDsFor(filterNodes)
 	points := make([]M, 0, minutes)
 	for tm := start; tm.Before(end); tm = tm.Add(time.Minute) {
 		points = append(points, M{"timestamp": tm.Format(time.RFC3339), "sampled_nodes": 0, "rate_nodes": 0, "sample_count": 0, "rate_sample_count": 0, "avg_upload_bps": nil, "avg_download_bps": nil, "avg_active_connections": nil, "peak_node_upload_bps": nil, "peak_node_download_bps": nil})
@@ -212,9 +266,9 @@ func (v Views) liveMinutes(q url.Values, nowTime time.Time) M {
 		readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
 			args := []any{start.Unix(), end.Unix()}
 			filter := ""
-			if node != "" {
-				filter = " AND node_id=?"
-				args = append(args, node)
+			if clause, nodeArgs := nodeSQLIn("node_id", filterNodes); clause != "" {
+				filter = " AND " + clause
+				args = append(args, nodeArgs...)
 			}
 			rows := d.Rows(`SELECT minute,count(*) AS sampled_nodes,sum(samples>baseline_samples) AS rate_nodes,sum(samples) AS sample_count,sum(samples-baseline_samples) AS rate_sample_count,
    sum(upload_sum/nullif(samples-baseline_samples,0)) AS avg_upload_bps,sum(download_sum/nullif(samples-baseline_samples,0)) AS avg_download_bps,sum(active_sum/samples) AS avg_active_connections,

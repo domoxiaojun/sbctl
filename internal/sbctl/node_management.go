@@ -26,16 +26,57 @@ type NodeDraft struct {
 	ServerName              string         `json:"server_name,omitempty"`
 }
 type NodeJobInput struct {
-	Kind             string          `json:"kind"`
-	Draft            NodeDraft       `json:"draft"`
-	InspectionID     string          `json:"inspection_id"`
-	ExpectedVersion  int64           `json:"expected_version"`
-	DesiredContainer string          `json:"desired_container,omitempty"`
-	DesiredImage     string          `json:"desired_image,omitempty"`
-	Change           *ProtocolChange `json:"protocol_change,omitempty"`
-	ConfigChange     *ConfigChange   `json:"config_change,omitempty"`
-	OutboundChange   *OutboundChange `json:"outbound_change,omitempty"`
-	Billing          *NodeBilling    `json:"billing,omitempty"`
+	Kind                  string                    `json:"kind"`
+	Draft                 NodeDraft                 `json:"draft"`
+	InspectionID          string                    `json:"inspection_id"`
+	ExpectedVersion       int64                     `json:"expected_version"`
+	DesiredContainer      string                    `json:"desired_container,omitempty"`
+	DesiredImage          string                    `json:"desired_image,omitempty"`
+	Change                *ProtocolChange           `json:"protocol_change,omitempty"`
+	ConfigChange          *ConfigChange             `json:"config_change,omitempty"`
+	OutboundChange        *OutboundChange           `json:"outbound_change,omitempty"`
+	Billing               *NodeBilling              `json:"billing,omitempty"`
+	PendingRoutingApplied *storedRoutingNodeApplied `json:"pending_routing_applied,omitempty"`
+	PendingAuditApplied   *storedAuditNodeApplied   `json:"pending_audit_applied,omitempty"`
+}
+
+func loadNodeDraftAndVersionTx(d *DB, nodeID string) (NodeDraft, int64, bool) {
+	n := d.One("SELECT n.*,COALESCE(m.version,0) AS config_version,m.binding_json FROM nodes n LEFT JOIN node_management m ON n.id=m.node_id WHERE n.id=?", nodeID)
+	if n == nil {
+		return NodeDraft{}, 0, false
+	}
+	binding := M{}
+	if n["binding_json"] != nil && str(n["binding_json"]) != "" {
+		binding = object([]byte(str(n["binding_json"])))
+	}
+	gRow := d.One("SELECT g.id,g.name FROM groups g JOIN group_nodes gn ON gn.group_id=g.id WHERE gn.node_id=? ORDER BY g.id LIMIT 1", nodeID)
+	gid, gname := "", ""
+	if gRow != nil {
+		gid, gname = str(gRow["id"]), str(gRow["name"])
+	}
+	subMode := str(n["subscription_address_mode"])
+	if subMode == "" {
+		subMode = "dual_stack"
+	}
+	draft := NodeDraft{
+		ID:                      nodeID,
+		Name:                    str(n["name"]),
+		Region:                  str(n["region"]),
+		Location:                str(n["location"]),
+		GroupID:                 gid,
+		GroupName:               gname,
+		Connection:              parseConnection(object([]byte(str(n["connection_json"])))),
+		Container:               str(binding["container"]),
+		ConfigDir:               str(binding["config_dir"]),
+		PublicHost:              str(n["public_host"]),
+		PublicIPv4:              str(n["public_ipv4"]),
+		PublicIPv6:              str(n["public_ipv6"]),
+		SubscriptionAddressMode: subMode,
+	}
+	if draft.ConfigDir == "" {
+		draft.ConfigDir = "/etc/sing-box"
+	}
+	return draft, integer(n["config_version"]), true
 }
 
 func containerName(s string) bool { return match(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`, s) }
@@ -334,13 +375,10 @@ func (c *Control) NodeConfig(id string) M {
 		last = object([]byte(str(row["check_json"])))
 	}
 	var catalog any
-	byLocalUser, byLocalInbound, hasLocalHistory := loadNodeLocalActivity(c.Settings.TrafficDB, id, time.Now())
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		raw := d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id)
 		if raw != nil {
 			localUsersByTag := map[string][]string{}
-			localEntriesByTag := map[string][]M{}
-			rawInboundsByTag := map[string]M{}
 			if snapRaw := d.Value("SELECT config_ciphertext FROM node_config_snapshots WHERE node_id=?", id); snapRaw != nil {
 				_ = Attempt(func() {
 					cfg := mapping(c.Vault.Decrypt(str(snapRaw)))
@@ -350,13 +388,8 @@ func (c *Control) NodeConfig(id string) M {
 						if tag == "" {
 							continue
 						}
-						rawInboundsByTag[tag] = in
-						locals, entries := extractInboundLocalEntries(in)
-						if len(locals) > 0 {
+						if locals := extractInboundLocalUsers(in); len(locals) > 0 {
 							localUsersByTag[tag] = locals
-						}
-						if len(entries) > 0 {
-							localEntriesByTag[tag] = entries
 						}
 					}
 				})
@@ -380,15 +413,6 @@ func (c *Control) NodeConfig(id string) M {
 					locals = []string{}
 				}
 				item["local_users"] = locals
-				entries := localEntriesByTag[tag]
-				if entries == nil {
-					entries = []M{}
-				} else {
-					for _, entry := range entries {
-						annotateLocalEntryActivity(entry, tag, inbID, byLocalUser, byLocalInbound, hasLocalHistory)
-					}
-				}
-				item["local_entries"] = entries
 				managed := managedByInbound[inbID]
 				if managed == nil {
 					managed = []M{}
@@ -403,7 +427,6 @@ func (c *Control) NodeConfig(id string) M {
 				if retiring := d.One("SELECT j.created_at,t.state,t.message FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id JOIN operation_targets t ON t.operation_id=r.operation_id WHERE j.node_id=? AND r.inbound_id=? AND j.state<>'completed' ORDER BY j.created_at DESC LIMIT 1", id, item["inbound_id"]); retiring != nil {
 					item["retirement"] = retiring
 				}
-				item["upgrade_capability"] = inboundUpgradeCapability(item, rawInboundsByTag[tag], len(entries))
 			}
 			catalog = view
 		}
@@ -600,7 +623,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		if integer(n["version"]) != version {
 			fail("STALE_REVISION", "节点信息已变化，请重新打开编辑", 409)
 		}
-		if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", id)) > 0 {
+		if hasMutatingNodeJob(d, id) {
 			fail("NODE_BUSY", "节点接管任务进行中，请稍后编辑", 409)
 		}
 		preserveGroups := checkGroupChange(d, id, draft.GroupID)
@@ -687,7 +710,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 func (w *Worker) ClaimNodeJob() M {
 	var job M
 	ts := timestamp()
-	const claimJobSQL = "SELECT j.* FROM node_jobs j WHERE j.state IN ('queued','running') AND j.lease_until<? AND NOT EXISTS(SELECT 1 FROM node_jobs other WHERE other.id<>j.id AND other.node_id=j.node_id AND j.node_id<>'' AND other.state='running' AND other.lease_until>=?) AND (j.kind NOT IN ('configure','protocol_change','config_change','restart') OR NOT EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=j.node_id AND o.state<>'done' AND o.lease_until>=?)) ORDER BY j.created_at,j.id LIMIT 1"
+	const claimJobSQL = "SELECT j.* FROM node_jobs j WHERE j.state IN ('queued','running') AND j.lease_until<? AND NOT EXISTS(SELECT 1 FROM node_jobs other WHERE other.id<>j.id AND other.node_id=j.node_id AND j.node_id<>'' AND other.state='running' AND other.lease_until>=?) AND (j.kind NOT IN ('configure','protocol_change','config_change','outbound_change','restart','verify_inbounds') OR NOT EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=j.node_id AND o.state<>'done' AND o.lease_until>=?)) ORDER BY j.created_at,j.id LIMIT 1"
 	hasCandidate := false
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
 		hasCandidate = d.One(claimJobSQL, ts, ts, ts) != nil
@@ -696,10 +719,24 @@ func (w *Worker) ClaimNodeJob() M {
 		return nil
 	}
 	transaction(w.Control.Settings.ControlDB, true, func(d *DB) {
-		job = d.One(claimJobSQL, ts, ts, ts)
-		if job != nil {
-			d.Exec("UPDATE node_jobs SET state='running',lease_owner=?,lease_until=?,updated_at=? WHERE id=?", w.Owner, ts+360, now(), job["id"])
+		cand := d.One(claimJobSQL, ts, ts, ts)
+		if cand == nil {
+			return
 		}
+		jid := str(cand["id"])
+		// Guard against same-process lease re-entry when a long job outlives its initial 360s lease.
+		w.inFlightMu.Lock()
+		if w.inFlightNodeJobs == nil {
+			w.inFlightNodeJobs = map[string]bool{}
+		}
+		if w.inFlightNodeJobs[jid] {
+			w.inFlightMu.Unlock()
+			return
+		}
+		w.inFlightNodeJobs[jid] = true
+		w.inFlightMu.Unlock()
+		d.Exec("UPDATE node_jobs SET state='running',lease_owner=?,lease_until=?,updated_at=? WHERE id=?", w.Owner, ts+360, now(), jid)
+		job = cand
 	})
 	return job
 }
@@ -714,6 +751,11 @@ func (w *Worker) NodeStep() bool {
 	return true
 }
 func (w *Worker) RunNodeJob(job M) {
+	defer func() {
+		w.inFlightMu.Lock()
+		delete(w.inFlightNodeJobs, str(job["id"]))
+		w.inFlightMu.Unlock()
+	}()
 	c := w.Control
 	var input NodeJobInput
 	var result M
@@ -905,43 +947,30 @@ func (w *Worker) RunNodeJob(job M) {
 		logInternalError("node_job_finish", dbErr, "job_id", str(job["id"]))
 	}
 }
-func DiscoveryExport(path string) {
-	// Legacy Tailscale host discovery binary (/usr/bin/tailscale) has been retired.
-	// Preserve a clean discovery snapshot file so callers or health scripts expecting
-	// discovery_file remain backward-compatible without requiring a tailscale daemon.
-	atomicWrite(path, canonical(M{
-		"sampled_at": now(),
-		"state":      "retired",
-		"hosts":      []M{},
-	}), 0644)
-}
-func (c *Control) Discovery() M {
-	var snapshot M
-	err := Attempt(func() { snapshot = object(read(c.Settings.DiscoveryFile)) })
-	if err != nil {
-		return M{"available": false, "sampled_at": nil, "hosts": []M{}, "message": "发现服务尚未配置，可直接手动输入节点公网或内网管理 IP"}
-	}
-	sample := str(snapshot["sampled_at"])
-	fresh := false
-	_ = Attempt(func() { fresh = time.Since(stamp(sample)) < 2*time.Minute })
-	known := map[string]string{}
-	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		for _, n := range d.Rows("SELECT id,management_address FROM nodes") {
-			known[str(n["management_address"])] = str(n["id"])
+
+// extractInboundLocalUsers returns safe display names for non-panel static user entries
+// present in a node's sing-box inbound configuration without ever exposing credentials.
+func extractInboundLocalUsers(in M) []string {
+	names := []string{}
+	unnamed := 0
+	for _, rawUser := range array(in["users"]) {
+		u := mapping(rawUser)
+		name := strings.TrimSpace(str(u["name"]))
+		if strings.HasPrefix(name, "usr_") || name == "sys_probe" {
+			continue
 		}
-	})
-	hosts := []M{}
-	for _, value := range array(snapshot["hosts"]) {
-		h := mapping(value)
-		h["node_id"] = known[str(h["address"])]
-		hosts = append(hosts, h)
+		if name == "" {
+			unnamed++
+			name = fmt.Sprintf("未命名 #%d", unnamed)
+		}
+		names = append(names, name)
 	}
-	message := "已读取发现主机"
-	if !fresh {
-		message = "发现快照已过期，请检查主控发现服务"
+	if len(array(in["users"])) == 0 && strings.TrimSpace(str(in["password"])) != "" {
+		names = append(names, "单密码入口")
 	}
-	return M{"available": fresh && snapshot["state"] == "Running", "sampled_at": sample, "hosts": hosts, "message": message}
+	return names
 }
+
 func (c *Control) Onboarding() M {
 	return M{
 		"keys": M{"publish": "", "stats": ""},

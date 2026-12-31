@@ -107,7 +107,7 @@ func (c *Control) DeleteUsers(actor, key string, req DeleteUsers) M {
 			d.Exec("DELETE FROM subscriptions WHERE user_id=?", item.ID)
 			d.Exec("DELETE FROM user_quota_baselines WHERE user_id=?", item.ID)
 			d.Exec("DELETE FROM user_management WHERE user_id=?", item.ID)
-			d.Exec("DELETE FROM alerts WHERE dedupe_key IN (?,?)", "user-quota:"+item.ID, "user-expiry:"+item.ID)
+			d.Exec("DELETE FROM alerts WHERE dedupe_key IN (?,?,?,?,?)", "user-quota:"+item.ID, "user-expiry:"+item.ID, "subscription:"+item.ID, "subscription-leak:"+item.ID, "user-ip-limit:"+item.ID)
 			d.Exec("DELETE FROM meta WHERE key IN (?,?)", "publication:"+item.ID, "userinfo_sync:"+item.ID)
 			d.Exec("DELETE FROM users WHERE id=?", item.ID)
 			audit(d, actor, "delete_user", item.ID, "删除已归档用户，保留操作历史与撤销记录")
@@ -572,7 +572,7 @@ func (c *Control) BatchCreateUsers(actor, key string, req BatchCreateUsersInput)
 			if len(eps) == 0 {
 				continue
 			}
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", nid)) > 0 {
+			if hasMutatingNodeJob(d, nid) {
 				fail("NODE_BUSY", "所选节点正在更新管理配置，请稍后添加用户", 409)
 			}
 			uniqueNodes = append(uniqueNodes, nid)

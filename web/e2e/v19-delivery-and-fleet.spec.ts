@@ -57,7 +57,7 @@ test('通知与订阅设置仅提供纯节点列表命名与排序配置', async
   await expect(subSection).not.toContainText('完整订阅分流策略')
   await subSection.getByText('按实时延迟优先', { exact: true }).click()
   await subSection.getByRole('button', { name: '应用订阅设置' }).click()
-  await expect(page.getByText('通知与订阅设置已保存')).toBeVisible()
+  await expect(page.getByText('订阅节点列表设置已保存')).toBeVisible()
 })
 
 test('节点详情展示 24 小时延迟趋势图并支持配置 Diff 一键回滚', async ({ page }) => {
@@ -92,11 +92,11 @@ test('节点页支持切换至多节点舰队健康矩阵并按问题筛选', as
 
   // Switch to Fleet Health Matrix.
   await page.getByText('矩阵', { exact: true }).click()
-  const matrix = page.getByRole('region', { name: '多节点舰队健康矩阵' })
+  const matrix = page.getByRole('region', { name: '多节点健康矩阵' })
   await expect(matrix).toBeVisible()
   await expect(matrix).toContainText('在线健康率')
-  await expect(matrix).toContainText('全网平均入口延迟')
-  await expect(matrix).toContainText('版本一致性与灰度')
+  await expect(matrix).toContainText('平均入口延迟')
+  await expect(matrix).toContainText('版本一致性')
 
   // Switch grouping mode to Node Groups.
   await matrix.getByText('按节点组', { exact: true }).click()

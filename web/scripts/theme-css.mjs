@@ -14,6 +14,9 @@ const css = [
   '@layer base {',
   block(':root', { ...light, ...chrome }),
   block(':root.dark', dark),
+  '  @media (prefers-color-scheme: dark) {',
+  block('  :root:not(.light)', dark),
+  '  }',
   '}',
   '',
 ].join('\n')

@@ -3,9 +3,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Alert, Button, Segmented, Switch } from 'antd'
 import { api } from '@/api/client'
+import { DataState } from '@/components/business/common'
 import { SettingsHeader } from '@/components/business/settings-system'
 import { IconPulse, IconRotate, IconSave } from '@/components/ui/icons'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 
@@ -35,7 +36,7 @@ export function NodeFailoverCard() {
       enabled: effectiveEnabled,
       probe_fail_threshold: effectiveProbe,
       agent_offline_minutes: effectiveOffline,
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async res => {
       toast.success('故障隔离策略已保存')
       setEnabledDraft(null)
@@ -48,7 +49,7 @@ export function NodeFailoverCard() {
   })
 
   const clearMutation = useMutation({
-    mutationFn: (nodeId: string) => api.clearNodeFailover(nodeId, crypto.randomUUID()),
+    mutationFn: (nodeId: string) => api.clearNodeFailover(nodeId, generateIdempotencyKey()),
     onSuccess: async res => {
       toast.success(`已恢复节点订阅分发（影响 ${res.refreshed_users} 位用户）`)
       await Promise.all([
@@ -60,7 +61,16 @@ export function NodeFailoverCard() {
     onError: err => toast.error(err.message),
   })
 
-  if (!data) return null
+  if (!data) {
+    return (
+      <section className="panel mt-6" aria-label={m.settings.failoverTitle}>
+        <SettingsHeader title={m.settings.failoverTitle} description={m.settings.failoverDesc} />
+        <div className="p-6">
+          <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />
+        </div>
+      </section>
+    )
+  }
 
   return (
     <section className="panel mt-6" aria-label={m.settings.failoverTitle}>

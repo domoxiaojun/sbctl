@@ -5,6 +5,7 @@ import { Copy, Edit3, Eye, History, Plus, RefreshCw, RotateCcw, Route, Send, Sli
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from '@/components/business/common'
+import { generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 type RoutingTemplate = Schema['RoutingTemplate']
@@ -238,18 +239,19 @@ function TemplateEditorModal({
                     />
                   </div>
                   {rule.match_type !== 'ip_is_private' && (
-                    <Input
+                    <Select
+                      mode="tags"
                       size="small"
-                      value={(rule.values ?? []).join(', ')}
-                      onChange={e =>
+                      className="w-full"
+                      tokenSeparators={[',', '，', '\n']}
+                      value={rule.values ?? []}
+                      onChange={vals =>
                         updateRule(idx, {
-                          values: e.target.value
-                            .split(/[,，\n]/)
-                            .map(s => s.trim())
-                            .filter(Boolean),
+                          values: vals.map(s => s.trim()).filter(Boolean),
                         })
                       }
-                      placeholder={meta?.placeholder || '多个值用逗号分隔'}
+                      placeholder={meta?.placeholder || '输入多个值，按回车或逗号分隔'}
+                      notFoundContent={null}
                     />
                   )}
                 </div>
@@ -401,7 +403,7 @@ function NodeBindingDrawer({
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-xs font-semibold text-foreground">4. 本节点专属自定义规则（优先于模板执行）</h4>
-              <p className="text-[11.5px] text-muted-foreground mt-0.5">只对该节点生效，用于单机特殊分流或白名单覆写。</p>
+              <p className="text-[11.5px] text-muted-foreground mt-0.5">只对该节点生效，用于单机特殊分流或自定义白名单。</p>
             </div>
             <AntButton
               size="small"
@@ -457,19 +459,23 @@ function NodeBindingDrawer({
                     />
                   </div>
                   {rule.match_type !== 'ip_is_private' && (
-                    <Input
+                    <Select
+                      mode="tags"
                       size="small"
-                      value={(rule.values ?? []).join(', ')}
-                      onChange={e =>
+                      className="w-full"
+                      tokenSeparators={[',', '，', '\n']}
+                      value={rule.values ?? []}
+                      onChange={vals =>
                         setCustomRules(list =>
                           list.map((r, i) =>
                             i === idx
-                              ? { ...r, values: e.target.value.split(/[,，\n]/).map(s => s.trim()).filter(Boolean) }
+                              ? { ...r, values: vals.map(s => s.trim()).filter(Boolean) }
                               : r,
                           ),
                         )
                       }
-                      placeholder="匹配值，逗号分隔"
+                      placeholder="匹配值，回车或逗号分隔"
+                      notFoundContent={null}
                     />
                   )}
                 </div>
@@ -479,7 +485,7 @@ function NodeBindingDrawer({
         </div>
 
         <div className="field">
-          <label className="text-xs font-semibold text-foreground">5. 默认出站覆写（可选）</label>
+          <label className="text-xs font-semibold text-foreground">5. 自定义默认出站（可选）</label>
           <Input
             value={finalOutbound}
             onChange={e => setFinalOutbound(e.target.value)}
@@ -563,12 +569,20 @@ export function RoutingTemplatesView() {
   })
 
   const syncAll = useMutation({
-    mutationFn: (nodeIds?: string[]) => api.syncRoutingTemplates(nodeIds ? { node_ids: nodeIds } : {}, crypto.randomUUID()),
+    mutationFn: (nodeIds?: string[]) => api.syncRoutingTemplates(nodeIds ? { node_ids: nodeIds } : {}, generateIdempotencyKey()),
     onSuccess: data => {
       client.setQueryData(['routing-templates'], data)
-      const queued = (data.sync_results ?? []).filter(r => r.status === 'queued').length
-      const skipped = (data.sync_results ?? []).filter(r => r.status === 'skipped').length
-      toast.success(`同步已提交：${queued} 台已下发${skipped ? `，${skipped} 台跳过` : ''}`)
+      const results = data.sync_results ?? []
+      const queued = results.filter(r => r.status === 'queued').length
+      const skipped = results.filter(r => r.status === 'skipped').length
+      const failed = results.filter(r => r.status === 'failed')
+      if (failed.length > 0 && queued === 0) {
+        toast.error(`同步失败（${failed.length} 台）：${failed[0]?.message || '请检查节点配置基线与在线状态'}`)
+      } else if (failed.length > 0) {
+        toast.warning(`部分同步成功：${queued} 台已下发，${failed.length} 台失败${skipped ? `，${skipped} 台跳过` : ''}（${failed[0]?.message || ''}）`)
+      } else {
+        toast.success(`同步已提交：${queued} 台已下发${skipped ? `，${skipped} 台跳过` : ''}`)
+      }
     },
     onError: err => toast.error(err.message),
   })
@@ -681,7 +695,7 @@ export function RoutingTemplatesView() {
       <section className="panel" aria-label="节点规则绑定与同步状态">
         <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--soft-border)] px-6 py-4">
           <div>
-            <h2 className="text-base font-semibold">节点分流绑定与自定义覆写</h2>
+            <h2 className="text-base font-semibold">节点分流绑定</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               查看每台节点应用的分流模板，支持单节点映射出站槽位、关闭单条规则或追加节点专属规则。
             </p>
@@ -697,15 +711,23 @@ export function RoutingTemplatesView() {
             >
               同步前 Diff 预览
             </AntButton>
-            <AntButton
-              type="primary"
-              icon={<Send size={13} />}
+            <Popconfirm
+              title={`确认向 ${data.drifted_count} 台待更新节点同步分流规则？`}
+              description="同步将触发各节点路由段预检（sing-box check）与热重载，建议先点击 Diff 预览核对差异。"
+              okText="确认下发同步"
+              cancelText="取消"
               disabled={data.drifted_count === 0}
-              loading={syncAll.isPending}
-              onClick={() => syncAll.mutate(undefined)}
+              onConfirm={() => syncAll.mutate(undefined)}
             >
-              同步全部待更新 ({data.drifted_count})
-            </AntButton>
+              <AntButton
+                type="primary"
+                icon={<Send size={13} />}
+                disabled={data.drifted_count === 0}
+                loading={syncAll.isPending}
+              >
+                同步全部待更新 ({data.drifted_count})
+              </AntButton>
+            </Popconfirm>
           </Space>
         </header>
 
@@ -803,8 +825,8 @@ export function RoutingTemplatesView() {
         title={historyTemplate ? `模板版本历史：${historyTemplate.name}` : ''}
         onClose={() => setHistoryTemplate(null)}
       >
-        {historyQuery.isPending ? (
-          <DataState loading error={null} retry={() => { void historyQuery.refetch() }} />
+        {historyQuery.isPending || historyQuery.isError ? (
+          <DataState loading={historyQuery.isPending} error={historyQuery.error} retry={() => { void historyQuery.refetch() }} />
         ) : !historyQuery.data?.revisions.length ? (
           <Empty description="暂无历史修订记录（编辑保存后将自动留存）" />
         ) : (

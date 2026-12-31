@@ -20,13 +20,13 @@ function opPollInterval(states: (string | undefined)[]): number | false {
 }
 
 function operationNotice(op: Operation) {
-  if (op.state === 'failed') return { type: 'error' as const, title: '有步骤失败，请核对节点回执与订阅状态。' }
+  if (op.state === 'failed') return { type: 'error' as const, title: '部分步骤执行失败，请查看下方节点结果与订阅状态。' }
   if (op.state === 'superseded') return { type: 'info' as const, title: '已有后续变更。此处仅保留当时的执行结果。' }
   if (op.state !== 'partial') return null
   if (op.targets.some(target => target.state === 'unreachable')) return {
     type: 'warning' as const,
     title: '部分完成：仍有节点等待恢复',
-    description: '已完成的节点不代表其他节点也已生效。连接恢复后再核对这些节点的回执。',
+    description: '已完成的节点不代表其他节点也已生效，连接恢复后请再查看未完成节点的结果。',
   }
   if (op.targets.length > 0 && op.targets.every(target => target.state === 'verified') && ['pending', 'revoke_pending'].includes(op.subscription_state)) return {
     type: 'warning' as const,
@@ -127,7 +127,7 @@ export function OperationDetail() {
     {!op ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
       <PageHeader
         title={`${operationNames[op.kind] ?? '操作'} · ${op.subject}`}
-        description="核对这次变更的每个节点回执，以及当前订阅状态。"
+        description="查看这次变更在各节点的执行结果及当前订阅状态。"
         action={
           <Space size={8}>
             {canRetry && (

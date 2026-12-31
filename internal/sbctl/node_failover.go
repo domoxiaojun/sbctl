@@ -185,6 +185,7 @@ func (c *Control) ClearNodeFailover(actor, key, nodeID string) M {
 		nodeName = str(n["name"])
 		d.Exec("DELETE FROM meta WHERE key=?", failoverIsolatedMetaPrefix+nodeID)
 		d.Exec("DELETE FROM meta WHERE key=?", "endpoint-probe-fail-streak:"+nodeID)
+		putMeta(d, "failover-cleared-at:"+nodeID, now())
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "controller-failover:"+nodeID)
 		for _, r := range d.Rows("SELECT DISTINCT c.user_id FROM credentials c JOIN users u ON u.id=c.user_id WHERE c.node_id=? AND c.revoked=0 AND u.status<>'disabled'", nodeID) {
 			affected = append(affected, str(r["user_id"]))
@@ -223,6 +224,54 @@ func (c *Control) reconcileNodeFailover() {
 	nowTime := time.Now().UTC()
 
 	_ = Attempt(func() {
+		// Read-only pre-check first to preserve zero write-lock overhead when failover is disabled or idle.
+		var policy storedFailoverPolicy
+		needsWrite := false
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			policy = loadFailoverPolicyTx(d)
+			if !policy.Enabled {
+				return
+			}
+			isolated := loadIsolatedNodesTx(d)
+			rows := d.Rows(`SELECT n.id,n.enabled,COALESCE(a.state,'') AS agent_state,a.last_seen
+				FROM nodes n LEFT JOIN agents a ON a.node_id=n.id`)
+			for _, r := range rows {
+				nid := str(r["id"])
+				_, wasIso := isolated[nid]
+				if integer(r["enabled"]) == 0 {
+					if wasIso {
+						needsWrite = true
+						return
+					}
+					continue
+				}
+				streak := integer(d.Value("SELECT value FROM meta WHERE key=?", "endpoint-probe-fail-streak:"+nid))
+				hasFail := streak >= int64(policy.ProbeFailThreshold)
+				if !hasFail && policy.AgentOfflineMinutes > 0 && str(r["agent_state"]) != "" {
+					seenRaw := str(r["last_seen"])
+					if seenRaw != "" {
+						if seenAt, err := time.Parse(time.RFC3339Nano, seenRaw); err == nil {
+							baseTime := seenAt
+							if clrRaw := str(d.Value("SELECT value FROM meta WHERE key=?", "failover-cleared-at:"+nid)); clrRaw != "" {
+								if clrAt, err := time.Parse(time.RFC3339Nano, clrRaw); err == nil && clrAt.After(baseTime) {
+									baseTime = clrAt
+								}
+							}
+							if nowTime.Sub(baseTime) >= time.Duration(policy.AgentOfflineMinutes)*time.Minute {
+								hasFail = true
+							}
+						}
+					}
+				}
+				if hasFail != wasIso {
+					needsWrite = true
+					return
+				}
+			}
+		})
+		if !policy.Enabled || !needsWrite {
+			return
+		}
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			policy := loadFailoverPolicyTx(d)
 			if !policy.Enabled {
@@ -257,7 +306,13 @@ func (c *Control) reconcileNodeFailover() {
 					}
 					if seenRaw != "" {
 						if seenAt, err := time.Parse(time.RFC3339Nano, seenRaw); err == nil {
-							offlineDur := nowTime.Sub(seenAt)
+							baseTime := seenAt
+							if clrRaw := str(d.Value("SELECT value FROM meta WHERE key=?", "failover-cleared-at:"+nid)); clrRaw != "" {
+								if clrAt, err := time.Parse(time.RFC3339Nano, clrRaw); err == nil && clrAt.After(baseTime) {
+									baseTime = clrAt
+								}
+							}
+							offlineDur := nowTime.Sub(baseTime)
 							if offlineDur >= time.Duration(policy.AgentOfflineMinutes)*time.Minute {
 								failReason = fmt.Sprintf("节点 Agent 心跳已中断 %d 分钟（阈值 %d 分钟）", int(offlineDur.Minutes()), policy.AgentOfflineMinutes)
 							}

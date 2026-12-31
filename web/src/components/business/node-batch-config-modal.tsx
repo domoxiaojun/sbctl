@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { Button as AntButton, Checkbox as AntCheckbox, Modal, Progress, Segmented, Select, Space, Tag } from 'antd'
+import { Button as AntButton, Checkbox as AntCheckbox, Modal, Popconfirm, Progress, Segmented, Select, Space, Tag } from 'antd'
 import { CheckCircle2, Download, Layers, LoaderCircle, XCircle } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
 import { Textarea } from '@/components/ui/textarea'
+import { generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
@@ -78,7 +79,7 @@ export function NodeBatchConfigModal({
       const cfg = await api.nodeConfig(templateNodeId, controller.signal)
       const { job_id } = await api.submitNodeJob(
         { kind: 'config', draft: cfg.draft, expected_version: cfg.version, inspection_id: '' },
-        crypto.randomUUID(),
+        generateIdempotencyKey(),
       )
       const job = await waitNodeJob(job_id, { signal: controller.signal })
       if (controller.signal.aborted) return
@@ -121,7 +122,7 @@ export function NodeBatchConfigModal({
           const cfg = await api.nodeConfig(node.id, signal)
           const readAccepted = await api.submitNodeJob(
             { kind: 'config', draft: cfg.draft, expected_version: cfg.version, inspection_id: '' },
-            crypto.randomUUID(),
+            generateIdempotencyKey(),
           )
           const readJob = await waitNodeJob(readAccepted.job_id, { signal })
           const view = readJob.result as View | null
@@ -136,7 +137,7 @@ export function NodeBatchConfigModal({
               inspection_id: '',
               config_change: { base_hash: view.hash, section, content: payload },
             },
-            crypto.randomUUID(),
+            generateIdempotencyKey(),
           )
           await waitNodeJob(writeAccepted.job_id, { signal })
           updateRow(node.id, { state: 'done', message: '已生效并通过健康检查' })
@@ -192,14 +193,22 @@ export function NodeBatchConfigModal({
           <AntButton disabled={running} onClick={onClose}>
             {rows.length > 0 && !running ? m.common.confirm : m.common.cancel}
           </AntButton>
-          <AntButton
-            type="primary"
-            loading={running}
+          <Popconfirm
+            title={`确认向 ${targets.length} 台节点批量下发 ${section} 配置？`}
+            description="每台节点将通过 sing-box check 预检并重启生效，失败时自动保持原配置。"
+            okText="确认下发"
+            cancelText="取消"
             disabled={running || !parsed.value || targets.length === 0}
-            onClick={() => { void runPush() }}
+            onConfirm={() => { void runPush() }}
           >
-            {running ? `${m.nodes.batchSubmitting} (${finished}/${rows.length})` : t(m.nodes.batchSubmit, { count: targets.length })}
-          </AntButton>
+            <AntButton
+              type="primary"
+              loading={running}
+              disabled={running || !parsed.value || targets.length === 0}
+            >
+              {running ? `${m.nodes.batchSubmitting} (${finished}/${rows.length})` : t(m.nodes.batchSubmit, { count: targets.length })}
+            </AntButton>
+          </Popconfirm>
         </Space>
       }
     >

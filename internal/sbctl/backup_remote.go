@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -284,31 +285,50 @@ func (c *Control) buildBackupArchiveBuffer(name string) ([]byte, string, string)
 	parent, err := filepath.Abs(c.Settings.backupDir())
 	check(err)
 	dir := filepath.Join(parent, name)
-	info, statErr := os.Lstat(dir)
-	if statErr != nil || !info.IsDir() {
-		fail("NOT_FOUND", "指定的备份快照不存在", 404)
+	files := []string{"manifest.enc", "control.db", "traffic.db"}
+	type openedFile struct {
+		name string
+		file *os.File
+		info os.FileInfo
 	}
-	manifest, _ := readBackupManifest(dir, c.Vault)
-	if _, incomplete := backupFileStatus(dir, manifest); incomplete {
-		fail("BACKUP_INVALID", "该备份快照不完整或已损坏，无法推送", 409)
-	}
+	opened := make([]openedFile, 0, len(files))
+	defer func() {
+		for _, item := range opened {
+			_ = item.file.Close()
+		}
+	}()
+	var manifest backupManifest
+	lock := fileLock(filepath.Join(parent, ".backup.lock"), 10*time.Second)
+	func() {
+		defer lock()
+		info, statErr := os.Lstat(dir)
+		if statErr != nil || !info.IsDir() {
+			fail("NOT_FOUND", "指定的备份快照不存在", 404)
+		}
+		manifest, _ = readBackupManifest(dir, c.Vault)
+		if _, incomplete := backupFileStatus(dir, manifest); incomplete {
+			fail("BACKUP_INVALID", "该备份快照不完整或已损坏，无法推送", 409)
+		}
+		for _, fn := range files {
+			p := filepath.Join(dir, fn)
+			st, err := os.Lstat(p)
+			check(err)
+			f, err := os.Open(p)
+			check(err)
+			opened = append(opened, openedFile{name: fn, file: f, info: st})
+		}
+	}()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
-	for _, fn := range []string{"manifest.enc", "control.db", "traffic.db"} {
-		p := filepath.Join(dir, fn)
-		st, err := os.Lstat(p)
-		check(err)
+	for _, item := range opened {
 		check(tw.WriteHeader(&tar.Header{
-			Name:    name + "/" + fn,
+			Name:    name + "/" + item.name,
 			Mode:    0600,
-			Size:    st.Size(),
-			ModTime: st.ModTime().UTC(),
+			Size:    item.info.Size(),
+			ModTime: item.info.ModTime().UTC(),
 		}))
-		f, err := os.Open(p)
-		check(err)
-		_, copyErr := io.Copy(tw, f)
-		_ = f.Close()
+		_, copyErr := io.Copy(tw, item.file)
 		check(copyErr)
 	}
 	check(tw.Close())
@@ -396,20 +416,23 @@ func (c *Control) pushArchiveToWebDAV(ctx context.Context, cfg storedRemoteBacku
 	return targetURL, nil
 }
 
-func (c *Control) deleteFromWebDAV(ctx context.Context, cfg storedRemoteBackupConfig, fileName string) {
+func (c *Control) deleteFromWebDAV(ctx context.Context, cfg storedRemoteBackupConfig, fileName string) bool {
 	targetURL := strings.TrimRight(cfg.WebDAVURL, "/") + "/" + url.PathEscape(fileName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, targetURL, nil)
 	if err != nil {
-		return
+		return false
 	}
 	if cfg.WebDAVUsername != "" || cfg.WebDAVPassword != "" {
 		req.SetBasicAuth(cfg.WebDAVUsername, cfg.WebDAVPassword)
 	}
 	client := c.remoteHTTPClient()
-	if resp, err := client.Do(req); err == nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-		resp.Body.Close()
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300 || resp.StatusCode == 404
 }
 
 func hmacSHA256Bytes(key []byte, msg string) []byte {
@@ -487,19 +510,22 @@ func (c *Control) pushArchiveToS3(ctx context.Context, cfg storedRemoteBackupCon
 	return targetURL, nil
 }
 
-func (c *Control) deleteFromS3(ctx context.Context, cfg storedRemoteBackupConfig, fileName string) {
+func (c *Control) deleteFromS3(ctx context.Context, cfg storedRemoteBackupConfig, fileName string) bool {
 	targetURL := s3ObjectURL(cfg, fileName)
 	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, targetURL, nil)
 	if err != nil {
-		return
+		return false
 	}
 	emptyHash := sha256.Sum256(nil)
 	signS3RequestV4(req, hex.EncodeToString(emptyHash[:]), cfg.S3AccessKey, cfg.S3SecretKey, cfg.S3Region, time.Now().UTC())
 	client := c.remoteHTTPClient()
-	if resp, err := client.Do(req); err == nil {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-		resp.Body.Close()
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
 	}
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+	resp.Body.Close()
+	return resp.StatusCode >= 200 && resp.StatusCode < 300 || resp.StatusCode == 404
 }
 
 func (c *Control) executeRemoteBackupPush(snapshotName string) (M, error) {
@@ -561,15 +587,17 @@ func (c *Control) executeRemoteBackupPush(snapshotName string) (M, error) {
 
 	syncedAt := now()
 	var prunedFiles []string
+	scopeKey := remoteBackupPushedMetaKey + ":" + digest([]string{cfg.Provider, cfg.WebDAVURL, cfg.S3Endpoint, cfg.S3Bucket, cfg.S3Prefix})[:16]
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		cur := loadRemoteBackupConfigTx(d, c.Vault)
 		cur.LastSyncAt = syncedAt
 		cur.LastSyncSnapshot = snapshotName
 		if pushErr != nil {
+			safeErr := sanitizeExternalError(pushErr)
 			cur.LastSyncStatus = "failed"
-			cur.LastSyncError = pushErr.Error()
+			cur.LastSyncError = safeErr
 			putMeta(d, remoteBackupConfigMetaKey, "enc:"+c.Vault.Encrypt(cur))
-			alert(d, "controller-backup:remote", "异地容灾备份推送失败", fmt.Sprintf("推送快照 %s 至 %s 失败：%s", snapshotName, strings.ToUpper(cfg.Provider), pushErr.Error()), "high", nil)
+			alert(d, "controller-backup:remote", "异地容灾备份推送失败", fmt.Sprintf("推送快照 %s 至 %s 失败：%s", snapshotName, strings.ToUpper(cfg.Provider), safeErr), "high", nil)
 			return
 		}
 		cur.LastSyncStatus = "ok"
@@ -579,7 +607,11 @@ func (c *Control) executeRemoteBackupPush(snapshotName string) (M, error) {
 
 		if (cfg.Provider == "webdav" || cfg.Provider == "s3") && cfg.KeepRemote > 0 {
 			var pushed []string
-			if raw := str(d.Value("SELECT value FROM meta WHERE key=?", remoteBackupPushedMetaKey)); raw != "" {
+			raw := str(d.Value("SELECT value FROM meta WHERE key=?", scopeKey))
+			if raw == "" {
+				raw = str(d.Value("SELECT value FROM meta WHERE key=?", remoteBackupPushedMetaKey))
+			}
+			if raw != "" {
 				_ = Attempt(func() { decode([]byte(raw), &pushed) })
 			}
 			filtered := []string{fileName}
@@ -590,21 +622,44 @@ func (c *Control) executeRemoteBackupPush(snapshotName string) (M, error) {
 			}
 			if len(filtered) > cfg.KeepRemote {
 				prunedFiles = append(prunedFiles, filtered[cfg.KeepRemote:]...)
-				filtered = filtered[:cfg.KeepRemote]
 			}
-			putMeta(d, remoteBackupPushedMetaKey, string(canonical(filtered)))
+			putMeta(d, scopeKey, string(canonical(filtered)))
 		}
 	})
-	for _, oldFile := range prunedFiles {
-		if cfg.Provider == "webdav" {
-			c.deleteFromWebDAV(ctx, cfg, oldFile)
-		} else if cfg.Provider == "s3" {
-			c.deleteFromS3(ctx, cfg, oldFile)
+	if len(prunedFiles) > 0 {
+		deleted := map[string]bool{}
+		for _, oldFile := range prunedFiles {
+			if cfg.Provider == "webdav" {
+				if c.deleteFromWebDAV(ctx, cfg, oldFile) {
+					deleted[oldFile] = true
+				}
+			} else if cfg.Provider == "s3" {
+				if c.deleteFromS3(ctx, cfg, oldFile) {
+					deleted[oldFile] = true
+				}
+			}
+		}
+		if len(deleted) > 0 {
+			_ = Attempt(func() {
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					var pushed []string
+					if raw := str(d.Value("SELECT value FROM meta WHERE key=?", scopeKey)); raw != "" {
+						_ = Attempt(func() { decode([]byte(raw), &pushed) })
+					}
+					kept := make([]string, 0, len(pushed))
+					for _, f := range pushed {
+						if !deleted[f] {
+							kept = append(kept, f)
+						}
+					}
+					putMeta(d, scopeKey, string(canonical(kept)))
+				})
+			})
 		}
 	}
 
 	if pushErr != nil {
-		return nil, pushErr
+		return nil, fmt.Errorf("%s", sanitizeExternalError(pushErr))
 	}
 	res := M{
 		"synced":        true,
@@ -651,6 +706,8 @@ func (c *Control) SyncRemoteBackup(actor, key string, req RemoteBackupSyncInput)
 	return out
 }
 
+var remoteBackupPushRunning atomic.Bool
+
 func (c *Control) pushBackupToRemoteAsync(snapshotName string) {
 	var shouldPush bool
 	_ = Attempt(func() {
@@ -662,7 +719,11 @@ func (c *Control) pushBackupToRemoteAsync(snapshotName string) {
 	if !shouldPush {
 		return
 	}
+	if !remoteBackupPushRunning.CompareAndSwap(false, true) {
+		return
+	}
 	go func() {
+		defer remoteBackupPushRunning.Store(false)
 		defer recoverRuntimePanic("remote_backup_async")
 		_ = Attempt(func() {
 			_, _ = c.executeRemoteBackupPush(snapshotName)

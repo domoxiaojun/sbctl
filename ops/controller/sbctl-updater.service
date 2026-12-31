@@ -8,14 +8,14 @@ Type=simple
 EnvironmentFile=/opt/sbctl/config/updater.env
 ExecStart=/opt/sbctl/bin/sbctl updater \
   --listen 127.0.0.1:18109 \
-  --compose-file /opt/sbctl/ops/controller/compose.yaml \
-  --env-file /opt/sbctl/ops/controller/.env \
+  --compose-file /opt/sbctl/compose.yaml \
+  --env-file /opt/sbctl/.env \
   --ready-url http://127.0.0.1:18100/readyz
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true
 ProtectSystem=strict
-ReadWritePaths=/opt/sbctl/ops/controller
+ReadWritePaths=/opt/sbctl
 
 [Install]
 WantedBy=multi-user.target

@@ -164,7 +164,14 @@ func TestProductionMultiProtocolBootstrapAndMountDir(t *testing.T) {
 	if len(inbounds) != 3 {
 		t.Fatalf("expected 3 preset inbounds (Port=0 AnyTLS omitted), got %d: %s", len(inbounds), string(rawCfg))
 	}
-	if !strings.Contains(string(rawCfg), `"type":"vless"`) || !strings.Contains(string(rawCfg), `"type":"shadowsocks"`) || !strings.Contains(string(rawCfg), `"type":"tuic"`) {
+	if !strings.Contains(string(rawCfg), "\n  \"inbounds\": [\n") {
+		t.Fatalf("expected pretty-printed multiline config.json, got:\n%s", string(rawCfg))
+	}
+	foundTypes := map[string]bool{}
+	for _, rawIn := range inbounds {
+		foundTypes[str(mapping(rawIn)["type"])] = true
+	}
+	if !foundTypes["vless"] || !foundTypes["shadowsocks"] || !foundTypes["tuic"] {
 		t.Fatalf("missing expected preset inbound types in config.json: %s", string(rawCfg))
 	}
 	if !strings.Contains(string(rawCfg), `/etc/letsencrypt/live/multi.example.test/fullchain.pem`) {
@@ -178,7 +185,7 @@ func TestProductionMultiProtocolBootstrapAndMountDir(t *testing.T) {
 		t.Fatalf("expected NodeConfig to redact preset secrets: %s", nodeCfgJSON)
 	}
 	renewed := c.CreateAgentRegistration("owner", "renew-multi-0000001", "node_multi")
-	if !strings.Contains(str(renewed["install_command"]), `"type":"vless"`) {
+	if !strings.Contains(str(renewed["install_command"]), `"type": "vless"`) {
 		t.Fatal("renewed registration did not preserve multi-protocol presets")
 	}
 

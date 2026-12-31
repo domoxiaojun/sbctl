@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/pelletier/go-toml/v2"
@@ -414,9 +415,18 @@ func recordBackupVerification(parent, snapshot, sealed string, keep int, vault *
 			fail("BACKUP_INVALID", "备份副本已变化，未记录恢复验证")
 		}
 	}
-	if previous, err := lastVerifiedRecoveryPoint(parent, vault); err == nil &&
-		(previous.BackupAt > proof.BackupAt || previous.BackupAt == proof.BackupAt && previous.VerifiedAt >= proof.VerifiedAt) {
-		return false
+	if previous, err := lastVerifiedRecoveryPoint(parent, vault); err == nil {
+		prevB, errPB := time.Parse(time.RFC3339Nano, previous.BackupAt)
+		curB, errCB := time.Parse(time.RFC3339Nano, proof.BackupAt)
+		prevV, errPV := time.Parse(time.RFC3339Nano, previous.VerifiedAt)
+		curV, errCV := time.Parse(time.RFC3339Nano, proof.VerifiedAt)
+		if errPB == nil && errCB == nil && errPV == nil && errCV == nil {
+			if prevB.After(curB) || (prevB.Equal(curB) && !curV.After(prevV)) {
+				return false
+			}
+		} else if previous.BackupAt > proof.BackupAt || previous.BackupAt == proof.BackupAt && previous.VerifiedAt >= proof.VerifiedAt {
+			return false
+		}
 	}
 	atomicWrite(filepath.Join(parent, backupVerificationFile), []byte(vault.Encrypt(recorded)), 0600)
 	if keep > 0 {
@@ -527,6 +537,43 @@ func restoreControllerFromManifest(src, dest, keyPath string, v *Vault, manifest
 	transaction(s.ControlDB, true, func(d *DB) {
 		d.Exec("DELETE FROM sessions")
 		d.Exec("DELETE FROM agent_registrations")
+		// Disable production outbound integrations in restored isolated environments so a drill
+		// never notifies production chats, steals Telegram Bot updates, or overwrites remote backups.
+		if raw := str(d.Value("SELECT value FROM meta WHERE key=?", alertWebhookMetaKey)); raw != "" {
+			var whCfg alertWebhookConfig
+			if err := Attempt(func() {
+				if strings.HasPrefix(raw, "enc:") {
+					decode(canonical(c.Vault.Decrypt(strings.TrimPrefix(raw, "enc:"))), &whCfg)
+				} else {
+					decode([]byte(raw), &whCfg)
+				}
+			}); err == nil {
+				whCfg.Enabled = false
+				putMeta(d, alertWebhookMetaKey, "enc:"+c.Vault.Encrypt(whCfg))
+			}
+		}
+		d.Exec("DELETE FROM meta WHERE key=?", "alert-webhook-route")
+		d.Exec("DELETE FROM alert_webhook_events")
+		d.Exec("DELETE FROM alert_webhook_incidents")
+		if raw := str(d.Value("SELECT value FROM meta WHERE key=?", notifyPrefsMetaKey)); raw != "" {
+			prefs := loadNotificationOpsPrefsTx(d)
+			prefs.TelegramBotEnabled = false
+			prefs.Events.Digest = false
+			putMeta(d, notifyPrefsMetaKey, string(canonical(prefs)))
+		}
+		if raw := str(d.Value("SELECT value FROM meta WHERE key=?", remoteBackupConfigMetaKey)); raw != "" {
+			rem := loadRemoteBackupConfigTx(d, c.Vault)
+			rem.Enabled = false
+			rem.AutoPush = false
+			putMeta(d, remoteBackupConfigMetaKey, "enc:"+c.Vault.Encrypt(rem))
+		}
+		if raw := str(d.Value("SELECT value FROM meta WHERE key=?", backupPolicyMetaKey)); raw != "" {
+			var bp storedBackupPolicy
+			if err := Attempt(func() { decode([]byte(raw), &bp) }); err == nil {
+				bp.IntervalHours = 0
+				putMeta(d, backupPolicyMetaKey, string(canonical(bp)))
+			}
+		}
 		batch := c.Public.NewIndexBatch()
 		// Rebuild only subscriptions published at the recovery point, using currently verified grants.
 		d.Exec("DELETE FROM meta WHERE key LIKE 'publication:%'")

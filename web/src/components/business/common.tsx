@@ -94,6 +94,9 @@ export function useFilters() {
     q: search.q,
     status: search.status,
     region: search.region,
+    group_id: search.group_id,
+    subscription_state: search.subscription_state,
+    attention: search.attention,
     sort: search.sort,
     page: search.page ?? 1,
     page_size: effectivePageSize,
@@ -101,6 +104,9 @@ export function useFilters() {
   const update = (next: Partial<Filters>) => {
     if (next.page_size !== undefined) writeStoredPageSize(next.page_size)
     const mergedArchived = 'archived' in next ? next.archived : filters.archived
+    const mergedGroup = 'group_id' in next ? next.group_id : filters.group_id
+    const mergedSub = 'subscription_state' in next ? next.subscription_state : filters.subscription_state
+    const mergedAttention = 'attention' in next ? next.attention : filters.attention
     const nextSearch: Filters = {
       q: next.q !== undefined ? next.q : filters.q,
       status: next.status !== undefined ? next.status : filters.status,
@@ -108,9 +114,16 @@ export function useFilters() {
       sort: next.sort !== undefined ? next.sort : filters.sort,
       page: next.page ?? 1,
       page_size: next.page_size !== undefined ? next.page_size : search.page_size,
-      ...(mergedArchived !== undefined ? { archived: mergedArchived } : {}),
+      archived: mergedArchived,
+      group_id: mergedGroup,
+      subscription_state: mergedSub,
+      attention: mergedAttention,
     }
-    return navigate({ to: '.', search: nextSearch, resetScroll: false })
+    return navigate({
+      to: '.',
+      search: prev => ({ ...prev, ...nextSearch }),
+      resetScroll: false,
+    })
   }
   return { filters, update }
 }
@@ -191,7 +204,16 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
       window.clearTimeout(timerRef.current)
       setDraftQ('')
       onResetExtra?.()
-      onChange({ q: '', status: '', region: '', ...(sort ? { sort: 'created' as const } : {}), ...(archive ? { archived: undefined } : {}) })
+      onChange({
+        q: '',
+        status: '',
+        region: '',
+        group_id: undefined,
+        subscription_state: undefined,
+        attention: undefined,
+        ...(sort ? { sort: 'created' as const } : {}),
+        ...(archive ? { archived: undefined } : {}),
+      })
     }}><X />{m.common.reset}</Button>}
   </div></div>
 }

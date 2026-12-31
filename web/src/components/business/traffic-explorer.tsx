@@ -1,26 +1,48 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button, Collapse } from 'antd'
-import { Download, RefreshCw, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Button, Segmented, Tag, Tooltip } from 'antd'
+import { AlertTriangle, ArrowUpRight, Download, Info, RefreshCw, RotateCcw, Search } from 'lucide-react'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { TrafficLedgerTable } from './protocol-traffic'
-import { TrafficDatePicker } from './traffic-date-picker'
-import { TrafficNodeSelector } from './traffic-context'
-import { TrafficRankings } from './traffic-rankings'
-import { exactBytes, formatBytes, formatTime, totalBytes } from '@/lib/format'
-import { calendarDate, dateError, hourlyAllowed, knownTrafficNodes, downloadTrafficCsv, trafficCsv, trafficProtocolLabel, trafficTotals, type TrafficFilters } from '@/lib/traffic'
+import { RankingList, TrafficRegionDistribution } from './traffic-rankings'
+import { exactBytes, formatBytes, formatRate, formatTime, totalBytes } from '@/lib/format'
+import { sharePercent } from '@/lib/connection-analysis'
+import {
+  calendarDate,
+  dateError,
+  downloadTrafficCsv,
+  hourlyAllowed,
+  knownTrafficNodes,
+  trafficCsv,
+  trafficProtocolLabel,
+  trafficRankings,
+  trafficTotals,
+  trafficViewDateError,
+  type TrafficFilters,
+  type TrafficRank,
+} from '@/lib/traffic'
 
 const TrafficTrend = lazy(() => import('./traffic-trend'))
-const ledgerScopes = [['inbounds', '协议入口'], ['outbounds', '出站分流'], ['local', '节点本地用户']] as const
+
+const ledgerScopes = [
+  { value: 'inbounds', label: '协议入口' },
+  { value: 'outbounds', label: '出站分流' },
+  { value: 'local', label: '本地用户' },
+] as const
+
 const scopeHints = {
-  inbounds: '客户端至节点记上传，反向记下载。包含匿名、共享密码连接和运维探针；不与其他维度相加。',
-  outbounds: '按出站标签独立归档。用于核对直连与链式路由，不与协议入口用量相加。',
-  local: '同一节点的同名用户合并；匿名和共享密码连接只归属入口，不计入这里。',
+  inbounds: '客户端至节点记上传，反向记下载；包含匿名、共享密码连接和运维探针。',
+  outbounds: '按出站标签独立归档，用于核对直连与链式路由，不与协议入口相加。',
+  local: '同一节点的同名用户合并；匿名和共享密码连接仅归属入口。',
 }
 
-function LedgerSearch({ q, scope, update }: { q?: string; scope: NonNullable<TrafficFilters['scope']>; update: (next: TrafficFilters) => void }) {
+function LedgerSearch({ q, scope, update }: {
+  q?: string
+  scope: NonNullable<TrafficFilters['scope']>
+  update: (next: TrafficFilters) => void
+}) {
   const [external, setExternal] = useState(q ?? '')
   const [draft, setDraft] = useState(q ?? '')
   const [composing, setComposing] = useState(false)
@@ -33,22 +55,31 @@ function LedgerSearch({ q, scope, update }: { q?: string; scope: NonNullable<Tra
     const timer = window.setTimeout(() => update({ q: draft || undefined }), 250)
     return () => window.clearTimeout(timer)
   }, [composing, draft, q, update])
-  return <div className="relative min-w-0 grow basis-56">
-    <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={15} aria-hidden />
-    <Input className="h-9 pl-9" aria-label="搜索流量记录" maxLength={100}
-      placeholder={scope === 'inbounds' ? '入口、协议或端口' : scope === 'outbounds' ? '出站标签，如 direct / warp' : '用户名称'}
-      value={draft} onChange={event => setDraft(event.target.value)}
-      onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} />
-  </div>
+  return (
+    <div className="relative min-w-0 flex-1 sm:max-w-56">
+      <Search className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" size={14} aria-hidden />
+      <Input
+        className="h-8 pl-8 text-xs"
+        aria-label="搜索流量记录"
+        maxLength={100}
+        placeholder={scope === 'inbounds' ? '搜索入口、协议或端口' : scope === 'outbounds' ? '搜索出站标签' : '搜索本地用户名'}
+        value={draft}
+        onChange={event => setDraft(event.target.value)}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={() => setComposing(false)}
+      />
+    </div>
+  )
 }
 
-export function TrafficLedger({ search, update }: { search: TrafficFilters; update: (next: TrafficFilters) => void }) {
+export function TrafficLedger({ search, update }: {
+  search: TrafficFilters
+  update: (next: TrafficFilters) => void
+}) {
   const [refreshMessage, setRefreshMessage] = useState('')
-  const [advanced, setAdvanced] = useState(false)
+  const [showPeriodDetails, setShowPeriodDetails] = useState(false)
   const scope = search.scope ?? 'inbounds'
   const dates = { from: search.from, to: search.to }
-  // A wide window temporarily uses daily aggregation. Keep the URL's
-  // hourly preference in case the operator narrows the window again.
   const hourlyDisabled = !hourlyAllowed(dates.from, dates.to)
   const granularity = search.granularity === 'hour' && hourlyDisabled ? undefined : search.granularity
   const filters: TrafficFilters = {
@@ -63,9 +94,16 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
     ...(scope === 'local' ? { local_user: search.local_user } : {}),
   }
   const error = dateError(dates.from, dates.to)
-  const hasFilters = !!(filters.q || filters.node || filters.protocol || filters.outbound || filters.activity || filters.local_user || dates.from || dates.to)
+  const hasDetailFilters = !!(filters.q || filters.protocol || filters.outbound || filters.activity || filters.local_user)
+  const hasAnyFilters = !!(hasDetailFilters || filters.node || dates.from || dates.to)
   const isClosedHistory = Boolean(dates.to && dates.to < calendarDate())
-  const query = useQuery({ queryKey: ['traffic', filters], queryFn: ({ signal }) => api.traffic(filters, signal), enabled: !error, refetchInterval: isClosedHistory ? false : 10_000 })
+
+  const query = useQuery({
+    queryKey: ['traffic', filters],
+    queryFn: ({ signal }) => api.traffic(filters, signal),
+    enabled: !error,
+    refetchInterval: isClosedHistory ? false : 10_000,
+  })
   const needsCatalog = !!(filters.q || filters.node || filters.protocol || filters.outbound || filters.activity || filters.local_user || scope !== 'inbounds')
   const catalog = useQuery({
     queryKey: ['traffic-catalog', dates.from, dates.to],
@@ -73,111 +111,420 @@ export function TrafficLedger({ search, update }: { search: TrafficFilters; upda
     enabled: !error && needsCatalog,
     staleTime: 60_000,
   })
-  // Catalog is based on the selected interval, which preserves options
-  // that exist only in a historical ledger (e.g. retired protocols).
+
+  // Live throughput pulse tile (Plausible / Remnawave pattern)
+  const liveQuery = useQuery({
+    queryKey: ['traffic-live-pulse', search.node ?? ''],
+    queryFn: ({ signal }) => api.trafficLive(search.node, signal),
+    refetchInterval: 10_000,
+    staleTime: 5_000,
+  })
+
+  // Managed users top card embedded directly in overview
+  const managedUsersDateErr = trafficViewDateError(dates.from, dates.to, 'managed-users')
+  const managedUsersQuery = useQuery({
+    queryKey: ['traffic-managed-users-top', { node: search.node, from: dates.from, to: dates.to }],
+    queryFn: ({ signal }) => api.managedUserTraffic({ node: search.node, from: dates.from, to: dates.to }, signal),
+    enabled: !managedUsersDateErr,
+    staleTime: 30_000,
+  })
+
   const options = (needsCatalog ? catalog.data?.nodes : undefined) ?? query.data?.nodes ?? []
-  const filteredNodes = options.filter(node => !filters.node || node.id === filters.node)
+  const filteredNodes = options.filter(node => !filters.node || filters.node.split(',').includes(node.id))
   const protocols = [...new Set([...filteredNodes.flatMap(node => node.inbounds.map(row => row.protocol)), ...(filters.protocol ? [filters.protocol] : [])])].sort()
   const outbounds = [...new Set([...filteredNodes.flatMap(node => node.outbounds.map(row => row.tag)), ...(filters.outbound ? [filters.outbound] : [])])].sort()
+
   const report = query.data
   const nodes = report ? knownTrafficNodes(report) : []
-  const rows = scope === 'inbounds' ? nodes.flatMap(node => node.inbounds) : scope === 'outbounds' ? nodes.flatMap(node => node.outbounds) : nodes.flatMap(node => node.local_users)
+  const rows = scope === 'inbounds'
+    ? nodes.flatMap(node => node.inbounds)
+    : scope === 'outbounds'
+      ? nodes.flatMap(node => node.outbounds)
+      : nodes.flatMap(node => node.local_users)
   const sum = trafficTotals(rows)
+  const sumTotal = totalBytes(sum)
+  const upPct = nodes.length && BigInt(sumTotal) > 0n ? sharePercent(BigInt(sum.upload_bytes), BigInt(sumTotal)) : 0
   const period = !!(dates.from && dates.to)
   const sampled = nodes.map(node => node.quality.sampled_at).filter((stamp): stamp is string => !!stamp).sort()[0]
-  const change = (next: TrafficFilters) => { setRefreshMessage(''); update(next) }
+  const incompletePeriod = period && !!report?.periods.some(p => p.status !== 'complete')
+  const unavailablePeriod = period && !!report?.periods.some(p => p.status === 'unavailable')
+
+  const live = liveQuery.data
+  const liveTotalBps = live ? live.upload_bps + live.download_bps : 0
+  const liveHasRate = Boolean(live && (live.rate_node_count ?? live.fresh_node_count) > 0)
+
+  const change = (next: TrafficFilters) => {
+    setRefreshMessage('')
+    update(next)
+  }
   const refresh = async () => {
     const before = JSON.stringify([query.data?.nodes, query.data?.trend])
     const result = await query.refetch()
-    if (result.error) { setRefreshMessage('刷新失败，请重试。'); return }
-    setRefreshMessage(before === JSON.stringify([result.data?.nodes, result.data?.trend]) ? '已读取最新快照，尚无新的采样或用量变化。' : '统计已更新。')
+    void managedUsersQuery.refetch()
+    void liveQuery.refetch()
+    if (result.error) {
+      setRefreshMessage('刷新失败，请重试。')
+      return
+    }
+    setRefreshMessage(before === JSON.stringify([result.data?.nodes, result.data?.trend]) ? '已是最新快照' : '统计已更新')
   }
   const exportCsv = () => {
     if (report) downloadTrafficCsv(trafficCsv(report, scope), `sbctl-traffic-${scope}-${period ? `${dates.from}_${dates.to}` : 'all'}.csv`)
   }
-  return <div className="min-w-0 space-y-4">
-    <section className="overflow-hidden rounded-lg border bg-card" aria-label="流量筛选">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2 sm:px-4">
-        <div role="group" aria-label="统计范围" className="flex max-w-full flex-wrap gap-1">
-          {ledgerScopes.map(([value, label]) => <Button key={value} type={scope === value ? 'primary' : 'text'}
-            aria-pressed={scope === value} onClick={() => { if (scope !== value) change({ scope: value, q: undefined }) }}>{label}</Button>)}
+
+  const rankings = report ? trafficRankings(report, scope) : { nodes: [], identities: [] }
+  const secondaryTitle = scope === 'local' ? '本地用户用量排行' : scope === 'outbounds' ? '出站分流用量排行' : '协议用量排行'
+  const managedUserRanks: TrafficRank[] = (managedUsersQuery.data?.rows ?? []).map(u => ({
+    id: u.user_id,
+    name: u.name || u.user_id,
+    upload_bytes: u.upload_bytes,
+    download_bytes: u.download_bytes,
+    filter: { user_id: u.user_id },
+  }))
+  const managedUserMap = new Map((managedUsersQuery.data?.rows ?? []).map(u => [u.user_id, u]))
+
+  return (
+    <div className="min-w-0 space-y-4">
+      {error && <p role="alert" className="notice notice-warning">{error}</p>}
+
+      {(filters.protocol || filters.outbound || filters.local_user || filters.activity || filters.q) && (
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border bg-muted/20 px-3 py-2 text-xs">
+          <span className="text-muted-foreground">当前筛选：</span>
+          {filters.q && (
+            <Tag closable onClose={() => change({ q: undefined })} className="!m-0">
+              关键词：{filters.q}
+            </Tag>
+          )}
+          {filters.protocol && (
+            <Tag closable onClose={() => change({ protocol: undefined })} color="blue" className="!m-0">
+              协议：{trafficProtocolLabel(filters.protocol)}
+            </Tag>
+          )}
+          {filters.outbound && (
+            <Tag closable onClose={() => change({ outbound: undefined })} color="blue" className="!m-0">
+              出站：{filters.outbound}
+            </Tag>
+          )}
+          {filters.local_user && (
+            <Tag closable onClose={() => change({ local_user: undefined })} color="blue" className="!m-0">
+              本地用户：{filters.local_user}
+            </Tag>
+          )}
+          {filters.activity && (
+            <Tag closable onClose={() => change({ activity: undefined })} className="!m-0">
+              状态：{filters.activity === 'active' ? '仅活跃记录' : '仅已移除'}
+            </Tag>
+          )}
+          <button
+            type="button"
+            onClick={() => change({ q: undefined, protocol: undefined, outbound: undefined, local_user: undefined, activity: undefined })}
+            className="ml-auto text-xs font-medium text-primary hover:underline"
+          >
+            清除筛选
+          </button>
         </div>
-        <div className="flex flex-wrap gap-1">
-          <Button type="text" icon={<Download size={15} />} disabled={!rows.length || !!error} onClick={exportCsv}>导出 CSV</Button>
-          <Button type="text" icon={<RefreshCw size={15} className={query.isFetching ? 'animate-spin motion-reduce:animate-none' : ''} />}
-            disabled={query.isFetching || !!error} onClick={() => { void refresh() }}>{query.isFetching ? '正在刷新' : '刷新统计'}</Button>
-        </div>
-      </div>
-      <div className="space-y-2.5 px-4 py-3.5 sm:px-5">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-          <TrafficNodeSelector nodes={options} node={search.node} onChange={node => {
-            if (node !== search.node) change({ node, protocol: undefined, outbound: undefined, local_user: undefined })
-          }} />
-          <TrafficDatePicker from={dates.from} to={dates.to} onChange={change} />
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <LedgerSearch key={scope} q={search.q} scope={scope} update={update} />
-          {scope === 'inbounds' && <div className="min-w-32 grow sm:grow-0"><FilterSelect label="筛选协议" value={search.protocol ?? 'all'}
-            onChange={value => change({ protocol: value === 'all' ? undefined : value })}
-            options={[{ value: 'all', label: '全部协议' }, ...protocols.map(p => ({ value: p, label: trafficProtocolLabel(p) }))]} /></div>}
-          {scope === 'outbounds' && <div className="min-w-32 grow sm:grow-0"><FilterSelect label="筛选出站" value={search.outbound ?? 'all'}
-            onChange={value => change({ outbound: value === 'all' ? undefined : value })}
-            options={[{ value: 'all', label: '全部出站' }, ...outbounds.map(tag => ({ value: tag, label: tag }))]} /></div>}
-          <Button icon={<SlidersHorizontal size={15} />} aria-expanded={advanced} aria-controls="traffic-advanced" onClick={() => setAdvanced(!advanced)}>高级筛选{search.activity && ' · 1'}</Button>
-          {hasFilters && <Button type="text" icon={<X size={14} />} onClick={() => change({ q: undefined, node: undefined, protocol: undefined, outbound: undefined, activity: undefined, local_user: undefined, from: undefined, to: undefined, sort: undefined })}>重置筛选</Button>}
-        </div>
-        {advanced && <div id="traffic-advanced" className="grid gap-3 border-t pt-3 sm:grid-cols-2">
-          <div className="space-y-1 text-xs"><span>记录状态</span><FilterSelect label="筛选记录状态" value={search.activity ?? 'all'}
-            onChange={value => change({ activity: value === 'all' ? undefined : value })}
-            options={[{ value: 'all', label: '当前与历史' }, { value: 'active', label: '当前记录' }, { value: 'removed', label: '已移除记录' }]} /></div>
-          <div className="space-y-1 text-xs"><span>明细排序</span><FilterSelect label="流量排序" value={search.sort === 'name' ? 'name' : 'bytes'}
-            onChange={value => change({ sort: value === 'name' ? 'name' : 'bytes' })}
-            options={[{ value: 'bytes', label: '用量从高到低' }, { value: 'name', label: '名称排序' }]} /></div>
-        </div>}
-        {filters.local_user && <Button onClick={() => change({ local_user: undefined })}>已定位用户：{filters.local_user}<X size={14} /></Button>}
-        {filters.outbound && <Button onClick={() => change({ outbound: undefined })}>已筛选出站：{filters.outbound}<X size={14} /></Button>}
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        {needsCatalog && catalog.isError && <p className="text-xs text-muted-foreground">筛选项暂未更新。<button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void catalog.refetch() }}>重试</button></p>}
-      </div>
-    </section>
-    {!error && (report ? <>
-      <StaleErrorBanner error={query.error} onRetry={() => { void refresh() }} />
-      <section aria-label="筛选结果汇总" className="min-w-0 overflow-hidden rounded-lg border bg-card">
-        <dl className="grid grid-cols-3 divide-x">{[['合计', totalBytes(sum)], ['上传', sum.upload_bytes], ['下载', sum.download_bytes]].map(([label, value]) =>
-          <div key={label} className="min-w-0 px-2.5 py-3 sm:p-4">
-            <dt className="text-xs text-muted-foreground">{period ? '区间' : '累计'}{label}</dt>
-            <dd title={nodes.length ? exactBytes(value) : undefined} className={`numeric mt-1 break-words text-base font-semibold sm:text-2xl ${label === '合计' ? 'text-primary' : ''}`}>{nodes.length ? formatBytes(value) : '—'}</dd>
-          </div>)}</dl>
-        <div className="flex flex-wrap justify-between gap-1 border-t px-3 py-2 text-xs text-muted-foreground sm:px-4"><span>当前筛选 · {rows.length} 条记录{!period && nodes.length < report.nodes.length && ` · ${report.nodes.length - nodes.length} 台暂无采样，未计入`}</span><span role="status">{refreshMessage || (sampled ? `节点最早采样 ${formatTime(sampled, true)}` : '等待统计快照')}</span></div>
-      </section>
-      {period && (
-        <Collapse
-          size="small"
-          className={report.periods.some(p => p.status !== 'complete') ? '!bg-warning/5' : ''}
-          defaultActiveKey={report.periods.some(p => p.status === 'unavailable') ? ['period-range'] : []}
-          items={[{
-            key: 'period-range',
-            label: (
-              <span className={`text-xs font-medium ${report.periods.some(p => p.status !== 'complete') ? 'text-warning' : 'text-muted-foreground'}`}>
-                {report.periods.some(p => p.status !== 'complete') ? '该时段记录不完整 · 查看记录范围' : '该时段记录完整 · 查看记录范围'}
-              </span>
-            ),
-            children: (
-              <div className="space-y-2 text-xs text-muted-foreground">
-                {report.periods.map(p => <p key={p.node_id}>{report.nodes.find(n => n.id === p.node_id)?.name ?? p.node_id}：{p.status === 'unavailable' ? '该时段无日期明细，不能按零流量判断。' : p.status === 'partial' ? '当前显示已记录部分。' : '该时段记录完整。'} 明细起点：{formatTime(p.history_started_at, true)}。</p>)}
-                <p>跨天采样只在所选区间覆盖整段时计入合计。单日仅显示可归属到当天的用量。</p>
-              </div>
-            ),
-          }]}
-        />
       )}
-      <Suspense fallback={<DataState loading />}><TrafficTrend report={report} onSelect={(from, to) => change({ from, to })}
-        onGranularity={value => change({ granularity: value === 'day' ? undefined : value })} hourlyDisabled={hourlyDisabled} /></Suspense>
-      <TrafficRankings report={report} scope={scope} onSelect={change} />
-      <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="用量明细">
-        <div className="border-b px-3 py-3 sm:px-4"><h2>用量明细</h2><p className="mt-1 text-xs text-muted-foreground">{scopeHints[scope]}</p></div>
-        <TrafficLedgerTable key={scope} nodes={nodes} scope={scope} sort={search.sort} from={dates.from} to={dates.to} />
-      </section>
-    </> : <DataState loading={query.isPending} error={query.error} retry={() => { void refresh() }} />)}
-  </div>
+
+      {!error && (report ? (
+        <>
+          <StaleErrorBanner error={query.error} onRetry={() => { void refresh() }} />
+
+          {/* 4 格核心 KPI：实时脉冲 + 合计 + 上传 + 下载 */}
+          <section aria-label="筛选结果汇总" className="space-y-2">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <button
+                type="button"
+                onClick={() => change({ traffic_view: 'live' })}
+                className="group rounded-xl border bg-card px-4 py-3 text-left transition-colors hover:border-primary/40"
+              >
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className={`h-2 w-2 rounded-full ${liveHasRate ? 'bg-emerald-500 animate-pulse motion-reduce:animate-none' : 'bg-muted-foreground/40'}`} />
+                    <span>实时速率</span>
+                  </span>
+                  <span className="inline-flex items-center gap-0.5 text-[11px] text-primary opacity-80 group-hover:opacity-100">
+                    <span>监控</span> <ArrowUpRight size={12} />
+                  </span>
+                </div>
+                <div className="numeric mt-1 text-xl font-semibold sm:text-2xl">
+                  {liveHasRate ? formatRate(liveTotalBps) : '—'}
+                </div>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground tabular-nums">
+                  {liveHasRate && live ? (
+                    <>
+                      <span>↑{formatRate(live.upload_bps)}</span>
+                      <span>↓{formatRate(live.download_bps)}</span>
+                      <span>{`· ${live.active_connections} 连接`}</span>
+                    </>
+                  ) : (
+                    <span>等待数据上报</span>
+                  )}
+                </div>
+              </button>
+
+              <div className="rounded-xl border bg-card px-4 py-3">
+                <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                  <span className="inline-flex items-center gap-1">
+                    <span>{period ? '区间合计' : '累计合计'}</span>
+                    {!period && (
+                      <Tooltip title="当前为全部累计视图；下方柱状图按所选粒度仅展示近期窗口，切换至「近 7 天」或「本月」即可完全同口径对齐。">
+                        <Info size={12} className="text-muted-foreground/80" />
+                      </Tooltip>
+                    )}
+                  </span>
+                  {period && incompletePeriod && (
+                    <button
+                      type="button"
+                      onClick={() => setShowPeriodDetails(prev => !prev)}
+                      className="inline-flex items-center gap-1 text-[11px] font-medium text-warning hover:underline"
+                    >
+                      <AlertTriangle size={11} />
+                      <span>{unavailablePeriod ? '无明细' : '不完整'}</span>
+                    </button>
+                  )}
+                </div>
+                <div
+                  title={nodes.length ? exactBytes(sumTotal) : undefined}
+                  className="numeric mt-1 break-words text-xl font-semibold text-primary sm:text-2xl"
+                >
+                  {nodes.length ? formatBytes(sumTotal) : '—'}
+                </div>
+                {nodes.length > 0 && BigInt(sumTotal) > 0n ? (
+                  <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                    <span style={{ width: `${upPct}%`, background: 'var(--chart-2)' }} />
+                    <span style={{ width: `${Math.max(0, 100 - upPct)}%`, background: 'var(--chart-1)' }} />
+                  </div>
+                ) : (
+                  <div className="mt-1 text-[11px] text-muted-foreground">{`${rows.length} 条记录`}</div>
+                )}
+              </div>
+
+              <div className="rounded-xl border bg-card px-4 py-3">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <i className="legend-dot upload" />
+                  <span>{period ? '区间上传' : '累计上传'}</span>
+                </div>
+                <div
+                  title={nodes.length ? exactBytes(sum.upload_bytes) : undefined}
+                  className="numeric mt-1 break-words text-xl font-semibold sm:text-2xl"
+                >
+                  {nodes.length ? formatBytes(sum.upload_bytes) : '—'}
+                </div>
+                <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                  {nodes.length > 0 && BigInt(sumTotal) > 0n ? `占比 ${upPct}%` : '—'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border bg-card px-4 py-3">
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <i className="legend-dot download" />
+                  <span>{period ? '区间下载' : '累计下载'}</span>
+                </div>
+                <div
+                  title={nodes.length ? exactBytes(sum.download_bytes) : undefined}
+                  className="numeric mt-1 break-words text-xl font-semibold sm:text-2xl"
+                >
+                  {nodes.length ? formatBytes(sum.download_bytes) : '—'}
+                </div>
+                <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                  {nodes.length > 0 && BigInt(sumTotal) > 0n ? `占比 ${(100 - upPct).toFixed(1)}%` : '—'}
+                </div>
+              </div>
+            </div>
+
+            {(showPeriodDetails || unavailablePeriod) && period && (
+              <div className="space-y-1.5 rounded-xl border border-warning/30 bg-warning/5 px-4 py-2.5 text-xs text-muted-foreground">
+                {report.periods.map(p => (
+                  <p key={p.node_id}>
+                    <strong className="font-medium text-foreground">
+                      {report.nodes.find(n => n.id === p.node_id)?.name ?? p.node_id}
+                    </strong>
+                    ：{p.status === 'unavailable' ? '该时段无日期明细，不能按零流量判断。' : p.status === 'partial' ? '当前显示已记录部分。' : '该时段记录完整。'}
+                    {' '}明细起点：{formatTime(p.history_started_at, true)}。
+                  </p>
+                ))}
+              </div>
+            )}
+          </section>
+
+          {/* 主趋势柱状图 */}
+          <Suspense fallback={<DataState loading />}>
+            <TrafficTrend
+              report={report}
+              onSelect={(from, to) => change({ from, to })}
+              onGranularity={value => change({ granularity: value === 'day' ? undefined : value })}
+              hourlyDisabled={hourlyDisabled}
+            />
+          </Suspense>
+
+          {/* 核心多维排行：节点 Top + 授权用户 Top（点击用户直接进单用户全订阅/多节点统计） */}
+          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+            <RankingList
+              title="节点用量排行"
+              rows={rankings.nodes}
+              onSelect={change}
+            />
+            <RankingList
+              title="授权用户用量 Top"
+              rows={managedUserRanks}
+              onSelect={filter => change({ user_id: filter.user_id })}
+              emptyText={managedUsersDateErr ? '授权用户排行仅支持 90 天以内区间。' : '当前范围内暂无已归属的授权用户流量。'}
+              headerExtra={
+                <button
+                  type="button"
+                  onClick={() => change({ traffic_view: 'managed-users' })}
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline"
+                >
+                  <span>{`全部用户 (${managedUsersQuery.data?.total_users ?? 0})`}</span> <ArrowUpRight size={12} />
+                </button>
+              }
+              badgeFor={row => {
+                const u = managedUserMap.get(row.id)
+                if (!u?.quota_state || u.quota_state === 'unconfigured' || u.quota_state === 'normal') return null
+                return (
+                  <Tag color={u.quota_state === 'exceeded' ? 'red' : 'orange'} className="!m-0 !text-[10px]">
+                    {u.quota_state === 'exceeded' ? '已超额' : '预警'}
+                  </Tag>
+                )
+              }}
+            />
+          </div>
+
+          {/* 协议 / 出站 / 本地用户分布（维度局部化） + 地区分布 */}
+          <div className="space-y-4">
+            <RankingList
+              title={secondaryTitle}
+              rows={rankings.identities}
+              onSelect={change}
+              headerExtra={
+                <Segmented
+                  size="small"
+                  aria-label="排行维度"
+                  value={scope}
+                  onChange={value => {
+                    const nextScope = value as NonNullable<TrafficFilters['scope']>
+                    if (scope !== nextScope) change({ scope: nextScope, q: undefined, protocol: undefined, outbound: undefined, local_user: undefined })
+                  }}
+                  options={[...ledgerScopes]}
+                />
+              }
+            />
+            <TrafficRegionDistribution report={report} scope={scope} />
+          </div>
+
+          {/* 底部用量明细：所有细粒度搜索、过滤、状态、导出均优雅下沉到此处 */}
+          <section className="min-w-0 overflow-hidden rounded-xl border bg-card" aria-label="用量明细">
+            <div className="space-y-2.5 border-b px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-sm font-semibold">用量明细</h2>
+                    <span className="text-xs text-muted-foreground tabular-nums">{`共 ${rows.length} 条`}</span>
+                    <span role="status" className="text-xs text-muted-foreground">
+                      · {refreshMessage || (sampled ? `最早采样 ${formatTime(sampled, true)}` : '等待快照')}
+                    </span>
+                  </div>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{scopeHints[scope]}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {hasAnyFilters && (
+                    <Button
+                      size="small"
+                      type="text"
+                      icon={<RotateCcw size={13} />}
+                      onClick={() => change({ q: undefined, node: undefined, protocol: undefined, outbound: undefined, activity: undefined, local_user: undefined, from: undefined, to: undefined, sort: undefined })}
+                    >
+                      重置筛选
+                    </Button>
+                  )}
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<Download size={14} />}
+                    disabled={!rows.length || !!error}
+                    onClick={exportCsv}
+                  >
+                    导出 CSV
+                  </Button>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<RefreshCw size={14} className={query.isFetching ? 'animate-spin motion-reduce:animate-none' : ''} />}
+                    disabled={query.isFetching || !!error}
+                    onClick={() => { void refresh() }}
+                  >
+                    刷新统计
+                  </Button>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Segmented
+                  size="small"
+                  aria-label="统计范围"
+                  value={scope}
+                  onChange={value => {
+                    const nextScope = value as NonNullable<TrafficFilters['scope']>
+                    if (scope !== nextScope) change({ scope: nextScope, q: undefined, protocol: undefined, outbound: undefined, local_user: undefined })
+                  }}
+                  options={[...ledgerScopes]}
+                />
+                <LedgerSearch key={scope} q={search.q} scope={scope} update={update} />
+                {scope === 'inbounds' && (
+                  <div className="w-32 shrink-0">
+                    <FilterSelect
+                      label="筛选协议"
+                      triggerClassName="!h-8 !min-h-8 text-xs"
+                      value={search.protocol ?? 'all'}
+                      onChange={value => change({ protocol: value === 'all' ? undefined : value })}
+                      options={[
+                        { value: 'all', label: '全部协议' },
+                        ...protocols.map(p => ({ value: p, label: trafficProtocolLabel(p) })),
+                      ]}
+                    />
+                  </div>
+                )}
+                {scope === 'outbounds' && (
+                  <div className="w-32 shrink-0">
+                    <FilterSelect
+                      label="筛选出站"
+                      triggerClassName="!h-8 !min-h-8 text-xs"
+                      value={search.outbound ?? 'all'}
+                      onChange={value => change({ outbound: value === 'all' ? undefined : value })}
+                      options={[
+                        { value: 'all', label: '全部出站' },
+                        ...outbounds.map(tag => ({ value: tag, label: tag })),
+                      ]}
+                    />
+                  </div>
+                )}
+                <div className="w-32 shrink-0">
+                  <FilterSelect
+                    label="筛选记录状态"
+                    triggerClassName="!h-8 !min-h-8 text-xs"
+                    value={search.activity ?? 'all'}
+                    onChange={value => change({ activity: value === 'all' ? undefined : value })}
+                    options={[
+                      { value: 'all', label: '当前与历史' },
+                      { value: 'active', label: '仅活跃记录' },
+                      { value: 'removed', label: '仅已移除' },
+                    ]}
+                  />
+                </div>
+              </div>
+              {needsCatalog && catalog.isError && (
+                <p className="text-xs text-muted-foreground">
+                  筛选项暂未更新。
+                  <button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void catalog.refetch() }}>重试</button>
+                </p>
+              )}
+            </div>
+            <TrafficLedgerTable key={scope} nodes={nodes} scope={scope} sort={search.sort} from={dates.from} to={dates.to} />
+          </section>
+        </>
+      ) : (
+        <DataState loading={query.isPending} error={query.error} retry={() => { void refresh() }} />
+      ))}
+    </div>
+  )
 }

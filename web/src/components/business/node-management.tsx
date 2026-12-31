@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DataState, FilterSelect, KeyValue } from './common'
+import { DataState, FilterSelect } from './common'
 import { RestartNodeButton } from './node-tasks'
 import { NodeUpgradeButton } from './node-upgrade-modal'
 import { formatTime } from '@/lib/format'
@@ -142,34 +142,59 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
     if (stale) void client.invalidateQueries({ queryKey: ['node-config', nodeId] })
   }
   const pausing = intent?.enabled
-  return <section className="panel p-5 sm:p-6 space-y-5" aria-label="sing-box 管理">
-    <header className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2>sing-box 管理</h2><p className="mt-1 text-sm text-muted-foreground">维护节点绑定、月度配额和订阅路由。</p></div>
+  return <section className="panel p-5 space-y-4" aria-label="sing-box 管理">
+    <header className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2>节点设置与运维</h2>
+        <p className="mt-0.5 text-xs text-muted-foreground">修改基础信息、月流量配额、订阅路由或执行容器维护。</p>
+      </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="节点与订阅设置">
-        <Button variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(crypto.randomUUID()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
-        <Button variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />订阅路由</Button>
-        <Button onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
+        <Button size="sm" variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(crypto.randomUUID()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
+        <Button size="sm" variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />订阅路由</Button>
+        <Button size="sm" onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
       </div>
     </header>
     {!enabled && <div className="notice notice-warning" role="status"><p>该节点已暂停，不再分配给用户。如节点当前离线，旧密码将在重新上线后自动清理。</p></div>}
-    <dl>
-      <KeyValue label="容器名称">{text(binding.container) || '单容器（待首次绑定检查）'}</KeyValue>
-      <KeyValue label="容器镜像"><code className="break-all">{text(binding.image) || '等待确认镜像'}</code></KeyValue>
-      <KeyValue label="配置目录">{config.data.draft.config_dir}</KeyValue>
-      <KeyValue label="节点组">{nodeGroups.length ? nodeGroups.map(g => g.name || g.id).join('、') : (config.data.draft.group_name || config.data.draft.group_id || '—')}</KeyValue>
-      <KeyValue label="最近检查">{formatTime(config.data.checked_at)}{config.data.last_check && nodeCheck(config.data.last_check).attention && <span className="ml-2 text-warning">检查需处理</span>}</KeyValue>
-    </dl>
-    <section className="space-y-3 border-t pt-4" aria-labelledby="node-maintenance-actions">
-      <header className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="node-maintenance-actions">检查与维护</h3>
-        <Link to="/nodes/$nodeId" params={{ nodeId }} search={{ ...listSearch, node_view: 'tasks' }} className="text-sm text-primary hover:underline">查看管理任务</Link>
-      </header>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" /> : <RefreshCw />}检查节点</Button>
-        <Button variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步分组授权</Button>
-        <Button variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '正在生成…' : '重签容器注册码'}</Button>
-        {currentNode && <NodeUpgradeButton node={currentNode} image={text(binding.image) || undefined} configDir={config.data.draft.config_dir} />}
-        <RestartNodeButton config={config.data} />
+    <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+      <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
+        <div className="text-[11px] text-muted-foreground">容器名称 / 目录</div>
+        <div className="mt-0.5 font-medium text-foreground truncate" title={`${text(binding.container) || '单容器'} · ${config.data.draft.config_dir}`}>
+          {text(binding.container) || '单容器（待绑定）'} · <code className="font-normal text-muted-foreground">{config.data.draft.config_dir}</code>
+        </div>
+      </div>
+      <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
+        <div className="text-[11px] text-muted-foreground">节点组</div>
+        <div className="mt-0.5 font-medium text-foreground truncate" data-no-i18n="">
+          {nodeGroups.length ? nodeGroups.map(g => g.name || g.id).join('、') : (config.data.draft.group_name || config.data.draft.group_id || '—')}
+        </div>
+      </div>
+      <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
+        <div className="text-[11px] text-muted-foreground">最近检查</div>
+        <div className="mt-0.5 font-medium text-foreground tabular-nums">
+          {formatTime(config.data.checked_at) || '尚无记录'}
+          {config.data.last_check && nodeCheck(config.data.last_check).attention && <span className="ml-2 text-warning">需处理</span>}
+        </div>
+      </div>
+      <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0 sm:col-span-2 lg:col-span-3">
+        <div className="text-[11px] text-muted-foreground">容器镜像</div>
+        <code className="mt-0.5 block break-all text-foreground">{text(binding.image) || '等待确认镜像'}</code>
+      </div>
+    </div>
+    <section className="space-y-3 border-t pt-3.5" aria-labelledby="node-maintenance-actions">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <span id="node-maintenance-actions" className="text-xs font-medium text-muted-foreground mr-1">运维操作</span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" size={14} /> : <RefreshCw size={14} />}检查节点</Button>
+          <Button size="sm" variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步用户权限</Button>
+          <Button size="sm" variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '生成中…' : '重新生成注册码'}</Button>
+          {currentNode && <NodeUpgradeButton node={currentNode} image={text(binding.image) || undefined} configDir={config.data.draft.config_dir} />}
+          <RestartNodeButton config={config.data} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2" aria-label="节点停用与移除">
+          <Link to="/nodes/$nodeId" params={{ nodeId }} search={{ ...listSearch, node_view: 'tasks' }} className="text-xs text-primary hover:underline mr-1">管理任务</Link>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setLifecycleReason(''); setReconcileOnEnable(true); setLifecycleKey(crypto.randomUUID()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停节点' : '恢复启用'}</Button>
+          {!enabled && <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason(''); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(crypto.randomUUID()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
+        </div>
       </div>
       {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '本次未创建授权任务，请核对分组成员和可授权入口。'}</p></div>}
       {registerAgent.error && <p role="alert" className="field-error">{registerAgent.error.message}</p>}
@@ -196,16 +221,9 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         />
       )}
     </section>
-    <section className="space-y-3 border-t pt-4" aria-labelledby="node-lifecycle-actions">
-      <div><h3 id="node-lifecycle-actions">节点停用与移除</h3><p className="mt-1 text-xs text-muted-foreground">暂停会从订阅中移除此节点；暂停后才可永久移除。</p></div>
-      <div className="flex flex-wrap items-center gap-2">
-        <Button variant="outline" disabled={busy} onClick={() => { setLifecycleReason(''); setReconcileOnEnable(true); setLifecycleKey(crypto.randomUUID()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停节点' : '恢复启用'}</Button>
-        {!enabled && <Button variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason(''); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(crypto.randomUUID()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
-      </div>
-    </section>
     <Dialog open={intent?.kind === 'edit'} onOpenChange={v => { if (!v && !save.isPending) cancel() }}>
       <DialogContent className="sm:max-w-2xl">
-        <DialogHeader><DialogTitle>编辑节点信息与月度配额</DialogTitle><DialogDescription>调整节点标签、所属分组和代理入口月配额。</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>编辑节点信息与月度配额</DialogTitle><DialogDescription>修改节点名称、所属分组与月流量配额。</DialogDescription></DialogHeader>
         {draft && <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (intent?.kind === 'edit' && !stale && !save.isPending) save.mutate(intent) }}>
           <div className="grid gap-4 sm:grid-cols-2">
             {([['name', '节点名称'], ['region', '地区代码'], ['location', '位置'], ['group_id', '节点组 ID'], ['group_name', '节点组名称']] as const).map(([key, label]) => {

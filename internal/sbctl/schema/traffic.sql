@@ -56,8 +56,8 @@ CREATE TRIGGER IF NOT EXISTS connection_revision_delete AFTER DELETE ON connecti
  INSERT INTO connection_day_revisions VALUES(substr(OLD.started_at,1,10),1) ON CONFLICT(day) DO UPDATE SET revision=revision+1;
 END;
 CREATE TRIGGER IF NOT EXISTS connection_revision_update AFTER UPDATE ON connections
- WHEN (NEW.node_id,NEW.inbound_tag,NEW.inbound_type,NEW.network,NEW.domain,NEW.destination,NEW.destination_ip,NEW.destination_port,NEW.source,NEW.source_ip,NEW.outbound,NEW.outbound_type,NEW.rule,NEW.upload,NEW.download,NEW.started_at)
- IS NOT (OLD.node_id,OLD.inbound_tag,OLD.inbound_type,OLD.network,OLD.domain,OLD.destination,OLD.destination_ip,OLD.destination_port,OLD.source,OLD.source_ip,OLD.outbound,OLD.outbound_type,OLD.rule,OLD.upload,OLD.download,OLD.started_at) BEGIN
+ WHEN (NEW.node_id,NEW.user_id,NEW.inbound_tag,NEW.inbound_type,NEW.network,NEW.domain,NEW.destination,NEW.destination_ip,NEW.destination_port,NEW.source,NEW.source_ip,NEW.outbound,NEW.outbound_type,NEW.rule,NEW.upload,NEW.download,NEW.started_at,NEW.closed_at)
+ IS NOT (OLD.node_id,OLD.user_id,OLD.inbound_tag,OLD.inbound_type,OLD.network,OLD.domain,OLD.destination,OLD.destination_ip,OLD.destination_port,OLD.source,OLD.source_ip,OLD.outbound,OLD.outbound_type,OLD.rule,OLD.upload,OLD.download,OLD.started_at,OLD.closed_at) BEGIN
  INSERT INTO connection_day_revisions VALUES(substr(OLD.started_at,1,10),1) ON CONFLICT(day) DO UPDATE SET revision=revision+1;
  INSERT INTO connection_day_revisions SELECT substr(NEW.started_at,1,10),1 WHERE substr(NEW.started_at,1,10)<>substr(OLD.started_at,1,10) ON CONFLICT(day) DO UPDATE SET revision=revision+1;
 END;
@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS managed_usage_days (
  day TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,
  upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(day,node_id,user_id)
 );
+CREATE INDEX IF NOT EXISTS managed_usage_days_user ON managed_usage_days(user_id,day DESC);
 CREATE TABLE IF NOT EXISTS managed_usage_hours (
  hour TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,
  upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(hour,node_id,user_id)

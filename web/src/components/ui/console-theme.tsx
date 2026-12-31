@@ -143,7 +143,7 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
   }, [mode, reducedMotion])
 
   return <ConfigProvider locale={antdLocales[locale]} button={{ autoInsertSpace: false }} theme={config}>
-    <App component={false}>
+    <App component={false} message={{ top: 72 }}>
       <ToastRegistrar />
       {children}
     </App>

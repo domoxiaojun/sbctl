@@ -418,6 +418,16 @@ func (c *CreateUser) Validate() {
 	if c.QuotaResetDay < 0 || c.QuotaResetDay > 31 {
 		fail("INVALID_REQUEST", "每月自动重置日须在 0 至 31 之间（0 表示关闭）", 422)
 	}
+	if c.MaxOnlineIPs < 0 || c.MaxOnlineIPs > 1000 {
+		fail("INVALID_REQUEST", "并发在线 IP 上限须在 0 至 1000 之间", 422)
+	}
+	if strings.TrimSpace(c.IPLimitAction) != "" {
+		act := strings.ToLower(strings.TrimSpace(c.IPLimitAction))
+		if act != "alert" && act != "disable" {
+			fail("INVALID_REQUEST", "在线 IP 超限处置动作仅支持 alert 或 disable", 422)
+		}
+		c.IPLimitAction = act
+	}
 }
 
 type DisableUser struct {
@@ -425,9 +435,15 @@ type DisableUser struct {
 	Reason   string `json:"reason"`
 }
 
-func (d DisableUser) Validate() {
+func (d *DisableUser) Validate() {
+	d.Reason = strings.TrimSpace(d.Reason)
 	if d.Revision == nil || *d.Revision < 0 || utf8.RuneCountInString(d.Reason) < 1 || utf8.RuneCountInString(d.Reason) > 160 {
 		fail("INVALID_REQUEST", "禁用参数无效", 422)
+	}
+	for _, r := range d.Reason {
+		if r < 32 || r == 127 {
+			fail("INVALID_REQUEST", "原因不能包含控制字符", 422)
+		}
 	}
 }
 

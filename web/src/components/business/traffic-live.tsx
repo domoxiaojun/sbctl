@@ -76,12 +76,12 @@ function LiveRanks({ live, search, update, onDrill }: LiveProps & { live: Schema
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h3 className="text-sm font-semibold">活跃目标排行</h3>
       <div className="flex items-center gap-2">
-        {items.length > 0 && <Button size="sm" variant="outline" className="h-9" onClick={() => downloadTrafficCsv(liveRankingCsv(live, dimension), `sbctl-live-rank-${dimension}.csv`)}><Download size={13} />导出实时排行前 {items.length} 项</Button>}
+        {items.length > 0 && <Button size="sm" variant="outline" className="h-9" onClick={() => downloadTrafficCsv(liveRankingCsv(live, dimension), `sbctl-live-rank-${dimension}.csv`)}><Download size={13} />{`导出实时排行前 ${items.length} 项`}</Button>}
         <FilterSelect label="实时排行维度" triggerClassName="text-xs" value={dimension} onChange={v => update({ live_dimension: v === 'domains' ? undefined : 'destination_ips' })} options={[{ value: 'domains', label: '域名' }, { value: 'destination_ips', label: '目标 IP' }]} />
       </div>
     </div>
     {!rank?.sampled_nodes ? <p className="text-xs text-muted-foreground">暂无支持目标排行的有效节点采样。</p> : <>
-      <p className="text-xs leading-relaxed text-muted-foreground">目标覆盖 {rank.sampled_nodes}/{live.expected_node_count} 台 · 速率覆盖 {rank.rate_nodes}/{live.expected_node_count} 台 · 可归属{domain ? '域名' : '路由目标 IP'}的活跃连接 {count} 条{truncated ? ` · ${truncated} 台仅上报部分候选` : ''}。点击列头可排序，点击目标可查看历史连接。</p>
+      <p className="text-xs leading-relaxed text-muted-foreground">{`已统计 ${rank.sampled_nodes}/${live.expected_node_count} 台节点，共 ${count} 条${domain ? '域名' : '目标 IP'}活跃连接${truncated ? `（${truncated} 台为部分上报）` : ''}。点击目标可查看历史连接。`}</p>
       {items.length ? <div className="max-h-64 overflow-auto"><table className="w-full text-left text-xs"><thead className="sticky top-0 bg-card"><tr className="border-b text-muted-foreground">
         <SortableTh column="name" label={domain ? '域名' : '路由目标 IP'} sort={sort} onSort={handleSort} defaultDir="asc" className="py-2 pr-2" />
         <SortableTh column="bps" label="上传 / 下载速率" sort={sort} onSort={handleSort} className="py-2 pr-2" />
@@ -105,7 +105,11 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
   const [visible, setVisible] = useState(() => typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
-  const [fallbackArmed, setFallbackArmed] = useState(isDemo || typeof EventSource === 'undefined')
+  const [fallbackArmedFor, setFallbackArmedFor] = useState<{ node?: string; armed: boolean }>(() => ({
+    node,
+    armed: isDemo || typeof EventSource === 'undefined',
+  }))
+  const fallbackArmed = isDemo || typeof EventSource === 'undefined' || (fallbackArmedFor.node === node && fallbackArmedFor.armed)
   const frozenData = frozen && frozen.node === node ? frozen.data : undefined
   const isFrozen = Boolean(frozenData)
   const markDisconnected = useCallback(() => setStream(previous => previous?.connected ? { ...previous, connected: false } : previous), [])
@@ -140,7 +144,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
     let es: EventSource | null = null
     let heartbeatTimeout: number | undefined
     let reconnectTimeout: number | undefined
-    const fallbackTimer = window.setTimeout(() => { if (!closed) setFallbackArmed(true) }, 1_500)
+    const fallbackTimer = window.setTimeout(() => { if (!closed) setFallbackArmedFor({ node, armed: true }) }, 1_500)
 
     const closeStream = () => {
       window.clearTimeout(heartbeatTimeout)
@@ -153,7 +157,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
     const scheduleReconnect = () => {
       if (closed) return
       markDisconnected()
-      setFallbackArmed(true)
+      setFallbackArmedFor({ node, armed: true })
       const base = Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4))
       const delay = Math.round(base * (0.8 + Math.random() * 0.4))
       attempt++
@@ -185,6 +189,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
           attempt = 0
           window.clearTimeout(fallbackTimer)
           armTimeout(current)
+          setFallbackArmedFor({ node, armed: false })
           setStream({ node, data: parsed, connected: true })
         } catch {
           // ignore malformed frame
@@ -242,22 +247,31 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
     }, item => item.connection_id)
   }, [live?.active_items, activeFilter, activeNet, hideDirect, activeSort])
 
-  if (!live) return <section className="rounded-lg border bg-card p-4 text-sm text-muted-foreground" aria-live="polite">{!online ? '网络离线，无法读取实时遥测' : fallback.isError ? '实时遥测暂时无法连接' : '正在读取实时遥测…'}</section>
+  if (!live) {
+    return (
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4 text-sm text-muted-foreground" aria-live="polite">
+        <span>{!online ? '网络已断开，无法获取实时数据' : fallback.isError ? `实时数据暂时无法连接${fallback.error?.message ? `（${fallback.error.message}）` : ''}` : '正在连接实时数据…'}</span>
+        {online && fallback.isError && (
+          <Button type="button" size="sm" variant="outline" onClick={() => { void fallback.refetch() }}>重试连接</Button>
+        )}
+      </section>
+    )
+  }
   const hasSamples = live.fresh_node_count > 0
   const rateNodes = live.rate_node_count ?? live.fresh_node_count
-  const mode = frozenData ? '已冻结快照' : !online ? '网络离线 · 上次快照' : !visible ? '页面已暂停 · 上次快照' : streamConnected ? '实时流' : fallback.isError ? '更新失败 · 上次快照' : latest === streamData ? '正在重连 · 上次快照' : '轮询同步'
+  const mode = frozenData ? '已暂停刷新' : !online ? '网络离线' : !visible ? '后台暂停' : streamConnected ? '实时推送' : fallback.isError ? '连接异常' : latest === streamData ? '重连中' : '定时刷新'
 
   return (
     <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="实时速率与活跃连接">
       <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2"><Radio size={16} className={streamConnected && !frozenData ? 'text-primary' : 'text-muted-foreground'} aria-hidden />
-            <h2>实时速率脉冲</h2><span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">{mode}</span></div>
-          <p className="mt-1 text-xs text-muted-foreground">采样覆盖 {live.fresh_node_count}/{live.expected_node_count} 台{rateNodes !== live.fresh_node_count && ` · 速率覆盖 ${rateNodes}/${live.expected_node_count} 台`}{live.sampled_at && ` · 最近采样 ${formatTime(live.sampled_at, true)}`}</p>
+            <h2>实时速率</h2><span className="rounded bg-muted px-2 py-1 text-xs text-muted-foreground">{mode}</span></div>
+          <p className="mt-1 text-xs text-muted-foreground">{`在线上报 ${live.fresh_node_count}/${live.expected_node_count} 台${live.sampled_at ? ` · 更新于 ${formatTime(live.sampled_at, true)}` : ''}`}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {(hasSamples || frozenData) && <Button type="button" variant={frozenData ? 'secondary' : 'outline'} className="min-h-10" size="sm" onClick={() => setFrozen(frozenData ? null : latest ? { node, data: latest } : null)}>
-            {frozenData ? <><Play size={14} />恢复实时</> : <><Pause size={14} />冻结刷新</>}
+            {frozenData ? <><Play size={14} />恢复刷新</> : <><Pause size={14} />暂停刷新</>}
           </Button>}
           {hasSamples && <Button type="button" variant={showActive ? 'secondary' : 'outline'} size="sm" className="min-h-10" aria-expanded={showActive} aria-controls="traffic-live-connections" onClick={() => setShowActive(v => !v)}>
             <Activity size={14} />{live.active_connections} 活跃连接
@@ -271,7 +285,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
               <div className="min-w-0 px-3 py-2.5" key={label}><dt className="flex items-center gap-1.5 text-xs text-muted-foreground"><Icon size={13} aria-hidden />{label}</dt><dd className="numeric mt-1 break-words text-lg font-semibold sm:text-2xl">{formatRate(value)}</dd></div>)}
           </dl> : <p className="pb-2 text-sm text-muted-foreground">{hasSamples ? '等待下一次速率采样' : '暂无实时采样'}</p>}
           <Sparkline history={live.history} asOf={live.as_of} expected={live.expected_node_count} />
-          {rateNodes > 0 && <p className="mt-2 text-xs text-muted-foreground">下载（实线） · 上传（虚线） · 缺样断开</p>}
+          {rateNodes > 0 && <p className="mt-2 text-xs text-muted-foreground">下载（实线） · 上传（虚线） · 无数据时断开</p>}
         </div>
         <LiveRanks live={live} search={search} update={update} onDrill={onDrill} />
       </div>

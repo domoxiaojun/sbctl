@@ -25,7 +25,7 @@ import (
 type M = map[string]any
 
 const MaxDocument = 2 * 1024 * 1024
-const Version = "0.29.0"
+const Version = "0.30.0"
 
 type Fault struct {
 	Code    string `json:"code"`
@@ -85,6 +85,14 @@ func canonical(v any) []byte {
 	check(e.Encode(v))
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
 }
+func prettyJSON(v any) []byte {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	e.SetIndent("", "  ")
+	check(e.Encode(v))
+	return bytes.TrimSuffix(b.Bytes(), []byte("\n"))
+}
 func digest(v any) string { return hash(canonical(v)) }
 func decode(data []byte, target any) {
 	decodeLimited(data, target, MaxDocument)
@@ -114,10 +122,16 @@ func decodeLimited(data []byte, target any, limit int) {
 	if !utf8.Valid(data) {
 		fail("INVALID_JSON", "JSON 编码无效")
 	}
+	caseInsensitive := true
+	switch target.(type) {
+	case *M, *any, *[]any, *[]M:
+		caseInsensitive = false
+	}
 	// Reject duplicate keys at every nesting level before typed decoding.
+	// Struct targets reject case-insensitive duplicates too because encoding/json matches tags via EqualFold.
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	checkJSON(d, 0)
+	checkJSON(d, 0, caseInsensitive)
 	if _, err := d.Token(); err != io.EOF {
 		fail("INVALID_JSON", "JSON 包含多余内容")
 	}
@@ -128,7 +142,7 @@ func decodeLimited(data []byte, target any, limit int) {
 		fail("INVALID_REQUEST", "请求参数不符合接口约定", 422)
 	}
 }
-func checkJSON(d *json.Decoder, depth int) {
+func checkJSON(d *json.Decoder, depth int, caseInsensitive bool) {
 	if depth > 100 {
 		fail("INVALID_JSON", "JSON 嵌套过深")
 	}
@@ -149,15 +163,19 @@ func checkJSON(d *json.Decoder, depth int) {
 				fail("INVALID_JSON", "JSON 格式无效")
 			}
 			s, ok := k.(string)
-			if !ok || seen[s] {
+			key := s
+			if caseInsensitive {
+				key = strings.ToLower(s)
+			}
+			if !ok || seen[key] {
 				fail("INVALID_JSON", "JSON 包含重复字段")
 			}
-			seen[s] = true
-			checkJSON(d, depth+1)
+			seen[key] = true
+			checkJSON(d, depth+1, caseInsensitive)
 		}
 	case '[':
 		for d.More() {
-			checkJSON(d, depth+1)
+			checkJSON(d, depth+1, caseInsensitive)
 		}
 	default:
 		fail("INVALID_JSON", "JSON 格式无效")
@@ -229,6 +247,26 @@ func fileLock(path string, timeout time.Duration) func() {
 		time.Sleep(25 * time.Millisecond)
 	}
 	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+}
+func sharedFileLock(path string) func() {
+	check(os.MkdirAll(filepath.Dir(path), 0755))
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	check(e)
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		fail("LOCK_BUSY", "主控正在执行独占维护操作，请稍后重试", 503)
+	}
+	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }
+}
+func tryExclusiveFileLock(path string) (func(), bool) {
+	check(os.MkdirAll(filepath.Dir(path), 0755))
+	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
+	check(e)
+	if err := unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, false
+	}
+	return func() { _ = unix.Flock(int(f.Fd()), unix.LOCK_UN); _ = f.Close() }, true
 }
 func exists(path string) bool {
 	_, e := os.Stat(path)

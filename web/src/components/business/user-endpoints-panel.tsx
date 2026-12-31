@@ -9,7 +9,7 @@ import type { Schema, User } from '@/api/types'
 import { EnableUserButton } from '@/components/business/user-actions'
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
-import { grantableNodeEndpoints, unmanagedProxyInboundsCount, useAllNodesForGrants } from '@/lib/grants'
+import { grantableNodeEndpoints, useAllNodesForGrants } from '@/lib/grants'
 import { toast } from '@/lib/toast'
 
 function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
@@ -185,8 +185,6 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
       {groupedActive.size > 0 || emptyGroupNodes.length > 0 ? (
         <div className="grid gap-4 md:grid-cols-2">
           {[...groupedActive.values()].map(group => {
-            const nodeObj = nodesQuery.data?.find(n => n.id === group.node_id)
-            const unmanaged = nodeObj ? unmanagedProxyInboundsCount(nodeObj) : 0
             return (
               <div key={group.node_id} className="rounded-xl border bg-muted/15 p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -242,19 +240,10 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
                     </span>
                   ))}
                 </div>
-                {unmanaged > 0 && (
-                  <div className="text-[11px] text-muted-foreground">
-                    该节点另有 {unmanaged} 个本地协议未加入订阅 ·{' '}
-                    <Link to="/nodes/$nodeId" params={{ nodeId: group.node_id }} search={{ node_view: 'config' }} className="text-primary hover:underline">
-                      去节点开启 <ArrowUpRight size={11} className="inline" />
-                    </Link>
-                  </div>
-                )}
               </div>
             )
           })}
           {emptyGroupNodes.map(node => {
-            const unmanaged = unmanagedProxyInboundsCount(node)
             return (
               <div key={node.id} className="rounded-lg border border-dashed border-warning/60 bg-warning/5 p-3.5 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -263,10 +252,10 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
                     <span>{node.name}</span>
                     <code className="text-xs text-muted-foreground">{node.id}</code>
                   </span>
-                  <Tag color="warning" className="!m-0">暂无已托管协议</Tag>
+                  <Tag color="warning" className="!m-0">暂无可用协议</Tag>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  该节点已在授权组内，但当前没有已加入订阅的协议{unmanaged > 0 ? `（检测到 ${unmanaged} 个本地协议尚未开启托管）` : ''}。
+                  该节点已在授权组内，但当前没有检测到可用的代理协议入口。
                 </p>
                 <Link
                   to="/nodes/$nodeId"
@@ -274,7 +263,7 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
                   search={{ node_view: 'config' }}
                   className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
                 >
-                  前往节点开启协议托管 <ArrowUpRight size={12} />
+                  前往节点查看协议 <ArrowUpRight size={12} />
                 </Link>
               </div>
             )

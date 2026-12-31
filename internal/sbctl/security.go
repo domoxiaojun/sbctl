@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -119,7 +120,41 @@ func passwordValidWithParams(encoded, password string, params argon2Params) bool
 func passwordHash(password string) string {
 	return passwordHashWithParams(password, activeArgon2Params)
 }
+func parseArgon2Params(raw string) (argon2Params, bool) {
+	var m, t uint32
+	var p uint8
+	var mVal, tVal, pVal uint64
+	parts := strings.Split(raw, ",")
+	if len(parts) != 3 {
+		return argon2Params{}, false
+	}
+	var err error
+	if !strings.HasPrefix(parts[0], "m=") || !strings.HasPrefix(parts[1], "t=") || !strings.HasPrefix(parts[2], "p=") {
+		return argon2Params{}, false
+	}
+	if mVal, err = strconv.ParseUint(parts[0][2:], 10, 32); err != nil {
+		return argon2Params{}, false
+	}
+	if tVal, err = strconv.ParseUint(parts[1][2:], 10, 32); err != nil {
+		return argon2Params{}, false
+	}
+	if pVal, err = strconv.ParseUint(parts[2][2:], 10, 8); err != nil {
+		return argon2Params{}, false
+	}
+	m, t, p = uint32(mVal), uint32(tVal), uint8(pVal)
+	minMem := min(uint32(8192), activeArgon2Params.memory)
+	if m < minMem || m > 512*1024 || t < 1 || t > 10 || p < 1 || p > 16 {
+		return argon2Params{}, false
+	}
+	return argon2Params{time: t, memory: m, threads: p}, true
+}
 func passwordValid(encoded, password string) bool {
+	p := strings.Split(encoded, "$")
+	if len(p) == 6 && p[1] == "argon2id" && p[2] == "v=19" {
+		if parsed, ok := parseArgon2Params(p[3]); ok {
+			return passwordValidWithParams(encoded, password, parsed)
+		}
+	}
 	return passwordValidWithParams(encoded, password, activeArgon2Params)
 }
 
@@ -205,22 +240,22 @@ func reserveSensitiveAuthAttempt(s Settings, adminID, action, client string) []a
 	}, "AUTH_RATE_LIMIT", "安全校验尝试过多，请稍后再试")
 }
 
-func checkAccountTOTPLimit(s Settings, adminID string) string {
+func reserveAccountTOTPLimit(s Settings, adminID string) string {
 	subj := hash([]byte("totp-account:" + adminID))
-	ts := timestamp()
-	transaction(s.ControlDB, false, func(d *DB) {
-		if integer(d.Value("SELECT count(*) FROM login_failures WHERE subject=? AND attempted_at>=?", subj, ts-loginWindow)) >= 15 {
-			fail("LOGIN_RATE_LIMIT", "两步验证尝试过多，请稍后再试", 429)
-		}
-	})
+	reserveRateBudgets(s, []rateBudget{{subj, 15}}, "LOGIN_RATE_LIMIT", "两步验证尝试过多，请稍后再试")
 	return subj
 }
 
-func recordAccountTOTPFailure(s Settings, subj string) {
-	ts := timestamp()
-	transaction(s.ControlDB, true, func(d *DB) {
-		d.Exec("DELETE FROM login_failures WHERE attempted_at<?", ts-loginWindow)
-		d.Exec("INSERT INTO login_failures VALUES (?,?)", subj, ts)
+func refundLoginAttemptOne(s Settings, subjects []any) {
+	if len(subjects) == 0 {
+		return
+	}
+	_ = Attempt(func() {
+		transaction(s.ControlDB, true, func(d *DB) {
+			for _, subj := range subjects {
+				d.Exec("DELETE FROM login_failures WHERE rowid = (SELECT rowid FROM login_failures WHERE subject=? ORDER BY attempted_at DESC LIMIT 1)", subj)
+			}
+		})
 	})
 }
 

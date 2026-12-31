@@ -10,7 +10,7 @@ test('Telegram 运维推送支持直填 Bot Token、事件订阅、每日运维�
   await notifPanel.getByRole('switch', { name: '启用告警推送' }).click()
   await notifPanel.getByLabel(/Telegram Bot Token/).fill('123456789:AAHdemoToken_abcdefghijklmnopqrstuvwxyz')
   await notifPanel.getByLabel('Telegram Chat ID').fill('-1001234567890')
-  await notifPanel.getByLabel(/每日定时发送舰队运维简报/).check()
+  await notifPanel.getByLabel(/每日定时发送节点日报/).check()
 
   const subPanel = page.getByRole('region', { name: '订阅节点命名方式' })
   await subPanel.getByText('按实时延迟优先').click()
@@ -78,30 +78,8 @@ test('故障节点自动订阅隔离支持策略保存、节点详情提醒及�
   // Jump into the isolated node detail and restore it from there
   const isolatedLink = failoverPanel.locator('ul a').first()
   await isolatedLink.click()
-  await expect(page.getByText('该节点已被故障隔离，当前已从用户订阅暂摘（原凭据保留）')).toBeVisible()
+  await expect(page.getByText('该节点已临时下线，当前已从用户订阅移除（原密码保留）')).toBeVisible()
   await page.getByRole('button', { name: '立即放回订阅' }).click()
   await expect(page.getByText(/已将节点放回订阅/)).toBeVisible()
-  await expect(page.getByText('该节点已被故障隔离，当前已从用户订阅暂摘（原凭据保留）')).toHaveCount(0)
-})
-
-test('节点本地密码迁移展示近 24h / 7 天流量活跃观测徽标', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 })
-  await page.goto('/nodes/hk-01?node_view=config')
-
-  await page.getByRole('button', { name: /读取协议配置|刷新协议配置/ }).click()
-  await expect(page.getByText(/包含节点本地密码，可一键升级为用户级托管/)).toBeVisible({ timeout: 10_000 })
-
-  // Expand the protocol row to see local entry activity breakdown
-  await page.getByText('anytls-in').first().click()
-  const detail = page.getByLabel('选中协议入口详情')
-  await expect(detail.getByText(/近 24h .*（活跃）/)).toBeVisible()
-  await expect(detail.getByText('近 7 天无流量 · 可安全清理')).toBeVisible()
-
-  // Open upgrade modal and verify activity badges appear inline as well
-  await page.getByRole('button', { name: /^升级为用户级 \(2\)$/ }).first().click()
-  const modal = page.getByRole('dialog')
-  await expect(modal).toBeVisible()
-  await expect(modal.getByText(/近 24h /)).toBeVisible()
-  await expect(modal.getByText('近 7 天无流量')).toBeVisible()
-  await modal.getByRole('button', { name: '取消' }).click()
+  await expect(page.getByText('该节点已临时下线，当前已从用户订阅移除（原密码保留）')).toHaveCount(0)
 })

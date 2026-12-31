@@ -1,27 +1,103 @@
 import { Link } from '@tanstack/react-router'
-import { ArrowUpRight } from 'lucide-react'
-import { FilterSelect } from './common'
+import { Select, Tooltip } from 'antd'
+import { ArrowUpRight, Server, User } from 'lucide-react'
+import { formatSelectedNodes, parseSelectedNodes } from '@/lib/traffic'
 
-type NodeRef = { id: string; name: string }
+export type NodeRef = { id: string; name: string }
+export type UserRef = { id: string; display_name: string; status?: string }
 
 export function TrafficNodeSelector({ nodes, node, onChange }: {
   nodes: NodeRef[]
   node?: string
   onChange: (node?: string) => void
 }) {
-  const choices = [...nodes]
-  const selected = choices.find(item => item.id === node)
-  if (node && !selected) choices.push({ id: node, name: node })
+  const selectedIds = parseSelectedNodes(node)
+  const known = new Map(nodes.map(item => [item.id, item.name]))
+  const options = [
+    ...nodes.map(item => ({ value: item.id, label: item.name })),
+    ...selectedIds
+      .filter(id => !known.has(id))
+      .map(id => ({ value: id, label: id })),
+  ]
+  const singleNodeId = selectedIds.length === 1 ? selectedIds[0] : undefined
+  const singleNodeName = singleNodeId ? (known.get(singleNodeId) ?? singleNodeId) : undefined
 
-  return <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5">
-    <div className="w-44 max-w-full">
-      <FilterSelect label="筛选流量节点" value={node ?? 'all'} onChange={value => onChange(value === 'all' ? undefined : value)} options={[
-        { value: 'all', label: '全部节点' },
-        ...choices.map(item => ({ value: item.id, label: item.name })),
-      ]} />
+  return (
+    <div className="flex min-w-0 items-center gap-1.5">
+      <Select
+        mode="multiple"
+        allowClear
+        showSearch
+        size="middle"
+        maxTagCount="responsive"
+        maxTagPlaceholder={omitted => `+${omitted.length} 台`}
+        aria-label="筛选流量节点"
+        className="min-w-44 max-w-72 sm:min-w-52"
+        placeholder={
+          <span className="inline-flex items-center gap-1.5 text-xs">
+            <Server size={13} className="text-muted-foreground" />
+            <span>全部节点（可多选）</span>
+          </span>
+        }
+        value={selectedIds}
+        optionFilterProp="label"
+        options={options}
+        onChange={values => onChange(formatSelectedNodes(values))}
+        popupMatchSelectWidth={240}
+      />
+      {singleNodeId && (
+        <Tooltip title={`管理节点：${singleNodeName}`}>
+          <Link
+            to="/nodes/$nodeId"
+            params={{ nodeId: singleNodeId }}
+            search={{}}
+            aria-label={`管理节点：${singleNodeName}`}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border bg-background text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+          >
+            <ArrowUpRight size={14} />
+          </Link>
+        </Tooltip>
+      )}
     </div>
-    {node && <Link to="/nodes/$nodeId" params={{ nodeId: node }} search={{}} className="inline-flex min-h-10 max-w-full items-center gap-1.5 rounded px-1.5 text-xs font-medium text-primary hover:underline">
-      <span className="truncate">管理节点：{selected?.name ?? node}</span><ArrowUpRight size={13} className="shrink-0" />
-    </Link>}
-  </div>
+  )
+}
+
+export function TrafficUserSelector({ users, userId, onChange }: {
+  users: UserRef[]
+  userId?: string
+  onChange: (userId?: string) => void
+}) {
+  const known = new Map(users.map(u => [u.id, u]))
+  const options = [
+    ...users.map(u => ({
+      value: u.id,
+      label: u.display_name ? `${u.display_name} (${u.id})` : u.id,
+      shortLabel: u.display_name || u.id,
+    })),
+    ...(userId && !known.has(userId)
+      ? [{ value: userId, label: userId, shortLabel: userId }]
+      : []),
+  ]
+
+  return (
+    <Select
+      allowClear
+      showSearch
+      size="middle"
+      aria-label="筛选授权用户"
+      className="min-w-40 max-w-56 sm:min-w-44"
+      placeholder={
+        <span className="inline-flex items-center gap-1.5 text-xs">
+          <User size={13} className="text-muted-foreground" />
+          <span>全部用户（单用户统计）</span>
+        </span>
+      }
+      value={userId || undefined}
+      optionFilterProp="label"
+      optionLabelProp="shortLabel"
+      options={options}
+      onChange={value => onChange(value || undefined)}
+      popupMatchSelectWidth={260}
+    />
+  )
 }

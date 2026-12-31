@@ -3,9 +3,28 @@ import { totalBytes } from './format'
 import { analysisSearch, dimensions, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
 
 export type TrafficFilters = AnalysisSearch & {
- q?: string; node?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
+ q?: string; node?: string; user_id?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
  from?: string; to?: string; scope?: 'inbounds' | 'local' | 'outbounds'; sort?: 'name' | 'bytes' | 'created'; granularity?: 'hour' | 'month';
  traffic_view?: TrafficView
+}
+
+export function parseSelectedNodes(node?: string): string[] {
+ if (!node) return []
+ const seen = new Set<string>()
+ const out: string[] = []
+ for (const part of node.split(',')) {
+  const id = part.trim()
+  if (id && !seen.has(id)) {
+   seen.add(id)
+   out.push(id)
+  }
+ }
+ return out
+}
+
+export function formatSelectedNodes(ids: string[]): string | undefined {
+ const unique = [...new Set(ids.map(id => id.trim()).filter(Boolean))]
+ return unique.length ? unique.join(',') : undefined
 }
 export const trafficViews = [
  { value: 'live', label: '实时' },
@@ -17,13 +36,14 @@ export const trafficViews = [
 export type TrafficView = (typeof trafficViews)[number]['value']
 
 export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
- const text = (key: string) => searchText(raw[key], 100)
+ const text = (key: string, max = 100) => searchText(raw[key], max)
  return {
   ...analysisSearch(raw),
   traffic_view: trafficViews.find(({ value }) => value === raw.traffic_view)?.value,
   local_user: text('local_user'),
   outbound: text('outbound'),
-  node: text('node'),
+  node: text('node', 1200),
+  user_id: text('user_id'),
   protocol: text('protocol'),
   activity: ['active', 'removed'].includes(String(raw.activity)) ? String(raw.activity) : undefined,
   from: text('from'),
@@ -41,12 +61,12 @@ export function resolveTrafficView(search: TrafficFilters, hash = ''): TrafficVi
  if (search.minute_range || search.minute_to) return 'minutes'
  if (Object.entries(search).some(([key, value]) => key.startsWith('conn_') && value !== undefined)) return 'connections'
  if (search.live_dimension) return 'live'
- if (search.node || search.from || search.to || search.scope || search.protocol || search.outbound || search.q || search.activity || search.local_user || search.granularity || search.sort) return 'ledger'
+ if (search.node || search.user_id || search.from || search.to || search.scope || search.protocol || search.outbound || search.q || search.activity || search.local_user || search.granularity || search.sort) return 'ledger'
  return 'live'
 }
 
 export function updateTrafficSearch(previous: TrafficFilters, next: TrafficFilters, view: TrafficView): TrafficFilters {
- const resetPage = (['node', 'protocol', 'outbound', 'from', 'to'] as const)
+ const resetPage = (['node', 'user_id', 'protocol', 'outbound', 'from', 'to'] as const)
   .some(key => Object.hasOwn(next, key) && (previous[key] || '') !== (next[key] || ''))
  return {
   ...trafficSearch(previous),
@@ -68,7 +88,7 @@ export function presetDates(preset: string, now = Date.now()) {
  const today = calendarDate(now)
  if (preset === 'all') return { from: '', to: '' }
  if (preset === 'month') return { from: today.slice(0, 7) + '-01', to: today }
- const days = preset === 'week' ? 6 : preset === 'yesterday' ? 1 : 0
+ const days = preset === 'month30' ? 29 : preset === 'week' ? 6 : preset === 'yesterday' ? 1 : 0
  return { from: calendarDate(now - days * 86400_000), to: preset === 'yesterday' ? calendarDate(now - 86400_000) : today }
 }
 export function dateError(from?: string, to?: string) {

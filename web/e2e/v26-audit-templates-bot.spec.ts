@@ -16,13 +16,14 @@ test('流量审查支持目标 ASN 透视、全局审查封禁策略弹窗与行
   await region.getByRole('button', { name: /审查封禁规则/ }).click()
   const modal = page.getByRole('dialog')
   await expect(modal.getByText('流量审计与屏蔽规则')).toBeVisible()
-  await modal.getByRole('button', { name: /保存并热同步全部节点/ }).click()
-  await expect(page.getByText(/全局审计策略已保存/)).toBeVisible()
+  await modal.getByRole('button', { name: /保存并热同步全部/ }).click()
+  await expect(page.getByText(/审计规则已保存/)).toBeVisible()
   await modal.getByRole('button', { name: '关 闭' }).or(modal.getByRole('button', { name: '关闭' })).first().click()
 
   // One-click block from connection row
   await region.locator('tbody').getByRole('button', { name: /一键屏蔽/ }).first().click()
   await page.getByRole('menuitem', { name: /全网屏蔽域名/ }).click()
+  await page.getByRole('button', { name: '确认封禁' }).click()
   await expect(page.getByText(/已将 .* 加入审计封禁并热同步/)).toBeVisible()
 })
 
@@ -56,7 +57,6 @@ test('节点协议支持现场新建用户与中转落地出站生成器', async
   // Test Scratch Protocol Generator with real keygen & template library
   await page.getByRole('button', { name: '新增协议入口' }).click()
   const protoDialog = page.getByRole('dialog')
-  await protoDialog.getByText('从零生成新协议配置').click()
   await protoDialog.getByRole('button', { name: '重新生成密钥' }).click()
   await expect(protoDialog.getByText(/Reality 客户端公钥/)).toBeVisible()
   await protoDialog.getByRole('button', { name: '关闭' }).last().click()
@@ -65,6 +65,6 @@ test('节点协议支持现场新建用户与中转落地出站生成器', async
   await page.getByText('可视化分流', { exact: true }).click()
   await page.getByRole('button', { name: '读取配置', exact: true }).click()
   await page.getByRole('button', { name: '新建中转 / 落地出站' }).click()
-  await expect(page.getByText('选择面板节点中转落地')).toBeVisible()
+  await page.getByText('面板节点中转', { exact: true }).click()
   await expect(page.getByText(/生成的 sing-box outbound JSON/)).toBeVisible()
 })

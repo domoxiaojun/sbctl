@@ -6,7 +6,8 @@ import { api, isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { exactBytes, formatBytes, formatTime, totalBytes, usageChartScale } from '@/lib/format'
+import { csvSafeCell, exactBytes, formatBytes, formatTime, totalBytes, usageChartScale } from '@/lib/format'
+import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { calendarDate, connectionRankingCsv, downloadTrafficCsv, type TrafficFilters } from '@/lib/traffic'
 import {
   averageBytes, bucketTime, dimensions, filterDimensions, formatDuration, metrics, metricValue,
@@ -15,8 +16,15 @@ import {
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, geoLoadLabel, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
-import { SortableTh, SortButton } from './sortable-header'
+import { SortableTh } from './sortable-header'
 import { QuickBlockTrigger, TrafficAuditPolicyModal } from './traffic-audit-policy-modal'
+import { ConnectionColumnSettings } from './connection-table-columns'
+import {
+  loadConnColumnPrefs,
+  orderedVisibleColumns,
+  type ConnColumnDef,
+  type ConnColumnPrefs,
+} from '@/lib/connection-columns'
 import type { ConnectionBarPoint } from './analysis-chart'
 
 const ConnectionBarChart = lazy(() => import('./analysis-chart').then(m => ({ default: m.ConnectionBarChart })))
@@ -98,7 +106,17 @@ function DrillButton({ label, value, mono = false, onClick }: { label: string; v
   </button>
 }
 
-function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConnection']; nodeNames: Map<string, string>; onFilter: (patch: TrafficFilters) => void }) {
+function ConnectionRow({
+  row,
+  nodeNames,
+  columns,
+  onFilter,
+}: {
+  row: Schema['TrafficConnection']
+  nodeNames: Map<string, string>
+  columns: ConnColumnDef[]
+  onFilter: (patch: TrafficFilters) => void
+}) {
   const duration = formatDuration(row.started_at, row.closed_at)
   const nodeName = nodeNames.get(row.node_id) ?? row.node_id
   const srcIp = row.source_ip || normalizeIpLiteral(row.source)
@@ -109,108 +127,254 @@ function ConnectionRow({ row, nodeNames, onFilter }: { row: Schema['TrafficConne
     row.destination_ip ? `IP ${row.destination_ip}` : '',
     row.destination_port ? `:${row.destination_port}` : '',
   ].filter(Boolean).join(' · ')
-  const outboundMeta = [row.outbound_type, row.rule].filter(Boolean).join(' · ')
   const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
   const isL4Forward = (row.inbound_type || '').toLowerCase() === 'direct'
-  const totalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
+  const rowTotalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
 
-  return <tr className="border-b align-top hover:bg-muted/25 last:border-0">
-    <td className="hidden whitespace-nowrap px-3 py-2.5 lg:table-cell">
-      <div className="tabular-nums">{formatTime(row.started_at, true)}</div>
-      <small className="block text-muted-foreground tabular-nums">
-        {duration ? `持续 ${duration}` : row.closed_at ? `结束 ${formatTime(row.closed_at, true)}` : '未记录结束时间'}
-      </small>
-    </td>
-    <td className="hidden min-w-0 max-w-44 px-3 py-2.5 md:table-cell">
-      {row.source_ip ? (
-        <DrillButton label="来源 IP" value={row.source_ip} mono onClick={() => onFilter({ conn_source_ip: row.source_ip })} />
-      ) : srcIp ? (
-        <span className="break-all font-mono text-xs text-muted-foreground">{srcIp}</span>
-      ) : (
-        <span className="text-xs text-muted-foreground">未记录</span>
-      )}
-      <div className="mt-0.5">
-        {row.source_geo ? <GeoHint label="来源 IP" geo={row.source_geo} compact /> : <IPGeoBadge ip={srcIp} />}
-      </div>
-    </td>
-    <td className="hidden break-words px-3 py-2.5 lg:table-cell">
-      {row.inbound ? (
-        <strong><DrillButton label="入站标签" value={row.inbound} onClick={() => onFilter({ conn_inbound: row.inbound })} /></strong>
-      ) : <strong className="text-muted-foreground">未记录</strong>}
-      <small className="block text-muted-foreground">
-        <DrillButton label="节点" value={nodeName} onClick={() => onFilter({ node: row.node_id })} />
-        {row.inbound_type && ` · ${row.inbound_type}`}
-        {row.network && ` · ${row.network}`}
-      </small>
-    </td>
-    <td className="min-w-0 break-words px-2 py-2.5 sm:px-3">
-      <div className="flex flex-wrap items-center gap-1.5 font-medium">
-        {row.domain ? (
-          <DrillButton label="域名" value={row.domain} onClick={() => onFilter({ conn_domain: row.domain })} />
-        ) : row.destination_ip ? (
-          <DrillButton label="目标 IP" value={row.destination_ip} mono onClick={() => onFilter({ conn_ip: row.destination_ip })} />
-        ) : (
-          <span className="text-muted-foreground">未记录目标</span>
-        )}
-        {isL4Forward && (
-          <Tag
-            color="orange"
-            title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
-            className="!m-0 text-[10px] leading-4"
+  const renderCell = (col: ConnColumnDef) => {
+    switch (col.id) {
+      case 'started_at':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 tabular-nums">
+            {formatTime(row.started_at, true)}
+          </td>
+        )
+      case 'duration':
+        return (
+          <td
+            key={col.id}
+            className="whitespace-nowrap px-2 py-2.5 text-muted-foreground tabular-nums"
+            title={row.closed_at ? `结束于 ${formatTime(row.closed_at, true)}` : '结束时间未记录'}
           >
-            L4 转发
-          </Tag>
-        )}
-        {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
-        {!blocked && <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />}
-      </div>
-      {targetMeta && <small className="block break-all text-muted-foreground">{targetMeta}</small>}
-      {row.destination_geo ? (
-        <p className="text-xs"><GeoHint label="目标 IP" geo={row.destination_geo} /></p>
-      ) : dstIp ? (
-        <div className="mt-0.5"><IPGeoBadge ip={dstIp} /></div>
-      ) : null}
-      <small className="mt-0.5 block text-muted-foreground lg:hidden">
-        {nodeName}{row.inbound ? ` · ${row.inbound}` : ''}{duration ? ` · ${duration}` : ''} · {formatTime(row.started_at, true)}
-      </small>
-      {srcIp && <small className="block font-mono text-[11px] text-muted-foreground md:hidden">
-        来源 {srcIp}{row.source_geo ? <> · <GeoHint label="来源 IP" geo={row.source_geo} compact /></> : <> <IPGeoBadge ip={srcIp} /></>}
-      </small>}
-      <details className="mt-0.5"><summary className="min-h-8 cursor-pointer py-1 text-xs text-primary">连接地址</summary>
-        <p className="break-all text-xs space-y-0.5">
-          原始请求 {row.requested_destination || '未记录'}<br />
-          路由目标 {row.destination || '未记录'}<br />
-          目标 IP {row.destination_ip || '未记录'}{row.destination_geo ? `（${formatGeoLocation(row.destination_geo)}）` : ''}<br />
-          来源 IP {row.source_ip || '未记录'}{row.source_geo ? `（${formatGeoLocation(row.source_geo)}）` : ''}<br />
-          原始来源地址 {row.source || '未记录'}<br />
-          路由规则 {row.rule || '未记录'}
-          {isL4Forward && <><br /><span className="text-warning">L4 转发说明：direct 端口转发仅可见下一跳/落地服务器；查看最终访问域名请将落地机接入面板或改用 L7 代理中转。</span></>}
-        </p>
-        {row.source_geo && <p className="mt-1 text-xs"><GeoHint label="来源 IP" geo={row.source_geo} /></p>}
-        <p className="mt-1 break-all text-xs text-muted-foreground lg:hidden">
-          {row.inbound_type || '未记录协议'}{row.network ? ` · ${row.network}` : ''}<br />
-          出站 {row.outbound || '未记录'}{outboundMeta ? ` · ${outboundMeta}` : ''}<br />
-          {row.chain.length > 1 && <>{row.chain.join(' → ')}<br /></>}
-          {row.closed_at ? `已结束 ${formatTime(row.closed_at, true)}` : '结束时间未记录'}
-        </p>
-      </details>
-    </td>
-    <td className="hidden break-words px-3 py-2.5 lg:table-cell">
-      <div className="flex flex-wrap items-center gap-1.5">
-        {row.outbound ? (
-          <strong><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
-        ) : <strong className="text-muted-foreground">未记录</strong>}
-        {blocked && <Tag color="error" className="!m-0 text-[10px]">已拦截</Tag>}
-      </div>
-      {outboundMeta && <small className="block text-muted-foreground">{outboundMeta}</small>}
-      {row.chain.length > 1 && <small className="block text-muted-foreground">{row.chain.join(' → ')}</small>}
-    </td>
-    <td className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums sm:px-3">
-      <div className="font-semibold text-foreground" title={`总流量 ${exactBytes(totalBytes)}`}>{formatBytes(totalBytes)}</div>
-      <div className="text-xs text-muted-foreground" title={exactBytes(row.upload_bytes)}><span aria-label="上传">↑</span> {formatBytes(row.upload_bytes)}</div>
-      <div className="text-xs text-muted-foreground" title={exactBytes(row.download_bytes)}><span aria-label="下载">↓</span> {formatBytes(row.download_bytes)}</div>
-    </td>
-  </tr>
+            {duration || '—'}
+          </td>
+        )
+      case 'closed_at':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-muted-foreground tabular-nums">
+            {row.closed_at ? formatTime(row.closed_at, true) : '—'}
+          </td>
+        )
+      case 'target':
+        return (
+          <td key={col.id} className="min-w-40 max-w-64 break-words px-2 py-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium">
+              {row.domain ? (
+                <DrillButton label="域名" value={row.domain} onClick={() => onFilter({ conn_domain: row.domain })} />
+              ) : row.destination_ip ? (
+                <DrillButton label="目标 IP" value={row.destination_ip} mono onClick={() => onFilter({ conn_ip: row.destination_ip })} />
+              ) : (
+                <span className="text-muted-foreground">未记录目标</span>
+              )}
+              {isL4Forward && (
+                <Tag
+                  color="orange"
+                  title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
+                  className="!m-0 text-[10px] leading-4"
+                >
+                  L4 转发
+                </Tag>
+              )}
+              {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+              {!blocked && <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />}
+            </div>
+            {targetMeta && <small className="block break-all text-muted-foreground">{targetMeta}</small>}
+            <details className="mt-0.5">
+              <summary className="cursor-pointer py-0.5 text-[11px] text-primary">连接详情</summary>
+              <p className="mt-0.5 space-y-0.5 break-all text-xs text-muted-foreground">
+                原始请求 {row.requested_destination || '未记录'}<br />
+                路由目标 {row.destination || '未记录'}<br />
+                目标 IP {row.destination_ip || '未记录'}{row.destination_geo ? `（${formatGeoLocation(row.destination_geo)}${formatGeoSource(row.destination_geo) ? ` · ${formatGeoSource(row.destination_geo)}` : ''}）` : ''}<br />
+                来源 IP {row.source_ip || '未记录'}{row.source_geo ? `（${formatGeoLocation(row.source_geo)}${formatGeoSource(row.source_geo) ? ` · ${formatGeoSource(row.source_geo)}` : ''}）` : ''}<br />
+                原始来源 {row.source || '未记录'}<br />
+                路由规则 {row.rule || '未记录'}
+                {row.chain.length > 1 && <><br />代理链 {row.chain.join(' → ')}</>}
+                {isL4Forward && <><br /><span className="text-warning">L4 转发说明：direct 端口转发仅可见下一跳/落地服务器。</span></>}
+              </p>
+            </details>
+          </td>
+        )
+      case 'destination_ip':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5">
+            {row.destination_ip ? (
+              <DrillButton label="目标 IP" value={row.destination_ip} mono onClick={() => onFilter({ conn_ip: row.destination_ip })} />
+            ) : dstIp ? (
+              <span className="font-mono text-xs text-muted-foreground">{dstIp}</span>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'destination_port':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+            {row.destination_port ? (
+              <div className="inline-flex items-center gap-1.5">
+                <DrillButton label="目标端口" value={String(row.destination_port)} mono onClick={() => onFilter({ conn_port: String(row.destination_port) })} />
+                {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+              </div>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'destination_geo':
+        return (
+          <td key={col.id} className="min-w-28 max-w-44 px-2 py-2.5">
+            {row.destination_geo ? (
+              <GeoHint label="目标 IP" geo={row.destination_geo} compact />
+            ) : dstIp ? (
+              <IPGeoBadge ip={dstIp} />
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'requested_destination':
+        return (
+          <td key={col.id} className="max-w-48 truncate px-2 py-2.5 font-mono text-xs text-muted-foreground" title={row.requested_destination || undefined}>
+            {row.requested_destination || '—'}
+          </td>
+        )
+      case 'source_ip':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+            {row.source_ip ? (
+              <DrillButton label="来源 IP" value={row.source_ip} mono onClick={() => onFilter({ conn_source_ip: row.source_ip })} />
+            ) : srcIp ? (
+              <span className="font-mono text-xs text-muted-foreground">{srcIp}</span>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'source_geo':
+        return (
+          <td key={col.id} className="min-w-28 max-w-44 px-2 py-2.5">
+            {row.source_geo ? (
+              <GeoHint label="来源 IP" geo={row.source_geo} compact />
+            ) : srcIp ? (
+              <IPGeoBadge ip={srcIp} />
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'source':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 font-mono text-xs text-muted-foreground">
+            {row.source || '—'}
+          </td>
+        )
+      case 'node':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+            <DrillButton label="节点" value={nodeName} onClick={() => onFilter({ node: row.node_id })} />
+          </td>
+        )
+      case 'inbound':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 font-medium">
+            {row.inbound ? (
+              <DrillButton label="入站标签" value={row.inbound} onClick={() => onFilter({ conn_inbound: row.inbound })} />
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'protocol':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+            {row.inbound_type ? (
+              <button
+                type="button"
+                onClick={() => onFilter({ protocol: row.inbound_type })}
+                className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] uppercase hover:border-primary/40 hover:text-primary"
+              >
+                {row.inbound_type}
+              </button>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'network':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+            {row.network ? (
+              <button
+                type="button"
+                onClick={() => onFilter({ conn_network: row.network === 'udp' ? 'udp' : 'tcp' })}
+                className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] uppercase hover:border-primary/40 hover:text-primary"
+              >
+                {row.network}
+              </button>
+            ) : (
+              <span className="text-muted-foreground">—</span>
+            )}
+          </td>
+        )
+      case 'outbound':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+            <div className="inline-flex items-center gap-1.5">
+              {row.outbound ? (
+                <strong><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+              {blocked && <Tag color="error" className="!m-0 text-[10px]">已拦截</Tag>}
+            </div>
+            {row.outbound_type && row.outbound_type !== row.outbound && (
+              <small className="block text-[11px] text-muted-foreground">{row.outbound_type}</small>
+            )}
+          </td>
+        )
+      case 'chain':
+        return (
+          <td key={col.id} className="max-w-44 truncate px-2 py-2.5 text-xs text-muted-foreground" title={row.chain.join(' → ') || undefined}>
+            {row.chain.length > 0 ? row.chain.join(' → ') : (row.outbound || '—')}
+          </td>
+        )
+      case 'rule':
+        return (
+          <td key={col.id} className="max-w-36 truncate px-2 py-2.5 text-xs text-muted-foreground" title={row.rule || undefined}>
+            {row.rule ? (
+              <DrillButton label="命中规则" value={row.rule} onClick={() => onFilter({ conn_rule: row.rule })} />
+            ) : (
+              <span>—</span>
+            )}
+          </td>
+        )
+      case 'upload':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" title={exactBytes(row.upload_bytes)}>
+            {formatBytes(row.upload_bytes)}
+          </td>
+        )
+      case 'download':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" title={exactBytes(row.download_bytes)}>
+            {formatBytes(row.download_bytes)}
+          </td>
+        )
+      case 'total':
+        return (
+          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-right font-semibold tabular-nums" title={exactBytes(rowTotalBytes)}>
+            {formatBytes(rowTotalBytes)}
+          </td>
+        )
+      case 'connection_id':
+        return (
+          <td key={col.id} className="max-w-28 truncate px-2 py-2.5 font-mono text-[11px] text-muted-foreground" title={row.connection_id}>
+            {row.connection_id}
+          </td>
+        )
+    }
+  }
+
+  return <tr className="border-b align-top hover:bg-muted/25 last:border-0">{columns.map(renderCell)}</tr>
 }
 
 function ConnectionFilterBar({
@@ -539,10 +703,6 @@ function MultiDimAuditMatrix({
 }
 
 function demoConnectionsDetailCsv(report: Schema['TrafficConnectionReport'], nodeNames: Map<string, string>) {
-  const esc = (v: string | number) => {
-    const s = /^(?:[\t\r\n]|\s*[=+\-@])/.test(String(v)) ? `'${v}` : String(v)
-    return /[",\r\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s
-  }
   const header = ['建立时间', '结束时间', '节点', '入站标签', '入站协议', '传输层', '来源 IP', '来源归属地', '目标域名', '目标 IP', '目标归属地', '目标端口', '端口服务', '出站标签', '出站类型', '路由规则', '上传字节', '下载字节', '合计字节']
   const rows = report.items.map(r => [
     r.started_at, r.closed_at ?? '', nodeNames.get(r.node_id) ?? r.node_id, r.inbound ?? '', r.inbound_type ?? '', r.network ?? '',
@@ -550,11 +710,13 @@ function demoConnectionsDetailCsv(report: Schema['TrafficConnectionReport'], nod
     r.destination_port ?? '', portServiceInfo(r.destination_port)?.name ?? '', r.outbound ?? '', r.outbound_type ?? '', r.rule ?? '',
     r.upload_bytes, r.download_bytes, totalBytes(r),
   ])
-  return '\uFEFF' + [header, ...rows].map(r => r.map(esc).join(',')).join('\r\n') + '\r\n'
+  return '\uFEFF' + [header, ...rows].map(r => r.map(csvSafeCell).join(',')).join('\r\n') + '\r\n'
 }
 
 export function TrafficConnections({ search, update, nodes = [] }: Props) {
   const [auditPolicyOpen, setAuditPolicyOpen] = useState(false)
+  const [columnPrefs, setColumnPrefs] = useState<ConnColumnPrefs>(() => loadConnColumnPrefs())
+  const visibleColumns = orderedVisibleColumns(columnPrefs)
   const auditPolicyQuery = useQuery({
     queryKey: ['audit-policy'],
     queryFn: ({ signal }) => api.auditPolicy(signal),
@@ -569,6 +731,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
   const sortOrder = search.conn_order ?? 'desc'
   const filterParams: Record<string, string | number | undefined> = {
     ...Object.fromEntries(activeFilters.map(d => [d.field, search[d.key]])),
+    user_id: search.user_id,
     q: search.conn_q,
     min_bytes: search.conn_min_bytes,
     min_duration_sec: search.conn_min_duration,
@@ -596,7 +759,16 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
   const rankings = report?.summary[dimension]
   const sourceCoverage = report?.source_ip_unattributed
   const cutoff = report ? Date.parse(report.as_of) - report.retention_days * 86_400_000 : undefined
-  const outsideRetention = cutoff !== undefined && search.from && Date.parse(search.from + 'T00:00:00+08:00') < cutoff
+  const fromStartMs = (() => {
+    if (!search.from) return undefined
+    try {
+      const iso = parseDateTimeLocalInput(`${search.from}T00:00`)
+      return iso ? Date.parse(iso) : undefined
+    } catch {
+      return Date.parse(`${search.from}T00:00:00Z`)
+    }
+  })()
+  const outsideRetention = cutoff !== undefined && fromStartMs !== undefined && Number.isFinite(fromStartMs) && fromStartMs < cutoff
   const nodeNames = new Map(nodes.map(n => [n.id, n.name]))
 
   const change = (next: TrafficFilters) => update({ conn_page: undefined, ...next })
@@ -617,7 +789,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
   const auditPresets: Array<{ id: string; label: string; count?: number; active: boolean; apply: () => void }> = [
     {
       id: 'large',
-      label: '大象流 ≥50MiB',
+      label: '大流量 ≥50MiB',
       count: insights?.large_connections,
       active: search.conn_min_bytes === 52_428_800,
       apply: () => change(search.conn_min_bytes === 52_428_800 ? { conn_min_bytes: undefined } : { conn_min_bytes: 52_428_800, conn_sort: 'bytes', conn_order: 'desc' }),
@@ -690,7 +862,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
       <div>
         <div className="flex flex-wrap items-center gap-2">
           <h2>历史连接与流量审查</h2>
-          <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">已结束连接 · 17 维透视与风险排查</span>
+          <span className="rounded-full border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">已结束连接记录与异常排查</span>
         </div>
         <p className="mt-1 text-xs text-muted-foreground">跨时段长连接会在结束后计入其建立时段；排行、多维透视、趋势与明细共用筛选条件。</p>
       </div>
@@ -781,7 +953,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
               </div>
             </div>
             <div className="rounded-md border bg-muted/25 px-3 py-2.5">
-              <div className="text-xs text-muted-foreground">已记录连接与独立实体</div>
+              <div className="text-xs text-muted-foreground">连接总数</div>
               <div className="mt-1 text-lg font-semibold tabular-nums">{report.total.toLocaleString()} <span className="text-xs font-normal text-muted-foreground">条 · 均值 {report.total > 0 ? formatBytes(averageBytes(totalBig, report.total)) : '—'}</span></div>
               {insights ? (
                 <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
@@ -792,7 +964,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
               )}
             </div>
             <div className="rounded-md border bg-muted/25 px-3 py-2.5">
-              <div className="text-xs text-muted-foreground">留存窗口</div>
+              <div className="text-xs text-muted-foreground">保留周期</div>
               <div className="mt-1 text-lg font-semibold tabular-nums">{report.retention_days} <span className="text-xs font-normal text-muted-foreground">天</span></div>
               <div className="mt-1 text-xs text-muted-foreground">
                 {outsideRetention ? '所选范围超出留存期，仅含留存部分' : '点击 IP / 域名 / 国家可筛选明细'}
@@ -955,6 +1127,7 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
             <h3 className="text-sm font-medium">连接明细</h3>
             <div className="flex flex-wrap items-center gap-2">
+              <ConnectionColumnSettings prefs={columnPrefs} onChange={setColumnPrefs} />
               <Button type="button" size="sm" variant="outline" disabled={!report.items.length} onClick={exportDetailCsv}>
                 <Download size={13} />导出明细 CSV
               </Button>
@@ -967,51 +1140,28 @@ export function TrafficConnections({ search, update, nodes = [] }: Props) {
             <table className="w-full text-left text-xs sm:text-sm">
               <thead className="bg-muted/60">
                 <tr className="border-b text-muted-foreground">
-                  <SortableTh
-                    column="started_at"
-                    label="时间 / 时长"
-                    sort={{ key: params.sort, dir: params.order }}
-                    onSort={col => change({ conn_sort: col, conn_order: params.sort === col ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
-                    className="hidden px-3 py-2 lg:table-cell"
-                  />
-                  <th className="hidden whitespace-nowrap px-3 py-2 md:table-cell" scope="col">来源 IP / 归属地</th>
-                  <th className="hidden whitespace-nowrap px-3 py-2 lg:table-cell" scope="col">节点 / 入站</th>
-                  <th className="whitespace-nowrap px-2 py-2 sm:px-3" scope="col">目标 / 归属地</th>
-                  <th className="hidden whitespace-nowrap px-3 py-2 lg:table-cell" scope="col">出站 / 规则</th>
-                  <th
-                    className="whitespace-nowrap px-2 py-2 text-right sm:px-3"
-                    scope="col"
-                    aria-sort={['bytes', 'upload', 'download'].includes(params.sort) ? (params.order === 'asc' ? 'ascending' : 'descending') : 'none'}
-                  >
-                    <div className="inline-flex items-center justify-end gap-2 whitespace-nowrap">
-                      <SortButton
-                        label="流量"
-                        active={params.sort === 'bytes'}
-                        dir={params.order}
-                        align="right"
-                        onClick={() => change({ conn_sort: 'bytes', conn_order: params.sort === 'bytes' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
-                      />
-                      <span className="hidden items-center gap-1 border-l pl-2 text-[11px] font-normal xl:inline-flex">
-                        <button
-                          type="button"
-                          onClick={() => change({ conn_sort: 'upload', conn_order: params.sort === 'upload' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
-                          className={`rounded px-1.5 py-0.5 transition-colors hover:text-foreground ${params.sort === 'upload' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground'}`}
-                        >
-                          上传{params.sort === 'upload' ? (params.order === 'asc' ? ' ↑' : ' ↓') : ''}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => change({ conn_sort: 'download', conn_order: params.sort === 'download' ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
-                          className={`rounded px-1.5 py-0.5 transition-colors hover:text-foreground ${params.sort === 'download' ? 'bg-primary/10 font-medium text-primary' : 'text-muted-foreground'}`}
-                        >
-                          下载{params.sort === 'download' ? (params.order === 'asc' ? ' ↑' : ' ↓') : ''}
-                        </button>
-                      </span>
-                    </div>
-                  </th>
+                  {visibleColumns.map(col => col.sortKey ? (
+                    <SortableTh
+                      key={col.id}
+                      column={col.sortKey}
+                      label={col.label}
+                      align={col.align}
+                      sort={{ key: params.sort, dir: params.order }}
+                      onSort={key => change({ conn_sort: key, conn_order: params.sort === key ? (params.order === 'asc' ? 'desc' : 'asc') : 'desc' })}
+                      className="whitespace-nowrap px-2 py-2"
+                    />
+                  ) : (
+                    <th
+                      key={col.id}
+                      className={`whitespace-nowrap px-2 py-2 ${col.align === 'right' ? 'text-right' : ''}`}
+                      scope="col"
+                    >
+                      {col.label}
+                    </th>
+                  ))}
                 </tr>
               </thead>
-              <tbody>{report.items.map(row => <ConnectionRow key={`${row.node_id}/${row.connection_id}`} row={row} nodeNames={nodeNames} onFilter={change} />)}</tbody>
+              <tbody>{report.items.map(row => <ConnectionRow key={`${row.node_id}/${row.connection_id}`} row={row} nodeNames={nodeNames} columns={visibleColumns} onFilter={change} />)}</tbody>
             </table>
           </div>
           {!report.items.length && <p className="py-4 text-center text-sm text-muted-foreground">当前页没有已同步连接。</p>}

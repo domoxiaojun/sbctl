@@ -64,18 +64,18 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
     },
   }, null, 2)
 
-  return <section id="node-certificates" className="panel min-w-0 overflow-hidden scroll-mt-20" aria-label="TLS 证书到期检测">
-    <div className="p-4 sm:p-5 space-y-3">
+  return <section id="node-certificates" className="panel h-full flex flex-col min-w-0 overflow-hidden scroll-mt-20" aria-label="TLS 证书到期检测">
+    <div className="p-4 sm:p-5 space-y-3 flex-1 flex flex-col">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-2"><h2>TLS 证书到期检测</h2>{result && <StatusBadge status={result.status} />}</div>
-          <p className="text-sm text-muted-foreground mt-1">检查启用了 TLS 的 TCP 入口（自动包含未托管本地代理协议）；距到期不足 14 天或域名不匹配会触发告警。</p>
+          <div className="flex flex-wrap items-center gap-2"><h2>TLS 证书</h2>{result && <StatusBadge status={result.status} />}</div>
+          <p className="text-xs text-muted-foreground mt-1">自动检查域名与证书有效期，到期前 14 天告警。</p>
         </div>
-        <Space wrap size={8}>
-          <AntButton icon={<ShieldCheck size={15} />} onClick={() => setGuideOpen(v => !v)}>
-            {guideOpen ? '收起续签助手' : 'ACME 续签助手'}
+        <Space wrap size={6}>
+          <AntButton size="small" icon={<ShieldCheck size={13} />} onClick={() => setGuideOpen(v => !v)}>
+            {guideOpen ? '收起续签指南' : '续签指南'}
           </AntButton>
-          <AntButton loading={check.isPending} icon={<RefreshCw size={15} />} onClick={() => check.mutate()}>立即检测证书</AntButton>
+          <AntButton size="small" loading={check.isPending} icon={<RefreshCw size={13} />} onClick={() => check.mutate()}>立即检测</AntButton>
         </Space>
       </div>
       {ledgerError && (result ? <StaleErrorBanner error={ledgerError} onRetry={retryLedger} /> : <Alert type="warning" showIcon title="暂时无法读取检测记录"
@@ -87,8 +87,8 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
           showIcon
           title={isIPHost ? '当前节点公网地址为纯 IP，TLS 证书校验需要匹配有效域名' : '检测到证书临期、过期或域名不匹配'}
           description={isIPHost
-            ? '请在「配置与协议 → 编辑信息」中将公网主域名改为证书绑定的域名，或点击上方「ACME 续签助手」重新签发。'
-            : '点击上方「ACME 续签助手」可一键复制 acme.sh 续签命令或切换 sing-box 原生自动续签配置。'}
+            ? '请在「配置与协议 → 编辑信息」中将公网主域名改为证书绑定的域名，或点击上方「续签指南」重新签发。'
+            : '点击上方「续签指南」可一键复制 acme.sh 续签命令或切换 sing-box 原生自动续签配置。'}
           action={
             <Space size={6}>
               {onConfigure && isIPHost && (

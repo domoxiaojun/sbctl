@@ -401,11 +401,12 @@ func (t *interfaceCycleTotals) add(r M, start, end time.Time) {
 		t.covered += integer(r["covered_ns"])
 	}
 	// A contiguous crossing sample is never longer than maxHostInterfaceInterval.
+	bRX, bTX := bytesInt(r["boundary_rx"]), bytesInt(r["boundary_tx"])
 	if !day.Add(-maxHostInterfaceInterval).Before(start) && !day.Add(maxHostInterfaceInterval).After(end) {
-		t.rx.Add(&t.rx, bytesInt(r["boundary_rx"]))
-		t.tx.Add(&t.tx, bytesInt(r["boundary_tx"]))
+		t.rx.Add(&t.rx, bRX)
+		t.tx.Add(&t.tx, bTX)
 		t.covered += integer(r["boundary_ns"])
-	} else if integer(r["boundary_ns"]) > 0 {
+	} else if bRX.Sign() > 0 || bTX.Sign() > 0 {
 		t.partial = true
 	}
 	t.partial = t.partial || integer(r["gaps"]) > 0

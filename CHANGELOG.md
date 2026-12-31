@@ -6,6 +6,46 @@
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-31
+
+### Added
+- **流量统计多维分析重构与手动清理历史**：重构流量统计页面（总览 / 实时监控 / 历史连接三栏顶导、全局多选节点与单用户/全订阅统计切换、上传/下载拆分、时间/时长拆分、可自定义显隐与排序的连接明细列）；新增 `POST /api/v1/traffic/history/purge` 与前端历史记录手动清理弹窗；升级流量审计与屏蔽规则弹窗支持目标节点多选、内置规则全选及高危端口复选矩阵。
+- **用户系统批量授权、快捷续期与服务端关注筛选**：新增 `POST /api/v1/users/batch-grants` 支持对已选用户批量追加/移除/替换节点与协议授权；升级 `GET /api/v1/users` 支持服务端跨页按分组、订阅状态与运营关注（`expiring_7d` / `expired` / `quota_warning` / `quota_exceeded` / `ip_exceeded`）过滤并返回全局 `attention_counts`；用户列表与快捷抽屉新增一键续期（`+30天`/`+90天`/`+1年`）与快捷流量加油包（`+50`/`+100 GiB`）。
+- **三态主题菜单与默认跟随系统**：顶栏主题按钮升级为三态下拉菜单（跟随系统 / 浅色 / 深色）并与 `⌘K` 命令面板联动；全链路默认跟随系统深浅色，在严格遵守后端 CSP（无内联脚本）前提下通过 `color-scheme` / `theme-color` 与 `@media (prefers-color-scheme: dark)` 规则消除深色系统首屏闪白。
+- **多格式节点解析与全局外部落地池**：新增 `GET/POST/PATCH/DELETE /api/v1/external-outbounds`、`POST /api/v1/external-outbounds/parse`、`POST /api/v1/external-outbounds/{id}/probe`、`POST /api/v1/external-outbounds/probe-all` 与 `POST /api/v1/external-outbounds/{id}/push`；支持纯本地解析 URI（`vless`/`vmess`/`trojan`/`ss`/`hysteria2`/`hysteria`/`tuic`/`anytls`/`socks5`/`http`）、Base64 订阅、Clash/Mihomo YAML 与 sing-box JSON，凭据经 `Vault` AES-GCM 加密存储并随主密钥轮换自动重加密；前端在「节点 → 外部落地池」及节点出站构建器中支持多格式一键导入、测速与批量推送至受管节点。
+- **按用户分流（`auth_user`）与路由模拟联动**：离线路由命中模拟器（`POST /api/v1/nodes/{id}/route/simulate`）与前端节点可视化分流编辑器补齐 `auth_user` 匹配条件与用户选择器。
+- **用户自助门户凭据同步提示**：只读订阅门户在存在尚未完成热同步的节点时顶部展示多语言同步提示条（`pending_nodes`）。
+- **可读的 `config.json` 缩进换行落盘**：`node_bootstrap.go` 初始配置及配套 `sing-box` `sbctlagent` 配置写入改用 2 空格缩进换行格式化（保持 `TemplateHash` 协议兼容，并在节点首次修改前留存 `config.json.orig` 备份）。
+
+### Changed
+- **节点详情页精简与信息架构优化**：顶部新增 4 格跨页签核心摘要卡片与快捷测延迟按钮；「配置与协议」页首屏直出协议入口列表；「运行状态」页将运行日志融合进服务器资源诊断卡片（页面高度精简约 35%），去重 24 小时延迟图同分钟刻度，统一工具栏按钮尺寸并将全局 Toast 偏移至顶栏下方（`top: 72px`）。
+- **全站界面文案通俗化与三语切换完善**：全面整治全站界面及审计日志操作类型中文文案（去除晦涩工程术语与 AI 味表达）；修复英文顶栏溢出截断、繁体字形误转换与动态属性翻译监听，补齐业务数据 `data-no-i18n` 保护。
+
+### Removed
+- **遗留与冗余功能清理**：移除已下线的节点本地密码一键升级链路（`inbound_upgrade.go`、`local_activity.go`、`upgrade-users` 接口及旧版克隆模板必填本地密码表单）、已退役的 Tailscale 主机发现接口（保留 `server.toml` 旧字段反序列化兼容）、旧版独立用户流量组件（合并至统一单用户视图），以及演示组件画廊 `/components` 页面。
+
+### Security
+- **外部凭据与日志防泄漏**：`sanitizeErrorMessage` / `sanitizeExternalError` 统一脱敏 Telegram `/bot<id>:<token>/` 与带鉴权 URL `://user:pass@`；`config_history` 敏感键识别归一化 `-`/`_` 并补充 `authorization` / `proxy_authorization` / `cookie` / `credential`；`v2ray.txt` 脱敏覆盖 query 参数（`auth`/`obfs-password`/`pbk`/`sid` 等）；`/s/` 公开订阅排除 gzip 防 BREACH，`/metrics` 本机放行校验 `Host` 头，公开订阅端口补充限流器与可信反代 HSTS 传递。
+- **JSON 与登录安全加固**：`decodeLimited` 对结构体目标拒绝大小写重复键；`LoginWithTOTP` 优化信号量与限流扣减顺序（`TOTP_REQUIRED` 退回计数、改密仅清本账号失败记录）；`PasswordValid` 解析 PHC `m/t/p` 参数平滑兼容轮换；`RotateMasterKey` 拒绝对运行中主控热轮换并同步重封备份清单与校验回执；前端 `api/client.ts` 严格拦截跨账号 CSRF 切换静默重放（返回 `409 SESSION_CHANGED`）。
+- **Telegram 群组与 Updater 防重放**：Telegram 双向机器人拒绝群组内写命令/写回调并持久化 `last_update_id` 防重启重放；`updater_daemon` 补充 5 分钟签名防重放缓存、`/status` 探针、独立回滚超时上下文及原子写 `.env`，`compose.updater.yaml` 对齐宿主机 systemd `sbctl-updater.service`。
+
+### Fixed
+- **P0 功能链路修复**：
+  - 修复 `bootstrap/install.sh` 对空 `management_address` 报错导致免填 IP 一键部署失败的问题；
+  - 修复远端备份拉回 `PullRemoteBackupSnapshot` 校验旧 `manifest.json` 导致无法还原新加密备份 `manifest.enc` 的问题，并补齐流式限额解压、防覆盖本地快照、`.backup.lock` 并发锁与严格幂等；
+  - 修复全局分流模板与全局审计策略推送失败/挂起时提前标记 `synced`、丢失 `job_id` 以及 `RoutingTemplateRevision.SetCount` JSON 标签不匹配的问题；
+  - 修复隔离恢复 `restoreControllerFromManifest` 未关闭 DB 内 Webhook/Bot/异地推送/定时备份导致演练误触发生产告警的问题；
+  - 修复 Telegram Bot `/backup`、`/users`、`/user`、`/probe`（`udp_skipped`）与 `cb:status` 回调运行时缺陷；
+  - 修复 `observability.go` 拒绝 `"portal"` 订阅指标及 Prometheus 标签双重转义问题。
+- **后端并发、节点与流量修复**：
+  - 统一 `outbound_change` / `verify_inbounds` 写入互斥检查与 `inFlightNodeJobs` 清理；修复 `worker.go` 账期预警误跳过 `auto_drain_percent`、Webhook 4xx 队头阻塞、`loadAgentAllowlistCache` 零值缓存污染及 `AgentPollWaitPeer` 取消回滚；
+  - 修复 `AnyTLS` 误注入 `"h3"` ALPN 与 IP 回退 SNI；修复 `local_activity` 时区窗与 `user_traffic_analytics` `connectionTime` 过滤、`live_minutes` 并发刷盘竞态、`billing.go` 误标 `partial`、`UpdateInboundUsers` 破坏分组授权等问题；
+  - `traffic.sql` 与增量迁移补充 `managed_usage_days(user_id, day DESC)` 索引并扩展 `connection_revision_update` 触发器监控 `user_id` 与 `closed_at`。
+- **前端体验、契约与测试修复**：
+  - 修复 `i18n.tsx` `MutationObserver` 覆盖 React 动态文本、非安全上下文 `crypto.randomUUID`/`crypto.subtle` 异常、`settings-notifications` 双卡片相互覆盖、`overview.tsx` 伪造 sparkline 样本、`traffic-connections` 硬编码 `+08:00` 留存判断、`user-batch` 提交期间改写错位、`useNodeCommand` 任务完成后清空 `jobId` 导致重启回执瞬间消失、`SubscriptionDelivery` 重置订阅链接后重挂载竞态导致获取链接闪退，以及多个设置卡片出错时静默消失的问题；
+  - 补齐多处高危操作 `Popconfirm`/`Modal.confirm` 二次确认、`STALE_REVISION` 自动刷新与慢端点 180s 超时配置；
+  - 同步 `contracts/openapi.json`（补齐 18 个路由 `Idempotency-Key`、6 段回滚枚举、`endpoints` 数组类型、`AgentTelemetryRequest` 字段与 `user_ip_limit` 告警类目），更新模拟 Agent (`scripts/http-lifecycle-smoke.mjs`) 与项目文档。
+
 ## [0.29.0] - 2026-12-30
 
 ### Added

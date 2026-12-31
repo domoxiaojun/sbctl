@@ -26,19 +26,22 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
 
   const { chartData, summary } = useMemo(() => {
     const items = query.data?.items ?? []
-    const mapped: ChartDatum[] = items.map(item => {
+    const dedupByMinute = new Map<string, ChartDatum>()
+    for (const item of items) {
       const d = new Date(item.checked_at)
       const hh = String(d.getHours()).padStart(2, '0')
       const mm = String(d.getMinutes()).padStart(2, '0')
-      return {
+      const minuteKey = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()} ${hh}:${mm}`
+      dedupByMinute.set(minuteKey, {
         timeLabel: `${hh}:${mm}`,
         checkedAt: item.checked_at,
         latencyMs: item.min_latency_ms ?? null,
         reachable: item.reachable_count,
         tcpTotal: item.total_tcp_count,
         status: item.status,
-      }
-    })
+      })
+    }
+    const mapped = [...dedupByMinute.values()]
     const valid = mapped.filter(m => typeof m.latencyMs === 'number')
     const avgMs = valid.length ? Math.round(valid.reduce((s, m) => s + (m.latencyMs ?? 0), 0) / valid.length) : null
     const minMs = valid.length ? Math.min(...valid.map(m => m.latencyMs ?? 0)) : null
@@ -54,7 +57,7 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="flex items-center gap-1.5">
               <Activity size={16} className="text-primary" aria-hidden />
-              24 小时入口延迟趋势
+              24 小时延迟
             </h2>
             {summary.avgMs !== null && (
               <Tag color={summary.avgMs > 350 ? 'warning' : 'success'} className="!m-0 tabular-nums">
@@ -70,8 +73,8 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
               </Tag>
             )}
           </div>
-          <p className="mt-1.5 text-xs text-muted-foreground">
-            后台每 15 分钟巡检一次主控到节点所有活跃 TCP 代理入口的连通耗时（保留 48 小时）；连续 2 次全不可达自动告警。
+          <p className="mt-1 text-xs text-muted-foreground">
+            每 15 分钟自动测速，连续 2 次超时将触发告警。
           </p>
         </div>
         <AntButton
@@ -80,7 +83,7 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
           loading={query.isFetching}
           onClick={() => { void query.refetch() }}
         >
-          刷新趋势
+          刷新
         </AntButton>
       </div>
 
@@ -102,7 +105,18 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
                 </linearGradient>
               </defs>
               <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
-              <XAxis dataKey="timeLabel" tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} tickLine={false} axisLine={false} />
+              <XAxis
+                dataKey="checkedAt"
+                minTickGap={42}
+                tickFormatter={val => {
+                  const d = new Date(String(val))
+                  if (Number.isNaN(d.getTime())) return String(val)
+                  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+                }}
+                tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+                tickLine={false}
+                axisLine={false}
+              />
               <YAxis unit="ms" tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} tickLine={false} axisLine={false} width={52} />
               <Tooltip
                 content={({ active: isActive, payload }) => {

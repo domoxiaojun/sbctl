@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, ApiError } from '@/api/client'
+import { generateIdempotencyKey } from './format'
 
 // The controller remembers a POST by admin + key for seven days. Offer a
 // shorter, explicit retry window. Never persist paths, receipts or credentials.
@@ -42,7 +43,7 @@ export async function submitBackup(adminId: string, retry: PendingBackup | null)
   if (!adminId || previous?.key !== retry?.key || (previous && !canRetryBackup(previous.startedAt, Date.now()))) {
     throw new Error('备份请求已变化或超过重试时限，请先核对最新记录。')
   }
-  const request = previous ?? { adminId, key: crypto.randomUUID(), startedAt: Date.now() }
+  const request = previous ?? { adminId, key: generateIdempotencyKey(), startedAt: Date.now() }
   try {
     sessionStorage.setItem(storageKey, JSON.stringify(request))
   } catch {

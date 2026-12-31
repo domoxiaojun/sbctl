@@ -23,13 +23,19 @@ function requestTimeoutMs(path: string): number {
     path === '/system/backup' ||
     path === '/system/backup/verify' ||
     path === '/system/backup/remote/sync' ||
+    path === '/system/backup/remote/pull' ||
+    path === '/system/storage/retention' ||
+    path === '/system/storage/compact' ||
+    path === '/traffic/history/purge' ||
+    path === '/settings/ip-geo/update' ||
+    path === '/routing/sync' ||
     path === '/system/upgrade' ||
     path === '/node-jobs' ||
     path.endsWith('/tls-check') ||
     path.endsWith('/probe') ||
     path.endsWith('/ledger/replace')
   ) {
-    return 120_000
+    return 180_000
   }
   return 25_000
 }
@@ -60,12 +66,23 @@ function composeSignal(timeoutMs: number, external?: AbortSignal): { signal?: Ab
 }
 
 async function refreshSessionSingleFlight(signal?: AbortSignal): Promise<Schema['Session']> {
+  // Decouple shared refresh from any individual caller's AbortSignal so one unmounting component
+  // never aborts an in-flight CSRF refresh shared by sibling mutations.
   if (!csrfRefreshPromise) {
-    csrfRefreshPromise = api.session(signal).finally(() => {
+    csrfRefreshPromise = api.session().finally(() => {
       csrfRefreshPromise = null
     })
   }
-  return csrfRefreshPromise
+  if (!signal) return csrfRefreshPromise
+  if (signal.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+  return new Promise<Schema['Session']>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'))
+    signal.addEventListener('abort', onAbort, { once: true })
+    csrfRefreshPromise!.then(
+      val => { signal.removeEventListener('abort', onAbort); resolve(val) },
+      err => { signal.removeEventListener('abort', onAbort); reject(err) },
+    )
+  })
 }
 
 async function transport(request: Request): Promise<Response> {
@@ -77,10 +94,10 @@ async function transport(request: Request): Promise<Response> {
 }
 
 async function request<T>(path: string, method = 'GET', body?: unknown, key?: string, signal?: AbortSignal, retriedCsrf = false, expectedAdmin?: string): Promise<T> {
-  // A retried backup key is scoped to its original administrator. Never
-  // replay it as a new write after another tab changes the signed-in user.
+  // Never silently replay a mutation under a different administrator after another tab changes accounts.
+  const ownerAtStart = expectedAdmin || (method !== 'GET' ? csrfOwner : '')
   if (expectedAdmin && expectedAdmin !== csrfOwner) {
-    throw new ApiError('SESSION_CHANGED', '管理员账号已更换，请刷新页面后核对备份。', 409)
+    throw new ApiError('SESSION_CHANGED', '管理员账号已更换，请刷新页面后核对操作。', 409)
   }
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
@@ -145,7 +162,10 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
         }
         throw refreshError
       }
-      return request<T>(path, method, body, key, signal, true, expectedAdmin)
+      if (ownerAtStart && csrfOwner && ownerAtStart !== csrfOwner) {
+        throw new ApiError('SESSION_CHANGED', '管理员账号已更换，请刷新页面后重新确认操作。', 409)
+      }
+      return request<T>(path, method, body, key, signal, true, ownerAtStart || expectedAdmin)
     }
     throw new ApiError(result.code ?? 'REQUEST_FAILED', result.message ?? '请求失败，请重试。', response.status)
   }
@@ -194,25 +214,41 @@ export const api = {
   failoverPolicy: (signal?: AbortSignal) => request<Schema['NodeFailoverPolicy']>('/settings/failover', 'GET', undefined, undefined, signal),
   saveFailoverPolicy: (body: Schema['NodeFailoverPolicyInput'], key: string) => request<Schema['NodeFailoverPolicy']>('/settings/failover', 'POST', body, key),
   clearNodeFailover: (nodeId: string, key: string) => request<Schema['ClearNodeFailoverResult']>(`/nodes/${encodeURIComponent(nodeId)}/failover/clear`, 'POST', {}, key),
-  downloadBackup: async (name: string) => {
-    const res = await transport(new Request(new URL(`/api/v1/system/backup/${encodeURIComponent(name)}/download`, location.origin), {
-      method: 'GET',
-      credentials: 'same-origin',
-      cache: 'no-store',
-    }))
-    if (!res.ok) {
-      const data = await res.json().catch(() => ({})) as { code?: string; message?: string }
-      throw new ApiError(data.code ?? 'DOWNLOAD_FAILED', data.message ?? '下载备份压缩包失败', res.status)
+  downloadBackup: async (name: string, signal?: AbortSignal) => {
+    const composed = composeSignal(180_000, signal)
+    let res: Response
+    try {
+      res = await transport(new Request(new URL(`/api/v1/system/backup/${encodeURIComponent(name)}/download`, location.origin), {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: composed.signal,
+      }))
+      if (res.status === 401) {
+        emitSessionExpired()
+        throw new ApiError('UNAUTHORIZED', '登录状态已失效，请重新登录后再下载备份。', 401)
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { code?: string; message?: string }
+        throw new ApiError(data.code ?? 'DOWNLOAD_FAILED', data.message ?? '下载备份压缩包失败', res.status)
+      }
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = `${name}.tar.gz`
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (err) {
+      if (composed.isTimeout()) {
+        throw new ApiError('REQUEST_TIMEOUT', '下载备份超时，请检查网络或磁盘读取状态后重试。', 408)
+      }
+      throw err
+    } finally {
+      composed.cleanup()
     }
-    const blob = await res.blob()
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${name}.tar.gz`
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
   },
   updateStorageRetention: (body: Schema['StorageRetentionInput'], key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/retention', 'POST', body, key),
   compactStorage: (key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/compact', 'POST', undefined, key),
@@ -230,7 +266,6 @@ export const api = {
   overviewCosts: (signal?: AbortSignal) => request<Schema['FleetCostSummary']>('/overview/costs', 'GET', undefined, undefined, signal),
   nodes: (f?: Filters, signal?: AbortSignal) => request<Schema['NodePage']>(`/nodes${query(f)}`, 'GET', undefined, undefined, signal),
   node: (id: string, signal?: AbortSignal) => request<Schema['Node']>(`/nodes/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
-  nodeDiscovery: (signal?: AbortSignal) => request<Schema['NodeDiscovery']>('/node-discovery', 'GET', undefined, undefined, signal),
   nodeOnboarding: (signal?: AbortSignal) => request<Schema['NodeOnboarding']>('/node-onboarding', 'GET', undefined, undefined, signal),
   enrollNode: (body: Schema['NodeEnrollInput'], key: string) => request<Schema['NodeEnrollResult']>('/nodes/enroll', 'POST', body, key),
   agentRegistration: (id: string, key: string) => request<Schema['AgentRegistration']>(`/nodes/${encodeURIComponent(id)}/agent-registration`, 'POST', undefined, key),
@@ -258,11 +293,11 @@ export const api = {
   nodeLogs: (id: string, f: { limit?: number; level?: string; q?: string } = {}, signal?: AbortSignal) => request<Schema['NodeLogsResult']>(`/nodes/${encodeURIComponent(id)}/logs${query(f)}`, 'GET', undefined, undefined, signal),
   nodeHostMetrics: (id: string, refresh = false, signal?: AbortSignal) => request<Schema['NodeHostMetricsResult']>(`/nodes/${encodeURIComponent(id)}/metrics${refresh ? '?refresh=1' : ''}`, 'GET', undefined, undefined, signal),
   updateInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpdateInboundUsersInput'], key: string) => request<Schema['UpdateInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/users`, 'POST', body, key),
-  upgradeInboundUsers: (nodeId: string, inboundId: string, body: Schema['UpgradeInboundUsersInput'], key: string) => request<Schema['UpgradeInboundUsersResult']>(`/nodes/${encodeURIComponent(nodeId)}/inbounds/${encodeURIComponent(inboundId)}/upgrade-users`, 'POST', body, key),
   users: (f?: Filters, signal?: AbortSignal) => request<Schema['UserPage']>(`/users${query(f)}`, 'GET', undefined, undefined, signal),
   user: (id: string, signal?: AbortSignal) => request<Schema['User']>(`/users/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   editUser: (id: string, body: Schema['UserMetadata'], key: string) => request<Schema['UserMetadataSaveResult']>(`/users/${encodeURIComponent(id)}/metadata`, 'POST', body, key),
   batchEditUsers: (body: Schema['BatchUserMetadataInput'], key: string) => request<Schema['BatchUserMetadataResult']>('/users/batch-metadata', 'POST', body, key),
+  batchUpdateGrants: (body: Schema['BatchUserGrantsInput'], key: string) => request<Schema['BatchUserGrantsResult']>('/users/batch-grants', 'POST', body, key),
   archiveUsers: (body: Schema['ArchiveUsers'], key: string) => request<Schema['ArchiveResult']>('/users/archive', 'POST', body, key),
   deleteUsers: (body: Schema['DeleteUsers'], key: string) => request<Schema['ArchiveResult']>('/users/delete', 'POST', body, key),
   resetSubscription: (id: string, body: Schema['ResetSubscription'], key: string) => request<Schema['SubscriptionResetResult']>(`/users/${encodeURIComponent(id)}/subscription-reset`, 'POST', body, key),
@@ -273,6 +308,8 @@ export const api = {
   saveGroup: (body: Schema['SaveGroupInput'], key: string) => request<Schema['SaveGroupResult']>('/groups', 'POST', body, key),
   deleteGroup: (id: string) => request<Schema['DeleteGroupResult']>(`/groups/${encodeURIComponent(id)}`, 'DELETE'),
   traffic: (f: TrafficFilters = {}, signal?: AbortSignal) => request<Schema['TrafficReport']>(`/traffic${query(f)}`, 'GET', undefined, undefined, signal),
+  trafficHistorySummary: (f: { node?: string; before?: string } = {}, signal?: AbortSignal) => request<Schema['TrafficHistorySummary']>(`/traffic/history/summary${query(f)}`, 'GET', undefined, undefined, signal),
+  purgeTrafficHistory: (body: Schema['TrafficHistoryPurgeInput'], key: string) => request<Schema['TrafficHistoryPurgeResult']>('/traffic/history/purge', 'POST', body, key),
   trafficLive: (node?: string, signal?: AbortSignal) => request<Schema['LiveTraffic']>(`/traffic/live${query({ node })}`, 'GET', undefined, undefined, signal),
   hostInterface: (node: string, iface?: string, signal?: AbortSignal) => request<Schema['HostInterfaceReport']>(`/traffic/interface${query({ node, interface: iface })}`, 'GET', undefined, undefined, signal),
   trafficMinutes: (f: { node?: string; minutes: number; to?: string }, signal?: AbortSignal) => request<Schema['LiveMinuteReport']>(`/traffic/live/minutes${query(f)}`, 'GET', undefined, undefined, signal),
@@ -317,11 +354,14 @@ export const api = {
   subscriptionPublications: (id: string, revision?: number, signal?: AbortSignal) => request<Schema['SubscriptionPublications']>(`/users/${encodeURIComponent(id)}/subscription/publications${query({ revision })}`, 'GET', undefined, undefined, signal),
   subscriptionLink: (id: string, key: string) => request<Schema['SubscriptionLink']>(`/users/${encodeURIComponent(id)}/subscription-link`, 'POST', undefined, key),
   previewSubscription: (id: string, body: Schema['SubscriptionPreviewInput'], key: string) => request<Schema['SubscriptionPreview']>(`/users/${encodeURIComponent(id)}/subscription-preview`, 'POST', body, key),
-  userTraffic: (id: string, params: { granularity?: 'day' | 'hour'; days?: number; node?: string; exclude_direct?: boolean }, signal?: AbortSignal) => {
+  userTraffic: (id: string, params: { granularity?: 'day' | 'hour'; days?: number; from?: string; to?: string; node?: string; nodes?: string; exclude_direct?: boolean }, signal?: AbortSignal) => {
     const qs = new URLSearchParams()
     if (params.granularity) qs.set('granularity', params.granularity)
     if (params.days) qs.set('days', String(params.days))
-    if (params.node) qs.set('node', params.node)
+    if (params.from) qs.set('from', params.from)
+    if (params.to) qs.set('to', params.to)
+    if (params.nodes) qs.set('nodes', params.nodes)
+    else if (params.node) qs.set('node', params.node)
     if (params.exclude_direct) qs.set('exclude_direct', 'true')
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return request<Schema['UserTrafficDetail']>(`/users/${encodeURIComponent(id)}/traffic${suffix}`, 'GET', undefined, undefined, signal)
@@ -405,4 +445,20 @@ export const api = {
     const suffix = qs.toString() ? `?${qs.toString()}` : ''
     return `/api/v1/users/${encodeURIComponent(id)}/connections/export${suffix}`
   },
+  externalOutbounds: (signal?: AbortSignal) =>
+    request<Schema['ExternalOutboundListResponse']>('/external-outbounds', 'GET', undefined, undefined, signal),
+  parseExternalOutbounds: (raw: string, signal?: AbortSignal) =>
+    request<Schema['ExternalOutboundParseResponse']>('/external-outbounds/parse', 'POST', { raw }, undefined, signal),
+  createExternalOutbounds: (input: Schema['ExternalOutboundCreateInput'], key: string) =>
+    request<Schema['ExternalOutboundCreateResponse']>('/external-outbounds', 'POST', input, key),
+  updateExternalOutbound: (id: string, input: Schema['ExternalOutboundUpdateInput'], key: string) =>
+    request<Schema['ExternalOutboundItem']>(`/external-outbounds/${encodeURIComponent(id)}`, 'PATCH', input, key),
+  deleteExternalOutbound: (id: string, key: string) =>
+    request<Schema['ExternalOutboundDeleteResponse']>(`/external-outbounds/${encodeURIComponent(id)}`, 'DELETE', undefined, key),
+  probeExternalOutbound: (id: string) =>
+    request<Schema['ExternalOutboundItem']>(`/external-outbounds/${encodeURIComponent(id)}/probe`, 'POST'),
+  probeAllExternalOutbounds: () =>
+    request<Schema['ExternalOutboundListResponse']>('/external-outbounds/probe-all', 'POST'),
+  pushExternalOutbound: (id: string, input: Schema['ExternalOutboundPushInput'], key: string) =>
+    request<Schema['ExternalOutboundPushResponse']>(`/external-outbounds/${encodeURIComponent(id)}/push`, 'POST', input, key),
 }

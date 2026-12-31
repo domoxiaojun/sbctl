@@ -21,15 +21,80 @@ var allowedOutboundTypes = []string{
 type ConfigChange struct {
 	BaseHash string `json:"base_hash"`
 	Section  string `json:"section"`
-	Content  M      `json:"content"`
+	Content  any    `json:"content"`
+}
+
+func configSectionValue(section string, raw any) any {
+	if section == "endpoints" {
+		if arr, ok := raw.([]any); ok {
+			return arr
+		}
+		if arr, ok := raw.([]M); ok {
+			out := make([]any, 0, len(arr))
+			for _, item := range arr {
+				out = append(out, item)
+			}
+			return out
+		}
+	}
+	return mapping(raw)
+}
+
+func configSectionsMap(cfg M) M {
+	sections := M{}
+	for _, name := range configSections {
+		if cfg == nil {
+			sections[name] = nil
+			continue
+		}
+		sections[name] = configSectionValue(name, cfg[name])
+	}
+	return sections
+}
+
+func configSectionsHash(cfg M) string {
+	return digest(configSectionsMap(cfg))
+}
+
+func configSectionEmpty(v any) bool {
+	if v == nil {
+		return true
+	}
+	switch x := v.(type) {
+	case M:
+		return len(x) == 0
+	case []any:
+		return len(x) == 0
+	case []M:
+		return len(x) == 0
+	default:
+		return false
+	}
 }
 
 func (c ConfigChange) Validate() {
 	if !hashRE.MatchString(c.BaseHash) || !contains(configSections, c.Section) || c.Content == nil {
 		fail("INVALID_REQUEST", "配置片段或版本无效", 422)
 	}
-	if len(canonical(c.Content)) > maxConfigSection {
+	if c.Section == "endpoints" {
+		switch c.Content.(type) {
+		case []any, []M, M:
+		default:
+			fail("INVALID_REQUEST", "endpoints 配置片段必须为数组或对象", 422)
+		}
+	} else {
+		switch c.Content.(type) {
+		case M:
+		default:
+			fail("INVALID_REQUEST", "配置片段内容必须为 JSON 对象", 422)
+		}
+	}
+	raw := canonical(c.Content)
+	if len(raw) > maxConfigSection {
 		fail("INVALID_REQUEST", "配置片段超过 200 KiB", 422)
+	}
+	if strings.ContainsRune(string(raw), '\x00') {
+		fail("INVALID_REQUEST", "配置片段包含非法控制字符", 422)
 	}
 }
 

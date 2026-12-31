@@ -1,23 +1,42 @@
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
+import { Button as AntButton, Dropdown, Segmented, Tag } from 'antd'
+import { MoreHorizontal, Trash2, User } from 'lucide-react'
+import { api } from '@/api/client'
 import { fetchAllNodes } from '@/lib/grants'
-import { PageHeader } from '@/components/business/common'
 import { TrafficConnections } from '@/components/business/traffic-connections'
-import { TrafficNodeSelector } from '@/components/business/traffic-context'
+import { TrafficNodeSelector, TrafficUserSelector } from '@/components/business/traffic-context'
 import { TrafficDatePicker } from '@/components/business/traffic-date-picker'
 import { TrafficLedger } from '@/components/business/traffic-explorer'
+import { TrafficHistoryPurgeModal } from '@/components/business/traffic-history-purge-modal'
+import { TrafficUserScopeView } from '@/components/business/traffic-user-scope'
 import { ManagedUserTraffic } from '@/components/business/traffic-managed-users'
 import { TrafficLivePanel } from '@/components/business/traffic-live'
 import { TrafficMinutes } from '@/components/business/traffic-minutes'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
-import { Button } from '@/components/ui/button'
 import { useI18n } from '@/lib/i18n'
-import { trafficViewDateError, resolveTrafficView, trafficViews, updateTrafficSearch, type TrafficFilters, type TrafficView } from '@/lib/traffic'
+import {
+  parseSelectedNodes,
+  presetDates,
+  resolveTrafficView,
+  trafficViewDateError,
+  trafficViews,
+  updateTrafficSearch,
+  type TrafficFilters,
+  type TrafficView,
+} from '@/lib/traffic'
+
+type PrimaryTab = 'ledger' | 'realtime' | 'connections'
 
 async function trafficNodes(signal: AbortSignal) {
   const nodes = await fetchAllNodes(signal, { sort: 'name' })
   return nodes.map(({ id, name }) => ({ id, name }))
+}
+
+async function trafficUsers(signal: AbortSignal) {
+  const page = await api.users({ page: 1, page_size: 200, archived: 'false' }, signal)
+  return (page.items ?? []).map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
 }
 
 export default function UsagePage() {
@@ -25,11 +44,13 @@ export default function UsagePage() {
   const search = useSearch({ strict: false })
   const hash = useLocation({ select: location => location.hash })
   const navigate = useNavigate()
+  const [purgeOpen, setPurgeOpen] = useState(false)
   const view = resolveTrafficView(search, hash)
   const isRealtime = view === 'live' || view === 'minutes'
-  const topTab = isRealtime ? 'realtime' : 'stats'
+  const primaryTab: PrimaryTab = isRealtime ? 'realtime' : view === 'connections' ? 'connections' : 'ledger'
   const viewContainer = useRef<HTMLElement>(null)
   const followDrill = useRef(false)
+
   const update = useCallback((next: TrafficFilters) => {
     void navigate({
       to: '/usage',
@@ -38,6 +59,7 @@ export default function UsagePage() {
       resetScroll: false,
     })
   }, [navigate, view])
+
   const drill = (target: 'domains' | 'destination_ips' | 'source_ips', name: string) => {
     followDrill.current = true
     update({
@@ -49,74 +71,202 @@ export default function UsagePage() {
       conn_page: undefined,
     })
   }
+
   useEffect(() => {
     if (view === 'connections' && followDrill.current) {
       followDrill.current = false
       viewContainer.current?.focus()
     }
   }, [view])
-  // Only the ledger needs its dimensional catalog. Other views fetch
-  // node choices without prefetching ledger trends or history.
+
   const inventory = useQuery({
     queryKey: ['traffic-node-options'],
     queryFn: ({ signal }) => trafficNodes(signal),
-    enabled: view !== 'ledger',
     staleTime: 60_000,
   })
-  const dated = view === 'connections' || view === 'managed-users'
-  const error = dated ? trafficViewDateError(search.from, search.to, view) : ''
-  const topTabs = [
-    { value: 'realtime' as const, label: m.usage.tabRealtime },
-    { value: 'stats' as const, label: m.usage.tabStats },
+  const userInventory = useQuery({
+    queryKey: ['traffic-user-options'],
+    queryFn: ({ signal }) => trafficUsers(signal),
+    staleTime: 60_000,
+  })
+
+  const dated = view === 'ledger' || view === 'connections' || view === 'managed-users'
+  const error = dated ? trafficViewDateError(search.from, search.to, view === 'ledger' && search.user_id ? 'managed-users' : view) : ''
+
+  const primaryTabs: ReadonlyArray<{ value: PrimaryTab; label: string }> = [
+    { value: 'ledger', label: m.usage.ledger },
+    { value: 'realtime', label: m.usage.tabRealtime },
+    { value: 'connections', label: m.usage.connections },
   ]
-  const subViews: readonly { value: TrafficView; label: string }[] = isRealtime
-    ? [{ value: 'live', label: m.usage.live }, { value: 'minutes', label: m.usage.minutes }]
-    : [{ value: 'ledger', label: m.usage.ledger }, { value: 'managed-users', label: m.usage.managedUsers }, { value: 'connections', label: m.usage.connections }]
-  return <div className="min-w-0">
-    <PageHeader title={m.usage.title} description={m.usage.description} />
-    <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--soft-border)]">
-      <WorkspaceTabs
-        label="流量视图"
-        className="!mb-0 !border-b-0"
-        value={topTab}
-        options={topTabs}
-        onChange={next => {
-          if (next === 'realtime' && !isRealtime) update({ traffic_view: 'live' })
-          if (next === 'stats' && isRealtime) update({ traffic_view: 'ledger' })
-        }}
-      />
-      <nav aria-label={isRealtime ? '实时模式' : '统计维度'} className="mb-2 flex flex-wrap items-center gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1 backdrop-blur-xl">
-        {subViews.map(option => (
-          <Button
-            key={option.value}
-            type="button"
-            size="sm"
-            variant={view === option.value ? 'secondary' : 'ghost'}
-            aria-current={view === option.value ? 'page' : undefined}
-            className="h-8 rounded-xl px-3 text-xs sm:text-sm"
-            onClick={() => { if (view !== option.value) update({ traffic_view: option.value }) }}
+
+  const switchPrimaryTab = (next: PrimaryTab) => {
+    if (next === primaryTab && view !== 'managed-users') return
+    if (next === 'realtime') {
+      update({ traffic_view: 'live' })
+      return
+    }
+    if (next === 'ledger' && !search.from && !search.to) {
+      const week = presetDates('week')
+      update({ traffic_view: 'ledger', from: week.from, to: week.to })
+      return
+    }
+    update({ traffic_view: next })
+  }
+
+  const selectedNodeIds = parseSelectedNodes(search.node)
+  const defaultPurgeNode = selectedNodeIds.length === 1 ? selectedNodeIds[0] : undefined
+  const activeUserName = search.user_id
+    ? (userInventory.data?.find(u => u.id === search.user_id)?.display_name || search.user_id)
+    : undefined
+
+  return (
+    <div className="min-w-0">
+      {/* 第 1 层：标题 + 全局多选节点 + 单用户选择器 + 更多运维操作 */}
+      <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{m.usage.title}</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <TrafficNodeSelector
+            nodes={inventory.data ?? []}
+            node={search.node}
+            onChange={node => {
+              if (node !== search.node) {
+                update({ node, protocol: undefined, outbound: undefined, local_user: undefined })
+              }
+            }}
+          />
+          <TrafficUserSelector
+            users={userInventory.data ?? []}
+            userId={search.user_id}
+            onChange={user_id => {
+              if (user_id !== search.user_id) {
+                update({ user_id, traffic_view: isRealtime && user_id ? 'ledger' : view })
+              }
+            }}
+          />
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              items: [
+                {
+                  key: 'purge',
+                  danger: true,
+                  icon: <Trash2 size={14} />,
+                  label: m.usage.purgeHistory,
+                  onClick: () => setPurgeOpen(true),
+                },
+              ],
+            }}
           >
-            {option.label}
-          </Button>
-        ))}
-      </nav>
+            <AntButton
+              aria-label="更多流量操作"
+              icon={<MoreHorizontal size={16} />}
+            />
+          </Dropdown>
+        </div>
+      </header>
+
+      {/* 第 2 层：3 个场景 Tab + 一键时间范围分段条（同行紧凑，消除多层工具栏） */}
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--soft-border)] pb-2">
+        <WorkspaceTabs
+          label="流量视图"
+          className="!mb-0 !border-b-0"
+          value={primaryTab}
+          options={primaryTabs}
+          onChange={switchPrimaryTab}
+        />
+        {dated ? (
+          <TrafficDatePicker
+            mode={view === 'ledger' && search.user_id ? 'managed-users' : view}
+            from={search.from}
+            to={search.to}
+            onChange={dates => update({ from: dates.from || undefined, to: dates.to || undefined })}
+          />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2.5">
+            <Segmented
+              size="small"
+              aria-label="实时模式"
+              value={view}
+              onChange={next => {
+                if (view !== next) update({ traffic_view: next as TrafficView })
+              }}
+              options={[
+                { label: m.usage.live, value: 'live' },
+                { label: m.usage.minutes, value: 'minutes' },
+              ]}
+            />
+            <span className="hidden text-xs text-muted-foreground sm:inline">
+              {view === 'live' ? '最近 5 分钟 · 实时采样' : '最近 7 天 · 每分钟留存'}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {inventory.isError && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          节点列表暂不可用，当前选择仍然有效。
+          <button
+            type="button"
+            className="ml-1 text-primary hover:underline"
+            onClick={() => { void inventory.refetch() }}
+          >
+            重试
+          </button>
+        </p>
+      )}
+
+      <section
+        ref={viewContainer}
+        className="min-w-0 space-y-4 rounded-md focus-visible:outline-2 focus-visible:outline-ring scroll-mt-20"
+        tabIndex={-1}
+        aria-label={trafficViews.find(option => option.value === view)?.label}
+      >
+        {error && <p className="notice notice-warning" role="alert">{error}</p>}
+
+        {search.user_id && view === 'connections' && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs">
+            <div className="flex items-center gap-2">
+              <User size={14} className="text-primary" />
+              <span>当前正在按单用户审计历史连接：</span>
+              <Tag color="blue" closable onClose={() => update({ user_id: undefined })} className="!m-0">
+                {activeUserName}
+              </Tag>
+            </div>
+            <button
+              type="button"
+              onClick={() => update({ traffic_view: 'ledger' })}
+              className="font-medium text-primary hover:underline"
+            >
+              返回单用户统计总览
+            </button>
+          </div>
+        )}
+
+        {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
+        {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
+        {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} />}
+        {view === 'managed-users' && !error && (
+          <ManagedUserTraffic
+            node={search.node}
+            from={search.from}
+            to={search.to}
+            onSelectUser={user_id => update({ user_id, traffic_view: 'ledger' })}
+          />
+        )}
+        {view === 'ledger' && !error && (
+          search.user_id
+            ? <TrafficUserScopeView userId={search.user_id} search={search} nodes={inventory.data ?? []} update={update} />
+            : <TrafficLedger search={search} update={update} />
+        )}
+      </section>
+
+      <TrafficHistoryPurgeModal
+        open={purgeOpen}
+        onClose={() => setPurgeOpen(false)}
+        nodes={inventory.data ?? []}
+        defaultNode={defaultPurgeNode}
+      />
     </div>
-    <section ref={viewContainer} className="min-w-0 space-y-5 rounded-md focus-visible:outline-2 focus-visible:outline-ring scroll-mt-20" tabIndex={-1} aria-label={trafficViews.find(option => option.value === view)?.label}>
-      {view !== 'ledger' && <section aria-label="分析范围" className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] px-4 py-2.5 backdrop-blur-xl">
-        <TrafficNodeSelector nodes={inventory.data ?? []} node={search.node} onChange={node => {
-          if (node !== search.node) update({ node, local_user: undefined })
-        }} />
-        {dated
-          ? <TrafficDatePicker mode={view} from={search.from} to={search.to} onChange={update} />
-          : <p className="text-xs text-muted-foreground">{view === 'live' ? '最近 5 分钟 · 实时采样' : '最近 7 天 · 每分钟留存'}</p>}
-        {inventory.isError && <p className="w-full text-xs text-muted-foreground">节点列表暂不可用。当前选择仍然有效。<button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void inventory.refetch() }}>重试</button></p>}
-      </section>}
-      {error && <p className="notice notice-warning" role="alert">{error}</p>}
-      {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
-      {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
-      {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} />}
-      {view === 'managed-users' && !error && <ManagedUserTraffic node={search.node} from={search.from} to={search.to} />}
-      {view === 'ledger' && <TrafficLedger search={search} update={update} />}
-    </section>
-  </div>
+  )
 }

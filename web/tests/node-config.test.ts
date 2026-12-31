@@ -18,7 +18,7 @@ it('演示后端的配置片段读取与修改遵循版本和摘要保护', asyn
  }
  const read = async (key: string) => (await job({ kind: 'config' }, key)).body as Schema['NodeJob']
  const first = (await read('config-read-key-00001')).result as Schema['NodeConfigView']
- expect(Object.keys(first.sections).sort()).toEqual(['dns', 'log', 'ntp', 'route'])
+ expect(Object.keys(first.sections).sort()).toEqual(['certificate', 'dns', 'endpoints', 'log', 'ntp', 'route'])
  expect(first.inbound_tags.length).toBeGreaterThan(0)
  const version = (await node()).version
  const route = { final: 'block', rules: [] }

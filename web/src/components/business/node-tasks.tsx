@@ -79,7 +79,7 @@ function CheckReceipt({ job, onClose }: { job: Job; onClose: () => void }) {
   return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent>
       <DialogHeader>
-        <DialogTitle>本次检查回执</DialogTitle>
+        <DialogTitle>检查结果</DialogTitle>
         <DialogDescription className="wrap-anywhere">{job.node_id} · {formatTime(job.updated_at, true)}<br />{job.id}</DialogDescription>
       </DialogHeader>
       {receipt.isPending || receipt.error
@@ -155,7 +155,7 @@ export function NodeTasks({ nodeId }: { nodeId: string }) {
   const columns: DisplayColumn<Job>[] = [
     { id: 'kind', label: '任务', render: j => <div><strong>{jobNames[j.kind] ?? j.kind}</strong><br /><code className="text-xs text-muted-foreground">{j.id}</code></div> },
     { id: 'state', label: '状态', render: jobState },
-    { id: 'message', label: '回执', render: j => <p className="max-w-xs whitespace-normal text-sm">{jobMessage(j)}</p> },
+    { id: 'message', label: '执行结果', render: j => <p className="max-w-xs whitespace-normal text-sm">{jobMessage(j)}</p> },
     { id: 'time', label: '更新时间', render: j => <time dateTime={j.updated_at} className="text-xs tabular-nums">{formatTime(j.updated_at, true)}</time> },
     { id: 'actions', label: '操作', render: action },
   ]

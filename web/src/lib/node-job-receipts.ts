@@ -28,6 +28,17 @@ export function matchesFailedJob(snapshot: Job, current?: Job) {
 // deduplicates a second click from another tab of the same admin.
 export async function nodeRetryKey(snapshot: Job) {
   const identity = JSON.stringify([snapshot.node_id, snapshot.id, snapshot.kind, snapshot.updated_at])
-  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(identity))
-  return 'retry-' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+  const bytes = new TextEncoder().encode(identity)
+  if (typeof crypto !== 'undefined' && crypto.subtle?.digest) {
+    const hash = await crypto.subtle.digest('SHA-256', bytes)
+    return 'retry-' + Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
+  }
+  // Deterministic non-secure-context fallback (two independent 64-bit FNV-1a passes -> 32 hex chars)
+  let h1 = 0xcbf29ce484222325n, h2 = 0x84222325cbf29ce4n
+  const mask = 0xffffffffffffffffn
+  for (const b of bytes) {
+    h1 = ((h1 ^ BigInt(b)) * 0x100000001b3n) & mask
+    h2 = ((h2 ^ BigInt(b ^ 0x5a)) * 0x100000001b3n) & mask
+  }
+  return 'retry-' + h1.toString(16).padStart(16, '0') + h2.toString(16).padStart(16, '0')
 }

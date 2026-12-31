@@ -98,6 +98,20 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 	if !exists(s.KeyFile) || !exists(s.ControlDB) {
 		fail("NOT_FOUND", "主密钥或控制数据库不存在，无法轮换")
 	}
+	// Pre-flight key directory writability before touching lock files so read-only
+	// key mounts always report KEY_NOT_WRITABLE cleanly.
+	if probeFile, probeErr := os.CreateTemp(filepath.Dir(s.KeyFile), ".sbctl-key-check-*"); probeErr != nil {
+		fail("KEY_NOT_WRITABLE", "主密钥目录不可写，无法执行轮换: "+probeErr.Error())
+	} else {
+		pName := probeFile.Name()
+		_ = probeFile.Close()
+		_ = os.Remove(pName)
+	}
+	releaseRunLock, ok := tryExclusiveFileLock(s.ControlDB + ".controller.run.lock")
+	if !ok {
+		fail("CONTROLLER_RUNNING", "检测到主控服务正在运行，请先停止 sbctl serve/worker 后再执行离线主密钥轮换", 409)
+	}
+	defer releaseRunLock()
 	unlock := fileLock(s.ControlDB+".migration.lock", 10*time.Second)
 	defer unlock()
 	journalPath := s.KeyFile + ".rotation"
@@ -207,6 +221,17 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 		counts["admin_totp"] = n
 
 		n = 0
+		if d.Value("SELECT 1 FROM sqlite_master WHERE type='table' AND name='external_outbounds'") != nil {
+			for _, row := range d.Rows("SELECT id,outbound_ciphertext FROM external_outbounds") {
+				if ct := str(row["outbound_ciphertext"]); ct != "" {
+					d.Exec("UPDATE external_outbounds SET outbound_ciphertext=? WHERE id=?", reencrypt(ct), row["id"])
+					n++
+				}
+			}
+		}
+		counts["external_outbounds"] = n
+
+		n = 0
 		for _, row := range d.Rows("SELECT admin_id,key,response_json FROM idempotency WHERE response_json LIKE 'enc:%'") {
 			if next, ok := reencryptEncPrefix(str(row["response_json"])); ok {
 				d.Exec("UPDATE idempotency SET response_json=? WHERE admin_id=? AND key=?", next, row["admin_id"], row["key"])
@@ -296,6 +321,38 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 	atomicWrite(s.KeyFile, newRaw, 0600)
 	check(os.Remove(journalPath))
 	syncBackupDir(filepath.Dir(journalPath))
+
+	// Re-seal disk backup manifests and verified recovery receipt so historical backups remain readable.
+	reencryptedBackups := 0
+	if bDir := s.backupDir(); bDir != "" && exists(bDir) {
+		_ = Attempt(func() {
+			unlockBk := fileLock(filepath.Join(bDir, ".backup.lock"), 10*time.Second)
+			defer unlockBk()
+			if entries, err := os.ReadDir(bDir); err == nil {
+				for _, entry := range entries {
+					if !entry.IsDir() || !match(backupSnapshotName, entry.Name()) {
+						continue
+					}
+					mp := filepath.Join(bDir, entry.Name(), "manifest.enc")
+					if exists(mp) {
+						_ = Attempt(func() {
+							plain := oldVault.Decrypt(string(read(mp)))
+							atomicWrite(mp, []byte(newVault.Encrypt(plain)), 0600)
+							reencryptedBackups++
+						})
+					}
+				}
+			}
+			vp := filepath.Join(bDir, backupVerificationFile)
+			if exists(vp) {
+				_ = Attempt(func() {
+					plain := oldVault.Decrypt(string(read(vp)))
+					atomicWrite(vp, []byte(newVault.Encrypt(plain)), 0600)
+				})
+			}
+		})
+	}
+	counts["backup_manifests"] = reencryptedBackups
 
 	return M{
 		"rotated":     true,

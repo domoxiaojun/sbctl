@@ -680,7 +680,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	qCopy.Del("trend_by")
 
 	f := parseConnectionQuery(qCopy)
-	retentionDays := v.Settings.connectionRetentionDays()
+	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	if cutoff := connectionCutoff(retentionDays, time.Now()); f.start.Before(cutoff) {
 		f.start = cutoff
 		if f.start.After(f.end) {

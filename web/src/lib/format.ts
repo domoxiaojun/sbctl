@@ -1,3 +1,4 @@
+import { getActiveLocale } from './i18n'
 import { getActiveTimeZone } from './timezone'
 
 function parseSafeBigInt(input: unknown): bigint | null {
@@ -40,10 +41,45 @@ export function formatBytes(input: string | null | undefined) {
   }
 }
 
+export function generateIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined') {
+    if (typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID()
+    }
+    if (typeof crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16)
+      crypto.getRandomValues(bytes)
+      bytes[6] = (bytes[6] & 0x0f) | 0x40
+      bytes[8] = (bytes[8] & 0x3f) | 0x80
+      const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')
+      return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+    }
+  }
+  return `k_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}${Math.random().toString(36).slice(2, 10)}`
+}
+
+export function csvSafeCell(v: unknown): string {
+  let s = v === null || v === undefined ? '' : String(v)
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
+  if (/[",\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`
+  return s
+}
+
+export function formatUptime(sec: number): string {
+  if (!Number.isFinite(sec) || sec <= 0) return '0s'
+  const d = Math.floor(sec / 86400)
+  const h = Math.floor((sec % 86400) / 3600)
+  const m = Math.floor((sec % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h ${m}m`
+  if (h > 0) return `${h}h ${m}m`
+  return `${m}m`
+}
+
 export function exactBytes(input: string | null | undefined) {
   const value = parseSafeBigInt(input)
   if (value === null || value < 0n) return '—'
-  return `${value.toLocaleString('en-US')} 字节`
+  const unit = getActiveLocale() === 'en-US' ? 'bytes' : '字节'
+  return `${value.toLocaleString('en-US')} ${unit}`
 }
 
 export function formatRate(bytesPerSecond: number | null | undefined) {
@@ -74,11 +110,11 @@ export function usageChartScale(items: { upload_bytes?: string | null; download_
 
 const timeFmtCache = new Map<string, Intl.DateTimeFormat>()
 
-function getTimeFormatter(tz: string, full: boolean): Intl.DateTimeFormat {
-  const key = `${tz}|${full ? '1' : '0'}`
+function getTimeFormatter(tz: string, full: boolean, locale: string): Intl.DateTimeFormat {
+  const key = `${locale}|${tz}|${full ? '1' : '0'}`
   let fmt = timeFmtCache.get(key)
   if (!fmt) {
-    fmt = new Intl.DateTimeFormat('zh-CN', {
+    fmt = new Intl.DateTimeFormat(locale, {
       timeZone: tz,
       month: '2-digit',
       day: '2-digit',
@@ -98,7 +134,7 @@ export function formatTime(value: string | null | undefined, full = false, timeZ
   const ms = Date.parse(value)
   if (!Number.isFinite(ms)) return '—'
   try {
-    return getTimeFormatter(timeZone ?? getActiveTimeZone(), full).format(ms)
+    return getTimeFormatter(timeZone ?? getActiveTimeZone(), full, getActiveLocale()).format(ms)
   } catch {
     return '—'
   }

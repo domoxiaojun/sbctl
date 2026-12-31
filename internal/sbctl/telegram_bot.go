@@ -10,9 +10,11 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -72,13 +74,21 @@ type telegramUpdate struct {
 	Message  *struct {
 		Date int64  `json:"date"`
 		Text string `json:"text"`
+		From *struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		} `json:"from"`
 		Chat struct {
 			ID int64 `json:"id"`
 		} `json:"chat"`
 	} `json:"message"`
 	CallbackQuery *struct {
-		ID      string `json:"id"`
-		Data    string `json:"data"`
+		ID   string `json:"id"`
+		Data string `json:"data"`
+		From *struct {
+			ID       int64  `json:"id"`
+			Username string `json:"username"`
+		} `json:"from"`
 		Message *struct {
 			Date int64 `json:"date"`
 			Chat struct {
@@ -274,6 +284,8 @@ func (c *Control) handleTelegramBotCommand(cmd, arg string) string {
 
 func (c *Control) handleTelegramBotCallback(data string) (toast string, reply telegramBotReply) {
 	switch {
+	case data == "cb:status":
+		return "已拉取舰队状态", c.handleTelegramBotCommandRich("/status", "")
 	case data == "cb:probe":
 		return "正在执行延迟巡检…", c.handleTelegramBotCommandRich("/probe", "")
 	case data == "cb:alerts":
@@ -322,7 +334,7 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 			}, "\n"),
 			Buttons: [][]telegramInlineButton{
 				{
-					{Text: "📊 舰队状态", CallbackData: "cb:alerts"},
+					{Text: "📊 舰队状态", CallbackData: "cb:status"},
 					{Text: "📡 立即巡检", CallbackData: "cb:probe"},
 					{Text: "💰 成本续费", CallbackData: "cb:costs"},
 				},
@@ -452,7 +464,10 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 			disabledCnt = integer(d.Value("SELECT count(*) FROM users WHERE status='disabled'"))
 		})
 		report := views.ManagedUserTraffic(url.Values{})
-		items, _ := report["items"].([]M)
+		items, _ := report["rows"].([]M)
+		if len(items) == 0 {
+			items, _ = report["items"].([]M)
+		}
 		lines := []string{fmt.Sprintf("👥 <b>用户概览</b>（启用 %d / 停用 %d）", activeCnt, disabledCnt)}
 		if len(items) == 0 {
 			lines = append(lines, "当前统计周期暂无授权用户流量记录。")
@@ -467,7 +482,10 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 			for i := 0; i < limit; i++ {
 				u := items[i]
 				tot := integer(u["upload_bytes"]) + integer(u["download_bytes"])
-				name := str(u["display_name"])
+				name := str(u["name"])
+				if name == "" {
+					name = str(u["display_name"])
+				}
 				if name == "" {
 					name = str(u["user_id"])
 				}
@@ -499,7 +517,9 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 		userViews := views.Users()
 		for _, uv := range userViews {
 			if str(uv["id"]) == uid {
-				if q := mapping(uv["quota"]); q != nil {
+				if ub := strings.TrimSpace(str(uv["quota_used_bytes"])); ub != "" {
+					usedBytes, _ = strconv.ParseInt(ub, 10, 64)
+				} else if q := mapping(uv["quota"]); q != nil {
 					if ub := strings.TrimSpace(str(q["used_bytes"])); ub != "" {
 						usedBytes, _ = strconv.ParseInt(ub, 10, 64)
 					}
@@ -767,7 +787,8 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 			reachable, total := 0, 0
 			bestLat := int64(0)
 			for _, ep := range eps {
-				if str(ep["status"]) == "skipped" {
+				st := str(ep["status"])
+				if st == "skipped" || st == "udp_skipped" {
 					continue
 				}
 				total++
@@ -794,8 +815,23 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 		if err != nil {
 			return telegramBotReply{HTML: "❌ 创建主控备份失败：" + html.EscapeString(PublicFault(err).Message)}
 		}
+		snapName := str(res["snapshot"])
+		if snapName == "" && str(res["directory"]) != "" {
+			snapName = filepath.Base(str(res["directory"]))
+		}
+		sizeBytes := integer(res["size_bytes"])
+		if sizeBytes == 0 {
+			if bks, ok := res["backups"].([]M); ok {
+				for _, bk := range bks {
+					if str(bk["name"]) == snapName {
+						sizeBytes = integer(bk["size_bytes"])
+						break
+					}
+				}
+			}
+		}
 		return telegramBotReply{HTML: fmt.Sprintf("🗄 <b>主控双库加密快照已创建</b>\n• 快照名：<code>%s</code>\n• 大小：%s（如已开启异地备份将自动后台推送）",
-			html.EscapeString(str(res["snapshot"])), html.EscapeString(formatHumanBytes(integer(res["size_bytes"]))))}
+			html.EscapeString(snapName), html.EscapeString(formatHumanBytes(sizeBytes)))}
 
 	case "/ip":
 		if strings.TrimSpace(arg) == "" {
@@ -844,10 +880,49 @@ func (c *Control) handleTelegramBotCommandRich(cmd, arg string) telegramBotReply
 	}
 }
 
+func isTelegramWriteCommand(cmd string) bool {
+	return contains([]string{"/disable", "/enable", "/block", "/reset", "/backup", "/ackall"}, strings.ToLower(strings.TrimSpace(cmd)))
+}
+
+func isTelegramWriteCallback(cbData string) bool {
+	cb := strings.TrimSpace(cbData)
+	return strings.HasPrefix(cb, "cb:u_") || cb == "cb:backup" || cb == "cb:ackall"
+}
+
 func (c *Control) runTelegramBotLoop(ctx context.Context) {
 	defer recoverRuntimePanic("telegram_bot_loop")
+	const botOffsetMetaKey = "telegram-bot-last-update-id"
 	var offset int64
+	_ = Attempt(func() {
+		if exists(c.Settings.ControlDB) {
+			transaction(c.Settings.ControlDB, false, func(d *DB) {
+				if v := integer(d.Value("SELECT value FROM meta WHERE key=?", botOffsetMetaKey)); v > 0 {
+					offset = v
+				}
+			})
+		}
+	})
+	persistOffset := func(next int64) {
+		_ = Attempt(func() {
+			if exists(c.Settings.ControlDB) {
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					putMeta(d, botOffsetMetaKey, strconv.FormatInt(next, 10))
+				})
+			}
+		})
+	}
+	deliverSafe := func(cfg alertWebhookConfig, reply telegramBotReply) {
+		if reply.HTML == "" {
+			return
+		}
+		if len(reply.HTML) > 3950 {
+			reply.HTML = reply.HTML[:3900] + "\n…（消息过长已截断）"
+		}
+		c.deliverTelegramBotReply(cfg, reply)
+	}
 	startedAt := time.Now().Unix()
+	var cmdWG sync.WaitGroup
+	defer cmdWG.Wait()
 
 	for {
 		if ctx.Err() != nil {
@@ -912,19 +987,31 @@ func (c *Control) runTelegramBotLoop(ctx context.Context) {
 			continue
 		}
 		allowedChatID := strings.TrimSpace(cfg.ChatID)
+		isGroupChat := strings.HasPrefix(allowedChatID, "-")
 		for _, upd := range parsed.Result {
-			if upd.UpdateID >= offset {
-				offset = upd.UpdateID + 1
+			if upd.UpdateID < offset {
+				continue
 			}
+			offset = upd.UpdateID + 1
+			persistOffset(offset)
 			if upd.CallbackQuery != nil && upd.CallbackQuery.Message != nil {
 				if strconv.FormatInt(upd.CallbackQuery.Message.Chat.ID, 10) != allowedChatID {
 					continue
 				}
-				toast, reply := c.handleTelegramBotCallback(strings.TrimSpace(upd.CallbackQuery.Data))
-				c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, toast)
-				if reply.HTML != "" {
-					c.deliverTelegramBotReply(cfg, reply)
+				cbData := strings.TrimSpace(upd.CallbackQuery.Data)
+				if isGroupChat && isTelegramWriteCallback(cbData) {
+					c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, "群聊模式禁止执行写操作，请改用私聊 Bot")
+					continue
 				}
+				// Acknowledge callback immediately so Telegram client stops spinner before long tasks.
+				c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, "已接收指令，正在处理…")
+				cmdWG.Add(1)
+				go func(data string, cCopy alertWebhookConfig) {
+					defer cmdWG.Done()
+					defer recoverRuntimePanic("telegram_bot_callback")
+					_, reply := c.handleTelegramBotCallback(data)
+					deliverSafe(cCopy, reply)
+				}(cbData, cfg)
 				continue
 			}
 			if upd.Message == nil {
@@ -942,10 +1029,17 @@ func (c *Control) runTelegramBotLoop(ctx context.Context) {
 			if !isCmd {
 				continue
 			}
-			reply := c.handleTelegramBotCommandRich(cmd, arg)
-			if reply.HTML != "" {
-				c.deliverTelegramBotReply(cfg, reply)
+			if isGroupChat && isTelegramWriteCommand(cmd) {
+				deliverSafe(cfg, telegramBotReply{HTML: "🔒 安全策略：群聊模式（负 Chat ID）仅允许只读查询指令，写操作请私聊 Bot 或在控制台执行。"})
+				continue
 			}
+			cmdWG.Add(1)
+			go func(cName, cArg string, cCopy alertWebhookConfig) {
+				defer cmdWG.Done()
+				defer recoverRuntimePanic("telegram_bot_cmd")
+				reply := c.handleTelegramBotCommandRich(cName, cArg)
+				deliverSafe(cCopy, reply)
+			}(cmd, arg, cfg)
 		}
 	}
 }

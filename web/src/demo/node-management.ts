@@ -57,25 +57,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
             .filter(u => u.status !== 'disabled' && (u.active_endpoints ?? []).some(ep => ep.node_id === nodeId && ep.inbound_id === iid))
             .map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
           : []
-        const localEntries: Schema['ProtocolLocalEntry'][] = item.local_entries ?? (item.local_users ?? []).map((name, idx) => ({
-          index: idx,
-          name,
-          kind: name.startsWith('未命名') ? 'unnamed' : name === '单密码入口' ? 'single_password' : 'named',
-          has_password: true,
-          has_uuid: item.protocol === 'vless' || item.protocol === 'vmess' || item.protocol === 'tuic',
-          bytes_24h: idx === 0 ? '52428800' : '0',
-          bytes_7d: idx === 0 ? '419430400' : '0',
-          last_seen_at: idx === 0 ? new Date(Date.now() - 1800_000).toISOString() : null,
-          activity_state: idx === 0 ? 'active' : 'idle',
-        }))
-        const upgrade_capability: Schema['ProtocolItem']['upgrade_capability'] = item.upgrade_capability ?? (
-          !item.enabled || item.protocol === 'direct' || item.retirement
-            ? 'none'
-            : item.managed
-              ? (localEntries.length > 0 ? 'ready_to_promote' : 'none')
-              : (item.protocol === 'shadowsocks' && item.method && !item.method.startsWith('2022-') ? 'needs_multiuser_config' : 'auto_join_and_promote')
-        )
-        return { ...item, managed_users, local_entries: localEntries, upgrade_capability }
+        return { ...item, managed_users }
       }),
     }
   }
@@ -97,7 +79,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
   const editable = (id: string) => {
     if (!sections.has(id)) sections.set(id, {
       hash: 'c'.repeat(64),
-      sections: { log: { level: 'info', timestamp: true }, dns: { servers: [{ type: 'local', tag: 'local' }] }, ntp: {}, route: { rules: [{ inbound: ['anytls-in', 'tuic-in'], action: 'sniff' }], final: 'direct' } },
+      sections: { log: { level: 'info', timestamp: true }, dns: { servers: [{ type: 'local', tag: 'local' }] }, ntp: {}, route: { rules: [{ inbound: ['anytls-in', 'tuic-in'], action: 'sniff' }], final: 'direct' }, endpoints: [], certificate: {} },
       outbounds: [{ tag: 'direct', type: 'direct', server: '', server_port: 0 }],
     })
     return sections.get(id)!
@@ -135,8 +117,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
   }
   return async (req: Request, path: string): Promise<Response | null> => {
     if (!(path.startsWith('/node-') || path === '/nodes/enroll' || /^\/nodes\/[^/]+\/(config|metadata|jobs|agent-registration|disable|enable|delete|reconcile)$/.test(path))) return null
-    if (path === '/node-discovery') return json({ available: true, sampled_at: new Date().toISOString(), message: '演示主机发现', hosts: [{ name: '香港新节点', address: '100.70.0.99', online: true, os: 'linux', node_id: '' }, { name: '暂离线主机', address: '100.70.0.98', online: false, os: 'linux', node_id: '' }] } satisfies Schema['NodeDiscovery'])
-    if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['填写节点出口公网 IP 与节点组，并将该 IP 加入主控 agent_allowed_cidrs 白名单后生成部署命令。', '在目标 Linux VPS 执行一次命令，随后查看注册、检查与采样。'], release: '1.14.4-sbctl.6' } satisfies Schema['NodeOnboarding'])
+    if (path === '/node-onboarding') return json({ keys: { publish: '', stats: '' }, instructions: ['填写节点出口公网 IP 与节点组，并将该 IP 加入主控 agent_allowed_cidrs 白名单后生成部署命令。', '在目标 Linux VPS 执行一次命令，随后查看注册、检查与采样。'], release: '1.14.4-sbctl.10' } satisfies Schema['NodeOnboarding'])
     const body = req.method === 'GET' ? null : await req.json().catch(() => null)
     const key = req.headers.get('Idempotency-Key'), input = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify({path,body}))))).map(v => v.toString(16).padStart(2, '0')).join('')
     if (key && requests.has(key)) { const old = requests.get(key)!; return old.input === input ? json(old.result, (path === '/node-jobs' || /^\/node-jobs\/[^/]+\/retry$/.test(path)) ? 202 : (path.endsWith('/agent-registration') || path === '/nodes/enroll') ? 201 : 200) : failure('请求标识内容不一致') }
@@ -284,7 +265,7 @@ export function createNodeManagementDemo(state: () => NodeState, storage?: Pick<
     if (path === '/node-jobs' && req.method === 'POST') {
       if (body?.desired_container || body?.desired_image) return json({ code: 'COMPOSE_CHANGE_REQUIRED', message: '镜像和容器名称由 VPS 上的 Compose 管理' }, 422)
       const submission = body as Schema['NodeJobInput'], d = submission.draft, id = `njob_${crypto.randomUUID().replaceAll('-','')}`, stamp = new Date().toISOString()
-      const result: Record<string, unknown> = submission.kind === 'inspect' ? { container: d.container || 'sing-box', config_dir: d.config_dir, image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64), can_adopt: true, preserved_users: 1, version: 'sing-box 1.14.4-sbctl.3', impact: '演示接管：内嵌监管器支持进程内零停机热重载。', endpoints: [{protocol:'anytls',port:5443},{protocol:'tuic',port:4443}] } : submission.kind === 'check' ? { ready: true, checks: [{name:'运行绑定',ok:true,message:'演示单容器内嵌监管器与配置一致'}] } : { node_id: d.id, container: d.container || 'sing-box', config_dir:d.config_dir, image:'sing-box:1.14.4-sbctl.3', ready:true }
+      const result: Record<string, unknown> = submission.kind === 'inspect' ? { container: d.container || 'sing-box', config_dir: d.config_dir, image: 'ghcr.io/domoxiaojun/sing-box:latest', engine_build_id: 'a'.repeat(64), can_adopt: true, preserved_users: 1, version: 'sing-box 1.14.4-sbctl.10', impact: '演示接管：内嵌监管器支持进程内零停机热重载。', endpoints: [{protocol:'anytls',port:5443},{protocol:'tuic',port:4443}] } : submission.kind === 'check' ? { ready: true, checks: [{name:'运行绑定',ok:true,message:'演示单容器内嵌监管器与配置一致'}] } : { node_id: d.id, container: d.container || 'sing-box', config_dir:d.config_dir, image:'sing-box:1.14.4-sbctl.10', ready:true }
       if (submission.kind === 'config' || submission.kind === 'config_change' || submission.kind === 'outbound_change') {
         const saved=config(d.id), n=state().nodes.find(n=>n.id===d.id)
         if(!saved || !n)return failure('节点不存在')

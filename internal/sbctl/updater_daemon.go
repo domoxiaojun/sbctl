@@ -55,6 +55,8 @@ func updateEnvFileImage(envContent, newImage string) string {
 func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Context, targetImage, targetVersion string) error) http.Handler {
 	var mu sync.Mutex
 	busy := false
+	seenReqs := map[string]int64{}
+	lastStatus := M{"state": "idle"}
 	if execUpgrade == nil {
 		execUpgrade = func(ctx context.Context, targetImage, targetVersion string) error {
 			return runComposeUpgradeWithRollback(ctx, cfg, targetImage, targetVersion)
@@ -64,6 +66,16 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, M{"status": "ok", "service": "sbctl-updater", "version": Version})
 	})
+	mux.HandleFunc("GET /status", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		snap := M{}
+		for k, v := range lastStatus {
+			snap[k] = v
+		}
+		snap["busy"] = busy
+		mu.Unlock()
+		jsonResponse(w, 200, snap)
+	})
 	mux.HandleFunc("POST /upgrade", func(w http.ResponseWriter, r *http.Request) {
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 32*1024))
 		if err != nil {
@@ -72,8 +84,9 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 		}
 		tsRaw := strings.TrimSpace(r.Header.Get("X-Sbctl-Updater-Timestamp"))
 		sigRaw := strings.TrimSpace(r.Header.Get("X-Sbctl-Updater-Signature"))
+		nowUnix := time.Now().UTC().Unix()
 		tsVal, err := strconv.ParseInt(tsRaw, 10, 64)
-		if err != nil || absInt64(time.Now().UTC().Unix()-tsVal) > 300 {
+		if err != nil || absInt64(nowUnix-tsVal) > 300 {
 			jsonResponse(w, 401, M{"code": "TIMESTAMP_INVALID", "message": "时间戳无效或已超过 5 分钟防重放窗口"})
 			return
 		}
@@ -91,22 +104,50 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 			jsonResponse(w, 422, M{"code": "INVALID_IMAGE", "message": "仅接受官方固定摘要 ghcr.io/domoxiaojun/sbctl@sha256:..."})
 			return
 		}
+		replayKey := tsRaw + ":" + sigRaw
 		mu.Lock()
+		for k, exp := range seenReqs {
+			if exp < nowUnix {
+				delete(seenReqs, k)
+			}
+		}
+		if _, dup := seenReqs[replayKey]; dup {
+			mu.Unlock()
+			jsonResponse(w, 409, M{"code": "REPLAY_REJECTED", "message": "升级请求签名已被消费，请重新发起"})
+			return
+		}
 		if busy {
 			mu.Unlock()
 			jsonResponse(w, 409, M{"code": "UPGRADE_IN_PROGRESS", "message": "已有升级任务正在执行中"})
 			return
 		}
+		seenReqs[replayKey] = nowUnix + 360
 		busy = true
+		lastStatus = M{
+			"state":          "running",
+			"target_image":   req.TargetImage,
+			"target_version": req.TargetVersion,
+			"started_at":     now(),
+		}
 		mu.Unlock()
 
 		syncMode := r.URL.Query().Get("sync") == "1"
 		if syncMode {
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute))
 			defer func() { mu.Lock(); busy = false; mu.Unlock() }()
 			if err := execUpgrade(r.Context(), req.TargetImage, req.TargetVersion); err != nil {
+				mu.Lock()
+				lastStatus["state"] = "failed"
+				lastStatus["error"] = sanitizeErrorMessage(err.Error())
+				lastStatus["finished_at"] = now()
+				mu.Unlock()
 				jsonResponse(w, 500, M{"code": "UPGRADE_FAILED", "message": err.Error()})
 				return
 			}
+			mu.Lock()
+			lastStatus["state"] = "succeeded"
+			lastStatus["finished_at"] = now()
+			mu.Unlock()
 			jsonResponse(w, 200, M{"accepted": true, "completed": true, "target_image": req.TargetImage})
 			return
 		}
@@ -116,8 +157,17 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			if err := execUpgrade(ctx, req.TargetImage, req.TargetVersion); err != nil {
+				mu.Lock()
+				lastStatus["state"] = "failed"
+				lastStatus["error"] = sanitizeErrorMessage(err.Error())
+				lastStatus["finished_at"] = now()
+				mu.Unlock()
 				slog.Error("sbctl_updater_failed", "target", req.TargetVersion, "error", err.Error())
 			} else {
+				mu.Lock()
+				lastStatus["state"] = "succeeded"
+				lastStatus["finished_at"] = now()
+				mu.Unlock()
 				slog.Info("sbctl_updater_succeeded", "target", req.TargetVersion, "image", req.TargetImage)
 			}
 		}()
@@ -134,21 +184,29 @@ func absInt64(v int64) int64 {
 }
 
 func runComposeUpgradeWithRollback(ctx context.Context, cfg UpdaterDaemonConfig, targetImage, targetVersion string) error {
+	origInfo, err := os.Stat(cfg.EnvFile)
+	if err != nil {
+		return fmt.Errorf("stat env file: %w", err)
+	}
+	envMode := origInfo.Mode().Perm()
+	if envMode == 0 {
+		envMode = 0600
+	}
 	origEnv, err := os.ReadFile(cfg.EnvFile)
 	if err != nil {
 		return fmt.Errorf("read env file: %w", err)
 	}
 	backupEnv := cfg.EnvFile + ".bak." + time.Now().UTC().Format("20060102T150405Z")
-	if err := os.WriteFile(backupEnv, origEnv, 0600); err != nil {
+	if err := Attempt(func() { atomicWrite(backupEnv, origEnv, envMode) }); err != nil {
 		return fmt.Errorf("backup env file: %w", err)
 	}
 	nextEnv := updateEnvFileImage(string(origEnv), targetImage)
-	if err := os.WriteFile(cfg.EnvFile, []byte(nextEnv), 0600); err != nil {
+	if err := Attempt(func() { atomicWrite(cfg.EnvFile, []byte(nextEnv), envMode) }); err != nil {
 		return fmt.Errorf("write env file: %w", err)
 	}
-	compose := func(args ...string) error {
+	composeWith := func(runCtx context.Context, args ...string) error {
 		cmdArgs := append([]string{"compose", "-f", cfg.ComposeFile, "--env-file", cfg.EnvFile}, args...)
-		cmd := exec.CommandContext(ctx, "docker", cmdArgs...)
+		cmd := exec.CommandContext(runCtx, "docker", cmdArgs...)
 		if cfg.ProjectDir != "" {
 			cmd.Dir = cfg.ProjectDir
 		} else {
@@ -160,21 +218,32 @@ func runComposeUpgradeWithRollback(ctx context.Context, cfg UpdaterDaemonConfig,
 		}
 		return nil
 	}
-	rollback := func(cause error) error {
+	restoreEnvOnly := func(cause error) error {
+		slog.Warn("sbctl_updater_rollback_env_only", "target", targetVersion, "cause", cause.Error())
+		if rbErr := Attempt(func() { atomicWrite(cfg.EnvFile, origEnv, envMode) }); rbErr != nil {
+			return fmt.Errorf("upgrade pull failed (%w) and failed to restore .env (%v)", cause, rbErr)
+		}
+		return fmt.Errorf("upgrade failed before container swap (env restored): %w", cause)
+	}
+	rollbackContainers := func(cause error) error {
 		slog.Warn("sbctl_updater_rollback", "target", targetVersion, "cause", cause.Error())
-		_ = os.WriteFile(cfg.EnvFile, origEnv, 0600)
-		_ = compose("down")
-		_ = compose("up", "-d")
+		// Always use a fresh context for rollback so an expired/cancelled upgrade ctx never aborts recovery.
+		rbCtx, rbCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer rbCancel()
+		if rbErr := Attempt(func() { atomicWrite(cfg.EnvFile, origEnv, envMode) }); rbErr != nil {
+			return fmt.Errorf("upgrade failed (%w) and rollback env restore failed (%v)", cause, rbErr)
+		}
+		if rbErr := composeWith(rbCtx, "up", "-d", "--no-deps", "--force-recreate", "api", "subscriptions"); rbErr != nil {
+			return fmt.Errorf("upgrade failed (%w) and container rollback failed (%v)", cause, rbErr)
+		}
 		return fmt.Errorf("upgrade failed and rolled back: %w", cause)
 	}
-	if err := compose("pull"); err != nil {
-		return rollback(err)
+	if err := composeWith(ctx, "pull", "api", "subscriptions"); err != nil {
+		return restoreEnvOnly(err)
 	}
-	if err := compose("down"); err != nil {
-		return rollback(err)
-	}
-	if err := compose("up", "-d"); err != nil {
-		return rollback(err)
+	// Recreate only api & subscriptions without tearing down the whole project (prevents self-termination).
+	if err := composeWith(ctx, "up", "-d", "--no-deps", "api", "subscriptions"); err != nil {
+		return rollbackContainers(err)
 	}
 	if cfg.ReadyURL != "" {
 		client := &http.Client{Timeout: 4 * time.Second}
@@ -182,7 +251,7 @@ func runComposeUpgradeWithRollback(ctx context.Context, cfg UpdaterDaemonConfig,
 		ready := false
 		for time.Now().Before(deadline) {
 			if ctx.Err() != nil {
-				return rollback(ctx.Err())
+				return rollbackContainers(ctx.Err())
 			}
 			resp, reqErr := client.Get(cfg.ReadyURL)
 			if reqErr == nil {
@@ -196,7 +265,7 @@ func runComposeUpgradeWithRollback(ctx context.Context, cfg UpdaterDaemonConfig,
 			time.Sleep(2 * time.Second)
 		}
 		if !ready {
-			return rollback(fmt.Errorf("controller readyz did not return 200 within 45s"))
+			return rollbackContainers(fmt.Errorf("controller readyz did not return 200 within 45s"))
 		}
 	}
 	return nil

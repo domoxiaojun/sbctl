@@ -215,6 +215,59 @@ func trafficDates(q url.Values) (time.Time, time.Time) {
 	return start, finish.AddDate(0, 0, 1)
 }
 
+func parseNodeFilter(q url.Values) []string {
+	raw := strings.TrimSpace(q.Get("nodes"))
+	if raw == "" {
+		raw = strings.TrimSpace(q.Get("node"))
+	}
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	seen := make(map[string]bool, len(parts))
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		id := strings.TrimSpace(part)
+		if id == "" || seen[id] {
+			continue
+		}
+		validIdentity(id)
+		seen[id] = true
+		out = append(out, id)
+		if len(out) > 200 {
+			fail("INVALID_REQUEST", "一次最多选择 200 个节点", 422)
+		}
+	}
+	return out
+}
+
+func nodeIDSet(ids []string) map[string]bool {
+	if len(ids) == 0 {
+		return nil
+	}
+	set := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set
+}
+
+func nodeSQLIn(col string, ids []string) (string, []any) {
+	if len(ids) == 0 {
+		return "", nil
+	}
+	if len(ids) == 1 {
+		return col + "=?", []any{ids[0]}
+	}
+	placeholders := make([]string, len(ids))
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		placeholders[i] = "?"
+		args[i] = id
+	}
+	return col + " IN (" + strings.Join(placeholders, ",") + ")", args
+}
+
 func (v Views) TrafficReport(q url.Values) M {
 	start, end := trafficDates(q)
 	scope := q.Get("scope")
@@ -254,14 +307,20 @@ func (v Views) TrafficReport(q url.Values) M {
 		daily[day.Format(time.DateOnly)] = M{"known": 0, "partial": false, "upload_bytes": "0", "download_bytes": "0"}
 	}
 	telemetry := v.Telemetry()
-	nodes := v.nodesWhere(telemetry, q.Get("node"))
-	archives := archivedReportCatalogues(v.Settings.TrafficDB, q.Get("node"), trendStart, trendEnd)
+	filterNodes := parseNodeFilter(q)
+	filterSet := nodeIDSet(filterNodes)
+	singleNode := ""
+	if len(filterNodes) == 1 {
+		singleNode = filterNodes[0]
+	}
+	nodes := v.nodesWhere(telemetry, singleNode)
+	archives := archivedReportCatalogues(v.Settings.TrafficDB, singleNode, trendStart, trendEnd)
 	catalogues := map[string]reportCatalogue{}
 	result := []M{}
 	periods := []M{}
 	for _, node := range nodes {
 		id := str(node["id"])
-		if q.Get("node") != "" && id != q.Get("node") {
+		if len(filterSet) > 0 && !filterSet[id] {
 			continue
 		}
 		selectedNodes++

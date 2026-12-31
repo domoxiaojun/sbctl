@@ -80,9 +80,11 @@ func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.T
 			purgeCachedConnectionGroups(t.Path, purgeCutoff)
 		}
 	}
-	hourCutoff := at.UTC().AddDate(0, 0, -hourlyRetentionDays).Format(hourKey)
+	hourCutoff := at.In(trafficZone).AddDate(0, 0, -hourlyRetentionDays).Format(hourKey)
+	revCutoff := at.UTC().AddDate(0, 0, -days-1).Format(time.DateOnly)
 	transaction(t.Path, true, func(d *DB) {
 		d.Exec("DELETE FROM history_hours WHERE hour<?", hourCutoff)
+		d.Exec("DELETE FROM connection_day_revisions WHERE day<?", revCutoff)
 		managedCutoff := at.In(trafficZone).AddDate(0, 0, -managedUsageDays+1).Format(time.DateOnly)
 		d.Exec("DELETE FROM managed_usage_days WHERE day<?", managedCutoff)
 		d.Exec("DELETE FROM managed_usage_spans WHERE day_from<?", managedCutoff)
@@ -91,7 +93,7 @@ func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.T
 	if t.Export != "" {
 		historyRoot := filepath.Join(filepath.Dir(t.Export), "history")
 		if dirs, err := os.ReadDir(historyRoot); err == nil {
-			dayCutoff := at.UTC().AddDate(0, 0, -hourlyRetentionDays).Format(time.DateOnly)
+			dayCutoff := at.In(trafficZone).AddDate(0, 0, -hourlyRetentionDays).Format(time.DateOnly)
 			for _, dir := range dirs {
 				if dir.IsDir() {
 					_ = Attempt(func() { pruneHourlyExports(filepath.Join(historyRoot, dir.Name()), dayCutoff) })

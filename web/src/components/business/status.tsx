@@ -34,7 +34,7 @@ export function DataFreshness({ quality, compact = false }: { quality: Quality; 
     <div className="flex flex-wrap items-center gap-2 text-xs">
       <span className={cn('inline-flex items-center gap-1.5', quality.freshness === 'current' ? 'text-muted-foreground' : 'text-warning')}>
         <IconPulse size={13} />
-        {quality.freshness === 'current' ? '数据当前' : quality.freshness === 'stale' ? '采样已过期' : '新鲜度未知'}
+        {quality.freshness === 'current' ? '实时' : quality.freshness === 'stale' ? '更新超时' : '暂无数据'}
       </span>
       {quality.integrity_state !== 'ok' && <span className="text-destructive">计数异常</span>}
       {quality.has_historical_gap && (

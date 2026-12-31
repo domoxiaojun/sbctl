@@ -4,13 +4,39 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"math"
+	"math/big"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+var portalQRCache = struct {
+	sync.Mutex
+	items map[string][]byte
+}{items: map[string][]byte{}}
+
+func safePortalOrigin(r *http.Request, trustedProxies []string) string {
+	if configured := strings.TrimRight(strings.TrimSpace(env("SBCTL_PUBLIC_BASE_URL", "")), "/"); configured != "" {
+		if u, err := url.Parse(configured); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" {
+			return u.Scheme + "://" + u.Host
+		}
+	}
+	pubSettings := &Settings{TrustedProxies: trustedProxies}
+	scheme := "http"
+	if isHTTPSRequest(r, pubSettings) {
+		scheme = "https"
+	}
+	host := strings.TrimSpace(r.Host)
+	if host == "" || strings.ContainsAny(host, "/\\ \t\r\n@'\"<>") || len(host) > 255 {
+		return ""
+	}
+	return scheme + "://" + host
+}
 
 func (p PublicStore) ReadPortalInfo(t string) (M, []M) {
 	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) {
@@ -30,13 +56,37 @@ func (p PublicStore) ReadPortalInfo(t string) (M, []M) {
 	return meta, entries
 }
 
-func parsePortalUsage(userinfo string) (upload, download, total, expire int64) {
+func parsePortalUsageBig(userinfo string) (upload, download, total *big.Int, expire int64) {
 	up, down, tot, exp := parseSubscriptionUserinfo(userinfo)
-	upload, _ = strconv.ParseInt(up, 10, 64)
-	download, _ = strconv.ParseInt(down, 10, 64)
-	total, _ = strconv.ParseInt(tot, 10, 64)
+	parseBig := func(s string) *big.Int {
+		v := new(big.Int)
+		if _, ok := v.SetString(strings.TrimSpace(s), 10); !ok || v.Sign() < 0 {
+			return big.NewInt(0)
+		}
+		return v
+	}
+	upload = parseBig(up)
+	download = parseBig(down)
+	total = parseBig(tot)
 	expire, _ = strconv.ParseInt(exp, 10, 64)
 	return
+}
+
+func formatHumanBytesBig(n *big.Int) string {
+	if n == nil || n.Sign() <= 0 {
+		return "0 B"
+	}
+	if n.IsInt64() {
+		return formatHumanBytes(n.Int64())
+	}
+	units := []string{"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"}
+	f, _ := new(big.Float).SetInt(n).Float64()
+	i := 0
+	for f >= 1024 && i < len(units)-1 {
+		f /= 1024
+		i++
+	}
+	return fmt.Sprintf("%.2f %s", f, units[i])
 }
 
 func formatHumanBytes(n int64) string {
@@ -56,19 +106,24 @@ func formatHumanBytes(n int64) string {
 	return fmt.Sprintf("%.2f %s", v, units[i])
 }
 
-func renderSubscriptionPortalHTML(r *http.Request, tok string, meta M, entries []M) []byte {
+func renderSubscriptionPortalHTML(r *http.Request, tok string, meta M, entries []M, trustedProxies ...string) []byte {
 	portal := mapping(meta["portal"])
 	displayName := str(portal["name"])
 	if displayName == "" {
 		displayName = "订阅用户"
 	}
 	resetDay := integer(portal["reset_day"])
-	upload, download, total, expire := parsePortalUsage(str(meta["userinfo"]))
-	used := upload + download
-	hasQuota := total > 0
+	pendingNodes := integer(portal["pending_nodes"])
+	upload, download, total, expire := parsePortalUsageBig(str(meta["userinfo"]))
+	used := new(big.Int).Add(upload, download)
+	hasQuota := total.Sign() > 0
 	pct := 0.0
 	if hasQuota {
-		pct = float64(used) * 100 / float64(total)
+		uF, _ := new(big.Float).SetInt(used).Float64()
+		tF, _ := new(big.Float).SetInt(total).Float64()
+		if tF > 0 {
+			pct = uF * 100 / tF
+		}
 		if pct > 100 {
 			pct = 100
 		}
@@ -79,10 +134,11 @@ func renderSubscriptionPortalHTML(r *http.Request, tok string, meta M, entries [
 	if expire > 0 {
 		t := time.Unix(expire, 0).UTC()
 		expireText = t.Format("2006-01-02")
-		daysLeft := int(time.Until(t).Hours() / 24)
-		if daysLeft < 0 {
+		rem := time.Until(t)
+		if rem <= 0 {
 			expireSub = "已到期"
 		} else {
+			daysLeft := int(math.Ceil(rem.Hours() / 24))
 			expireSub = fmt.Sprintf("剩余约 %d 天", daysLeft)
 		}
 	}
@@ -125,30 +181,23 @@ func renderSubscriptionPortalHTML(r *http.Request, tok string, meta M, entries [
 	}
 	slices.Sort(protos)
 
-	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "http"
-	}
-	host := r.Host
 	basePath := "/s/" + tok
-	origin := ""
-	if host != "" {
-		origin = scheme + "://" + host
-	}
+	origin := safePortalOrigin(r, trustedProxies)
 
 	portalJSON, _ := json.Marshal(M{
-		"name":     displayName,
-		"origin":   origin,
-		"basePath": basePath,
-		"regions":  regions,
-		"protos":   protos,
-		"nodes":    safeNodes,
+		"name":         displayName,
+		"origin":       origin,
+		"basePath":     basePath,
+		"regions":      regions,
+		"protos":       protos,
+		"nodes":        safeNodes,
+		"pendingNodes": pendingNodes,
 	})
 	safeJSON := strings.ReplaceAll(string(portalJSON), "</", `<\/`)
 
-	quotaLine := formatHumanBytes(used) + " / 不限流量"
+	quotaLine := formatHumanBytesBig(used) + " / 不限流量"
 	if hasQuota {
-		quotaLine = fmt.Sprintf("%s / %s (%.1f%%)", formatHumanBytes(used), formatHumanBytes(total), pct)
+		quotaLine = fmt.Sprintf("%s / %s (%.1f%%)", formatHumanBytesBig(used), formatHumanBytesBig(total), pct)
 	}
 
 	barColor := "#4f46e5"
@@ -174,6 +223,8 @@ body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.6 -apple-system,B
 .head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;margin-bottom:20px}
 .head h1{margin:0;font-size:22px;font-weight:700;letter-spacing:-.02em}
 .badge{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--ok-bg);color:var(--ok)}
+.sync-banner{margin-bottom:16px;padding:12px 16px;border-radius:12px;border:1px solid #f59e0b66;background:#fef3c7;color:#92400e;font-size:13px;display:flex;align-items:center;gap:8px}
+@media(prefers-color-scheme:dark){.sync-banner{background:#451a0380;color:#fcd34d;border-color:#f59e0b55}}
 .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));margin-bottom:16px}
 .card{background:var(--card);border:1px solid var(--border);border-radius:14px;padding:18px 20px}
 .card h2{margin:0 0 12px;font-size:15px;font-weight:650}
@@ -219,6 +270,8 @@ footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
       </select>
     </div>
   </div>
+
+  <div class="sync-banner" id="sync-banner" style="display:none"></div>
 
   <div class="grid">
     <div class="card">
@@ -271,6 +324,7 @@ const I18N = {
   'zh-CN': {
     portal_sub: '个人只读订阅门户 · 请勿将本页链接分享给他人',
     badge: n => '● 订阅生效中 · ' + n + ' 个节点',
+    sync_pending: n => '⏳ 正在向 ' + n + ' 台节点热同步最新凭据，如刚调整授权请稍候 10–30 秒后刷新订阅。',
     quota_label: '已用流量 / 配额', up: '上传', down: '下载', expiry_label: '账号有效期',
     quick_import: '快速导入客户端（纯节点列表）',
     quick_import_desc: '本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。',
@@ -289,6 +343,7 @@ const I18N = {
   'zh-TW': {
     portal_sub: '個人唯讀訂閱入口 · 請勿將本頁連結分享給他人',
     badge: n => '● 訂閱生效中 · ' + n + ' 個節點',
+    sync_pending: n => '⏳ 正在向 ' + n + ' 台節點熱同步最新憑據，如剛調整授權請稍候 10–30 秒後重新整理訂閱。',
     quota_label: '已用流量 / 配額', up: '上傳', down: '下載', expiry_label: '帳號有效期',
     quick_import: '快速匯入用戶端（純節點列表）',
     quick_import_desc: '本訂閱僅提供純淨節點列表（Nodelist），分流規則由用戶端自行維護。',
@@ -307,6 +362,7 @@ const I18N = {
   'en-US': {
     portal_sub: 'Personal read-only subscription portal · Do not share this link',
     badge: n => '● Active · ' + n + ' nodes',
+    sync_pending: n => '⏳ Syncing latest credentials to ' + n + ' node(s). If your access was just updated, please refresh your subscription in 10–30 seconds.',
     quota_label: 'Traffic Used / Quota', up: 'Upload', down: 'Download', expiry_label: 'Expiration',
     quick_import: 'Quick Client Import (Nodelist)',
     quick_import_desc: 'This subscription delivers clean proxy nodes only; routing rules are managed by your client.',
@@ -354,6 +410,16 @@ function applyStaticI18n() {
   });
   const b = document.getElementById('portal-badge');
   if (b) b.textContent = dict.badge((DATA.nodes || []).length);
+  const sb = document.getElementById('sync-banner');
+  if (sb) {
+    const p = Number(DATA.pendingNodes || 0);
+    if (p > 0) {
+      sb.textContent = dict.sync_pending(p);
+      sb.style.display = 'flex';
+    } else {
+      sb.style.display = 'none';
+    }
+  }
   const nh = document.getElementById('nodes-heading');
   if (nh) nh.textContent = dict.nodes_heading((DATA.nodes || []).length);
 }
@@ -515,8 +581,8 @@ render();
 		html.EscapeString(quotaLine),
 		pct,
 		barColor,
-		html.EscapeString(formatHumanBytes(upload)),
-		html.EscapeString(formatHumanBytes(download)),
+		html.EscapeString(formatHumanBytesBig(upload)),
+		html.EscapeString(formatHumanBytesBig(download)),
 		html.EscapeString(expireText),
 		html.EscapeString(expireSub),
 		html.EscapeString(resetText),
@@ -526,16 +592,12 @@ render();
 	return []byte(htmlDoc)
 }
 
-func renderPortalQRSVG(r *http.Request, tok string, store PublicStore) []byte {
+func renderPortalQRSVG(r *http.Request, tok string, store PublicStore, trustedProxies ...string) []byte {
 	// Verify token exists & is not revoked.
 	_, _ = store.ReadPortalInfo(tok)
-	scheme := "https"
-	if r.TLS == nil && !strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
-		scheme = "http"
-	}
-	host := r.Host
-	if host == "" {
-		host = "localhost"
+	origin := safePortalOrigin(r, trustedProxies)
+	if origin == "" {
+		origin = "http://localhost"
 	}
 	fmtParam := strings.TrimSpace(r.URL.Query().Get("format"))
 	pathSuffix := ""
@@ -549,13 +611,27 @@ func renderPortalQRSVG(r *http.Request, tok string, store PublicStore) []byte {
 	}
 	q := url.Values{}
 	for _, k := range []string{"region", "protocol", "stack"} {
-		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" {
+		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" && len(v) <= 128 {
 			q.Set(k, v)
 		}
 	}
-	target := scheme + "://" + host + "/s/" + tok + pathSuffix
+	target := origin + "/s/" + tok + pathSuffix
 	if encoded := q.Encode(); encoded != "" {
 		target += "?" + encoded
 	}
-	return []byte(renderQRCodeSVG(target))
+	cacheKey := hash([]byte(target))
+	portalQRCache.Lock()
+	if cached, ok := portalQRCache.items[cacheKey]; ok {
+		portalQRCache.Unlock()
+		return cached
+	}
+	portalQRCache.Unlock()
+	svg := []byte(renderQRCodeSVG(target))
+	portalQRCache.Lock()
+	if len(portalQRCache.items) >= 256 {
+		portalQRCache.items = map[string][]byte{}
+	}
+	portalQRCache.items[cacheKey] = svg
+	portalQRCache.Unlock()
+	return svg
 }

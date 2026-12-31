@@ -119,26 +119,28 @@ func reconcileUserOnlineIPLimits(c *Control) {
 			}
 			act := normalizeIPLimitAction(str(r["ip_limit_action"]))
 			desc := fmt.Sprintf("用户 %s 当前同时在线 %d 个不同来源 IP（上限 %d）：%s", name, len(ips), limit, strings.Join(ips, ", "))
-			severity := "warning"
+			severity := "medium"
 			if act == "disable" {
 				severity = "high"
 			}
-			alert(d, key, fmt.Sprintf("用户 %s 并发在线 IP 超限", name), desc, severity, "")
+			alert(d, key, fmt.Sprintf("用户 %s 并发在线 IP 超限", name), desc, severity, nil)
 			breaches = append(breaches, breach{uid: uid, name: name, revision: integer(r["revision"]), limit: limit, action: act, ips: ips})
 		}
 	})
 	for _, b := range breaches {
 		if b.action == "disable" {
 			rev := b.revision
-			_ = Attempt(func() {
-				c.DisableUser("system-ip-limit", "ip-limit-"+b.uid+"-"+now()[:13], b.uid, DisableUser{
+			disableErr := Attempt(func() {
+				c.DisableUser("system-ip-limit", fmt.Sprintf("ip-limit-%s-r%d-%s", b.uid, rev, now()[:13]), b.uid, DisableUser{
 					Revision: &rev,
 					Reason:   fmt.Sprintf("并发在线 IP 达到 %d（上限 %d），自动停用", len(b.ips), b.limit),
 				})
 			})
-			plain := fmt.Sprintf("用户 %s 并发在线 IP 达到 %d（上限 %d），已自动停用并吊销订阅", b.name, len(b.ips), b.limit)
-			htmlMsg := fmt.Sprintf("• 用户：<b>%s</b>\n• 在线 IP：%d / 上限 %d (<code>%s</code>)\n• 处置：已自动停用并吊销", html.EscapeString(b.name), len(b.ips), b.limit, html.EscapeString(strings.Join(b.ips, ", ")))
-			c.notifyOpsEventAsync("alerts", "🚨 用户并发 IP 超限已自动停用", htmlMsg, plain)
+			if disableErr == nil {
+				plain := fmt.Sprintf("用户 %s 并发在线 IP 达到 %d（上限 %d），已自动停用并吊销订阅", b.name, len(b.ips), b.limit)
+				htmlMsg := fmt.Sprintf("• 用户：<b>%s</b>\n• 在线 IP：%d / 上限 %d (<code>%s</code>)\n• 处置：已自动停用并吊销", html.EscapeString(b.name), len(b.ips), b.limit, html.EscapeString(strings.Join(b.ips, ", ")))
+				c.notifyOpsEventAsync("alerts", "🚨 用户并发 IP 超限已自动停用", htmlMsg, plain)
+			}
 		}
 	}
 }

@@ -14,10 +14,7 @@ import (
 // and the names they may refer to. Its hash changes only with those sections,
 // so user authorization does not invalidate an open editor.
 func configView(nodeID string, config M) M {
-	sections := M{}
-	for _, name := range configSections {
-		sections[name] = mapping(config[name])
-	}
+	sections := configSectionsMap(config)
 	outbounds := []M{}
 	for _, raw := range array(config["outbounds"]) {
 		o := mapping(raw)
@@ -41,10 +38,12 @@ func planConfig(config, template M, c ConfigChange) (M, M) {
 		fail("CONFIG_CHANGED", "配置已变化，请重新读取后操作", 409)
 	}
 	for _, document := range []M{config, template} {
-		if len(c.Content) == 0 {
+		if configSectionEmpty(c.Content) {
 			delete(document, c.Section)
 		} else {
-			document[c.Section] = object(canonical(c.Content))
+			var cloned any
+			decode(canonical(c.Content), &cloned)
+			document[c.Section] = cloned
 		}
 	}
 	return config, template

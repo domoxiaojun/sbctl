@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test'
 test('导航只展示工作区；详情面包屑可识别节点并返回列表', async ({ page }) => {
   await page.goto('/nodes/sg-01')
   const nav = page.getByRole('navigation', { name: '主导航' })
-  await expect(nav.getByRole('link')).toHaveText(['总览', '节点', '用户', '流量', '告警', '记录', '系统', '组件'])
+  await expect(nav.getByRole('link')).toHaveText(['总览', '节点', '用户', '流量', '告警', '记录', '系统'])
   const crumb = page.getByRole('navigation', { name: '当前位置' })
   const current = crumb.locator('[aria-current=page]')
   await expect(current).toHaveText(/新加坡/)

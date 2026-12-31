@@ -50,14 +50,3 @@ export function normalizeEndpointGrants(items: EndpointGrant[]): EndpointGrant[]
 export function grantableNodeEndpoints(node: Node): Schema['NodeManagedEndpoint'][] {
   return (node.managed_endpoints ?? []).filter(ep => !ep.retiring)
 }
-
-export function unmanagedProxyInboundsCount(node: Node): number {
-  const managedTags = new Set((node.managed_endpoints ?? []).map(ep => ep.tag))
-  const managedIds = new Set((node.managed_endpoints ?? []).map(ep => ep.inbound_id))
-  return node.inbounds.filter(i =>
-    i.active &&
-    i.protocol !== 'direct' &&
-    !(i.inbound_id && managedIds.has(i.inbound_id)) &&
-    !managedTags.has(i.tag),
-  ).length
-}

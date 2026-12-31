@@ -39,7 +39,7 @@ function MinuteGraph({ report }: { report: Schema['LiveMinuteReport'] }) {
       onChange={keys => setShowTable(Array.isArray(keys) ? keys.includes('coverage') : keys === 'coverage')}
       items={[{
         key: 'coverage',
-        label: '查看每分钟采样覆盖',
+        label: '查看每分钟在线节点',
         children: <div className="max-h-64 overflow-auto">
           <table className="w-full text-left text-xs">
             <thead><tr><th>分钟（UTC+8）</th><th>连接采样节点</th><th>有效速率节点</th><th>速率 / 全部样本</th><th>平均上传 / 下载</th></tr></thead>
@@ -66,7 +66,7 @@ export function TrafficMinutes({ node, search, update }: Props) {
   const earliest = paging?.oldest ?? now - 7 * 86_400_000
   return <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="分钟回看">
     <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
-      <div><h2>分钟回看</h2><p className="mt-1 text-xs text-muted-foreground">速率、活跃连接与采样覆盖。未测到的时段留空。</p></div>
+      <div><h2>分钟回看</h2><p className="mt-1 text-xs text-muted-foreground">查看每分钟速率、活跃连接与在线节点。</p></div>
       <div role="group" aria-label="回看范围" className="flex gap-1 rounded-md border p-0.5">
         {ranges.map(r => <Button className="min-h-10" size="sm" variant={r === range ? 'secondary' : 'ghost'} aria-pressed={range === r} key={r}
           onClick={() => update({ minute_range: r })}>{r / 60} 小时</Button>)}

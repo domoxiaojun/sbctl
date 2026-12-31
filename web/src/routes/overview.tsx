@@ -62,9 +62,7 @@ export default function Overview() {
   const latestRate = data && (data.rate_node_count ?? 0) > 0 ? data.download_bps + data.upload_bps : null
   const latestAsOf = data?.as_of ?? ''
   if (latestRate !== null && latestAsOf && latestAsOf !== rateTrack.asOf) {
-    const nextSamples = rateTrack.samples.length === 0
-      ? [latestRate * 0.92, latestRate * 0.96, latestRate * 0.94, latestRate]
-      : [...rateTrack.samples.slice(-15), latestRate]
+    const nextSamples = [...rateTrack.samples.slice(-15), latestRate]
     setRateTrack({ asOf: latestAsOf, samples: nextSamples })
   }
   const rateHistory = rateTrack.samples
@@ -168,7 +166,7 @@ export default function Overview() {
           <section className="atlas-status" aria-labelledby="atlas-health">
             <h2 id="atlas-health">{m.overview.networkHealth}</h2>
             {data.node_count > 0 ? <div className="atlas-health-summary">
-              <span className="atlas-health-figure"><strong>{data.online_count}</strong><small>/{data.node_count}</small></span>{m.overview.normalSuffix}
+              <span className="atlas-health-figure"><strong>{data.online_count}</strong><small>/{data.node_count}</small></span> {m.overview.normalSuffix}
             </div> : <p>{m.overview.noNodes}</p>}
             {data.node_count > 0 && <div className="atlas-health-line" aria-hidden="true">
               {[data.online_count, data.degraded_count, data.offline_count].map((count, status) =>
@@ -203,9 +201,9 @@ export default function Overview() {
                     <span className="min-w-0">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none ${alert.severity === 'high' ? 'bg-destructive/12 atlas-severity-high' : alert.severity === 'medium' ? 'bg-warning/12 atlas-severity-medium' : 'bg-muted atlas-dim'}`}>{alert.severity === 'high' ? m.overview.severityHigh : alert.severity === 'medium' ? m.overview.severityMedium : m.overview.severityLow}</span>
-                        <span className="min-w-0 break-words font-medium">{alert.title}</span>
+                        <span className="min-w-0 break-words font-medium" data-no-i18n="">{alert.title}</span>
                       </span>
-                      <span className="mt-0.5 line-clamp-1 text-xs atlas-dim">{alert.description}</span>
+                      <span className="mt-0.5 line-clamp-1 text-xs atlas-dim" data-no-i18n="">{alert.description}</span>
                     </span>
                     <IconArrowRight size={13} className="shrink-0 atlas-dim group-hover:text-primary" />
                   </>
@@ -240,8 +238,8 @@ export default function Overview() {
                 <ul className="space-y-0.5">
                   {partialData.items.filter(operation => operation.state === 'partial').slice(0, 2).map(operation => <li key={operation.id}>
                     <Link to="/operations/$operationId" params={{ operationId: operation.id }} search={partialSearch} className={attentionLink}>
-                      <span className="min-w-0 break-words font-medium">{operationNames[operation.kind]} · {operation.subject}
-                        <span className="mt-0.5 block text-xs font-normal atlas-dim">{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 个节点已验证` : '查看订阅状态和回执'}</span>
+                      <span className="min-w-0 break-words font-medium"><span>{operationNames[operation.kind]}</span> · <span data-no-i18n="">{operation.subject}</span>
+                        <span className="mt-0.5 block text-xs font-normal atlas-dim">{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 台已生效` : '查看订阅状态'}</span>
                       </span>
                       <IconArrowRight size={13} className="shrink-0 atlas-dim group-hover:text-primary" />
                     </Link>
@@ -264,7 +262,7 @@ export default function Overview() {
               {costs.data.totals_by_currency.map(t => (
                 <span key={t.currency} className="inline-flex items-center gap-1.5 text-muted-foreground">
                   <span className="status-dot" data-tone="ok" />
-                  <span>月均 <strong className="font-mono text-foreground">{t.monthly_total.toFixed(2)} {t.currency}</strong>（{t.node_count} 台）</span>
+                  <span>{`月均 ${t.monthly_total.toFixed(2)} ${t.currency}（${t.node_count} 台）`}</span>
                 </span>
               ))}
             </div>
@@ -274,10 +272,15 @@ export default function Overview() {
               <span className="font-medium text-foreground">30 天内待续费：</span>
               {costs.data.upcoming_renewals.map(item => {
                 const urgent = typeof item.days_until_renew === 'number' && item.days_until_renew <= 7 && !item.auto_renew
+                const remainLabel = typeof item.days_until_renew === 'number' && item.days_until_renew < 0
+                  ? `已超期 ${-item.days_until_renew} 天`
+                  : `剩 ${item.days_until_renew} 天`
                 return (
                   <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className={`inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-0.5 tabular-nums hover:underline ${urgent ? 'text-destructive' : 'text-warning'}`}>
                     <span className="status-dot" data-tone={urgent ? 'error' : 'warn'} />
-                    <span>{item.name} · {item.renew_at}（{typeof item.days_until_renew === 'number' && item.days_until_renew < 0 ? `已超期 ${-item.days_until_renew} 天` : `剩 ${item.days_until_renew} 天`}）</span>
+                    <span data-no-i18n="">{item.name}</span>
+                    <span>{`· ${item.renew_at}`}</span>
+                    <span>{`(${remainLabel})`}</span>
                   </Link>
                 )
               })}
@@ -287,13 +290,13 @@ export default function Overview() {
             {costs.data.nodes.slice(0, 6).map(item => (
               <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-xl bg-muted/35 px-4 py-3 text-xs hover:bg-muted/65 transition-colors">
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-foreground">{item.name}</div>
+                  <div className="truncate font-medium text-foreground" data-no-i18n="">{item.name}</div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                    已用 {item.used_gib.toFixed(2)} GiB{item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}
+                    {`已用 ${item.used_gib.toFixed(2)} GiB${item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}`}
                   </div>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
-                  {item.monthly_equivalent_cost > 0 && <div className="font-mono font-semibold text-foreground">{item.monthly_equivalent_cost.toFixed(2)} {item.currency}/月</div>}
+                  {item.monthly_equivalent_cost > 0 && <div className="font-mono font-semibold text-foreground">{`${item.monthly_equivalent_cost.toFixed(2)} ${item.currency}/月`}</div>}
                   {item.renew_at && <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{item.renew_at}</div>}
                 </div>
               </Link>
@@ -307,8 +310,8 @@ export default function Overview() {
         {data.operations.length ? <ol>{data.operations.map(operation => <li key={operation.id}>
           <Link to="/operations/$operationId" params={{ operationId: operation.id }} search={{}}>
             <time dateTime={operation.created_at}>{formatTime(operation.created_at)}</time>
-            <span className="atlas-event-what"><strong>{operationNames[operation.kind] ?? '操作'}</strong> · {operation.subject}</span>
-            <span>{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 个节点已验证` : '暂无节点回执'}</span>
+            <span className="atlas-event-what"><strong>{operationNames[operation.kind] ?? '操作'}</strong> · <span data-no-i18n="">{operation.subject}</span></span>
+            <span>{operation.targets.length ? `${operation.targets.filter(target => target.state === 'verified').length}/${operation.targets.length} 台已生效` : '暂无结果'}</span>
             <StatusBadge status={operation.state} />
             <IconArrowUpRight size={13} />
           </Link>

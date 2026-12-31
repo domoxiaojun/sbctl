@@ -132,17 +132,17 @@ func TestV29UserOnlineIPLimitAndDisable(t *testing.T) {
 func TestV29RemoteBackupWebDAVListAndPull(t *testing.T) {
 	t.Parallel()
 	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	c.Settings.BackupDir = filepath.Join(t.TempDir(), "backups")
 
-	// Build a valid tar.gz snapshot archive in memory
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	manifest := []byte(`{"snapshot":"sbctl-20261230T000000Z","created_at":"2026-12-30T00:00:00Z"}`)
-	_ = tw.WriteHeader(&tar.Header{Name: "sbctl-20261230T000000Z/manifest.json", Mode: 0600, Size: int64(len(manifest))})
-	_, _ = tw.Write(manifest)
-	_ = tw.Close()
-	_ = gz.Close()
-	archiveBytes := buf.Bytes()
+	// Create a real encrypted controller backup and pack it with the exact production archive builder.
+	origDir := controllerBackup(c.Settings, c.Settings.BackupDir, 5)
+	snapName := filepath.Base(origDir)
+	archiveBytes, _, _ := c.buildBackupArchiveBuffer(snapName)
+	if err := os.RemoveAll(origDir); err != nil {
+		t.Fatalf("failed to remove local backup before pull: %v", err)
+	}
+	fileName := snapName + ".tar.gz"
 
 	davSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -152,7 +152,7 @@ func TestV29RemoteBackupWebDAVListAndPull(t *testing.T) {
 			_, _ = w.Write([]byte(`<?xml version="1.0" encoding="utf-8"?>
 <D:multistatus xmlns:D="DAV:">
   <D:response>
-    <D:href>/backups/sbctl-20261230T000000Z.tar.gz</D:href>
+    <D:href>/backups/` + fileName + `</D:href>
     <D:propstat><D:prop>
       <D:getcontentlength>1234</D:getcontentlength>
       <D:getlastmodified>Tue, 30 Dec 2026 00:00:00 GMT</D:getlastmodified>
@@ -160,7 +160,7 @@ func TestV29RemoteBackupWebDAVListAndPull(t *testing.T) {
   </D:response>
 </D:multistatus>`))
 		case http.MethodGet:
-			if strings.HasSuffix(r.URL.Path, "sbctl-20261230T000000Z.tar.gz") {
+			if strings.HasSuffix(r.URL.Path, fileName) {
 				w.WriteHeader(200)
 				_, _ = w.Write(archiveBytes)
 				return
@@ -172,7 +172,6 @@ func TestV29RemoteBackupWebDAVListAndPull(t *testing.T) {
 	}))
 	defer davSrv.Close()
 	c.alertWebhookTransport = davSrv.Client().Transport
-	c.Settings.BackupDir = filepath.Join(t.TempDir(), "backups")
 
 	// Configure WebDAV remote backup pointing to httptest server
 	cfg := storedRemoteBackupConfig{
@@ -188,32 +187,30 @@ func TestV29RemoteBackupWebDAVListAndPull(t *testing.T) {
 
 	list := c.ListRemoteBackupSnapshots()
 	items, ok := list["items"].([]RemoteBackupSnapshotItem)
-	if !ok || len(items) != 1 || items[0].FileName != "sbctl-20261230T000000Z.tar.gz" {
+	if !ok || len(items) != 1 || items[0].FileName != fileName {
 		t.Fatalf("unexpected WebDAV snapshot list: %#v", list)
 	}
 
-	pulled := c.PullRemoteBackupSnapshot("adm_test", "pull-k1", RemoteBackupPullInput{
-		FileName: "sbctl-20261230T000000Z.tar.gz",
-		Verify:   false,
+	pulled := c.PullRemoteBackupSnapshot("adm_test", "pull-remote-backup-key-0001", RemoteBackupPullInput{
+		FileName: fileName,
+		Verify:   true,
 	})
-	if !boolean(pulled["pulled"]) || str(pulled["snapshot"]) != "sbctl-20261230T000000Z" {
+	if !boolean(pulled["pulled"]) || !boolean(pulled["verified"]) || str(pulled["snapshot"]) != snapName {
 		t.Fatalf("unexpected pull result: %#v", pulled)
 	}
-	if _, err := os.Stat(filepath.Join(c.Settings.BackupDir, "sbctl-20261230T000000Z", "manifest.json")); err != nil {
-		t.Fatalf("expected pulled manifest.json on disk: %v", err)
+	if _, err := os.Stat(filepath.Join(c.Settings.BackupDir, snapName, "manifest.enc")); err != nil {
+		t.Fatalf("expected pulled manifest.enc on disk: %v", err)
 	}
-}
-
-func TestV29DiscoveryExportRetiredWithoutTailscale(t *testing.T) {
-	t.Parallel()
-	out := filepath.Join(t.TempDir(), "discovery.json")
-	DiscoveryExport(out)
-	raw, err := os.ReadFile(out)
-	if err != nil {
-		t.Fatalf("DiscoveryExport failed: %v", err)
-	}
-	obj := object(raw)
-	if str(obj["state"]) != "retired" {
-		t.Fatalf("expected state=retired, got %#v", obj)
+	// Verify unused archive imports are kept clean by asserting rejection of bogus manifest.json archive.
+	var badBuf bytes.Buffer
+	gz := gzip.NewWriter(&badBuf)
+	tw := tar.NewWriter(gz)
+	fake := []byte(`{"snapshot":"fake"}`)
+	_ = tw.WriteHeader(&tar.Header{Name: "fake/manifest.json", Mode: 0600, Size: int64(len(fake))})
+	_, _ = tw.Write(fake)
+	_ = tw.Close()
+	_ = gz.Close()
+	if err := safeExtractTarGzToDir(badBuf.Bytes(), t.TempDir()); err == nil {
+		t.Fatalf("expected archive with manifest.json instead of manifest.enc to be rejected")
 	}
 }

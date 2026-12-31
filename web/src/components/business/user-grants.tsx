@@ -8,7 +8,6 @@ import type { Node, Schema, User } from '@/api/types'
 import {
   grantableNodeEndpoints,
   normalizeEndpointGrants,
-  unmanagedProxyInboundsCount,
   useAllNodesForGrants,
   type EndpointGrant,
 } from '@/lib/grants'
@@ -181,7 +180,6 @@ export function NodeEndpointPicker({
         <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
           {filteredNodes.map(node => {
             const grantable = grantableNodeEndpoints(node)
-            const unmanaged = unmanagedProxyInboundsCount(node)
             const isPaused = node.enabled === false
             const coveredByGroup = !isPaused && groupCoveredNodes.has(node.id)
             const directSet = directByNode.get(node.id) ?? new Set<string>()
@@ -250,9 +248,7 @@ export function NodeEndpointPicker({
                     <span>
                       {isPaused
                         ? '节点已暂停，恢复启用后方可授权。'
-                        : unmanaged > 0
-                          ? `暂无已加入订阅的协议（检测到 ${unmanaged} 个本地协议尚未托管）。`
-                          : '该节点暂无已加入订阅的可授权协议。'}
+                        : '该节点暂无可用代理协议入口。'}
                     </span>
                     {!isPaused && (
                       <Link
@@ -262,24 +258,9 @@ export function NodeEndpointPicker({
                         onClick={onNavigateAway}
                         className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
                       >
-                        去开启协议托管 <ArrowUpRight size={12} />
+                        查看节点协议 <ArrowUpRight size={12} />
                       </Link>
                     )}
-                  </div>
-                )}
-
-                {!isPaused && grantable.length > 0 && unmanaged > 0 && (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5 pl-6 text-[11px] text-muted-foreground">
-                    <span>另有 {unmanaged} 个本地协议尚未加入订阅</span>
-                    <Link
-                      to="/nodes/$nodeId"
-                      params={{ nodeId: node.id }}
-                      search={{ node_view: 'config' }}
-                      onClick={onNavigateAway}
-                      className="inline-flex items-center gap-0.5 text-primary hover:underline"
-                    >
-                      去节点开启 <ArrowUpRight size={11} />
-                    </Link>
                   </div>
                 )}
               </div>

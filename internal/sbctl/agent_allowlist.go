@@ -71,9 +71,9 @@ func (c *Control) invalidateAgentAllowlist() {
 	c.hub().invalidateAgentAllowlist()
 }
 
-func (c *Control) loadAgentAllowlistCache() agentAllowlistSnapshot {
+func (c *Control) loadAgentAllowlistCache() (agentAllowlistSnapshot, error) {
 	snap := agentAllowlistSnapshot{}
-	_ = Attempt(func() {
+	err := Attempt(func() {
 		transaction(c.Settings.ControlDB, false, func(d *DB) {
 			cfg := loadAgentAccessTx(d)
 			snap.autoAllowNodes = cfg.AutoAllowRegisteredNodes
@@ -92,7 +92,7 @@ func (c *Control) loadAgentAllowlistCache() agentAllowlistSnapshot {
 			}
 		})
 	})
-	return snap
+	return snap, err
 }
 
 func (c *Control) allowsAgentPeer(rawAddr string) bool {

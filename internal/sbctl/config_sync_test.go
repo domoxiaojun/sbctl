@@ -106,7 +106,10 @@ func syncFixture(t *testing.T) (*Control, *Worker, *configBridge, string) {
 	template := object(read(a.Settings.TemplateFile))
 	for _, raw := range array(template["inbounds"]) {
 		in := mapping(raw)
-		if in["type"] == "anytls" || in["type"] == "tuic" {
+		if in["type"] == "anytls" {
+			in["listen_port"] = 443
+			in["tls"] = M{"server_name": "example.test"}
+		} else if in["type"] == "tuic" {
 			in["listen_port"] = 443
 			in["tls"] = M{"server_name": "example.test", "alpn": []string{"h3"}}
 		}

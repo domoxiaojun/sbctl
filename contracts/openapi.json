@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.29.0",
+    "version": "0.30.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -377,6 +377,49 @@
               ]
             },
             "description": "默认仅未归档用户"
+          },
+          {
+            "in": "query",
+            "name": "group_id",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "description": "按授权节点组 ID 筛选"
+          },
+          {
+            "in": "query",
+            "name": "subscription_state",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "published",
+                "pending",
+                "revoked",
+                "revoke_pending"
+              ]
+            },
+            "description": "按订阅状态筛选"
+          },
+          {
+            "in": "query",
+            "name": "attention",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "expiring_7d",
+                "expired",
+                "quota_warning",
+                "quota_exceeded",
+                "ip_exceeded",
+                "unlimited",
+                "limited"
+              ]
+            },
+            "description": "按运营关注状态筛选"
           }
         ],
         "responses": {
@@ -1173,35 +1216,6 @@
         }
       }
     },
-    "/api/v1/node-discovery": {
-      "get": {
-        "operationId": "get__node_discovery",
-        "responses": {
-          "200": {
-            "description": "Successful response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NodeDiscovery"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Authentication required"
-          },
-          "403": {
-            "description": "Origin or CSRF rejected"
-          },
-          "409": {
-            "description": "State conflict"
-          },
-          "422": {
-            "description": "Invalid request"
-          }
-        }
-      }
-    },
     "/api/v1/node-onboarding": {
       "get": {
         "operationId": "get__node_onboarding",
@@ -1586,6 +1600,14 @@
               ]
             },
             "description": "趋势粒度，默认按日；按小时时日期区间最多 7 天，未选日期时返回最近两天；按月时未选日期返回最近 12 个月"
+          },
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ]
       }
@@ -2479,6 +2501,22 @@
               "type": "boolean"
             },
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
+          },
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2772,6 +2810,14 @@
               "type": "string"
             },
             "description": "按节点 ID 筛选实时速率与活跃连接"
+          },
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2863,6 +2909,14 @@
               "format": "date-time"
             },
             "description": "返回窗口的结束时间（不含），按 UTC 分钟对齐"
+          },
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4401,6 +4455,14 @@
               "type": "string"
             },
             "description": "按用户名或用户 ID 模糊搜索"
+          },
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4689,77 +4751,6 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
-          },
-          "409": {
-            "$ref": "#/components/responses/ConflictError"
-          },
-          "422": {
-            "$ref": "#/components/responses/UnprocessableContentError"
-          }
-        }
-      }
-    },
-    "/api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users": {
-      "post": {
-        "summary": "Upgrade Local Inbound Credentials to Managed Panel Users",
-        "operationId": "post__nodes__id__inbounds__inboundId__upgrade_users",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "inboundId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 16,
-              "maxLength": 128
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpgradeInboundUsersInput"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UpgradeInboundUsersResult"
-                }
-              }
-            }
-          },
-          "401": {
-            "$ref": "#/components/responses/UnauthorizedError"
-          },
-          "403": {
-            "$ref": "#/components/responses/ForbiddenError"
-          },
-          "404": {
-            "$ref": "#/components/responses/NotFoundError"
           },
           "409": {
             "$ref": "#/components/responses/ConflictError"
@@ -5284,7 +5275,20 @@
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/system/backup/remote": {
@@ -5334,7 +5338,20 @@
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/system/backup/remote/sync": {
@@ -5365,7 +5382,20 @@
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/settings/failover": {
@@ -5415,7 +5445,20 @@
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/nodes/{id}/failover/clear": {
@@ -5429,6 +5472,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -5812,7 +5866,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/settings/ip-geo/lookup": {
@@ -5918,7 +5985,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/settings/ip-geo/update": {
@@ -5976,7 +6056,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/settings/audit-policy": {
@@ -6060,7 +6153,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/traffic/connections/block": {
@@ -6118,7 +6224,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/tools/protocol-keygen": {
@@ -6250,7 +6369,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/protocol-templates/{id}": {
@@ -6366,6 +6498,17 @@
             "required": true,
             "schema": {
               "type": "integer"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -6615,7 +6758,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/routing/templates/{id}/delete": {
@@ -6628,6 +6784,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -6655,6 +6822,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -6706,7 +6884,20 @@
               }
             }
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/users/{id}/traffic": {
@@ -6753,6 +6944,30 @@
               "type": "boolean"
             },
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
+          },
+          {
+            "name": "nodes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -7126,7 +7341,20 @@
           "401": {
             "$ref": "#/components/responses/UnauthorizedError"
           }
-        }
+        },
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ]
       }
     },
     "/api/v1/routing/templates/{id}/history": {
@@ -7171,6 +7399,17 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -7231,6 +7470,602 @@
           }
         }
       }
+    },
+    "/api/v1/traffic/history/summary": {
+      "get": {
+        "summary": "Get Traffic History Purge Summary",
+        "operationId": "get__traffic__history__summary",
+        "parameters": [
+          {
+            "name": "node",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficHistorySummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/api/v1/traffic/history/purge": {
+      "post": {
+        "summary": "Purge Traffic History",
+        "operationId": "post__traffic__history__purge",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrafficHistoryPurgeInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficHistoryPurgeResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/api/v1/external-outbounds": {
+      "get": {
+        "operationId": "get__external_outbounds",
+        "summary": "列出全局外部节点/落地池",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post__external_outbounds",
+        "summary": "创建或批量导入外部节点/落地出站",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalOutboundCreateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundCreateResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-outbounds/parse": {
+      "post": {
+        "operationId": "post__external_outbounds_parse",
+        "summary": "解析 URI/Base64/Clash YAML/sing-box JSON 节点文本预览",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalOutboundParseInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundParseResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-outbounds/probe-all": {
+      "post": {
+        "operationId": "post__external_outbounds_probe_all",
+        "summary": "批量探测全局外部节点池可达性与延迟",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundListResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-outbounds/{id}": {
+      "patch": {
+        "operationId": "patch__external_outbounds_id",
+        "summary": "更新全局外部节点元数据或配置",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalOutboundUpdateInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "delete__external_outbounds_id",
+        "summary": "删除全局外部节点",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundDeleteResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-outbounds/{id}/probe": {
+      "post": {
+        "operationId": "post__external_outbounds_id_probe",
+        "summary": "探测单个外部节点可达性与延迟（支持 TCP/TLS/QUIC）",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundItem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/external-outbounds/{id}/push": {
+      "post": {
+        "operationId": "post__external_outbounds_id_push",
+        "summary": "将外部节点一键推送至指定受管节点的出站",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalOutboundPushInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalOutboundPushResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/users/batch-grants": {
+      "post": {
+        "summary": "Batch Update User Grants",
+        "operationId": "post__users__batch_grants",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchUserGrantsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchUserGrantsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFoundError"
+          },
+          "409": {
+            "$ref": "#/components/responses/ConflictError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -7265,7 +8100,8 @@
               "telemetry",
               "node_operation",
               "node_resource",
-              "node_renewal"
+              "node_renewal",
+              "user_ip_limit"
             ]
           },
           "id": {
@@ -8692,6 +9528,9 @@
             },
             "type": "array",
             "title": "Items"
+          },
+          "attention_counts": {
+            "$ref": "#/components/schemas/UserAttentionCounts"
           }
         },
         "additionalProperties": false,
@@ -9017,65 +9856,6 @@
         "required": [
           "saved",
           "version"
-        ],
-        "additionalProperties": false
-      },
-      "NodeDiscovery": {
-        "type": "object",
-        "properties": {
-          "available": {
-            "type": "boolean"
-          },
-          "sampled_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "hosts": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "name": {
-                  "type": "string"
-                },
-                "address": {
-                  "type": "string"
-                },
-                "online": {
-                  "type": "boolean"
-                },
-                "os": {
-                  "type": "string"
-                },
-                "node_id": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "name",
-                "address",
-                "online",
-                "os",
-                "node_id"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "message": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "available",
-          "sampled_at",
-          "hosts",
-          "message"
         ],
         "additionalProperties": false
       },
@@ -10141,21 +10921,6 @@
               ],
               "additionalProperties": false
             }
-          },
-          "local_entries": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProtocolLocalEntry"
-            }
-          },
-          "upgrade_capability": {
-            "type": "string",
-            "enum": [
-              "ready_to_promote",
-              "auto_join_and_promote",
-              "needs_multiuser_config",
-              "none"
-            ]
           }
         },
         "required": [
@@ -10306,8 +11071,16 @@
             ]
           },
           "content": {
-            "type": "object",
-            "additionalProperties": true
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": true
+              },
+              {
+                "type": "array",
+                "items": {}
+              }
+            ]
           }
         },
         "required": [
@@ -10349,8 +11122,16 @@
                 "additionalProperties": true
               },
               "endpoints": {
-                "type": "object",
-                "additionalProperties": true
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "array",
+                    "items": {}
+                  }
+                ]
               },
               "certificate": {
                 "type": "object",
@@ -11683,6 +12464,12 @@
             "items": {
               "$ref": "#/components/schemas/FinishedLiveMinuteV2"
             }
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "host_metrics": {
+            "$ref": "#/components/schemas/HostMetricsSample"
           }
         },
         "additionalProperties": true
@@ -15015,228 +15802,6 @@
         ],
         "additionalProperties": false
       },
-      "ProtocolLocalEntry": {
-        "type": "object",
-        "properties": {
-          "index": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "named",
-              "unnamed",
-              "single_password"
-            ]
-          },
-          "has_password": {
-            "type": "boolean"
-          },
-          "has_uuid": {
-            "type": "boolean"
-          },
-          "bytes_24h": {
-            "type": "string",
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "bytes_7d": {
-            "type": "string",
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "last_seen_at": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "activity_state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "idle",
-              "unknown"
-            ]
-          }
-        },
-        "required": [
-          "index",
-          "name",
-          "kind",
-          "has_password",
-          "has_uuid"
-        ],
-        "additionalProperties": false
-      },
-      "UpgradeInboundUserItem": {
-        "type": "object",
-        "properties": {
-          "local_name": {
-            "type": "string",
-            "maxLength": 80
-          },
-          "action": {
-            "type": "string",
-            "enum": [
-              "create_user",
-              "attach_user"
-            ]
-          },
-          "display_name": {
-            "type": "string",
-            "maxLength": 40
-          },
-          "note": {
-            "type": "string",
-            "maxLength": 160
-          },
-          "group_ids": {
-            "type": "array",
-            "maxItems": 100,
-            "items": {
-              "type": "string",
-              "pattern": "^[a-z][a-z0-9_-]{2,79}$"
-            }
-          },
-          "expires_at": {
-            "anyOf": [
-              {
-                "type": "string",
-                "format": "date-time"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "quota_limit_bytes": {
-            "type": "string",
-            "pattern": "^(0|[1-9][0-9]*)$"
-          },
-          "quota_reset_day": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 31
-          },
-          "target_user_id": {
-            "type": "string",
-            "pattern": "^[a-z][a-z0-9_-]{2,79}$"
-          }
-        },
-        "required": [
-          "action"
-        ],
-        "additionalProperties": false
-      },
-      "UpgradeInboundUsersInput": {
-        "type": "object",
-        "properties": {
-          "items": {
-            "type": "array",
-            "minItems": 1,
-            "maxItems": 50,
-            "items": {
-              "$ref": "#/components/schemas/UpgradeInboundUserItem"
-            }
-          },
-          "reason": {
-            "type": "string",
-            "maxLength": 160
-          }
-        },
-        "required": [
-          "items"
-        ],
-        "additionalProperties": false
-      },
-      "UpgradeInboundCreatedUser": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "display_name": {
-            "type": "string"
-          },
-          "note": {
-            "type": "string"
-          },
-          "operation_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "display_name",
-          "note",
-          "operation_id"
-        ],
-        "additionalProperties": false
-      },
-      "UpgradeInboundAttachedUser": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "display_name": {
-            "type": "string"
-          },
-          "operation_id": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "display_name",
-          "operation_id"
-        ],
-        "additionalProperties": false
-      },
-      "UpgradeInboundUsersResult": {
-        "type": "object",
-        "properties": {
-          "node_id": {
-            "type": "string"
-          },
-          "inbound_id": {
-            "type": "string"
-          },
-          "created_users": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UpgradeInboundCreatedUser"
-            }
-          },
-          "attached_users": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/UpgradeInboundAttachedUser"
-            }
-          },
-          "operation_ids": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "node_id",
-          "inbound_id",
-          "created_users",
-          "attached_users",
-          "operation_ids"
-        ],
-        "additionalProperties": false
-      },
       "UpgradePolicy": {
         "type": "object",
         "properties": {
@@ -17151,10 +17716,12 @@
           "section": {
             "type": "string",
             "enum": [
-              "route",
-              "dns",
               "log",
-              "ntp"
+              "dns",
+              "ntp",
+              "route",
+              "endpoints",
+              "certificate"
             ]
           }
         },
@@ -17178,10 +17745,12 @@
           "section": {
             "type": "string",
             "enum": [
-              "route",
-              "dns",
               "log",
-              "ntp"
+              "dns",
+              "ntp",
+              "route",
+              "endpoints",
+              "certificate"
             ]
           },
           "job_id": {
@@ -17222,6 +17791,9 @@
             "type": "string"
           },
           "inbound": {
+            "type": "string"
+          },
+          "auth_user": {
             "type": "string"
           }
         },
@@ -18766,6 +19338,641 @@
           "previews"
         ],
         "additionalProperties": false
+      },
+      "TrafficHistoryPurgeScope": {
+        "type": "string",
+        "enum": [
+          "connections",
+          "trends",
+          "live_minutes",
+          "cumulative"
+        ]
+      },
+      "TrafficHistorySummary": {
+        "type": "object",
+        "properties": {
+          "traffic_db_bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "connections_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "history_days_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "history_hours_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "managed_usage_days_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "live_minutes_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "snapshots_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "before": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "traffic_db_bytes",
+          "connections_count",
+          "history_days_count",
+          "history_hours_count",
+          "managed_usage_days_count",
+          "live_minutes_count",
+          "snapshots_count",
+          "before",
+          "node"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficHistoryPurgeInput": {
+        "type": "object",
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/TrafficHistoryPurgeScope"
+            }
+          },
+          "before": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "scopes"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficHistoryPurgeResult": {
+        "type": "object",
+        "properties": {
+          "scopes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficHistoryPurgeScope"
+            }
+          },
+          "node": {
+            "type": "string"
+          },
+          "before": {
+            "type": "string"
+          },
+          "deleted_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted_history_days": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted_history_hours": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted_managed_usage_rows": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deleted_live_minutes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "reset_ledger_nodes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "traffic_db_bytes_before": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "traffic_db_bytes_after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "purged_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "scopes",
+          "node",
+          "before",
+          "deleted_connections",
+          "deleted_history_days",
+          "deleted_history_hours",
+          "deleted_managed_usage_rows",
+          "deleted_live_minutes",
+          "reset_ledger_nodes",
+          "traffic_db_bytes_before",
+          "traffic_db_bytes_after",
+          "purged_at"
+        ],
+        "additionalProperties": false
+      },
+      "ExternalOutboundItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "tag",
+          "protocol",
+          "server",
+          "port",
+          "remark",
+          "last_probe_status",
+          "last_probe_error",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "last_probe_status": {
+            "type": "string"
+          },
+          "last_probe_latency_ms": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "last_probe_error": {
+            "type": "string"
+          },
+          "last_probe_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        }
+      },
+      "ExternalOutboundListResponse": {
+        "type": "object",
+        "required": [
+          "items",
+          "total"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalOutboundItem"
+            }
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "ParsedOutboundItem": {
+        "type": "object",
+        "required": [
+          "name",
+          "tag",
+          "protocol",
+          "server",
+          "port",
+          "outbound"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string"
+          },
+          "server": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "outbound": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ExternalOutboundParseInput": {
+        "type": "object",
+        "required": [
+          "raw"
+        ],
+        "properties": {
+          "raw": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExternalOutboundParseResponse": {
+        "type": "object",
+        "required": [
+          "source_type",
+          "items",
+          "skipped"
+        ],
+        "properties": {
+          "source_type": {
+            "type": "string"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ParsedOutboundItem"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "input",
+                "error"
+              ],
+              "properties": {
+                "input": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "ExternalOutboundCreateInput": {
+        "type": "object",
+        "properties": {
+          "raw": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "outbound": {
+            "type": "object",
+            "additionalProperties": true
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                },
+                "remark": {
+                  "type": "string"
+                },
+                "outbound": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          }
+        }
+      },
+      "ExternalOutboundCreateResponse": {
+        "type": "object",
+        "required": [
+          "created",
+          "skipped",
+          "count"
+        ],
+        "properties": {
+          "created": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExternalOutboundItem"
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "input",
+                "error"
+              ],
+              "properties": {
+                "input": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "count": {
+            "type": "integer"
+          }
+        }
+      },
+      "ExternalOutboundUpdateInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "remark": {
+            "type": "string"
+          },
+          "outbound": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ExternalOutboundDeleteResponse": {
+        "type": "object",
+        "required": [
+          "deleted",
+          "id"
+        ],
+        "properties": {
+          "deleted": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "ExternalOutboundPushInput": {
+        "type": "object",
+        "required": [
+          "node_ids"
+        ],
+        "properties": {
+          "node_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "tag": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "ExternalOutboundPushResponse": {
+        "type": "object",
+        "required": [
+          "external_outbound_id",
+          "tag",
+          "submitted",
+          "skipped"
+        ],
+        "properties": {
+          "external_outbound_id": {
+            "type": "string"
+          },
+          "tag": {
+            "type": "string"
+          },
+          "submitted": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "node_id",
+                "job_id",
+                "tag"
+              ],
+              "properties": {
+                "node_id": {
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "tag": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "node_id",
+                "error"
+              ],
+              "properties": {
+                "node_id": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UserAttentionCounts": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expiring_7d",
+          "expired",
+          "quota_warning",
+          "quota_exceeded",
+          "ip_exceeded"
+        ],
+        "properties": {
+          "expiring_7d": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "expired": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quota_warning": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "quota_exceeded": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ip_exceeded": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "BatchUserGrantsInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_ids",
+          "mode"
+        ],
+        "properties": {
+          "user_ids": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "items": {
+              "type": "string"
+            }
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "add",
+              "remove",
+              "replace"
+            ]
+          },
+          "group_ids": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string"
+            }
+          },
+          "endpoints": {
+            "type": "array",
+            "maxItems": 2000,
+            "items": {
+              "$ref": "#/components/schemas/EndpointGrant"
+            }
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
+      "BatchUserGrantsSkippedItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "user_id",
+          "display_name",
+          "reason"
+        ],
+        "properties": {
+          "user_id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "BatchUserGrantsResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "updated",
+          "unchanged",
+          "skipped",
+          "operation_ids"
+        ],
+        "properties": {
+          "updated": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unchanged": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "skipped": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BatchUserGrantsSkippedItem"
+            }
+          },
+          "operation_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
       }
     },
     "responses": {

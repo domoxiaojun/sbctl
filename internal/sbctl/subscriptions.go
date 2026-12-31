@@ -344,16 +344,22 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 		if nameCounts[name] > 1 {
 			name += "-" + str(e["inbound_id"])
 		}
-		for _, k := range []string{"server", "sni", "uuid", "route_label"} {
+		for _, k := range []string{"server", "sni", "uuid", "route_label", "method", "user_id", "flow", "reality_public_key", "reality_short_id", "obfs_type"} {
 			s := str(e[k])
-			if strings.ContainsAny(s, ",;[]=\r\n\x00") {
+			if strings.ContainsAny(s, ",;[]=\r\n\x00|") {
 				fail("SUBSCRIPTION_INVALID", "订阅字段包含不支持的分隔符")
 			}
 		}
-		for _, k := range []string{"password", "server_password", "obfs_password", "transport_path", "transport_host", "transport_service_name"} {
+		for _, k := range []string{"password", "server_password", "obfs_password", "transport_service_name"} {
 			s := str(e[k])
 			if strings.ContainsAny(s, ",;[]\r\n\x00") {
 				fail("SUBSCRIPTION_INVALID", "订阅凭据或传输字段包含不支持的分隔符")
+			}
+		}
+		for _, k := range []string{"transport_path", "transport_host"} {
+			s := str(e[k])
+			if strings.ContainsAny(s, ",;[]|=\r\n\t \x00") {
+				fail("SUBSCRIPTION_INVALID", "传输层 Host 或 Path 包含非法分隔符")
 			}
 		}
 		server := str(e["server"])
@@ -493,13 +499,19 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 			if sbTr := buildSBTransport(trType, trPath, trHost, trSvc); sbTr != nil {
 				sbOutbound["transport"] = sbTr
 			}
-			if trType == "ws" {
-				surgeLine += fmt.Sprintf(", ws=true, ws-path=%s", trPath)
-				if trHost != "" {
-					surgeLine += fmt.Sprintf(", ws-headers=Host:%s", trHost)
+			if trType == "" || trType == "tcp" || trType == "ws" {
+				if trType == "ws" {
+					wsPath := trPath
+					if wsPath == "" {
+						wsPath = "/"
+					}
+					surgeLine += fmt.Sprintf(", ws=true, ws-path=%s", wsPath)
+					if trHost != "" {
+						surgeLine += fmt.Sprintf(", ws-headers=Host:%s", trHost)
+					}
 				}
+				surge = append(surge, surgeLine)
 			}
-			surge = append(surge, surgeLine)
 			vmessNet := trType
 			if vmessNet == "" {
 				vmessNet = "tcp"
@@ -528,13 +540,19 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 				surgeLine += ", sni=" + sni
 			}
 			surgeLine += ", skip-cert-verify=false"
-			if trType == "ws" {
-				surgeLine += fmt.Sprintf(", ws=true, ws-path=%s", trPath)
-				if trHost != "" {
-					surgeLine += fmt.Sprintf(", ws-headers=Host:%s", trHost)
+			if trType == "" || trType == "tcp" || trType == "ws" {
+				if trType == "ws" {
+					wsPath := trPath
+					if wsPath == "" {
+						wsPath = "/"
+					}
+					surgeLine += fmt.Sprintf(", ws=true, ws-path=%s", wsPath)
+					if trHost != "" {
+						surgeLine += fmt.Sprintf(", ws-headers=Host:%s", trHost)
+					}
 				}
+				surge = append(surge, surgeLine)
 			}
-			surge = append(surge, surgeLine)
 			sbOutbound = M{"type": "trojan", "tag": name, "server": server, "server_port": port, "password": password}
 			if tlsEnabled || sni != "" {
 				sbOutbound["tls"] = buildSBTLS(sni, alpn)

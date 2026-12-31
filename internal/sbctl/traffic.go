@@ -240,7 +240,9 @@ func storeTrafficConnections(d *DB, node string, connections []TrafficConnection
 		return
 	}
 	days := int(integer(d.Value("SELECT coalesce((SELECT value FROM meta WHERE key='connection-retention-days'),90)")))
-	cutoff := connectionCutoff(days, time.Now())
+	nowRef := time.Now().UTC()
+	cutoff := connectionCutoff(days, nowRef)
+	futureLimit := nowRef.Add(5 * time.Minute)
 	seen := map[string]bool{}
 	for _, c := range connections {
 		if c.ID == "" || len(c.ID) > 128 || strings.ContainsAny(c.ID, "\x00\r\n") || seen[c.ID] {
@@ -252,6 +254,9 @@ func storeTrafficConnections(d *DB, node string, connections []TrafficConnection
 		started := stamp(c.StartedAt)
 		if started.Before(cutoff) {
 			continue
+		}
+		if started.After(futureLimit) {
+			started = nowRef
 		}
 		c.StartedAt = connectionTime(started)
 		if c.ClosedAt != "" && stamp(c.ClosedAt).Before(started) {
@@ -417,6 +422,12 @@ func (t Traffic) WriteExport() {
 		for _, r := range d.Rows("SELECT * FROM history_nodes") {
 			mapping(nodes[str(r["node_id"])])["history_started_at"] = r["started_at"]
 		}
+		for _, r := range d.Rows("SELECT key,value FROM meta WHERE key LIKE ?", ledgerBaselinePrefix+"%") {
+			nid := strings.TrimPrefix(str(r["key"]), ledgerBaselinePrefix)
+			if nid != "" && nodes[nid] != nil {
+				mapping(nodes[nid])["ledger_baseline"] = object([]byte(str(r["value"])))
+			}
+		}
 	})
 	atomicWrite(t.Export, canonical(M{"schema_version": 1, "nodes": nodes}), 0644)
 }
@@ -440,6 +451,7 @@ func (t Traffic) PurgeNodeRuntime(nodeID string) {
 			d.Exec("DELETE FROM host_interfaces WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM history_hours WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM meta WHERE key=?", "pending-ledger:"+nodeID)
+			d.Exec("DELETE FROM meta WHERE key=?", ledgerBaselinePrefix+nodeID)
 		})
 		if strings.TrimSpace(t.Export) != "" {
 			hoursDir := filepath.Dir(hoursPath(t.Export, nodeID, "2000-01-01"))

@@ -193,6 +193,18 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 				}
 			}
 			d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=excluded.binding_json,checked_at=excluded.checked_at", id, input.ExpectedVersion+1, string(canonical(binding)), now())
+			if input.Kind == "config_change" {
+				if input.PendingRoutingApplied != nil {
+					applied := *input.PendingRoutingApplied
+					applied.AppliedAt = now()
+					saveRoutingNodeApplied(d, id, applied)
+				}
+				if input.PendingAuditApplied != nil {
+					applied := *input.PendingAuditApplied
+					applied.AppliedAt = now()
+					putMeta(d, trafficAuditNodeAppliedPrefix+id, string(canonical(applied)))
+				}
+			}
 			audit(d, "worker", "node_"+input.Kind, id, "节点维护完成，已保存回执与配置版本")
 			if addedManaged && input.Kind == "protocol_change" && input.Change != nil && input.Change.PublicHost != "" && integer(nodeRow["enabled"]) == 1 {
 				syncState := str(d.Value("SELECT state FROM node_config_snapshots WHERE node_id=?", id))

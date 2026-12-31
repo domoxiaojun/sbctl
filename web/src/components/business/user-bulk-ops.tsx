@@ -8,6 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 async function runBounded<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>): Promise<{ ok: number; failed: string[] }> {
@@ -49,9 +50,9 @@ export function BatchToggleUsersButton({
       const text = reason.trim() || (isDisable ? '管理员批量停用' : '管理员批量重新启用')
       return runBounded(eligible, 4, async u => {
         if (isDisable) {
-          await api.disableUser(u.id, { revision: u.revision, reason: text }, crypto.randomUUID())
+          await api.disableUser(u.id, { revision: u.revision, reason: text }, generateIdempotencyKey())
         } else {
-          await api.enableUser(u.id, { revision: u.revision, reason: text }, crypto.randomUUID())
+          await api.enableUser(u.id, { revision: u.revision, reason: text }, generateIdempotencyKey())
         }
       })
     },
@@ -141,7 +142,7 @@ export function BatchResetUsersQuotaButton({ users, onDone }: { users: User[]; o
           version: u.metadata_version,
           reason: text,
           ...(hasDisabled && autoReenable ? { auto_reenable: true } : {}),
-        }, crypto.randomUUID())
+        }, generateIdempotencyKey())
         if (out.reenabled) reenabled++
       })
       return { ...res, reenabled }

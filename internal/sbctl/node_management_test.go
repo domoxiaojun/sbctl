@@ -1,7 +1,6 @@
 package sbctl
 
 import (
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -218,24 +217,10 @@ func TestNodeManagementFailureAndExpiry(t *testing.T) {
 		c.SubmitNodeJob("admin", "expired-config-01", NodeJobInput{Kind: "configure", Draft: draft, InspectionID: str(r["job_id"])})
 	})
 }
-func TestDiscoverySnapshotAndCustomNames(t *testing.T) {
+func TestCustomNamesAndConnectionValidation(t *testing.T) {
 	t.Parallel()
 	if digest(inspectionALPN("h3")) != digest(inspectionALPN([]string{"h3"})) {
 		t.Fatal("sing-box listable ALPN string must be supported")
-	}
-	c := testControl(t)
-	c.Settings.DiscoveryFile = filepath.Join(t.TempDir(), "hosts.json")
-	if c.Discovery()["available"] != false {
-		t.Fatal("missing snapshot")
-	}
-	atomicWrite(c.Settings.DiscoveryFile, canonical(M{"state": "Running", "sampled_at": now(), "hosts": []M{{"name": "hk", "address": "100.70.0.10", "online": true, "os": "linux"}}}), 0644)
-	r := c.Discovery()
-	if r["available"] != true || mapping(array(r["hosts"])[0])["node_id"] != "node_hk" {
-		t.Fatal(r)
-	}
-	atomicWrite(c.Settings.DiscoveryFile, canonical(M{"state": "Running", "sampled_at": time.Now().Add(-time.Hour).UTC().Format(time.RFC3339), "hosts": []M{}}), 0644)
-	if c.Discovery()["available"] != false {
-		t.Fatal("stale discovery")
 	}
 	a, _ := testAgent(t)
 	a.Settings.Container = "sing-box"

@@ -265,3 +265,21 @@ CREATE TABLE IF NOT EXISTS node_probe_history (
  checked_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS node_probe_history_node ON node_probe_history(node_id,id DESC);
+
+CREATE TABLE IF NOT EXISTS external_outbounds (
+ id TEXT PRIMARY KEY,
+ name TEXT NOT NULL,
+ tag TEXT NOT NULL UNIQUE,
+ protocol TEXT NOT NULL,
+ server TEXT NOT NULL,
+ port INTEGER NOT NULL,
+ outbound_ciphertext TEXT NOT NULL,
+ remark TEXT NOT NULL DEFAULT '',
+ last_probe_status TEXT NOT NULL DEFAULT '',
+ last_probe_latency_ms INTEGER,
+ last_probe_error TEXT NOT NULL DEFAULT '',
+ last_probe_at TEXT,
+ created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS external_outbounds_created ON external_outbounds(created_at DESC, id DESC);

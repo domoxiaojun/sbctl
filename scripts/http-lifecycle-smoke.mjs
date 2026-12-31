@@ -99,10 +99,38 @@ function syntheticAgent(agentBase, id, token, endpoints) {
       if (!command) continue
       const req = command.request.body
       let result
-      if (command.action === 'inspect' || command.action === 'diagnose') result = configuration
-      else if (command.action === 'configure') {
+      if (command.action === 'inspect' || command.action === 'diagnose') {
+        result = req?.stats
+          ? { ...configuration, stats: { sampled_at: new Date().toISOString(), inbounds: [], outbounds: [], users: [] } }
+          : configuration
+      } else if (command.action === 'stats') {
+        result = { node_id: id, sampled_at: new Date().toISOString(), inbounds: [], outbounds: [], users: [] }
+      } else if (command.action === 'connections') {
+        result = { node_id: id, ledger_id: id + '-ledger', after: req?.after ?? 0, next: req?.after ?? 0, items: [], gap: false }
+      } else if (command.action === 'configure' || command.action === 'adopt_config') {
         assert.equal(req.node_id, id)
         result = configuration
+      } else if (command.action === 'config') {
+        result = {
+          node_id: id,
+          hash: observed.semantic_hash,
+          checked_at: new Date().toISOString(),
+          sections: { log: config.log ?? {}, dns: {}, ntp: {}, route: {}, endpoints: [], certificate: {} },
+          outbounds: [],
+          inbound_tags: endpoints.map(ep => ep.tag),
+        }
+      } else if (command.action === 'config_change') {
+        if (req?.section && req?.content !== undefined) config[req.section] = req.content
+        observed.event_seq++
+        observed.semantic_hash = createHash('sha256').update(JSON.stringify(config)).digest('hex')
+        result = {
+          node_id: id,
+          hash: observed.semantic_hash,
+          checked_at: new Date().toISOString(),
+          sections: { log: config.log ?? {}, dns: config.dns ?? {}, ntp: config.ntp ?? {}, route: config.route ?? {}, endpoints: config.endpoints ?? [], certificate: config.certificate ?? {} },
+          outbounds: [],
+          inbound_tags: endpoints.map(ep => ep.tag),
+        }
       } else if (command.action === 'config_snapshot') {
         // v0.13.5 omitted node_id in config_snapshot requests.
         if (!candidate || req.node_id !== undefined) assert.equal(req.node_id, id)
@@ -123,7 +151,7 @@ function syntheticAgent(agentBase, id, token, endpoints) {
             tls: true,
           })),
         }
-      } else if (command.action === 'outbound_change') {
+      } else if (command.action === 'protocol_change' || command.action === 'outbound_change') {
         result = {
           node_id: id,
           template_hash: template,
@@ -137,6 +165,18 @@ function syntheticAgent(agentBase, id, token, endpoints) {
             })),
           },
         }
+      } else if (command.action === 'verify_inbounds') {
+        result = {
+          node_id: id,
+          checked_at: new Date().toISOString(),
+          items: endpoints.map(ep => ({
+            inbound_id: ep.inbound_id, tag: ep.tag, protocol: ep.protocol, port: ep.port, ok: true, latency_ms: 1,
+          })),
+        }
+      } else if (command.action === 'restart') {
+        result = { node_id: id, restarted: true, ready: true, checked_at: new Date().toISOString() }
+      } else if (command.action === 'maintenance_receipt') {
+        result = { node_id: id, request_id: req?.request_id ?? '', state: 'verified', ready: true }
       } else if (command.action === 'logs') {
         result = { lines: [{ timestamp: new Date().toISOString(), level: 'info', message: 'synthetic agent ready' }], total: 1 }
       } else if (command.action === 'host_metrics') {
@@ -146,6 +186,7 @@ function syntheticAgent(agentBase, id, token, endpoints) {
           mem_used_bytes: 256 * 1024 * 1024, mem_total_bytes: 1024 * 1024 * 1024, mem_percent: 25,
           disk_used_bytes: 2 * 1024 * 1024 * 1024, disk_total_bytes: 20 * 1024 * 1024 * 1024, disk_percent: 10,
           process_rss_bytes: 32 * 1024 * 1024, open_fds: 64, fd_limit: 65536, goroutines: 32, uptime_sec: 3600,
+          acme_status: { enabled: false, state: 'disabled', domains: [] },
         }
       } else if (command.action === 'submit') {
         const document = req.request

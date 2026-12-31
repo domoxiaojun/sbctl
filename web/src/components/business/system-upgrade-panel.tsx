@@ -3,18 +3,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Collapse, Popconfirm, Segmented, Space, Switch } from 'antd'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
+import { DataState } from '@/components/business/common'
 import { SettingsHeader } from '@/components/business/settings-system'
 import { IconCheck, IconCopy, IconExternal, IconRefresh, IconShield, IconUpgrade } from '@/components/ui/icons'
-import { copyText, formatTime } from '@/lib/format'
+import { copyText, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 
-const UPDATER_SETUP_SNIPPET = `# 1. 生成本地通信密钥并写入主控 .env
-echo "SBCTL_UPDATER_SECRET=$(openssl rand -hex 24)" >> /opt/sbctl/ops/controller/.env
+const UPDATER_SETUP_SNIPPET = `# 1. 生成本地通信密钥并写入宿主机 /opt/sbctl/.env
+echo "SBCTL_UPDATER_SECRET=$(openssl rand -hex 24)" >> /opt/sbctl/.env
 
-# 2. 启动本机回环 updater 容器（api 容器保持只读、不挂载 docker.sock）
-docker compose -f /opt/sbctl/ops/controller/compose.yaml \\
-  -f /opt/sbctl/ops/controller/compose.updater.yaml up -d`
+# 2. 启用宿主机回环 systemd updater 服务（主控容器保持只读且不挂载 docker.sock）
+sudo install -m 0644 /opt/sbctl/sbctl-updater.service /etc/systemd/system/sbctl-updater.service
+sudo systemctl daemon-reload && sudo systemctl enable --now sbctl-updater.service
+
+# 3. 为 api 容器注入回环 updater 地址并重建
+docker compose -f /opt/sbctl/compose.yaml -f /opt/sbctl/compose.updater.yaml up -d api`
 
 export function SystemUpgradePanel() {
   const { m } = useI18n()
@@ -55,7 +59,7 @@ export function SystemUpgradePanel() {
       enabled: effectiveEnabled,
       check_interval_hours: effectiveInterval,
       auto_verify_backup: effectiveVerify,
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async () => {
       toast.success('自动升级策略已保存')
       setEnabledDraft(null)
@@ -71,7 +75,7 @@ export function SystemUpgradePanel() {
       ...(data?.controller_image ? { target_image: data.controller_image } : {}),
       ...(data?.latest_version ? { target_version: data.latest_version } : {}),
       verify_backup: effectiveVerify,
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async res => {
       setUpgradeResult(res)
       toast.success(`已创建备份 ${res.backup_snapshot} 并开始升级`)
@@ -109,6 +113,12 @@ export function SystemUpgradePanel() {
           </Space>
         }
       />
+
+      {!data && (releases.isPending || releases.error) && (
+        <div className="px-6 py-5">
+          <DataState loading={releases.isPending} error={releases.error} retry={() => { void releases.refetch() }} />
+        </div>
+      )}
 
       {data && (
         <div className="panel-section-bar text-xs">

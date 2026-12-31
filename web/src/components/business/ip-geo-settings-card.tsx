@@ -3,11 +3,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, InputNumber, Select, Space, Switch } from 'antd'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
+import { DataState } from '@/components/business/common'
 import { SettingsHeader } from '@/components/business/settings-system'
 import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { IconDownload, IconGlobe, IconRefresh, IconSave, IconSearch } from '@/components/ui/icons'
 import { geoLoadLabel, geoPrecisionLabel } from '@/lib/ip-geo'
-import { formatBytes, formatTime } from '@/lib/format'
+import { formatBytes, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 
@@ -86,7 +87,7 @@ export function IpGeoSettingsCard() {
   }
 
   const reloadMutation = useMutation({
-    mutationFn: () => api.reloadIpGeo(crypto.randomUUID()),
+    mutationFn: () => api.reloadIpGeo(generateIdempotencyKey()),
     onSuccess: async res => {
       client.setQueryData(['ip-geo-settings'], res)
       toast.success(res.enabled ? '离线 IP 库已热重载' : '已重新检测，当前无可用库文件')
@@ -96,7 +97,7 @@ export function IpGeoSettingsCard() {
   })
 
   const saveConfigMutation = useMutation({
-    mutationFn: (body: Schema['IPGeoUpdaterConfigInput']) => api.saveIpGeoConfig(body, crypto.randomUUID()),
+    mutationFn: (body: Schema['IPGeoUpdaterConfigInput']) => api.saveIpGeoConfig(body, generateIdempotencyKey()),
     onSuccess: res => {
       client.setQueryData(['ip-geo-settings'], res)
       setDraft({})
@@ -108,11 +109,11 @@ export function IpGeoSettingsCard() {
   const updateNowMutation = useMutation({
     mutationFn: async () => {
       if (Object.keys(draft).length > 0 && query.data) {
-        const saved = await api.saveIpGeoConfig(buildPayload(query.data.updater), crypto.randomUUID())
+        const saved = await api.saveIpGeoConfig(buildPayload(query.data.updater), generateIdempotencyKey())
         client.setQueryData(['ip-geo-settings'], saved)
         setDraft({})
       }
-      return api.updateIpGeoNow(crypto.randomUUID())
+      return api.updateIpGeoNow(generateIdempotencyKey())
     },
     onSuccess: async res => {
       client.setQueryData(['ip-geo-settings'], res.settings)
@@ -130,7 +131,7 @@ export function IpGeoSettingsCard() {
   })
 
   const lookupMutation = useMutation({
-    mutationFn: (ip: string) => api.lookupIpGeo(ip, crypto.randomUUID()),
+    mutationFn: (ip: string) => api.lookupIpGeo(ip, generateIdempotencyKey()),
     onSuccess: res => setLookupResult(res),
     onError: err => {
       setLookupResult(null)
@@ -139,7 +140,16 @@ export function IpGeoSettingsCard() {
   })
 
   const data = query.data
-  if (!data) return null
+  if (!data) {
+    return (
+      <section className="panel mt-6" aria-label={m.settings.ipGeoTitle}>
+        <SettingsHeader title={m.settings.ipGeoTitle} description={m.settings.ipGeoDesc} />
+        <div className="p-6">
+          <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />
+        </div>
+      </section>
+    )
+  }
 
   const u = data.updater
   const preset: PresetKey = draft.preset ?? u.preset
@@ -338,12 +348,25 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">
-                    License Key {u.has_maxmind_license_key && <span className="ml-1.5 text-success">· 已保存</span>}
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      License Key {u.has_maxmind_license_key && !draft.clear_maxmind_key && <span className="ml-1.5 text-success">· 已保存</span>}
+                      {draft.clear_maxmind_key && <span className="ml-1.5 text-warning">· 保存后清除</span>}
+                    </span>
+                    {u.has_maxmind_license_key && (
+                      <button
+                        type="button"
+                        className="text-primary hover:underline"
+                        onClick={() => setDraft(d => ({ ...d, maxmind_license_key: '', clear_maxmind_key: !d.clear_maxmind_key }))}
+                      >
+                        {draft.clear_maxmind_key ? '取消清除' : '清除已保存密钥'}
+                      </button>
+                    )}
                   </div>
                   <Input.Password
                     size="small"
-                    placeholder={u.has_maxmind_license_key ? '留空保持已保存密钥' : '粘贴 License Key'}
+                    disabled={!!draft.clear_maxmind_key}
+                    placeholder={draft.clear_maxmind_key ? '保存配置后将清除旧密钥' : u.has_maxmind_license_key ? '留空保持已保存密钥' : '粘贴 License Key'}
                     value={draft.maxmind_license_key ?? ''}
                     onChange={e => setDraft(d => ({ ...d, maxmind_license_key: e.target.value, clear_maxmind_key: false }))}
                   />
@@ -390,12 +413,25 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">
-                    Authorization 鉴权头（可选）{u.has_auth_header && <span className="ml-1.5 text-success">· 已保存</span>}
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      Authorization 鉴权头（可选）{u.has_auth_header && !draft.clear_auth_header && <span className="ml-1.5 text-success">· 已保存</span>}
+                      {draft.clear_auth_header && <span className="ml-1.5 text-warning">· 保存后清除</span>}
+                    </span>
+                    {u.has_auth_header && (
+                      <button
+                        type="button"
+                        className="text-primary hover:underline"
+                        onClick={() => setDraft(d => ({ ...d, auth_header: '', clear_auth_header: !d.clear_auth_header }))}
+                      >
+                        {draft.clear_auth_header ? '取消清除' : '清除已保存鉴权头'}
+                      </button>
+                    )}
                   </div>
                   <Input.Password
                     size="small"
-                    placeholder={u.has_auth_header ? '留空保持已保存鉴权头' : '例如 Bearer <token>'}
+                    disabled={!!draft.clear_auth_header}
+                    placeholder={draft.clear_auth_header ? '保存配置后将清除旧鉴权头' : u.has_auth_header ? '留空保持已保存鉴权头' : '例如 Bearer <token>'}
                     value={draft.auth_header ?? ''}
                     onChange={e => setDraft(d => ({ ...d, auth_header: e.target.value, clear_auth_header: false }))}
                   />

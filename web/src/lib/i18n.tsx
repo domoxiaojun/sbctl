@@ -23,10 +23,6 @@ const bundles = {
 
 let activeLocale: Locale = 'zh-CN'
 
-export function getActiveLocale(): Locale {
-  return activeLocale
-}
-
 function readStoredLocale(): Locale {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
@@ -44,7 +40,13 @@ const SKIP_TAGS = new Set(['SCRIPT', 'STYLE', 'CODE', 'PRE', 'TEXTAREA', 'NOSCRI
 const TRANSLATABLE_ATTRS = ['placeholder', 'aria-label', 'title'] as const
 
 const textOriginals = new WeakMap<Text, string>()
+const textLastWritten = new WeakMap<Text, string>()
 const attrOriginals = new WeakMap<Element, Map<string, string>>()
+const attrLastWritten = new WeakMap<Element, Map<string, string>>()
+
+export function getActiveLocale(): Locale {
+  return activeLocale
+}
 
 function shouldSkipElement(el: Element | null): boolean {
   let cur: Element | null = el
@@ -55,19 +57,59 @@ function shouldSkipElement(el: Element | null): boolean {
   return false
 }
 
+function translateAttrOnElement(el: Element, locale: Locale) {
+  for (const attr of TRANSLATABLE_ATTRS) {
+    const curAttr = el.getAttribute(attr)
+    if (!curAttr) continue
+    let map = attrOriginals.get(el)
+    let writtenMap = attrLastWritten.get(el)
+    const lastWritten = writtenMap?.get(attr)
+    // If React updated the attribute to a new string (different from what we last wrote), refresh the cached original.
+    if (lastWritten !== undefined && curAttr !== lastWritten) {
+      if (/[\u4e00-\u9fff]/.test(curAttr)) {
+        if (!map) { map = new Map(); attrOriginals.set(el, map) }
+        map.set(attr, curAttr)
+      } else {
+        map?.delete(attr)
+        writtenMap?.delete(attr)
+        continue
+      }
+    } else if ((!map || !map.has(attr)) && /[\u4e00-\u9fff]/.test(curAttr)) {
+      if (!map) { map = new Map(); attrOriginals.set(el, map) }
+      map.set(attr, curAttr)
+    }
+    const base = map?.get(attr)
+    if (!base) continue
+    const next = locale === 'zh-CN' ? base : translateRuntimeText(base, locale)
+    if (!writtenMap) { writtenMap = new Map(); attrLastWritten.set(el, writtenMap) }
+    writtenMap.set(attr, next)
+    if (next !== curAttr) el.setAttribute(attr, next)
+  }
+}
+
 function applyLocaleToNode(root: Node, locale: Locale) {
   if (root.nodeType === Node.TEXT_NODE) {
     const node = root as Text
     if (shouldSkipElement(node.parentElement)) return
     const curVal = node.nodeValue ?? ''
     if (!curVal.trim()) return
-    const orig = textOriginals.get(node) ?? curVal
-    if (!textOriginals.has(node) && /[\u4e00-\u9fff]/.test(orig)) {
-      textOriginals.set(node, orig)
+    const lastWritten = textLastWritten.get(node)
+    // If React re-used this Text node with fresh dynamic content, never overwrite it with the stale original!
+    if (lastWritten !== undefined && curVal !== lastWritten) {
+      if (/[\u4e00-\u9fff]/.test(curVal)) {
+        textOriginals.set(node, curVal)
+      } else {
+        textOriginals.delete(node)
+        textLastWritten.delete(node)
+        return
+      }
+    } else if (!textOriginals.has(node) && /[\u4e00-\u9fff]/.test(curVal)) {
+      textOriginals.set(node, curVal)
     }
     const base = textOriginals.get(node)
     if (!base) return
     const next = locale === 'zh-CN' ? base : translateRuntimeText(base, locale)
+    textLastWritten.set(node, next)
     if (next !== curVal) node.nodeValue = next
     return
   }
@@ -76,22 +118,7 @@ function applyLocaleToNode(root: Node, locale: Locale) {
   const el = root as Element
   if (shouldSkipElement(el)) return
 
-  for (const attr of TRANSLATABLE_ATTRS) {
-    const curAttr = el.getAttribute(attr)
-    if (!curAttr) continue
-    let map = attrOriginals.get(el)
-    if (!map && /[\u4e00-\u9fff]/.test(curAttr)) {
-      map = new Map()
-      attrOriginals.set(el, map)
-    }
-    if (map && !map.has(attr) && /[\u4e00-\u9fff]/.test(curAttr)) {
-      map.set(attr, curAttr)
-    }
-    const base = map?.get(attr)
-    if (!base) continue
-    const next = locale === 'zh-CN' ? base : translateRuntimeText(base, locale)
-    if (next !== curAttr) el.setAttribute(attr, next)
-  }
+  translateAttrOnElement(el, locale)
 
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   let current = walker.nextNode()
@@ -101,22 +128,7 @@ function applyLocaleToNode(root: Node, locale: Locale) {
     } else if (current.nodeType === Node.ELEMENT_NODE) {
       const childEl = current as Element
       if (!shouldSkipElement(childEl)) {
-        for (const attr of TRANSLATABLE_ATTRS) {
-          const curAttr = childEl.getAttribute(attr)
-          if (!curAttr) continue
-          let map = attrOriginals.get(childEl)
-          if (!map && /[\u4e00-\u9fff]/.test(curAttr)) {
-            map = new Map()
-            attrOriginals.set(childEl, map)
-          }
-          if (map && !map.has(attr) && /[\u4e00-\u9fff]/.test(curAttr)) {
-            map.set(attr, curAttr)
-          }
-          const base = map?.get(attr)
-          if (!base) continue
-          const next = locale === 'zh-CN' ? base : translateRuntimeText(base, locale)
-          if (next !== curAttr) childEl.setAttribute(attr, next)
-        }
+        translateAttrOnElement(childEl, locale)
       }
     }
     current = walker.nextNode()
@@ -176,7 +188,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     }
     const observer = new MutationObserver(mutations => {
       for (const mut of mutations) {
-        if (mut.type === 'characterData') {
+        if (mut.type === 'characterData' || mut.type === 'attributes') {
           pendingNodes.add(mut.target)
         } else if (mut.type === 'childList') {
           mut.addedNodes.forEach(n => pendingNodes.add(n))
@@ -187,7 +199,13 @@ export function I18nProvider({ children }: { children: ReactNode }) {
         queueMicrotask(flush)
       }
     })
-    observer.observe(document.body, { childList: true, subtree: true, characterData: true })
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: [...TRANSLATABLE_ATTRS],
+    })
     return () => observer.disconnect()
   }, [locale])
 

@@ -47,6 +47,11 @@ func testControl(t *testing.T) *Control {
 	s.AllowedOrigins = []string{"https://admin.test"}
 	CreateKey(s.KeyFile)
 	c := NewControl(s)
+	t.Cleanup(func() {
+		if c.opsNotifyWG != nil {
+			c.opsNotifyWG.Wait()
+		}
+	})
 	c.Initialize()
 	c.Register(M{"id": "node_hk", "name": "香港", "region": "hk", "location": "香港", "connection": M{"address": "100.70.0.10"}, "endpoints": []Endpoint{{Protocol: "anytls", Tag: "anytls-in", Server: "example.test", Port: 443, SNI: "example.test"}, {Protocol: "tuic", Tag: "tuic-in", Server: "example.test", Port: 443, SNI: "example.test"}}, "template_hash": strings.Repeat("a", 64), "image_digest": "sha256:" + strings.Repeat("b", 64), "group_id": "grp_hk", "group_name": "香港"})
 	markTestEndpointsVerified(c)
@@ -403,7 +408,7 @@ func TestAPIContractFlow(t *testing.T) {
 	if w.Code != 422 {
 		t.Fatal("unbounded page")
 	}
-	for _, path := range []string{"/node-discovery", "/node-onboarding", "/nodes/node_hk/config", "/traffic"} {
+	for _, path := range []string{"/node-onboarding", "/nodes/node_hk/config", "/traffic"} {
 		w = request("GET", "/api/v1"+path, nil, "", "", "")
 		if w.Code != 200 {
 			t.Fatal(path, w.Code, w.Body.String())

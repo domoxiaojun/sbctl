@@ -89,7 +89,8 @@ sbctl rotate-key --generate
 
 ## 安全与访问边界
 
-- **公网 HTTPS 与 Agent 校验**：浏览器管理会话 Cookie 强制 `Secure`。`/api/v1/agent/*` 经 `trusted_proxies` 还原真实对端 IP 后执行双重强校验：（1）来源 IP 命中 `agent_allowed_cidrs` 白名单（默认空数组拒绝全部非回环来源，禁止 `/0` 通配）；（2）来源 IP 精确匹配节点在 `nodes.management_address` 登记的管理 IP。如需物理隔离管理端口与 Agent 端口，可通过 `--agent-listen` 启用独立监听。
+- **公网 HTTPS 与 Agent 校验**：浏览器管理会话 Cookie 强制 `Secure`。`/api/v1/agent/*` 经 `trusted_proxies` 还原真实对端 IP 后执行双重校验：（1）来源 IP 命中动态放行白名单（`server.toml` 的 `agent_allowed_cidrs` 与控制台「系统与安全 → Agent 访问控制」并集；禁止 `/0` 通配，免填 IP 首次注册时持有效一次性注册码自动识别并锁定公网 IP）；（2）已完成注册的节点要求来源 IP 精确匹配 `nodes.management_address`。如需物理隔离管理端口与 Agent 端口，可通过 `--agent-listen` 启用独立监听。
+- **主机回环自动升级（可选）**：主控容器保持只读且不挂载 Docker Socket；如需在控制台触发一键升级，可在宿主机部署 systemd 服务 [sbctl-updater.service](sbctl-updater.service) 并叠加 [compose.updater.yaml](compose.updater.yaml) 注入回环地址与 HMAC-SHA256 密钥。
 - **登录限流**：15 分钟窗口内按三层计数（同来源同账号 10 次、同来源 30 次、同账号全局 100 次），单来源耗尽不影响管理员从其他可信地址登录。
 - **控制台安全中心（`/settings`）**：集中展示运行健康、SQLite WAL、Worker 心跳与 Agent 在线状态，提供一键在线备份、改密、撤销其他会话及 RFC 6238 TOTP 两步验证。
 - **离线 IP 地理库（可选）**：参考 [compose.ip-geolocation.yaml](compose.ip-geolocation.yaml) 与 [IP 定位评估](../../docs/ip-geolocation-evaluation.md) 只读挂载自有授权数据库，查询不外传连接 IP。
@@ -98,10 +99,9 @@ sbctl rotate-key --generate
 
 受管 VPS 只需运行带内嵌 Agent 的自研 `sing-box` 容器（模板见 [sing-box.compose.example.yaml](sing-box.compose.example.yaml)），无需宿主机 `sbctl-node`、SSH 密钥或双系统账号：
 
-1. **放行节点 IP**：在主控 `/opt/sbctl/config/server.toml` 的 `agent_allowed_cidrs` 中添加该 VPS 的出口 IP（如 `198.51.100.10/32`）并重启 `api`。
-2. **登记与部署新节点**：在控制台进入「节点与协议 → 添加节点 → 新 VPS 快速部署」，填写节点信息与管理地址（支持公网 IPv4/IPv6 或可选私网地址），按需勾选首启协议预设（VLESS Reality、Shadowsocks 2022、AnyTLS、TUIC v5、Hysteria2、Trojan、VMess；使用已有证书时建议勾选 `mount_dir` 目录挂载以兼容 Certbot / `acme.sh` 自动续期），复制生成的一次性安装命令在目标 VPS root 终端执行。注册码 15 分钟有效，超时可在节点详情重签。
-3. **已有容器接管**：保留原 Compose、配置与状态卷，加入 `SBCTL_CONTROL_URL`、`SBCTL_NODE_ID`、`SBCTL_REGISTRATION_CODE` 与状态卷挂载后，在控制台选择「检查与接管在线容器」。
-4. **节点维护与换账本**：在节点详情可触发只读检查、TLS 证书到期检测（<14 天预警、过期告警）、受控重启，或在重装/换卷触发 `LEDGER_CHANGED` 时于 Web 端直接确认账本换代以延续历史统计。
+1. **零 IP 门槛一键接入（推荐）**：在控制台进入「节点与协议 → 添加节点 → 新 VPS 一键部署」，可全部留空或按需勾选 12 种首启协议预设（含 VLESS Reality / TLS、Shadowsocks 2022 / Legacy、AnyTLS、TUIC v5、Hysteria2、Trojan、VMess、Naive、ShadowTLS v3、SOCKS、Mixed，支持原生 ACME 自动签发证书或已有证书目录挂载 `mount_dir`），复制生成的一次性安装命令在目标 VPS root 终端执行。VPS 首次持一次性注册码（15 分钟有效）回连主控时将自动识别并锁定其公网出口 IP；如需预锁定特定来源 IP，也可在表单中手动填写或提前加入 `agent_allowed_cidrs`。
+2. **已有容器接管**：保留原 Compose、配置与状态卷，加入 `SBCTL_CONTROL_URL`、`SBCTL_NODE_ID`、`SBCTL_REGISTRATION_CODE` 与状态卷挂载后，在控制台选择「检查与接管在线容器」。
+3. **节点维护与换账本**：在节点详情可触发只读检查、TLS 证书到期检测（<14 天预警、过期告警）、受控重启，或在重装/换卷触发 `LEDGER_CHANGED` 时于 Web 端直接确认账本换代以延续历史统计。
 
 ## 统计、告警与上线前验收
 

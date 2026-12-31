@@ -43,13 +43,20 @@ const DEMO_PORT_GROUPS: Record<string, (p: number) => boolean> = {
  high_ports: p => p >= 10000,
 }
 
+function demoFilterNodes(nodes: Schema['Node'][], params: URLSearchParams) {
+ const raw = (params.get('nodes') || params.get('node') || '').trim()
+ if (!raw) return nodes
+ const set = new Set(raw.split(',').map(s => s.trim()).filter(Boolean))
+ return set.size ? nodes.filter(n => set.has(n.id)) : nodes
+}
+
 export function demoTraffic(state: State, params: URLSearchParams, now: number): Schema['TrafficReport'] {
  const from = params.get('from') || '', to = params.get('to') || ''
  const scope = (['inbounds', 'local', 'outbounds'].includes(params.get('scope') || '') ? params.get('scope') : 'inbounds') as Schema['TrafficReport']['scope']
  const requested = params.get('granularity'), granularity = requested === 'hour' || requested === 'month' ? requested : 'day'
  if (dateError(from, to)) throw new Error(dateError(from, to))
  if (granularity === 'hour' && !hourlyAllowed(from, to)) throw new Error('按小时查看最多选择 7 天')
- const selected = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
+ const selected = demoFilterNodes(state.nodes, params)
  const q = (params.get('q') || '').toLowerCase(), protocol = params.get('protocol'), outbound = params.get('outbound'), activity = params.get('activity')
  const factor = from ? 10n : 1n
  const bytes = <T extends { upload_bytes: string; download_bytes: string }>(r: T) => ({ ...r, upload_bytes: (BigInt(r.upload_bytes) / factor).toString(), download_bytes: (BigInt(r.download_bytes) / factor).toString() })
@@ -97,8 +104,7 @@ export function demoTraffic(state: State, params: URLSearchParams, now: number):
 }
 
 export function demoTrafficLive(state: State, params: URLSearchParams, now: number): Schema['LiveTraffic'] {
- const filterNode = params.get('node') || ''
- const selected = state.nodes.filter(n => !filterNode || n.id === filterNode)
+ const selected = demoFilterNodes(state.nodes, params)
  const reporting = selected.filter(n => n.live_fresh)
  const measured = reporting.filter(n => n.live_rate_valid !== false)
  const points: Schema['LivePoint'][] = Array.from({ length: reporting.length ? 24 : 0 }, (_, idx) => {
@@ -189,7 +195,7 @@ function liveRankingFixtures(nodes: Schema['Node'][]) {
 }
 
 export function demoTrafficMinutes(state: State, params: URLSearchParams, now: number): Schema['LiveMinuteReport'] {
-  const nodes = state.nodes.filter(n => !params.get('node') || n.id === params.get('node')), reporting = nodes.filter(n => n.live_fresh)
+  const nodes = demoFilterNodes(state.nodes, params), reporting = nodes.filter(n => n.live_fresh)
   const minutes = Number(params.get('minutes') || 60)
   const end = params.has('to') ? Math.floor(Date.parse(params.get('to')!) / 60_000) * 60_000 : (Math.floor(now / 60_000) + 1) * 60_000
   if (![60, 360, 1440].includes(minutes) || !Number.isFinite(end) || end > (Math.floor(now / 60_000) + 1) * 60_000 || end <= now - 7 * 86_400_000) throw Error('回看区间无效')
@@ -214,7 +220,7 @@ export function demoTrafficConnections(state: State, params: URLSearchParams, no
   const start = from ? Date.parse(from + 'T00:00:00+08:00') : now - 86_400_000
   const end = to ? Date.parse(to + 'T00:00:00+08:00') + 86_400_000 : now
   if (!!from !== !!to || !Number.isFinite(start) || !Number.isFinite(end) || end <= start || end - start > 90 * 86_400_000) throw Error('连接明细日期无效')
-  const selected = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
+  const selected = demoFilterNodes(state.nodes, params)
   const columns = { source_ips: 'source_ip', domains: 'domain', destination_ips: 'destination_ip', destination_ports: 'destination_port', networks: 'network', protocols: 'inbound_type', inbounds: 'inbound', outbounds: 'outbound', rules: 'rule', destinations: 'destination', nodes: 'node_id', sources: 'source', outbound_types: 'outbound_type' } as const
   const qStr = (params.get('q') || '').trim().toLowerCase()
   const minBytes = Number(params.get('min_bytes') || 0)
@@ -391,7 +397,7 @@ export function demoManagedUserTraffic(state: State & { users: Schema['User'][];
   if (trafficViewDateError(from, to, 'managed-users')) throw Error('授权用户流量日期无效')
   const qStr = (params.get('q') || '').trim().toLowerCase()
   const scope = from ? 'period' : 'cumulative'
-  const nodes = state.nodes.filter(n => !params.get('node') || n.id === params.get('node'))
+  const nodes = demoFilterNodes(state.nodes, params)
   const sampled = from && to < calendarDate(now - 7 * 86_400_000) ? [] : nodes.filter(n => n.quality.sampled_at)
   const available = new Set(sampled.map(n => n.id))
   const nodeById = new Map(nodes.map(n => [n.id, n]))

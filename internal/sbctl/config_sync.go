@@ -327,6 +327,12 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 			d.Exec("UPDATE node_config_snapshots SET checked_at=? WHERE node_id=?", now(), id)
 			return
 		}
+		// Never allow a node restart that cleared snap.External on the same event_seq to bypass an active conflict gate
+		// (sequence rollback/divergence conflicts may still recover once a matching verified snapshot returns).
+		if old != nil && old["state"] == "conflict" && !sequenceConflict && !snap.External && sameEvent {
+			d.Exec("UPDATE node_config_snapshots SET checked_at=? WHERE node_id=?", now(), id)
+			return
+		}
 		state, code := "pending_restart", ""
 		if snap.Applied {
 			if retry {
@@ -511,9 +517,8 @@ func commitConfigSync(d *DB, c *Control, plan configSyncPlan) []string {
 		} else {
 			d.Exec("UPDATE credentials SET verified_revision=? WHERE id=?", r.NodeRevision, u.CredentialID)
 		}
-		// Explicit local reactivation affects this node only. Other revoked node
-		// credentials stay revoked; historical revocations are never deleted.
-		d.Exec("UPDATE users SET status='active' WHERE id=? AND status='disabled'", u.UserID)
+		// Explicit local reactivation affects non-archived users on this node only.
+		d.Exec("UPDATE users SET status='active' WHERE id=? AND status='disabled' AND id NOT IN (SELECT user_id FROM user_management WHERE archived_at IS NOT NULL)", u.UserID)
 		affected = append(affected, u.UserID)
 	}
 	for _, user := range unique(affected) {

@@ -160,7 +160,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
   </>
 }
 
-function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => void }) {
+function RevealLinks({ user }: { user: User }) {
   const [links, setLinks] = useState<Schema['SubscriptionLink'] | null>(null)
   const [previewOpen, setPreviewOpen] = useState(false)
   const client = useQueryClient()
@@ -186,7 +186,7 @@ function RevealLinks({ user, onResetStart }: { user: User; onResetStart: () => v
         <Button disabled={reveal.isPending} onClick={() => reveal.mutate()}><Link2 size={15} />{reveal.isPending ? '正在获取…' : '获取订阅链接'}</Button>
       )}
       <Button variant="outline" onClick={() => setPreviewOpen(true)}><FileCode2 size={15} />在线预览与筛选子订阅</Button>
-      <ResetSubscriptionButton user={user} onResetStart={onResetStart} />
+      <ResetSubscriptionButton user={user} onResetStart={() => { setLinks(null); reveal.reset() }} />
     </div>
     {reveal.error && <p className="field-error" role="alert">{reveal.error.message}</p>}
     {links && <>
@@ -212,10 +212,10 @@ function deliveryGuidance(state: Schema['Subscription']['state'], user: User): s
 
 export function SubscriptionDelivery({ user, userStale = false }: { user: User; userStale?: boolean }) {
   const title = useId()
-  const [revealSession, setRevealSession] = useState(0)
   const subscription = useQuery({
     queryKey: ['subscription', user.id, user.revision, user.subscription_generation],
     queryFn: ({ signal }) => api.subscription(user.id, signal),
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === user.id ? prev : undefined),
     refetchInterval: q => q.state.data && ['pending', 'revoke_pending'].includes(q.state.data.state) ? 2000 : false,
   })
   const overview = subscription.data
@@ -242,7 +242,7 @@ export function SubscriptionDelivery({ user, userStale = false }: { user: User; 
         <Alert type="warning" role="status" showIcon title="订阅状态为已发布，但暂无可用节点，请查看下方发布明细。" />}
       {isDemo && <p className="text-xs text-muted-foreground">演示链接不能用于连接代理。</p>}
       {canReveal ? (
-        <RevealLinks key={revealSession} user={user} onResetStart={() => setRevealSession(session => session + 1)} />
+        <RevealLinks user={user} />
       ) : (
         <div><Button disabled><Link2 size={15} />获取订阅链接</Button></div>
       )}

@@ -4,7 +4,7 @@ import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/reac
 import { Alert, Button, Drawer, Dropdown, Input, Tooltip } from 'antd'
 import { motion } from 'motion/react'
 import {
-  IconAlerts, IconBrandMark, IconChevronRight, IconComponents, IconGlobe, IconLogout,
+  IconAlerts, IconBrandMark, IconChevronRight, IconDesktop, IconGlobe, IconLogout,
   IconMenu, IconMoon, IconNodes, IconOperations, IconOverview, IconSearch,
   IconSettings, IconSun, IconTraffic, IconUsers,
 } from '@/components/ui/icons'
@@ -42,7 +42,6 @@ const navDefs = [
   { to: '/alerts', key: 'alerts', icon: IconAlerts, group: 'ops' },
   { to: '/operations', key: 'operations', icon: IconOperations, group: 'ops' },
   { to: '/settings', key: 'settings', icon: IconSettings, group: 'system' },
-  ...(isDemo ? [{ to: '/components', key: 'components', icon: IconComponents, group: 'system' } as const] : []),
 ] as const
 
 function activeRoute(path: string) {
@@ -175,10 +174,12 @@ function ConsoleLayout(account: AccountProps) {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const navigateFromMenu = useRef(false)
   const menuTrigger = useRef<HTMLButtonElement>(null)
-  const { resolvedTheme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
   const { label: tzLabel } = useTimezone()
   const [offline, setOffline] = useState(() => !navigator.onLine)
-  const themeLabel = resolvedTheme === 'dark' ? m.app.themeToLight : m.app.themeToDark
+  const themeTooltip = theme === 'system'
+    ? `${m.app.theme}：${m.settings.themeSystem}（${resolvedTheme === 'dark' ? m.settings.themeDark : m.settings.themeLight}）`
+    : `${m.app.theme}：${theme === 'dark' ? m.settings.themeDark : m.settings.themeLight}`
   const currentLocaleShort = LOCALE_OPTIONS.find(o => o.value === locale)?.short ?? '简'
 
   useEffect(() => {
@@ -285,23 +286,53 @@ function ConsoleLayout(account: AccountProps) {
               title={m.app.language}
             >
               <IconGlobe size={15} />
-              <span className="text-xs font-medium">{currentLocaleShort}</span>
+              <span className="text-xs font-medium" data-no-i18n="">{currentLocaleShort}</span>
             </button>
           </Dropdown>
-          <Tooltip title={themeLabel}>
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              selectedKeys: [theme],
+              items: [
+                {
+                  key: 'system',
+                  icon: <IconDesktop size={15} />,
+                  label: m.settings.themeSystem,
+                  onClick: () => setTheme('system'),
+                },
+                {
+                  key: 'light',
+                  icon: <IconSun size={15} />,
+                  label: m.settings.themeLight,
+                  onClick: () => setTheme('light'),
+                },
+                {
+                  key: 'dark',
+                  icon: <IconMoon size={15} />,
+                  label: m.settings.themeDark,
+                  onClick: () => setTheme('dark'),
+                },
+              ],
+            }}
+          >
             <button
               type="button"
               className="dock-icon-btn"
-              aria-label={themeLabel}
-              onClick={() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')}
+              aria-label={m.app.theme}
+              title={themeTooltip}
             >
-              {resolvedTheme === 'dark' ? <IconSun size={16} /> : <IconMoon size={16} />}
+              {theme === 'system' ? <IconDesktop size={16} /> : theme === 'dark' ? <IconMoon size={16} /> : <IconSun size={16} />}
             </button>
-          </Tooltip>
-          {!isMobile && (
+          </Dropdown>
+          {!isMobile && (() => {
+            const rawName = account.displayName.trim()
+            const shownName = rawName === '管理员' ? m.app.admin : rawName
+            const monogram = Array.from(shownName)[0]?.toUpperCase() ?? (locale === 'en-US' ? 'A' : '管')
+            return (
             <div className="dock-account-chip">
-              <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
-              <span className="hide-small max-w-20 truncate">{account.displayName}</span>
+              <span className="console-account-monogram" aria-hidden="true" data-no-i18n="">{monogram}</span>
+              <span className="hide-small max-w-20 truncate" data-no-i18n="">{shownName}</span>
               <Tooltip title={m.app.logout}>
                 <button
                   type="button"
@@ -314,7 +345,8 @@ function ConsoleLayout(account: AccountProps) {
                 </button>
               </Tooltip>
             </div>
-          )}
+            )
+          })()}
         </div>
       </header>
     </div>
@@ -356,13 +388,14 @@ function ConsoleLayout(account: AccountProps) {
 }
 
 export default function Shell() {
+  const { m } = useI18n()
   const client = useQueryClient()
   const [expiredNotice, setExpiredNotice] = useState('')
   const session = useQuery({ queryKey: ['session'], queryFn: ({ signal }) => api.session(signal), retry: false, staleTime: 60_000 })
   const logout = useMutation({ mutationFn: () => api.logout(), onSuccess: async () => { setExpiredNotice(''); await client.cancelQueries(); client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' }); client.getMutationCache().clear(); clearSessionWorkspaceState(); client.setQueryData(['session'], null) } })
   useEffect(() => {
     const expired = () => {
-      setExpiredNotice('登录状态已过期，请重新登录。')
+      setExpiredNotice(m.login.expired)
       void client.cancelQueries().then(() => {
         client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' })
         client.getMutationCache().clear()
@@ -372,7 +405,7 @@ export default function Shell() {
     }
     window.addEventListener('sbctl-session-expired', expired)
     return () => window.removeEventListener('sbctl-session-expired', expired)
-  }, [client])
+  }, [client, m.login.expired])
   if (session.isPending) return <div className="login-page"><DataState loading /></div>
   if (session.error instanceof ApiError && session.error.status === 401) return <Login notice={expiredNotice} onClearNotice={() => setExpiredNotice('')} />
   if (session.error) return <div className="login-page"><div className="login-panel"><Brand /><DataState error={session.error} retry={() => session.refetch()} /></div></div>

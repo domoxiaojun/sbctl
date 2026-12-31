@@ -153,13 +153,13 @@ func currentLoginCredentials(d *DB, admin, factor M) M {
 
 func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string, M) {
 	s := c.Settings
-	subjects := reserveLoginAttempt(s, name, client)
 	select {
 	case loginSlots <- struct{}{}:
 		defer func() { <-loginSlots }()
 	default:
 		fail("LOGIN_BUSY", "登录请求繁忙，请稍后再试", 429)
 	}
+	subjects := reserveLoginAttempt(s, name, client)
 	var admin, totpRow M
 	transaction(s.ControlDB, false, func(d *DB) {
 		admin = d.One("SELECT * FROM admins WHERE login_name=? AND enabled=1", name)
@@ -182,11 +182,13 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 	var usedTOTP bool
 	var totpAccountSubj string
 	if totpRow != nil {
-		totpAccountSubj = checkAccountTOTPLimit(s, str(admin["id"]))
 		trimmedCode := strings.TrimSpace(totpCode)
 		if trimmedCode == "" {
+			// Password succeeded; do not burn password failure quota for the normal 2-step TOTP prompt.
+			refundLoginAttemptOne(s, subjects)
 			fail("TOTP_REQUIRED", "账号已启用两步验证，请输入动态验证码或备用恢复码", 401)
 		}
+		totpAccountSubj = reserveAccountTOTPLimit(s, str(admin["id"]))
 		secret := str(c.Vault.Decrypt(str(totpRow["secret_ciphertext"])))
 		step, ok := matchTOTPCode(secret, trimmedCode, time.Now())
 		if ok {
@@ -199,7 +201,6 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 			ok = usedRecovery
 		}
 		if !ok {
-			recordAccountTOTPFailure(s, totpAccountSubj)
 			fail("TOTP_INVALID", "动态验证码或备用恢复码无效", 401)
 		}
 	}
@@ -223,7 +224,7 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 			audit(d, str(admin["id"]), "totp_recovery_used", str(admin["id"]), "管理员使用一次备用恢复码登录")
 		}
 		d.Exec("DELETE FROM sessions WHERE expires_at<?", ts)
-		clearFailureSubjects(d, subjects[0], subjects[1])
+		clearFailureSubjects(d, subjects...)
 		if totpAccountSubj != "" {
 			clearFailureSubjects(d, totpAccountSubj)
 		}
@@ -308,7 +309,10 @@ func (c *Control) ChangeAdminPassword(adminID, currentToken, key, currentPasswor
 			fail("CONFLICT", "管理员密码已变化，请刷新后重试", 409)
 		}
 		revoked := d.Exec("DELETE FROM sessions WHERE admin_id=? AND token_hash<>?", adminID, curHash)
-		d.Exec("DELETE FROM login_failures")
+		clearFailureSubjects(d, append(subjects, hash([]byte("totp-account:"+adminID)))...)
+		if ln := str(d.Value("SELECT login_name FROM admins WHERE id=?", adminID)); ln != "" {
+			clearFailureSubjects(d, hash([]byte("login-account:"+ln)))
+		}
 		out = M{"saved": true, "revoked_other_sessions": revoked}
 		c.remember(d, adminID, key, path, reqHash, out, 200, false)
 		audit(d, adminID, "change_password", adminID, fmt.Sprintf("管理员在控制台修改密码并注销 %d 个其他会话", revoked))

@@ -280,22 +280,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/node-discovery": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["get__node_discovery"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/node-onboarding": {
         parameters: {
             query?: never;
@@ -1354,23 +1338,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/nodes/{id}/inbounds/{inboundId}/upgrade-users": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Upgrade Local Inbound Credentials to Managed Panel Users */
-        post: operations["post__nodes__id__inbounds__inboundId__upgrade_users"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/v1/system/releases": {
         parameters: {
             query?: never;
@@ -1877,7 +1844,9 @@ export interface paths {
         post: {
             parameters: {
                 query?: never;
-                header?: never;
+                header: {
+                    "Idempotency-Key": string;
+                };
                 path: {
                     id: string;
                     historyId: number;
@@ -2282,6 +2251,161 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/traffic/history/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Traffic History Purge Summary */
+        get: operations["get__traffic__history__summary"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/traffic/history/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Purge Traffic History */
+        post: operations["post__traffic__history__purge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external-outbounds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 列出全局外部节点/落地池 */
+        get: operations["get__external_outbounds"];
+        put?: never;
+        /** 创建或批量导入外部节点/落地出站 */
+        post: operations["post__external_outbounds"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external-outbounds/parse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 解析 URI/Base64/Clash YAML/sing-box JSON 节点文本预览 */
+        post: operations["post__external_outbounds_parse"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external-outbounds/probe-all": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量探测全局外部节点池可达性与延迟 */
+        post: operations["post__external_outbounds_probe_all"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external-outbounds/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** 删除全局外部节点 */
+        delete: operations["delete__external_outbounds_id"];
+        options?: never;
+        head?: never;
+        /** 更新全局外部节点元数据或配置 */
+        patch: operations["patch__external_outbounds_id"];
+        trace?: never;
+    };
+    "/api/v1/external-outbounds/{id}/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 探测单个外部节点可达性与延迟（支持 TCP/TLS/QUIC） */
+        post: operations["post__external_outbounds_id_probe"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/external-outbounds/{id}/push": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 将外部节点一键推送至指定受管节点的出站 */
+        post: operations["post__external_outbounds_id_push"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/users/batch-grants": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Batch Update User Grants */
+        post: operations["post__users__batch_grants"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2294,7 +2418,7 @@ export interface components {
         /** Alert */
         Alert: {
             /** @enum {string} */
-            category?: "config_sync" | "certificate" | "subscription" | "user_quota" | "user_expiry" | "subscription_leak" | "endpoint_probe" | "billing" | "telemetry" | "node_operation" | "node_resource" | "node_renewal";
+            category?: "config_sync" | "certificate" | "subscription" | "user_quota" | "user_expiry" | "subscription_leak" | "endpoint_probe" | "billing" | "telemetry" | "node_operation" | "node_resource" | "node_renewal" | "user_ip_limit";
             /** Id */
             id: string;
             /** Title */
@@ -2745,6 +2869,7 @@ export interface components {
             page_size: number;
             /** Items */
             items: components["schemas"]["User"][];
+            attention_counts?: components["schemas"]["UserAttentionCounts"];
         };
         NodeConnection: {
             address: string;
@@ -2823,18 +2948,6 @@ export interface components {
         NodeSaved: {
             saved: boolean;
             version: number;
-        };
-        NodeDiscovery: {
-            available: boolean;
-            sampled_at: string | null;
-            hosts: {
-                name: string;
-                address: string;
-                online: boolean;
-                os: string;
-                node_id: string;
-            }[];
-            message: string;
         };
         NodeOnboarding: {
             keys: {
@@ -3077,9 +3190,6 @@ export interface components {
                 display_name: string;
                 status: string;
             }[];
-            local_entries?: components["schemas"]["ProtocolLocalEntry"][];
-            /** @enum {string} */
-            upgrade_capability?: "ready_to_promote" | "auto_join_and_promote" | "needs_multiuser_config" | "none";
         };
         ProtocolCatalog: {
             node_id: string;
@@ -3117,7 +3227,7 @@ export interface components {
             section: "log" | "dns" | "ntp" | "route" | "endpoints" | "certificate";
             content: {
                 [key: string]: unknown;
-            };
+            } | unknown[];
         };
         NodeConfigView: {
             node_id: string;
@@ -3138,7 +3248,7 @@ export interface components {
                 };
                 endpoints?: {
                     [key: string]: unknown;
-                };
+                } | unknown[];
                 certificate?: {
                     [key: string]: unknown;
                 };
@@ -3467,6 +3577,8 @@ export interface components {
             minute_history?: components["schemas"]["FinishedLiveMinute"][];
             host_interface?: components["schemas"]["HostInterfaceSample"];
             minute_history_v2?: components["schemas"]["FinishedLiveMinuteV2"][];
+            node_id?: string;
+            host_metrics?: components["schemas"]["HostMetricsSample"];
         } & {
             [key: string]: unknown;
         };
@@ -4171,53 +4283,6 @@ export interface components {
             recorded: boolean;
             created_new: boolean;
         };
-        ProtocolLocalEntry: {
-            index: number;
-            name: string;
-            /** @enum {string} */
-            kind: "named" | "unnamed" | "single_password";
-            has_password: boolean;
-            has_uuid: boolean;
-            bytes_24h?: string;
-            bytes_7d?: string;
-            last_seen_at?: string | null;
-            /** @enum {string} */
-            activity_state?: "active" | "idle" | "unknown";
-        };
-        UpgradeInboundUserItem: {
-            local_name?: string;
-            /** @enum {string} */
-            action: "create_user" | "attach_user";
-            display_name?: string;
-            note?: string;
-            group_ids?: string[];
-            expires_at?: string | null;
-            quota_limit_bytes?: string;
-            quota_reset_day?: number;
-            target_user_id?: string;
-        };
-        UpgradeInboundUsersInput: {
-            items: components["schemas"]["UpgradeInboundUserItem"][];
-            reason?: string;
-        };
-        UpgradeInboundCreatedUser: {
-            id: string;
-            display_name: string;
-            note: string;
-            operation_id: string;
-        };
-        UpgradeInboundAttachedUser: {
-            id: string;
-            display_name: string;
-            operation_id: string;
-        };
-        UpgradeInboundUsersResult: {
-            node_id: string;
-            inbound_id: string;
-            created_users: components["schemas"]["UpgradeInboundCreatedUser"][];
-            attached_users: components["schemas"]["UpgradeInboundAttachedUser"][];
-            operation_ids: string[];
-        };
         UpgradePolicy: {
             enabled: boolean;
             /** @enum {integer} */
@@ -4648,14 +4713,14 @@ export interface components {
         };
         ConfigHistoryRollbackInput: {
             /** @enum {string} */
-            section: "route" | "dns" | "log" | "ntp";
+            section: "log" | "dns" | "ntp" | "route" | "endpoints" | "certificate";
         };
         ConfigHistoryRollbackResult: {
             node_id: string;
             history_id: number;
             event_seq: number;
             /** @enum {string} */
-            section: "route" | "dns" | "log" | "ntp";
+            section: "log" | "dns" | "ntp" | "route" | "endpoints" | "certificate";
             job_id: string;
         };
         RouteSimulateInput: {
@@ -4666,6 +4731,7 @@ export interface components {
             network?: "tcp" | "udp";
             protocol?: string;
             inbound?: string;
+            auth_user?: string;
         };
         RouteSimulateTraceItem: {
             index: number;
@@ -5032,6 +5098,160 @@ export interface components {
         RoutingSyncPreviewResult: {
             previews: components["schemas"]["RoutingSyncPreviewItem"][];
         };
+        /** @enum {string} */
+        TrafficHistoryPurgeScope: "connections" | "trends" | "live_minutes" | "cumulative";
+        TrafficHistorySummary: {
+            traffic_db_bytes: number;
+            connections_count: number;
+            history_days_count: number;
+            history_hours_count: number;
+            managed_usage_days_count: number;
+            live_minutes_count: number;
+            snapshots_count: number;
+            before: string;
+            node: string;
+        };
+        TrafficHistoryPurgeInput: {
+            scopes: components["schemas"]["TrafficHistoryPurgeScope"][];
+            before?: string;
+            node?: string;
+        };
+        TrafficHistoryPurgeResult: {
+            scopes: components["schemas"]["TrafficHistoryPurgeScope"][];
+            node: string;
+            before: string;
+            deleted_connections: number;
+            deleted_history_days: number;
+            deleted_history_hours: number;
+            deleted_managed_usage_rows: number;
+            deleted_live_minutes: number;
+            reset_ledger_nodes: number;
+            traffic_db_bytes_before: number;
+            traffic_db_bytes_after: number;
+            /** Format: date-time */
+            purged_at: string;
+        };
+        ExternalOutboundItem: {
+            id: string;
+            name: string;
+            tag: string;
+            protocol: string;
+            server: string;
+            port: number;
+            remark: string;
+            last_probe_status: string;
+            last_probe_latency_ms?: number | null;
+            last_probe_error: string;
+            last_probe_at?: string | null;
+            created_at: string;
+            updated_at: string;
+        };
+        ExternalOutboundListResponse: {
+            items: components["schemas"]["ExternalOutboundItem"][];
+            total: number;
+        };
+        ParsedOutboundItem: {
+            name: string;
+            tag: string;
+            protocol: string;
+            server: string;
+            port: number;
+            outbound: {
+                [key: string]: unknown;
+            };
+            warnings?: string[];
+        };
+        ExternalOutboundParseInput: {
+            raw: string;
+        };
+        ExternalOutboundParseResponse: {
+            source_type: string;
+            items: components["schemas"]["ParsedOutboundItem"][];
+            skipped: {
+                input: string;
+                error: string;
+            }[];
+        };
+        ExternalOutboundCreateInput: {
+            raw?: string;
+            name?: string;
+            tag?: string;
+            remark?: string;
+            outbound?: {
+                [key: string]: unknown;
+            };
+            items?: {
+                name?: string;
+                tag?: string;
+                remark?: string;
+                outbound?: {
+                    [key: string]: unknown;
+                };
+            }[];
+        };
+        ExternalOutboundCreateResponse: {
+            created: components["schemas"]["ExternalOutboundItem"][];
+            skipped: {
+                input: string;
+                error: string;
+            }[];
+            count: number;
+        };
+        ExternalOutboundUpdateInput: {
+            name?: string;
+            tag?: string;
+            remark?: string;
+            outbound?: {
+                [key: string]: unknown;
+            };
+        };
+        ExternalOutboundDeleteResponse: {
+            deleted: boolean;
+            id: string;
+        };
+        ExternalOutboundPushInput: {
+            node_ids: string[];
+            tag?: string;
+        };
+        ExternalOutboundPushResponse: {
+            external_outbound_id: string;
+            tag: string;
+            submitted: {
+                node_id: string;
+                job_id: string;
+                tag: string;
+            }[];
+            skipped: {
+                node_id: string;
+                error: string;
+            }[];
+        };
+        UserAttentionCounts: {
+            expiring_7d: number;
+            expired: number;
+            quota_warning: number;
+            quota_exceeded: number;
+            ip_exceeded: number;
+        };
+        BatchUserGrantsInput: {
+            user_ids: string[];
+            /** @enum {string} */
+            mode: "add" | "remove" | "replace";
+            group_ids?: string[];
+            endpoints?: components["schemas"]["EndpointGrant"][];
+            reason?: string;
+        };
+        BatchUserGrantsSkippedItem: {
+            user_id: string;
+            display_name: string;
+            reason: string;
+        };
+        BatchUserGrantsResult: {
+            updated: number;
+            unchanged: number;
+            skipped: components["schemas"]["BatchUserGrantsSkippedItem"][];
+            operation_ids: string[];
+        };
     };
     responses: {
         /** @description Bad Request */
@@ -5277,6 +5497,12 @@ export interface operations {
                 sort?: "name" | "bytes" | "created";
                 /** @description 默认仅未归档用户 */
                 archived?: "false" | "true" | "all";
+                /** @description 按授权节点组 ID 筛选 */
+                group_id?: string;
+                /** @description 按订阅状态筛选 */
+                subscription_state?: "published" | "pending" | "revoked" | "revoke_pending";
+                /** @description 按运营关注状态筛选 */
+                attention?: "expiring_7d" | "expired" | "quota_warning" | "quota_exceeded" | "ip_exceeded" | "unlimited" | "limited";
             };
             header?: never;
             path?: never;
@@ -5681,54 +5907,6 @@ export interface operations {
             503: components["responses"]["ServiceUnavailableError"];
         };
     };
-    get__node_discovery: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["NodeDiscovery"];
-                };
-            };
-            /** @description Authentication required */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Origin or CSRF rejected */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description State conflict */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Invalid request */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
     get__node_onboarding: {
         parameters: {
             query?: never;
@@ -6062,6 +6240,7 @@ export interface operations {
                 to?: string;
                 /** @description 趋势粒度，默认按日；按小时时日期区间最多 7 天，未选日期时返回最近两天；按月时未选日期返回最近 12 个月 */
                 granularity?: "hour" | "day" | "month";
+                nodes?: string;
             };
             header?: never;
             path?: never;
@@ -6663,6 +6842,8 @@ export interface operations {
                 destination_asn?: string;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                nodes?: string;
+                user_id?: string;
             };
             header?: never;
             path?: never;
@@ -7019,6 +7200,7 @@ export interface operations {
             query?: {
                 /** @description 按节点 ID 筛选实时速率与活跃连接 */
                 node?: string;
+                nodes?: string;
             };
             header?: never;
             path?: never;
@@ -7110,6 +7292,7 @@ export interface operations {
                 minutes?: number;
                 /** @description 返回窗口的结束时间（不含），按 UTC 分钟对齐 */
                 to?: string;
+                nodes?: string;
             };
             header?: never;
             path?: never;
@@ -8070,6 +8253,7 @@ export interface operations {
                 to?: string;
                 /** @description 按用户名或用户 ID 模糊搜索 */
                 q?: string;
+                nodes?: string;
             };
             header?: never;
             path?: never;
@@ -8272,40 +8456,6 @@ export interface operations {
             };
             401: components["responses"]["UnauthorizedError"];
             403: components["responses"]["ForbiddenError"];
-            409: components["responses"]["ConflictError"];
-            422: components["responses"]["UnprocessableContentError"];
-        };
-    };
-    post__nodes__id__inbounds__inboundId__upgrade_users: {
-        parameters: {
-            query?: never;
-            header: {
-                "Idempotency-Key": string;
-            };
-            path: {
-                id: string;
-                inboundId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpgradeInboundUsersInput"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["UpgradeInboundUsersResult"];
-                };
-            };
-            401: components["responses"]["UnauthorizedError"];
-            403: components["responses"]["ForbiddenError"];
-            404: components["responses"]["NotFoundError"];
             409: components["responses"]["ConflictError"];
             422: components["responses"]["UnprocessableContentError"];
         };
@@ -8625,7 +8775,9 @@ export interface operations {
     post__settings_notifications_digest: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8667,7 +8819,9 @@ export interface operations {
     post__system_backup_remote: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8692,7 +8846,9 @@ export interface operations {
     post__system_backup_remote_sync: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8738,7 +8894,9 @@ export interface operations {
     post__settings_failover: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8763,7 +8921,9 @@ export interface operations {
     post__nodes_id_failover_clear: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };
@@ -8900,7 +9060,9 @@ export interface operations {
     post__settings_ip_geo_reload: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -8980,7 +9142,9 @@ export interface operations {
     post__settings_ip_geo_config: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9031,7 +9195,9 @@ export interface operations {
     post__settings_ip_geo_update: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9116,7 +9282,9 @@ export interface operations {
     post__settings_audit_policy: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9167,7 +9335,9 @@ export interface operations {
     post__traffic_connections_block: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9289,7 +9459,9 @@ export interface operations {
     post__protocol_templates: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9418,7 +9590,9 @@ export interface operations {
     saveRoutingTemplate: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9442,7 +9616,9 @@ export interface operations {
     deleteRoutingTemplate: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };
@@ -9464,7 +9640,9 @@ export interface operations {
     updateNodeRoutingBinding: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };
@@ -9490,7 +9668,9 @@ export interface operations {
     syncRoutingTemplates: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9519,6 +9699,9 @@ export interface operations {
                 node?: string;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                nodes?: string;
+                from?: string;
+                to?: string;
             };
             header?: never;
             path: {
@@ -9647,7 +9830,9 @@ export interface operations {
     post__system_backup_remote_pull: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path?: never;
             cookie?: never;
         };
@@ -9695,7 +9880,9 @@ export interface operations {
     rollbackRoutingTemplate: {
         parameters: {
             query?: never;
-            header?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
             path: {
                 id: string;
             };
@@ -9742,6 +9929,452 @@ export interface operations {
                 };
             };
             401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    get__traffic__history__summary: {
+        parameters: {
+            query?: {
+                node?: string;
+                before?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficHistorySummary"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+        };
+    };
+    post__traffic__history__purge: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrafficHistoryPurgeInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficHistoryPurgeResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+        };
+    };
+    get__external_outbounds: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundListResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__external_outbounds: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalOutboundCreateInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundCreateResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__external_outbounds_parse: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalOutboundParseInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundParseResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__external_outbounds_probe_all: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundListResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    delete__external_outbounds_id: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundDeleteResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    patch__external_outbounds_id: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalOutboundUpdateInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundItem"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__external_outbounds_id_probe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundItem"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__external_outbounds_id_push: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExternalOutboundPushInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExternalOutboundPushResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__users__batch_grants: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchUserGrantsInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchUserGrantsResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            404: components["responses"]["NotFoundError"];
+            409: components["responses"]["ConflictError"];
+            422: components["responses"]["UnprocessableContentError"];
         };
     };
 }

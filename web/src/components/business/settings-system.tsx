@@ -10,7 +10,7 @@ import { IpGeoSettingsCard } from '@/components/business/ip-geo-settings-card'
 import { NodeFailoverCard } from '@/components/business/node-failover-card'
 import { RemoteBackupCard } from '@/components/business/remote-backup-card'
 import { SystemUpgradePanel } from '@/components/business/system-upgrade-panel'
-import { formatBytes, formatTime } from '@/lib/format'
+import { formatBytes, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
@@ -69,7 +69,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   const effectiveRetention = selectedRetention ?? currentRetention
   const [storageNotice, setStorageNotice] = useState('')
   const retentionMutation = useMutation({
-    mutationFn: (days: number) => api.updateStorageRetention({ connection_retention_days: days }, crypto.randomUUID()),
+    mutationFn: (days: number) => api.updateStorageRetention({ connection_retention_days: days }, generateIdempotencyKey()),
     onSuccess: async res => {
       setSelectedRetention(res.connection_retention_days)
       setStorageNotice(`已将连接明细留存期更新为 ${res.connection_retention_days} 天，清理 ${res.deleted_connections.toLocaleString()} 条过期记录（traffic.db：${formatBytes(String(res.traffic_db_bytes_before))} → ${formatBytes(String(res.traffic_db_bytes_after))}）。`)
@@ -79,7 +79,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     onError: err => toast.error(err.message),
   })
   const compactMutation = useMutation({
-    mutationFn: () => api.compactStorage(crypto.randomUUID()),
+    mutationFn: () => api.compactStorage(generateIdempotencyKey()),
     onSuccess: async res => {
       setStorageNotice(`空间压缩完成：清理 ${res.deleted_connections.toLocaleString()} 条过期连接（traffic.db：${formatBytes(String(res.traffic_db_bytes_before))} → ${formatBytes(String(res.traffic_db_bytes_after))}）。`)
       toast.success('已完成数据库空间清理与压缩')
@@ -96,7 +96,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   const [policyNotice, setPolicyNotice] = useState('')
   const [verifyNotice, setVerifyNotice] = useState('')
   const policyMutation = useMutation({
-    mutationFn: (vars: Schema['BackupPolicyInput']) => api.updateBackupPolicy(vars, crypto.randomUUID()),
+    mutationFn: (vars: Schema['BackupPolicyInput']) => api.updateBackupPolicy(vars, generateIdempotencyKey()),
     onSuccess: async res => {
       setPolicyInterval(res.interval_hours)
       setPolicyKeep(res.keep_count)
@@ -108,7 +108,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     onError: err => toast.error(err.message),
   })
   const verifyMutation = useMutation({
-    mutationFn: () => api.verifyBackup({}, crypto.randomUUID()),
+    mutationFn: () => api.verifyBackup({}, generateIdempotencyKey()),
     onSuccess: async res => {
       setVerifyNotice(`已完成隔离恢复验证：快照 ${res.snapshot}（耗时 ${res.duration_millis} ms${res.created_new ? '，已自动新建快照' : ''}），主控双库校验通过。`)
       toast.success('隔离恢复验证通过')
@@ -262,15 +262,34 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                   { label: '180 天', value: 180 },
                 ]}
               />
-              <Button
-                size="small"
-                type="primary"
-                loading={retentionMutation.isPending}
-                disabled={storageBusy || effectiveRetention === currentRetention}
-                onClick={() => retentionMutation.mutate(effectiveRetention)}
-              >
-                应用
-              </Button>
+              {effectiveRetention < currentRetention ? (
+                <Popconfirm
+                  title={`确认将留存期缩短为 ${effectiveRetention} 天？`}
+                  description={`将立即永久删除 ${effectiveRetention} 天以前的历史连接明细（当前保留 ${currentRetention} 天），不可恢复。`}
+                  okText="确认缩短并清理"
+                  cancelText="取消"
+                  onConfirm={() => retentionMutation.mutate(effectiveRetention)}
+                >
+                  <Button
+                    size="small"
+                    type="primary"
+                    loading={retentionMutation.isPending}
+                    disabled={storageBusy}
+                  >
+                    应用
+                  </Button>
+                </Popconfirm>
+              ) : (
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={retentionMutation.isPending}
+                  disabled={storageBusy || effectiveRetention === currentRetention}
+                  onClick={() => retentionMutation.mutate(effectiveRetention)}
+                >
+                  应用
+                </Button>
+              )}
               <Button
                 size="small"
                 loading={compactMutation.isPending}
@@ -294,7 +313,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
       <IpGeoSettingsCard />
     </>}
     </> : <><section className="panel" aria-label="主控一致性备份">
-      <SettingsHeader title="主控一致性备份" description="创建双库快照与加密清单（不含恢复演练）。"
+      <SettingsHeader title="数据备份" description="打包当前系统配置与流量数据快照。"
         action={<Button type="primary" size="small" icon={<IconDownload size={14} />} disabled={locked || busy} loading={busy}
           onClick={() => { if (!locked && !busy) backup.mutate() }}>
           {busy ? '正在核对备份…' : pending ? '重试原备份请求' : '立即创建备份'}
@@ -330,7 +349,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                 <span>定时备份与轮转</span>
               </h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                由后台 Worker 定时创建双库快照并按份数清理，无需配置宿主机 cron。
+                按周期自动备份并清理旧文件，无需在服务器配定时任务。
               </p>
             </div>
             <Button
@@ -392,7 +411,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="flex items-center gap-2 text-sm font-semibold">
               <IconShield size={14} className="text-primary" />
-              <span>隔离恢复验证</span>
+              <span>恢复演练</span>
             </h3>
             <Button
               size="small"
@@ -408,10 +427,10 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
             <p>已验证备份的数据时间：<time dateTime={restore.backupAt}>{formatTime(restore.backupAt, true)}</time></p>
             <p>校验完成时间：<time dateTime={restore.verifiedAt}>{formatTime(restore.verifiedAt, true)}</time></p>
             {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时窗口，可点击右上角「验证恢复点」。</p>}
-          </div> : <p className="text-xs text-warning">{operational ? restoreLabel : '尚未执行隔离恢复验证，可点击右上角「验证恢复点」发起校验'}。</p>}
+          </div> : <p className="text-xs text-warning">{operational ? restoreLabel : '尚未执行过恢复演练，可点击右上角「验证恢复点」发起检验'}。</p>}
           {verifyMutation.error && <Alert type="error" showIcon title={verifyMutation.error.message} />}
           {verifyNotice && <Alert type="success" role="status" showIcon title={verifyNotice} />}
-          <p className="text-xs leading-5 text-muted-foreground">主控会在临时隔离目录还原最新快照并校验双库完整性，完成后自动清理临时文件并写回回执。</p>
+          <p className="text-xs leading-5 text-muted-foreground">在临时目录模拟还原最新备份并校验完整性，不影响线上数据，完成后自动清理。</p>
           <Collapse
             size="small"
             ghost
@@ -428,7 +447,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           />
         </section>
         {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">未读取到备份记录。若已有备份，请核对目录挂载、权限和主密钥。</p> : <>
-          <p className="text-xs text-muted-foreground">最近 {Math.min(6, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
+          <p className="text-xs text-muted-foreground">最近 {Math.min(10, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
           <ul className="divide-y rounded-md border">
             {h.backups.slice(0, 10).map(item => <li key={item.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
               <div className="min-w-0">

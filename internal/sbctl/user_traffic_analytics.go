@@ -80,34 +80,47 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 	if granularity != "hour" {
 		granularity = "day"
 	}
-	nodeFilter := strings.TrimSpace(q.Get("node"))
-	if nodeFilter != "" {
-		validIdentity(nodeFilter)
-	}
+	filterNodes := parseNodeFilter(q)
+	nodeClause, nodeArgs := nodeSQLIn("node_id", filterNodes)
 	excludeDirect := strings.EqualFold(strings.TrimSpace(q.Get("exclude_direct")), "true") || strings.TrimSpace(q.Get("exclude_direct")) == "1"
 
+	dateStart, dateEnd := trafficDates(q)
 	days := 14
 	if granularity == "hour" {
 		days = 2
 	}
-	if rawDays := strings.TrimSpace(q.Get("days")); rawDays != "" {
-		if n, err := strconv.Atoi(rawDays); err == nil {
-			days = n
+	if !dateStart.IsZero() {
+		spanDays := int(dateEnd.Sub(dateStart) / (24 * time.Hour))
+		if spanDays < 1 {
+			spanDays = 1
 		}
-	}
-	if granularity == "hour" {
-		if days < 1 {
-			days = 1
+		if spanDays > managedUsageDays {
+			fail("DATE_RANGE_INVALID", "单用户用量最多查询 90 天", 422)
 		}
-		if days > 7 {
-			days = 7
+		days = spanDays
+		if granularity == "hour" && days > 7 {
+			granularity = "day"
 		}
 	} else {
-		if days < 1 {
-			days = 1
+		if rawDays := strings.TrimSpace(q.Get("days")); rawDays != "" {
+			if n, err := strconv.Atoi(rawDays); err == nil {
+				days = n
+			}
 		}
-		if days > managedUsageDays {
-			days = managedUsageDays
+		if granularity == "hour" {
+			if days < 1 {
+				days = 1
+			}
+			if days > 7 {
+				days = 7
+			}
+		} else {
+			if days < 1 {
+				days = 1
+			}
+			if days > managedUsageDays {
+				days = managedUsageDays
+			}
 		}
 	}
 
@@ -130,21 +143,37 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 	bucketMap := map[string][2]*big.Int{}
 
 	if granularity == "hour" {
-		totalHours := days * 24
-		endHour := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), nowLocal.Hour(), 0, 0, 0, trafficZone)
-		startHour := endHour.Add(-time.Duration(totalHours-1) * time.Hour)
-		fromStamp = startHour.UTC().Format(time.RFC3339)
-		toStamp = endHour.Add(time.Hour).UTC().Format(time.RFC3339)
+		var startHour, endHour time.Time
+		if !dateStart.IsZero() {
+			startHour = dateStart
+			endHour = dateEnd.Add(-time.Hour)
+			curHour := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), nowLocal.Hour(), 0, 0, 0, trafficZone)
+			if endHour.After(curHour) {
+				endHour = curHour
+			}
+		} else {
+			totalHours := days * 24
+			endHour = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), nowLocal.Hour(), 0, 0, 0, trafficZone)
+			startHour = endHour.Add(-time.Duration(totalHours-1) * time.Hour)
+		}
+		fromStamp = connectionTime(startHour)
+		toStamp = connectionTime(endHour.Add(time.Hour))
 		for h := startHour; !h.After(endHour); h = h.Add(time.Hour) {
 			k := h.Format("2006-01-02T15")
 			bucketKeys = append(bucketKeys, k)
 			bucketMap[k] = [2]*big.Int{new(big.Int), new(big.Int)}
 		}
 	} else {
-		endDay := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, trafficZone)
-		startDay := endDay.AddDate(0, 0, -(days - 1))
-		fromStamp = startDay.UTC().Format(time.RFC3339)
-		toStamp = endDay.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
+		var startDay, endDay time.Time
+		if !dateStart.IsZero() {
+			startDay = dateStart
+			endDay = dateEnd.AddDate(0, 0, -1)
+		} else {
+			endDay = time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, trafficZone)
+			startDay = endDay.AddDate(0, 0, -(days - 1))
+		}
+		fromStamp = connectionTime(startDay)
+		toStamp = connectionTime(endDay.AddDate(0, 0, 1))
 		for day := startDay; !day.After(endDay); day = day.AddDate(0, 0, 1) {
 			k := day.Format(time.DateOnly)
 			bucketKeys = append(bucketKeys, k)
@@ -167,9 +196,9 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 			if granularity == "hour" {
 				sqlStr := "SELECT hour AS bucket,node_id,upload,download FROM managed_usage_hours WHERE user_id=? AND hour>=? AND hour<=?"
 				args := []any{userID, bucketKeys[0], bucketKeys[len(bucketKeys)-1]}
-				if nodeFilter != "" {
-					sqlStr += " AND node_id=?"
-					args = append(args, nodeFilter)
+				if nodeClause != "" {
+					sqlStr += " AND " + nodeClause
+					args = append(args, nodeArgs...)
 				}
 				for _, r := range d.Rows(sqlStr, args...) {
 					b := str(r["bucket"])
@@ -194,12 +223,37 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 					agg.upload.Add(agg.upload, up)
 					agg.download.Add(agg.download, down)
 				}
+				// Also include cross-day spans fully contained inside the selected date window so totals match ManagedUserTraffic.
+				spanSQL := "SELECT node_id,upload,download FROM managed_usage_spans WHERE user_id=? AND day_from>=? AND day_to<=?"
+				spanArgs := []any{userID, bucketKeys[0], bucketKeys[len(bucketKeys)-1]}
+				if nodeClause != "" {
+					spanSQL += " AND " + nodeClause
+					spanArgs = append(spanArgs, nodeArgs...)
+				}
+				for _, r := range d.Rows(spanSQL, spanArgs...) {
+					up := bytesInt(r["upload"])
+					down := bytesInt(r["download"])
+					totalUp.Add(totalUp, up)
+					totalDown.Add(totalDown, down)
+					nid := str(r["node_id"])
+					agg := nodeAgg[nid]
+					if agg == nil {
+						label := nodeNames[nid]
+						if label == "" {
+							label = nid
+						}
+						agg = newUserTrafficAgg(nid, label)
+						nodeAgg[nid] = agg
+					}
+					agg.upload.Add(agg.upload, up)
+					agg.download.Add(agg.download, down)
+				}
 			} else {
 				sqlStr := "SELECT day AS bucket,node_id,upload,download FROM managed_usage_days WHERE user_id=? AND day>=? AND day<=?"
 				args := []any{userID, bucketKeys[0], bucketKeys[len(bucketKeys)-1]}
-				if nodeFilter != "" {
-					sqlStr += " AND node_id=?"
-					args = append(args, nodeFilter)
+				if nodeClause != "" {
+					sqlStr += " AND " + nodeClause
+					args = append(args, nodeArgs...)
 				}
 				for _, r := range d.Rows(sqlStr, args...) {
 					b := str(r["bucket"])
@@ -209,6 +263,31 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 						pair[0].Add(pair[0], up)
 						pair[1].Add(pair[1], down)
 					}
+					totalUp.Add(totalUp, up)
+					totalDown.Add(totalDown, down)
+					nid := str(r["node_id"])
+					agg := nodeAgg[nid]
+					if agg == nil {
+						label := nodeNames[nid]
+						if label == "" {
+							label = nid
+						}
+						agg = newUserTrafficAgg(nid, label)
+						nodeAgg[nid] = agg
+					}
+					agg.upload.Add(agg.upload, up)
+					agg.download.Add(agg.download, down)
+				}
+				// Also include cross-day spans fully contained inside the selected date window so totals match ManagedUserTraffic.
+				spanSQL := "SELECT node_id,upload,download FROM managed_usage_spans WHERE user_id=? AND day_from>=? AND day_to<=?"
+				spanArgs := []any{userID, bucketKeys[0], bucketKeys[len(bucketKeys)-1]}
+				if nodeClause != "" {
+					spanSQL += " AND " + nodeClause
+					spanArgs = append(spanArgs, nodeArgs...)
+				}
+				for _, r := range d.Rows(spanSQL, spanArgs...) {
+					up := bytesInt(r["upload"])
+					down := bytesInt(r["download"])
 					totalUp.Add(totalUp, up)
 					totalDown.Add(totalDown, down)
 					nid := str(r["node_id"])
@@ -231,9 +310,9 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 			if hasUserCol {
 				where := "WHERE user_id=? AND started_at>=? AND started_at<?"
 				args := []any{userID, fromStamp, toStamp}
-				if nodeFilter != "" {
-					where += " AND node_id=?"
-					args = append(args, nodeFilter)
+				if nodeClause != "" {
+					where += " AND " + nodeClause
+					args = append(args, nodeArgs...)
 				}
 				if excludeDirect {
 					where += " AND LOWER(COALESCE(inbound_type,''))<>'direct'"
@@ -441,21 +520,21 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 	}
 	endDay := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, trafficZone)
 	startDay := endDay.AddDate(0, 0, -(days - 1))
-	fromStamp := startDay.UTC().Format(time.RFC3339)
-	toStamp := endDay.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
+	fromStamp := connectionTime(startDay)
+	toStamp := connectionTime(endDay.AddDate(0, 0, 1))
 
 	if rawFrom := strings.TrimSpace(q.Get("from")); rawFrom != "" {
 		if t, err := time.ParseInLocation(time.DateOnly, rawFrom, trafficZone); err == nil {
-			fromStamp = t.UTC().Format(time.RFC3339)
-		} else if t, err := time.Parse(time.RFC3339, rawFrom); err == nil {
-			fromStamp = t.UTC().Format(time.RFC3339)
+			fromStamp = connectionTime(t)
+		} else if t, err := time.Parse(time.RFC3339Nano, rawFrom); err == nil {
+			fromStamp = connectionTime(t)
 		}
 	}
 	if rawTo := strings.TrimSpace(q.Get("to")); rawTo != "" {
 		if t, err := time.ParseInLocation(time.DateOnly, rawTo, trafficZone); err == nil {
-			toStamp = t.AddDate(0, 0, 1).UTC().Format(time.RFC3339)
-		} else if t, err := time.Parse(time.RFC3339, rawTo); err == nil {
-			toStamp = t.UTC().Format(time.RFC3339)
+			toStamp = connectionTime(t.AddDate(0, 0, 1))
+		} else if t, err := time.Parse(time.RFC3339Nano, rawTo); err == nil {
+			toStamp = connectionTime(t)
 		}
 	}
 
@@ -475,9 +554,15 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 		conds = append(conds, "LOWER(network)=?")
 		args = append(args, netType)
 	}
-	if dom := strings.ToLower(strings.TrimSpace(q.Get("domain"))); dom != "" {
-		conds = append(conds, "(LOWER(domain)=? OR LOWER(domain) LIKE ?)")
-		args = append(args, dom, "%."+dom)
+	escapeLike := func(s string) string {
+		s = strings.ReplaceAll(s, `\`, `\\`)
+		s = strings.ReplaceAll(s, `%`, `\%`)
+		s = strings.ReplaceAll(s, `_`, `\_`)
+		return s
+	}
+	if dom := strings.ToLower(strings.TrimSpace(q.Get("domain"))); dom != "" && len(dom) <= 253 {
+		conds = append(conds, "(LOWER(domain)=? OR LOWER(domain) LIKE ? ESCAPE '\\')")
+		args = append(args, dom, "%."+escapeLike(dom))
 	}
 	if srcIP := strings.TrimSpace(q.Get("source_ip")); srcIP != "" {
 		conds = append(conds, "source_ip=?")
@@ -497,9 +582,9 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 		conds = append(conds, "outbound=?")
 		args = append(args, ob)
 	}
-	if rl := strings.TrimSpace(q.Get("rule")); rl != "" {
-		conds = append(conds, "rule LIKE ?")
-		args = append(args, "%"+rl+"%")
+	if rl := strings.TrimSpace(q.Get("rule")); rl != "" && len(rl) <= 128 {
+		conds = append(conds, "rule LIKE ? ESCAPE '\\'")
+		args = append(args, "%"+escapeLike(rl)+"%")
 	}
 	if strings.EqualFold(strings.TrimSpace(q.Get("blocked")), "true") {
 		conds = append(conds, "(LOWER(outbound)='block' OR LOWER(outbound_type) IN ('block','reject') OR LOWER(rule) LIKE '%reject%')")
@@ -507,9 +592,9 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 	if strings.EqualFold(strings.TrimSpace(q.Get("exclude_direct")), "true") || strings.TrimSpace(q.Get("exclude_direct")) == "1" {
 		conds = append(conds, "LOWER(COALESCE(inbound_type,''))<>'direct'")
 	}
-	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" {
-		pat := "%" + search + "%"
-		conds = append(conds, "(LOWER(domain) LIKE ? OR LOWER(destination) LIKE ? OR LOWER(destination_ip) LIKE ? OR LOWER(source_ip) LIKE ? OR LOWER(inbound_tag) LIKE ? OR LOWER(inbound_type) LIKE ? OR LOWER(outbound) LIKE ? OR LOWER(rule) LIKE ?)")
+	if search := strings.ToLower(strings.TrimSpace(q.Get("q"))); search != "" && len(search) <= 128 {
+		pat := "%" + escapeLike(search) + "%"
+		conds = append(conds, "(LOWER(domain) LIKE ? ESCAPE '\\' OR LOWER(destination) LIKE ? ESCAPE '\\' OR LOWER(destination_ip) LIKE ? ESCAPE '\\' OR LOWER(source_ip) LIKE ? ESCAPE '\\' OR LOWER(inbound_tag) LIKE ? ESCAPE '\\' OR LOWER(inbound_type) LIKE ? ESCAPE '\\' OR LOWER(outbound) LIKE ? ESCAPE '\\' OR LOWER(rule) LIKE ? ESCAPE '\\')")
 		args = append(args, pat, pat, pat, pat, pat, pat, pat, pat)
 	}
 
@@ -525,7 +610,7 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 
 	page := 1
 	if rawPage := strings.TrimSpace(q.Get("page")); rawPage != "" {
-		if n, err := strconv.Atoi(rawPage); err == nil && n >= 1 {
+		if n, err := strconv.Atoi(rawPage); err == nil && n >= 1 && n <= 10000 {
 			page = n
 		}
 	}

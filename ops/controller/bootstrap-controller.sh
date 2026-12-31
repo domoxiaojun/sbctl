@@ -105,6 +105,8 @@ TRUSTED_PROXIES_TOML=$(format_toml_string_array "${SBCTL_TRUSTED_PROXIES:-127.0.
 [[ -n "$DOMAIN" ]] || { echo "Set SBCTL_DOMAIN (e.g. panel.example.com) before running." >&2; exit 1; }
 [[ "$DOMAIN" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Invalid SBCTL_DOMAIN format: $DOMAIN" >&2; exit 1; }
 [[ -n "$PUBLIC_BASE_URL" ]] || { echo "Set SBCTL_PUBLIC_BASE_URL (e.g. https://panel.example.com)." >&2; exit 1; }
+[[ "$PUBLIC_BASE_URL" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || { echo "Invalid SBCTL_PUBLIC_BASE_URL format: $PUBLIC_BASE_URL" >&2; exit 1; }
+[[ "$AGENT_CONTROL_URL" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || { echo "Invalid SBCTL_AGENT_CONTROL_URL format: $AGENT_CONTROL_URL" >&2; exit 1; }
 COMPOSE_SRC=${SBCTL_COMPOSE_FILE:-$SCRIPT_DIR/compose.yaml}
 [[ -f "$COMPOSE_SRC" ]] || { echo "Missing compose.yaml at $COMPOSE_SRC" >&2; exit 1; }
 
@@ -234,10 +236,14 @@ fi
 
 docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d "${pull_args[@]}"
 
+sub_listen=$(docker compose --project-directory "$ROOT" --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" config --format json 2>/dev/null |
+  jq -r '.services.subscriptions as $sub | ($sub.command | index("--listen")) as $idx | if $idx != null then $sub.command[$idx + 1] else empty end' 2>/dev/null || true)
+[[ -n "$sub_listen" ]] || sub_listen=$SUB_LISTEN
+
 probe_ready=false
 for _ in $(seq 1 30); do
   if docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T api /opt/sbctl/bin/sbctl healthcheck "http://${api_listen}/readyz" >/dev/null 2>&1 \
-    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T subscriptions /opt/sbctl/bin/sbctl healthcheck "http://${SUB_LISTEN}/healthz" >/dev/null 2>&1; then
+    && docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" exec -T subscriptions /opt/sbctl/bin/sbctl healthcheck "http://${sub_listen}/healthz" >/dev/null 2>&1; then
     probe_ready=true
     break
   fi
@@ -245,7 +251,7 @@ for _ in $(seq 1 30); do
 done
 
 if [[ "$probe_ready" == "true" ]]; then
-  printf 'sbctl controller is ready at http://%s (subscriptions: %s)\n' "$api_listen" "$SUB_LISTEN"
+  printf 'sbctl controller is ready at http://%s (subscriptions: %s)\n' "$api_listen" "$sub_listen"
   if [[ -f "$ROOT/config/admin.initial" ]]; then
     printf 'Initial admin password file: %s/config/admin.initial (change after first login and delete the file)\n' "$ROOT"
   fi

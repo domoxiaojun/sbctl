@@ -11,6 +11,7 @@ import { StatusBadge } from '@/components/business/status'
 import { DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { EditUserButton, ResetUserQuotaButton, UserGroupNames } from '@/components/business/user-management'
+import { UserQuickExtendBar } from '@/components/business/user-quick-extend'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
@@ -102,6 +103,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
               {usageKnown && !user.archived && <ResetUserQuotaButton user={user} />}
               {!user.archived && (user.status === 'disabled' ? <EnableUserButton user={user} size="sm" /> : <DisableUserButton user={user} size="sm" />)}
             </div>
+            <UserQuickExtendBar user={user} />
           </div>
         )}
 

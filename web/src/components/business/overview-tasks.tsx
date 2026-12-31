@@ -59,35 +59,35 @@ export function OverviewTasks({ data, operations, nodes, health, readError }: {
   if (!hasTasks) return null
 
   return <section aria-labelledby="overview-priority" className="min-w-0 pt-3 pb-2">
-    <h3 id="overview-priority" className="atlas-queue-label mb-2">先处理什么</h3>
-    {readError && <p className="mb-2 text-xs atlas-dim">部分来源未能刷新，以下只列已读取的线索。</p>}
+    <h3 id="overview-priority" className="atlas-queue-label mb-2">待处理事项</h3>
+    {readError && <p className="mb-2 text-xs atlas-dim">部分数据未刷新，仅展示已获取的记录。</p>}
     <ul>
-      {showRevoke && <TaskGroup label="权限撤销待核对" urgent
-        note={knownCount(revokeTotal) && revokeTotal > 0 ? `${revokeTotal} 个节点或订阅任务未收敛` : `已发现 ${revoke.length} 项待核对操作`}>
+      {showRevoke && <TaskGroup label="权限撤销未完成" urgent
+        note={knownCount(revokeTotal) && revokeTotal > 0 ? `${revokeTotal} 项撤销任务待完成` : `${revoke.length} 项操作待处理`}>
         {revoke.slice(0, 3).map(({ operation, pending }) => <Link key={operation.id} to="/operations/$operationId"
           params={{ operationId: operation.id }} search={{ status: operation.state }} className="atlas-attention-link">
           <Line title={`${operationNames[operation.kind] ?? '操作'} · ${operation.subject}`}
-            description={pending > 0 ? `${pending} 个节点尚未验证撤销` : '订阅尚未确认吊销'} />
+            description={pending > 0 ? `${pending} 台节点尚未完成撤销` : '订阅尚未完成停用'} />
         </Link>)}
         <Link to="/operations" search={{}} className="atlas-small-link">查看操作记录<IconArrowRight size={13} /></Link>
       </TaskGroup>}
-      {sync.length > 0 && <TaskGroup label="配置同步需核对" note={`已发现 ${sync.length} 台节点`}>
+      {sync.length > 0 && <TaskGroup label="配置同步异常" note={`涉及 ${sync.length} 台节点`}>
         {sync.slice(0, 3).map(node => <Link key={node.id} to="/nodes/$nodeId" params={{ nodeId: node.id }} search={{}} hash="node-sync" className="atlas-attention-link">
           <Line title={node.name} description={node.description} />
         </Link>)}
         {(sync.length > 3 || !!nodes && nodes.total > nodes.items.length) && <Link to="/nodes" search={{ status: 'degraded' }} className="atlas-small-link">
-          查看需关注节点<IconArrowRight size={13} /></Link>}
+          查看异常节点<IconArrowRight size={13} /></Link>}
       </TaskGroup>}
-      {certs.length > 0 && <TaskGroup label="证书需要核对" note={`最近告警涉及 ${certs.length} 台节点`} urgent={certs.some(alert => alert.severity === 'high')}>
+      {certs.length > 0 && <TaskGroup label="证书需要关注" note={`涉及 ${certs.length} 台节点`} urgent={certs.some(alert => alert.severity === 'high')}>
         {certs.slice(0, 3).map(alert => <Link key={alert.id} to="/nodes/$nodeId" params={{ nodeId: alert.node_id! }} search={{}} hash="node-certificates" className="atlas-attention-link">
-          <Line title={alert.node_id!} description={alert.description || '查看该节点的证书检测记录'} />
+          <Line title={alert.node_id!} description={alert.description || '查看该节点的证书状态'} />
         </Link>)}
         {certs.length > 3 && <Link to="/alerts" search={{ status: 'open' }} className="atlas-small-link">查看告警中心<IconArrowRight size={13} /></Link>}
       </TaskGroup>}
-      {showRestore && <TaskGroup label="恢复点需核对" note={restore.state === 'old' ? `最近验证的备份距今已超过 ${restorePointHours} 小时`
-        : restore.state === 'unverified' ? '有备份文件也不等于已验证恢复' : '暂无可确认的隔离恢复回执'}>
+      {showRestore && <TaskGroup label="备份尚未验证" note={restore.state === 'old' ? `上次恢复演练已超过 ${restorePointHours} 小时`
+        : restore.state === 'unverified' ? '已有备份文件，尚未执行恢复演练' : '暂未执行过恢复演练'}>
         <Link to="/settings" search={{ settings_view: 'backup' }} className="atlas-attention-link">
-          <Line title="查看备份与恢复" description={restore.state === 'old' ? `已验证备份：${formatTime(restore.backupAt, true)}` : '检查恢复验证状态与备份记录'} />
+          <Line title="查看备份与恢复" description={restore.state === 'old' ? `上次演练：${formatTime(restore.backupAt, true)}` : '前往检查备份与恢复状态'} />
         </Link>
       </TaskGroup>}
     </ul>

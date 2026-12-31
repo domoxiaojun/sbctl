@@ -1,5 +1,6 @@
 import { useMemo, useSyncExternalStore } from 'react'
 import { ApiError } from '@/api/client'
+import { generateIdempotencyKey } from './format'
 
 const storageKey = 'sbctl-pending-create'
 const changeEvent = 'sbctl-pending-request-changed'
@@ -24,7 +25,7 @@ export function clearPendingRequest() {
 }
 export async function submitUserRequest<T extends { operation_id: string }>(kind: PendingRequest['kind'], send: (key: string) => Promise<T>, targetId?: string): Promise<T> {
   if (snapshot()) throw new ApiError('PENDING_REQUEST', '请先找回上次提交的操作，再开始新的变更。')
-  const pending: PendingRequest = { key: crypto.randomUUID(), kind, ...(targetId ? { target_id: targetId } : {}) }
+  const pending: PendingRequest = { key: generateIdempotencyKey(), kind, ...(targetId ? { target_id: targetId } : {}) }
   // Persist before sending; storage failure must not send an untraceable request.
   try {
     sessionStorage.setItem(storageKey, JSON.stringify(pending))

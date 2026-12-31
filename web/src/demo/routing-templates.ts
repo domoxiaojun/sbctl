@@ -35,7 +35,7 @@ const initialTemplates: RoutingTemplate[] = [
   {
     id: 'tpl-ai-unlock',
     name: 'AI 与流媒体落地分流',
-    description: '将 OpenAI、Claude、Netflix 流量导向 {{unlock}} 槽位，可在单节点映射到 WARP 或家宽落地。',
+    description: '将 OpenAI、Claude、Netflix 流量按节点绑定的落地出口分流（如 WARP 或家宽落地）。',
     builtin: true,
     rule_sets: [
       { tag: 'geosite-openai', type: 'remote', format: 'binary', url: 'https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-openai.srs', download_detour: 'direct', update_interval: '1d' },

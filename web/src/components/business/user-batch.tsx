@@ -16,7 +16,7 @@ import { StatusBadge } from '@/components/business/status'
 import { NodeEndpointPicker } from '@/components/business/user-grants'
 import { DateTimeField, ExpiryQuickChips, QuotaQuickChips, QuotaResetDayField } from '@/components/business/user-quota-controls'
 import { UserPlanPresetBar } from '@/components/business/user-plan-presets'
-import { copyText } from '@/lib/format'
+import { copyText, csvSafeCell, generateIdempotencyKey } from '@/lib/format'
 import { useAllNodesForGrants } from '@/lib/grants'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
@@ -45,12 +45,6 @@ function parseBatchUserLines(text: string): { display_name: string; note: string
       if (sep < 0) return { display_name: line, note: '' }
       return { display_name: line.slice(0, sep).trim(), note: line.slice(sep + 1).trim() }
     })
-}
-
-function csvEscape(v: string): string {
-  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
-  if (/[",\n\r]/.test(safe)) return `"${safe.replaceAll('"', '""')}"`
-  return safe
 }
 
 export function BatchCreateUsersButton() {
@@ -96,7 +90,7 @@ export function BatchCreateUsersButton() {
           const idx = cursor++
           const u = createdBatch.users[idx]
           try {
-            const link = await api.subscriptionLink(u.id, crypto.randomUUID())
+            const link = await api.subscriptionLink(u.id, generateIdempotencyKey())
             results[idx] = {
               id: u.id,
               display_name: u.display_name,
@@ -153,11 +147,11 @@ export function BatchCreateUsersButton() {
   }
 
   const mutation = useMutation({
-    mutationFn: () => {
+    mutationFn: (usersSnapshot: { display_name: string; note: string }[]) => {
       const expires_at = parseDateTimeLocalInput(expiresLocal) ?? undefined
       const quota_limit_bytes = gibToQuotaBytes(quotaGib)
       return submitUserRequest('batch_create_users', key => api.batchCreateUsers({
-        users: parsed,
+        users: usersSnapshot,
         ...(selectedGroupIDs.length > 0 ? { group_ids: selectedGroupIDs } : {}),
         ...(endpoints.length > 0 ? { endpoints } : {}),
         ...(expires_at ? { expires_at } : {}),
@@ -165,11 +159,11 @@ export function BatchCreateUsersButton() {
         ...(quotaResetDay > 0 ? { quota_reset_day: quotaResetDay } : {}),
       }, key))
     },
-    onSuccess: async result => {
+    onSuccess: async (result, usersSnapshot) => {
       const mapped = result.user_ids.map((id, i) => ({
         id,
-        display_name: parsed[i]?.display_name ?? id,
-        note: parsed[i]?.note ?? '',
+        display_name: usersSnapshot[i]?.display_name ?? id,
+        note: usersSnapshot[i]?.note ?? '',
       }))
       setCreatedBatch({ opId: result.operation_id, users: mapped })
       setDeliveries([])
@@ -186,10 +180,11 @@ export function BatchCreateUsersButton() {
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     setFormError('')
-    if (parsed.length < 1 || parsed.length > 50) { setFormError('请输入 1 至 50 位有效用户（每行一位）。'); return }
-    if (parsed.some(u => !u.display_name || [...u.display_name].length > 40)) { setFormError('每位用户名称须为 1 至 40 个字符。'); return }
+    const snapshot = [...parsed]
+    if (snapshot.length < 1 || snapshot.length > 50) { setFormError('请输入 1 至 50 位有效用户（每行一位）。'); return }
+    if (snapshot.some(u => !u.display_name || [...u.display_name].length > 40)) { setFormError('每位用户名称须为 1 至 40 个字符。'); return }
     if (selectedGroupIDs.length === 0 && endpoints.length === 0) { setFormError('请至少选择一个授权节点组或具体节点/协议。'); return }
-    mutation.mutate()
+    mutation.mutate(snapshot)
   }
 
   const copyAllDeliveries = () => {
@@ -212,7 +207,7 @@ export function BatchCreateUsersButton() {
     if (!ready.length) return
     const header = ['用户名称', '备注', '用户ID', '自助门户链接', '自适应节点列表', 'Mihomo Nodelist']
     const rows = [header, ...ready.map(d => [d.display_name, d.note, d.id, d.portal_url, d.adaptive_url, d.mihomo_url])]
-    const csv = '\uFEFF' + rows.map(r => r.map(csvEscape).join(',')).join('\n')
+    const csv = '\uFEFF' + rows.map(r => r.map(csvSafeCell).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
@@ -354,7 +349,7 @@ export function BatchCreateUsersButton() {
             />
             <div className="field">
               <Label htmlFor="batch-users-lines">用户列表（每行一位，可用 <code>名称 | 备注</code>）</Label>
-              <Textarea id="batch-users-lines" rows={5} placeholder={'陈同学 | 手机+电脑\n小林 | 测试设备\nAlex'} value={lines} onChange={e => setLines(e.target.value)} />
+              <Textarea id="batch-users-lines" rows={5} disabled={mutation.isPending} placeholder={'陈同学 | 手机+电脑\n小林 | 测试设备\nAlex'} value={lines} onChange={e => setLines(e.target.value)} />
               <p className="text-xs text-muted-foreground">已解析 {parsed.length} 位用户（1 ~ 50）</p>
             </div>
             <fieldset>
@@ -423,7 +418,7 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
   const [quotaResetDay, setQuotaResetDay] = useState(0)
   const [autoReenable, setAutoReenable] = useState(true)
   const [reason, setReason] = useState('管理员批量调整有效期与流量配额')
-  const [key, setKey] = useState(() => crypto.randomUUID())
+  const [key, setKey] = useState(() => generateIdempotencyKey())
   const client = useQueryClient()
   const hasDisabled = users.some(u => u.status === 'disabled' && !u.archived)
   const mutation = useMutation({
@@ -457,7 +452,7 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
       setQuotaResetDay(0)
       setAutoReenable(true)
       setReason('管理员批量调整有效期与流量配额')
-      setKey(crypto.randomUUID())
+      setKey(generateIdempotencyKey())
       mutation.reset()
       setOpen(true)
     }}>

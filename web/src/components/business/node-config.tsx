@@ -199,7 +199,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
           ]}
         />
         {panelTab !== 'history' && (
-          <Button variant="outline" disabled={!config.data || busy} onClick={() => { save.reset(); setSaved(''); read.mutate() }}><RefreshCw size={16} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button>
+          <Button size="sm" variant="outline" disabled={!config.data || busy} onClick={() => { save.reset(); setSaved(''); read.mutate() }}><RefreshCw size={14} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button>
         )}
       </div>
     </div>

@@ -68,12 +68,12 @@ export function BillingEditor({ billing, onChange }: { billing: Billing; onChang
   const [remindInput, setRemindInput] = useState(() => String(billing.renew_remind_days ?? 7))
   return <div className="space-y-4 rounded-xl border p-4">
     <div>
-      <h3 className="text-sm font-medium">代理入口月配额（可选）</h3>
-      <p className="text-xs text-muted-foreground mt-1">按 sing-box 入口累计字节计算用量，达到阈值时提醒。填 0 可关闭配额提醒。</p>
+      <h3 className="text-sm font-medium">月流量配额（可选）</h3>
+      <p className="text-xs text-muted-foreground mt-1">按节点累计流量计算，达到阈值时自动提醒，填 0 不限制。</p>
     </div>
     <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
       <div className="field">
-        <Label htmlFor="billing-quota-gib">代理入口月配额 (GiB)</Label>
+        <Label htmlFor="billing-quota-gib">月流量配额 (GiB)</Label>
         <Input id="billing-quota-gib" type="number" min="0" step="any" required value={gibInput}
           onChange={event => {
             const input = event.currentTarget

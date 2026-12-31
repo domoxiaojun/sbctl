@@ -85,6 +85,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 	}
 	subjects := reserveAgentRegisterAttempt(c.Settings, req.NodeID, source)
 	agentToken := token(48)
+	discoveredIP := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		node := d.One("SELECT id,management_address,public_host,connection_json FROM nodes WHERE id=?", req.NodeID)
 		if node == nil {
@@ -117,6 +118,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 						pubHost = peerIP
 					}
 					d.Exec("UPDATE nodes SET management_address=?,public_host=?,connection_json=? WHERE id=?", peerIP, pubHost, string(canonical(conn)), req.NodeID)
+					discoveredIP = true
 				}
 			}
 		}
@@ -132,6 +134,10 @@ func (c *Control) AgentRegister(input M, source string) M {
 		audit(d, "agent", "agent_register", req.NodeID, "节点内置 sing-box 控制通道注册成功")
 	})
 	c.hub().resetNode(req.NodeID, true)
+	if discoveredIP {
+		c.invalidateAgentAllowlist()
+		NewWorker(c, nil).ExportInventory()
+	}
 	c.hub().NotifyWork()
 	return M{"node_id": req.NodeID, "agent_token": agentToken, "control_path": "/api/v1/agent/poll"}
 }
@@ -255,6 +261,10 @@ func (c *Control) AgentPollWaitPeer(ctx context.Context, tok, peer string, wait 
 		})
 		if stamped != "" {
 			c.hub().touchAgentAuthLastSeen(tokHash, stamped)
+		}
+		if cmd != nil && pollCtx.Err() != nil {
+			c.releaseClaimedCommand(nodeID, str(cmd["id"]))
+			return nil
 		}
 		return cmd
 	}
@@ -409,6 +419,9 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		if rawConns := input["connections"]; rawConns != nil {
 			hasConns = true
 			decode(canonical(rawConns), &items)
+			if len(items) > 256 {
+				fail("STATS_PROTOCOL", "单次上报连接明细条数超过 256 条上限", 422)
+			}
 			nextSeq = integer(input["connection_next"])
 			afterSeq = integer(input["connection_after"])
 			connGap = boolean(input["connection_gap"])
@@ -441,6 +454,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		ingestErr := Attempt(func() {
 			transaction(t.Path, true, func(d *DB) {
 				checkRegistration()
+				flushNodePendingLiveMinutesTx(d, t.Path, nodeID)
 				if hasSnap {
 					t.ingestSampleTx(d, nodeID, snap, "", measured, received)
 					ackMinute = receiveFinishedMinutesTx(d, nodeID, snap.LedgerID, completeMinutes, received)
@@ -630,6 +644,9 @@ func (t AgentTransport) Call(link NodeConnection, body M, stats bool) M {
 			}
 			if code == "NODE_UNREACHABLE" && res["message"] == nil {
 				fail(code, "节点控制通道响应超时", 503)
+			}
+			if contains([]string{"LOCK_BUSY", "CONFIG_SYNC_PENDING", "AUTHORIZATION_PENDING", "LEASE_LOST"}, code) {
+				code = "AGENT_REMOTE_" + code
 			}
 			msg := str(res["message"])
 			if msg == "" {

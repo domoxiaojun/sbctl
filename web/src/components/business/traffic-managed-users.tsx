@@ -13,7 +13,7 @@ import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 
-type Props = { node?: string; from?: string; to?: string }
+type Props = { node?: string; from?: string; to?: string; onSelectUser?: (userId: string) => void }
 type UserSortKey = 'name' | 'upload' | 'download' | 'total'
 
 function Bytes({ value }: { value: string }) {
@@ -25,7 +25,7 @@ function csvCell(value: string | number) {
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
-export function ManagedUserTraffic({ node, from, to }: Props) {
+export function ManagedUserTraffic({ node, from, to, onSelectUser }: Props) {
   const [sort, setSort] = useState<SortState<UserSortKey>>({ key: 'total', dir: 'desc' })
   const [q, setQ] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -80,7 +80,7 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
     downloadTrafficCsv(csv, `sbctl-managed-users-${report.scope === 'period' ? `${report.from}_${report.to}` : 'all'}.csv`)
   }
 
-  return <section className="min-w-0 overflow-hidden rounded-lg border bg-card" aria-label="授权用户流量排行">
+  return <section className="min-w-0 overflow-hidden rounded-xl border bg-card" aria-label="授权用户流量排行">
     <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
       <div>
         <h2>授权用户流量排行</h2>
@@ -185,6 +185,15 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
                     <Link to="/users/$userId" params={{ userId: row.user_id }} search={{}} className="font-semibold text-foreground hover:text-primary hover:underline">
                       {row.name || '名称未知'}
                     </Link>
+                    {onSelectUser && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectUser(row.user_id)}
+                        className="text-[11px] font-medium text-primary hover:underline"
+                      >
+                        单用户分析 ↗
+                      </button>
+                    )}
                     {row.status === 'disabled' && <Tag className="!m-0 text-[10px]">已禁用</Tag>}
                     {hasBreakdown && <span className="text-[11px] text-muted-foreground">· {row.node_breakdown!.length} 节点</span>}
                   </div>
@@ -222,7 +231,7 @@ export function ManagedUserTraffic({ node, from, to }: Props) {
                           return (
                             <div key={nb.node_id} className="rounded-md border bg-background px-3 py-2 space-y-1">
                               <div className="flex items-center justify-between gap-2">
-                                <Link to="/usage" search={{ traffic_view: 'connections', node: nb.node_id, from, to }} className="font-medium text-primary hover:underline truncate">
+                                <Link to="/usage" search={{ traffic_view: 'connections', node: nb.node_id, user_id: row.user_id, from, to }} className="font-medium text-primary hover:underline truncate">
                                   {nb.node_name}
                                 </Link>
                                 <strong className="tabular-nums shrink-0">{formatBytes(nbTotal.toString())} ({nbShare}%)</strong>

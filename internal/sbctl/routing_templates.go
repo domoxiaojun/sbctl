@@ -3,6 +3,9 @@ package sbctl
 import (
 	"encoding/json"
 	"fmt"
+	"net/netip"
+	"net/url"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -27,7 +30,7 @@ type RoutingTemplateRevision struct {
 	SavedBy    string          `json:"saved_by"`
 	Note       string          `json:"note"`
 	RuleCount  int             `json:"rule_count"`
-	SetCount   int             `json:"rule_set_count"`
+	SetCount   int             `json:"set_count"`
 	Snapshot   RoutingTemplate `json:"snapshot"`
 }
 
@@ -431,11 +434,38 @@ func normalizeRoutingRuleSet(rs RoutingRuleSet) RoutingRuleSet {
 		fail("INVALID_REQUEST", "规则集格式仅支持 binary 或 source", 422)
 	}
 	if rs.Type == "remote" {
-		if !strings.HasPrefix(rs.URL, "https://") && !strings.HasPrefix(rs.URL, "http://") {
+		if strings.ContainsAny(rs.URL, "\x00\r\n") {
+			fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s URL 包含非法字符", rs.Tag), 422)
+		}
+		u, err := url.Parse(rs.URL)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
 			fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 需要有效的 HTTP(S) URL", rs.Tag), 422)
 		}
-	} else if rs.Path == "" {
-		fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 需要填写文件路径", rs.Tag), 422)
+		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
+			fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 不允许指向本机或内网域名", rs.Tag), 422)
+		}
+		if ip, err := netip.ParseAddr(host); err == nil {
+			ip = ip.Unmap()
+			if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+				fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 不允许指向回环或内网 IP", rs.Tag), 422)
+			}
+		}
+	} else {
+		if rs.Path == "" || strings.ContainsAny(rs.Path, "\x00\r\n") {
+			fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 需要填写有效文件路径", rs.Tag), 422)
+		}
+		cleaned := filepath.ToSlash(filepath.Clean(rs.Path))
+		if !strings.HasPrefix(cleaned, "/etc/sing-box/") && !strings.HasPrefix(cleaned, "/var/lib/sing-box/") {
+			fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 路径须位于 /etc/sing-box/ 或 /var/lib/sing-box/ 目录内", rs.Tag), 422)
+		}
+		if strings.Contains(rs.Path, "..") {
+			fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 路径不允许包含 ..", rs.Tag), 422)
+		}
+		rs.Path = cleaned
+	}
+	if rs.DownloadDetour != "" && !match(`^[a-zA-Z0-9._-]{1,64}$`, rs.DownloadDetour) {
+		fail("INVALID_REQUEST", fmt.Sprintf("规则集 %s 的 download_detour 标识无效", rs.Tag), 422)
 	}
 	return rs
 }
@@ -445,7 +475,13 @@ func normalizeRoutingRule(r RoutingTemplateRule, idx int) RoutingTemplateRule {
 	if r.ID == "" {
 		r.ID = fmt.Sprintf("rule-%d", idx+1)
 	}
+	if strings.ContainsAny(r.ID, "\x00\r\n") || len(r.ID) > 80 {
+		fail("INVALID_REQUEST", "规则标识无效", 422)
+	}
 	r.Name = strings.TrimSpace(r.Name)
+	if strings.ContainsAny(r.Name, "\x00\r\n") {
+		fail("INVALID_REQUEST", "规则名称包含非法控制字符", 422)
+	}
 	r.MatchType = strings.TrimSpace(r.MatchType)
 	r.Action = strings.TrimSpace(r.Action)
 	r.Outbound = strings.TrimSpace(r.Outbound)
@@ -461,6 +497,16 @@ func normalizeRoutingRule(r RoutingTemplateRule, idx int) RoutingTemplateRule {
 	if r.Action == "route" && r.Outbound == "" {
 		r.Outbound = "direct"
 	}
+	if r.Outbound != "" {
+		if strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
+			slot := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(r.Outbound, "{{"), "}}"))
+			if !match(`^[a-zA-Z0-9._-]{1,64}$`, slot) {
+				fail("INVALID_REQUEST", fmt.Sprintf("出站槽位名称无效：%s", r.Outbound), 422)
+			}
+		} else if !match(`^[a-zA-Z0-9._-]{1,80}$`, r.Outbound) {
+			fail("INVALID_REQUEST", fmt.Sprintf("出站标签无效：%s", r.Outbound), 422)
+		}
+	}
 	vals := make([]string, 0, len(r.Values))
 	seen := map[string]bool{}
 	for _, raw := range r.Values {
@@ -468,10 +514,20 @@ func normalizeRoutingRule(r RoutingTemplateRule, idx int) RoutingTemplateRule {
 		if v == "" || seen[v] {
 			continue
 		}
-		if r.MatchType == "port" {
+		if strings.ContainsAny(v, "\x00\r\n") || len(v) > 256 {
+			fail("INVALID_REQUEST", fmt.Sprintf("规则匹配值包含非法字符或过长：%s", v), 422)
+		}
+		switch r.MatchType {
+		case "port":
 			p, err := strconv.Atoi(v)
 			if err != nil || p < 1 || p > 65535 {
 				fail("INVALID_REQUEST", fmt.Sprintf("端口值无效：%s", v), 422)
+			}
+		case "ip_cidr":
+			if _, err := netip.ParsePrefix(v); err != nil {
+				if _, errIP := netip.ParseAddr(v); errIP != nil {
+					fail("INVALID_REQUEST", fmt.Sprintf("IP/CIDR 格式无效：%s", v), 422)
+				}
 			}
 		}
 		seen[v] = true
@@ -627,6 +683,12 @@ func compileNodeRoutingPlan(templates []RoutingTemplate, binding NodeRoutingBind
 		if !r.Enabled {
 			continue
 		}
+		if strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
+			slot := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(r.Outbound, "{{"), "}}"))
+			if slot != "" {
+				slotSet[slot] = true
+			}
+		}
 		rules = append(rules, compileRoutingRuleToSingBox(r, binding.OutboundMap))
 	}
 
@@ -645,7 +707,7 @@ func compileNodeRoutingPlan(templates []RoutingTemplate, binding NodeRoutingBind
 			ruleSetTags = append(ruleSetTags, rs.Tag)
 		}
 		for _, r := range tpl.Rules {
-			if !r.Enabled || disabled[r.ID] {
+			if !r.Enabled || disabled[r.ID] || disabled[tpl.ID+":"+r.ID] {
 				continue
 			}
 			if strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
@@ -833,6 +895,61 @@ func (c *Control) RoutingTemplatesOverview() M {
 	return out
 }
 
+func (c *Control) runRoutingIdempotent(actor, key, path string, req any, fn func() M) M {
+	if strings.TrimSpace(key) == "" {
+		return fn()
+	}
+	var out M
+	c.withIdempotencyLock(actor, path, key, func() {
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			out = c.replay(d, actor, key, path, req)
+		})
+		if out != nil {
+			return
+		}
+		res := fn()
+		out = res
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if replayed := c.replay(d, actor, key, path, req); replayed != nil {
+				out = replayed
+				return
+			}
+			c.remember(d, actor, key, path, req, out, 200, false)
+		})
+	})
+	return out
+}
+
+func (c *Control) SaveRoutingTemplateWithKey(actor, key string, in RoutingTemplate) M {
+	return c.runRoutingIdempotent(actor, key, "/routing/templates", in, func() M {
+		return c.SaveRoutingTemplate(in, actor)
+	})
+}
+
+func (c *Control) DeleteRoutingTemplateWithKey(actor, key, id string) M {
+	return c.runRoutingIdempotent(actor, key, "/routing/templates/"+id+"/delete", M{"id": id}, func() M {
+		return c.DeleteRoutingTemplate(id, actor)
+	})
+}
+
+func (c *Control) RollbackRoutingTemplateWithKey(actor, key, templateID, revisionID string) M {
+	return c.runRoutingIdempotent(actor, key, "/routing/templates/"+templateID+"/rollback", M{"revision_id": revisionID}, func() M {
+		return c.RollbackRoutingTemplate(templateID, revisionID, actor)
+	})
+}
+
+func (c *Control) UpdateNodeRoutingBindingWithKey(actor, key, nodeID string, in NodeRoutingBindingInput) M {
+	return c.runRoutingIdempotent(actor, key, "/nodes/"+nodeID+"/routing-binding", in, func() M {
+		return c.UpdateNodeRoutingBinding(nodeID, in, actor)
+	})
+}
+
+func (c *Control) SyncRoutingTemplatesWithKey(actor, key string, in RoutingSyncInput) M {
+	return c.runRoutingIdempotent(actor, key, "/routing/sync", in, func() M {
+		return c.SyncRoutingTemplates(in, actor)
+	})
+}
+
 func (c *Control) SaveRoutingTemplate(in RoutingTemplate, actor string) M {
 	tpl := normalizeRoutingTemplate(in)
 	var out M
@@ -911,7 +1028,7 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 	var expectedVersion int64
 
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row := d.One("SELECT n.id,n.name,n.region,n.location,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.revision,COALESCE(a.state,'offline') AS agent_state,COALESCE(a.last_seen,'') AS agent_last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id WHERE n.id=?", nodeID)
+		row := d.One("SELECT n.id,COALESCE(a.state,'offline') AS agent_state,COALESCE(a.last_seen,'') AS agent_last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id WHERE n.id=?", nodeID)
 		if row == nil {
 			return
 		}
@@ -923,35 +1040,21 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 		binding.NodeID = nodeID
 		prev = loadRoutingNodeApplied(d, nodeID)
 
-		expectedVersion = integer(row["revision"])
-		mgmt := d.One("SELECT version,draft_json FROM node_management WHERE node_id=?", nodeID)
-		if mgmt != nil {
-			if v := integer(mgmt["version"]); v > 0 {
-				expectedVersion = v
-			}
-			if raw := str(mgmt["draft_json"]); raw != "" {
-				_ = json.Unmarshal([]byte(raw), &draft)
-			}
+		var ok bool
+		draft, expectedVersion, ok = loadNodeDraftAndVersionTx(d, nodeID)
+		if !ok {
+			hasNode = false
+			return
 		}
-		if draft.ID == "" {
-			draft.ID = nodeID
-			draft.Name = str(row["name"])
-			draft.Region = str(row["region"])
-			draft.Location = str(row["location"])
-			draft.PublicHost = str(row["public_host"])
-			draft.PublicIPv4 = str(row["public_ipv4"])
-			draft.PublicIPv6 = str(row["public_ipv6"])
-			draft.SubscriptionAddressMode = str(row["subscription_address_mode"])
-			if draft.ConfigDir == "" {
-				draft.ConfigDir = "/etc/sing-box"
-			}
-		}
-		snap := d.One("SELECT semantic_hash,config_ciphertext FROM node_config_snapshots WHERE node_id=?", nodeID)
+		snap := d.One("SELECT config_ciphertext FROM node_config_snapshots WHERE node_id=?", nodeID)
 		if snap != nil {
-			baseHash = str(snap["semantic_hash"])
 			if rawCipher := str(snap["config_ciphertext"]); rawCipher != "" {
-				if cfg := mapping(c.Vault.Decrypt(rawCipher)); cfg != nil && cfg["route"] != nil {
-					currentRoute = mapping(cfg["route"])
+				var cfg M
+				if err := Attempt(func() { cfg = mapping(c.Vault.Decrypt(rawCipher)) }); err == nil && cfg != nil {
+					baseHash = configSectionsHash(cfg)
+					if cfg["route"] != nil {
+						currentRoute = mapping(cfg["route"])
+					}
 				}
 			}
 		}
@@ -973,6 +1076,11 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 	plan := compileNodeRoutingPlan(templates, binding)
 	mergedRoute, newRuleHashes, newRSTags := mergeCompiledRoutingIntoRoute(currentRoute, prev, plan)
 
+	pendingApplied := &storedRoutingNodeApplied{
+		CompiledHash: plan.Hash,
+		RuleHashes:   newRuleHashes,
+		RuleSetTags:  newRSTags,
+	}
 	var jobResp M
 	err := Attempt(func() {
 		jobKey := "routing-sync-" + identifier("job")
@@ -985,23 +1093,16 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 				Section:  "route",
 				Content:  mergedRoute,
 			},
+			PendingRoutingApplied: pendingApplied,
 		})
 	})
 	if err != nil {
 		return M{"node_id": nodeID, "status": "failed", "message": PublicFault(err).Message}
 	}
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		saveRoutingNodeApplied(d, nodeID, storedRoutingNodeApplied{
-			CompiledHash: plan.Hash,
-			RuleHashes:   newRuleHashes,
-			RuleSetTags:  newRSTags,
-			AppliedAt:    now(),
-		})
-	})
 	return M{
 		"node_id": nodeID,
 		"status":  "queued",
-		"job_id":  str(jobResp["id"]),
+		"job_id":  str(jobResp["job_id"]),
 		"message": "已提交分流配置预检与热生效任务",
 	}
 }

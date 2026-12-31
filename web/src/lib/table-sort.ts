@@ -1,3 +1,5 @@
+import { getActiveLocale } from './i18n'
+
 export type SortDir = 'asc' | 'desc'
 export type SortState<K extends string = string> = { key: K; dir: SortDir }
 export type SortableValue = string | number | bigint
@@ -9,7 +11,7 @@ export function compareSortValues(a: SortableValue, b: SortableValue): number {
     const bn = Number.isFinite(b) ? b : -Infinity
     return an < bn ? -1 : an > bn ? 1 : 0
   }
-  return String(a).localeCompare(String(b), 'zh-CN', { numeric: true, sensitivity: 'base' })
+  return String(a).localeCompare(String(b), getActiveLocale(), { numeric: true, sensitivity: 'base' })
 }
 
 export function toggleSort<K extends string>(

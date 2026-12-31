@@ -112,4 +112,61 @@
     --atlas-danger: #fb7185;
     --atlas-up: #2dd4bf;
   }
+  @media (prefers-color-scheme: dark) {
+    :root:not(.light) {
+    --background: #04070d;
+    --foreground: #f1f5fb;
+    --card: #0b1220;
+    --popover: #101a2d;
+    --muted: #131e33;
+    --muted-foreground: #8b9cb6;
+    --primary: #38bdf8;
+    --primary-foreground: #03111c;
+    --primary-hover: #67d2ff;
+    --secondary: #162238;
+    --secondary-foreground: #e2ecfa;
+    --accent: #0e223d;
+    --accent-foreground: #7dd3fc;
+    --border: #1b2942;
+    --input: #2a3d5e;
+    --ring: #38bdf8;
+    --destructive: #fb7185;
+    --warning: #fbbf24;
+    --success: #34d399;
+    --chart-1: #38bdf8;
+    --chart-2: #2dd4bf;
+    --chart-3: #60a5fa;
+    --chart-4: #fbbf24;
+    --chart-5: #94a3b8;
+    --violet: #60a5fa;
+    --offline: #7d8fa8;
+    --sidebar: #070c16;
+    --sidebar-foreground: #b9c7dc;
+    --sidebar-muted: #7c8fa8;
+    --sidebar-title: #f1f5fb;
+    --sidebar-line: #172338;
+    --sidebar-hover: #111b2e;
+    --sidebar-accent: #102744;
+    --sidebar-accent-line: #1f4573;
+    --sidebar-accent-foreground: #7dd3fc;
+    --atlas-ink: #f1f5fb;
+    --atlas-muted: #8b9cb6;
+    --atlas-line: #1c2c47;
+    --atlas-link: #38bdf8;
+    --atlas-blue: #38bdf8;
+    --atlas-green: #34d399;
+    --atlas-gold: #fbbf24;
+    --atlas-gray: #7d8fa8;
+    --atlas-deep: #0b1220;
+    --atlas-surface: #0f294d;
+    --atlas-inset: #0b1220;
+    --atlas-control: #0f192b;
+    --atlas-control-hover: #162540;
+    --atlas-control-active: #123057;
+    --atlas-control-active-ink: #7dd3fc;
+    --atlas-edge: #1d3254;
+    --atlas-danger: #fb7185;
+    --atlas-up: #2dd4bf;
+  }
+  }
 }

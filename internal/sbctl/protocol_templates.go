@@ -249,9 +249,6 @@ func (c *Control) ListProtocolTemplates() M {
 }
 
 func (c *Control) SaveProtocolTemplate(actor, key string, in SaveProtocolTemplateInput) M {
-	if key != "" {
-		validIdentity(key)
-	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" || len(name) > 80 {
 		fail("INVALID_REQUEST", "模板名称须为 1 至 80 字符", 422)

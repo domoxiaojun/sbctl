@@ -2,9 +2,11 @@ package sbctl
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -18,10 +20,12 @@ import (
 )
 
 var (
-	loggerOnce sync.Once
-	appLogger  *slog.Logger
-	bearerRE   = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
-	tokenQP    = regexp.MustCompile(`(?i)([?&](?:token|key|secret|password|code)=)[^&\s]+`)
+	loggerOnce      sync.Once
+	appLogger       *slog.Logger
+	bearerRE        = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
+	tokenQP         = regexp.MustCompile(`(?i)([?&](?:token|key|secret|password|code|auth|obfs-password)=)[^&\s]+`)
+	telegramBotPath = regexp.MustCompile(`(/bot)[0-9]{5,}:[A-Za-z0-9_-]{20,}(/)`)
+	urlUserInfoRE   = regexp.MustCompile(`(https?://)[^/\s@]+@`)
 )
 
 func getLogger() *slog.Logger {
@@ -74,10 +78,23 @@ func sanitizeLogPath(rawPath string) string {
 func sanitizeErrorMessage(raw string) string {
 	s := bearerRE.ReplaceAllString(raw, "${1}[redacted]")
 	s = tokenQP.ReplaceAllString(s, "${1}[redacted]")
+	s = telegramBotPath.ReplaceAllString(s, "${1}[redacted]${2}")
+	s = urlUserInfoRE.ReplaceAllString(s, "${1}[redacted]@")
 	if len(s) > 1024 {
 		s = s[:1024]
 	}
 	return s
+}
+
+func sanitizeExternalError(err error) string {
+	if err == nil {
+		return ""
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) && ue.Err != nil {
+		return sanitizeErrorMessage(ue.Op + " 失败: " + ue.Err.Error())
+	}
+	return sanitizeErrorMessage(err.Error())
 }
 
 func logInternalError(component string, err error, attrs ...any) {
@@ -344,7 +361,7 @@ func readSubscriptionMetrics(store PublicStore) (subscriptionMetrics, bool) {
 	}
 	for key := range snapshot.Requests {
 		format, status, ok := strings.Cut(key, "\x00")
-		if !ok || (!contains(subscriptionFiles, format) && format != "adaptive" && format != "invalid") ||
+		if !ok || (!contains(subscriptionFiles, format) && format != "adaptive" && format != "invalid" && format != "portal") ||
 			(status != "delivered" && status != "blocked_bot") {
 			return subscriptionMetrics{}, false
 		}
@@ -408,7 +425,7 @@ func renderPrometheus(c *Control) string {
 		return 0
 	}
 
-	fmt.Fprintf(&b, "# HELP sbctl_info Controller build metadata.\n# TYPE sbctl_info gauge\nsbctl_info{version=%q,go=%q} 1\n", promEscape(Version), promEscape(runtime.Version()))
+	fmt.Fprintf(&b, "# HELP sbctl_info Controller build metadata.\n# TYPE sbctl_info gauge\nsbctl_info{version=\"%s\",go=\"%s\"} 1\n", promEscape(Version), promEscape(runtime.Version()))
 	fmt.Fprintf(&b, "# HELP sbctl_uptime_seconds Controller process uptime in seconds.\n# TYPE sbctl_uptime_seconds gauge\nsbctl_uptime_seconds %d\n", uptimeSecs)
 	fmt.Fprintf(&b, "# HELP sbctl_go_goroutines Current number of goroutines.\n# TYPE sbctl_go_goroutines gauge\nsbctl_go_goroutines %d\n", runtime.NumGoroutine())
 	fmt.Fprintf(&b, "# HELP sbctl_go_mem_alloc_bytes Allocated heap bytes.\n# TYPE sbctl_go_mem_alloc_bytes gauge\nsbctl_go_mem_alloc_bytes %d\n", mem.Alloc)
@@ -467,45 +484,45 @@ func renderPrometheus(c *Control) string {
 		keys := sortedMapKeys(httpSnap)
 		for _, k := range keys {
 			p := strings.SplitN(k, "\x00", 3)
-			fmt.Fprintf(&b, "sbctl_http_requests_total{method=%q,status_class=%q,route=%q} %d\n", promEscape(p[0]), promEscape(p[1]), promEscape(p[2]), httpSnap[k])
+			fmt.Fprintf(&b, "sbctl_http_requests_total{method=\"%s\",status_class=\"%s\",route=\"%s\"} %d\n", promEscape(p[0]), promEscape(p[1]), promEscape(p[2]), httpSnap[k])
 		}
 	}
 	if len(routeSnap) > 0 {
 		b.WriteString("# HELP sbctl_http_request_duration_seconds_sum Total HTTP request duration in seconds.\n# TYPE sbctl_http_request_duration_seconds_sum counter\n")
 		keys := sortedMapKeys(routeSnap)
 		for _, k := range keys {
-			fmt.Fprintf(&b, "sbctl_http_request_duration_seconds_sum{route=%q} %.6f\n", promEscape(k), float64(routeSnap[k].micros)/1e6)
+			fmt.Fprintf(&b, "sbctl_http_request_duration_seconds_sum{route=\"%s\"} %.6f\n", promEscape(k), float64(routeSnap[k].micros)/1e6)
 		}
 		b.WriteString("# HELP sbctl_http_request_duration_seconds_count Total HTTP request count by route.\n# TYPE sbctl_http_request_duration_seconds_count counter\n")
 		for _, k := range keys {
-			fmt.Fprintf(&b, "sbctl_http_request_duration_seconds_count{route=%q} %d\n", promEscape(k), routeSnap[k].count)
+			fmt.Fprintf(&b, "sbctl_http_request_duration_seconds_count{route=\"%s\"} %d\n", promEscape(k), routeSnap[k].count)
 		}
 	}
 	if len(dbSnap) > 0 {
 		b.WriteString("# HELP sbctl_db_transactions_total Total SQLite transactions.\n# TYPE sbctl_db_transactions_total counter\n")
 		for _, k := range sortedMapKeys(dbSnap) {
 			p := strings.SplitN(k, "\x00", 3)
-			fmt.Fprintf(&b, "sbctl_db_transactions_total{db=%q,mode=%q,outcome=%q} %d\n", promEscape(p[0]), promEscape(p[1]), promEscape(p[2]), dbSnap[k])
+			fmt.Fprintf(&b, "sbctl_db_transactions_total{db=\"%s\",mode=\"%s\",outcome=\"%s\"} %d\n", promEscape(p[0]), promEscape(p[1]), promEscape(p[2]), dbSnap[k])
 		}
 	}
 	if len(dbDurSnap) > 0 {
 		b.WriteString("# HELP sbctl_db_transaction_duration_seconds_sum Total SQLite transaction duration in seconds.\n# TYPE sbctl_db_transaction_duration_seconds_sum counter\n")
 		for _, k := range sortedMapKeys(dbDurSnap) {
 			p := strings.SplitN(k, "\x00", 2)
-			fmt.Fprintf(&b, "sbctl_db_transaction_duration_seconds_sum{db=%q,mode=%q} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(dbDurSnap[k])/1e6)
+			fmt.Fprintf(&b, "sbctl_db_transaction_duration_seconds_sum{db=\"%s\",mode=\"%s\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(dbDurSnap[k])/1e6)
 		}
 	}
 	if len(subSnap) > 0 {
 		b.WriteString("# HELP sbctl_subscription_requests_total Total public subscription requests.\n# TYPE sbctl_subscription_requests_total counter\n")
 		for _, k := range sortedMapKeys(subSnap) {
 			p := strings.SplitN(k, "\x00", 2)
-			fmt.Fprintf(&b, "sbctl_subscription_requests_total{format=%q,status=%q} %d\n", promEscape(p[0]), promEscape(p[1]), subSnap[k])
+			fmt.Fprintf(&b, "sbctl_subscription_requests_total{format=\"%s\",status=\"%s\"} %d\n", promEscape(p[0]), promEscape(p[1]), subSnap[k])
 		}
 	}
 	if len(bgSnap) > 0 {
 		b.WriteString("# HELP sbctl_background_errors_total Total background component errors.\n# TYPE sbctl_background_errors_total counter\n")
 		for _, k := range sortedMapKeys(bgSnap) {
-			fmt.Fprintf(&b, "sbctl_background_errors_total{component=%q} %d\n", promEscape(k), bgSnap[k])
+			fmt.Fprintf(&b, "sbctl_background_errors_total{component=\"%s\"} %d\n", promEscape(k), bgSnap[k])
 		}
 	}
 	return b.String()

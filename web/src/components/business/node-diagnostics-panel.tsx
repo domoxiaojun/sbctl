@@ -74,22 +74,21 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
   }
 
   return (
-    <div className="grid min-w-0 gap-5">
-      <section className="panel min-w-0 p-5 sm:p-6 space-y-4" aria-label="主机与内核资源监控">
+    <section className="panel min-w-0 p-5 space-y-4" aria-label="主机与内核资源监控">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <Cpu size={16} className="text-primary" />
-              <span>主机与内核资源监控</span>
+              <span>服务器资源</span>
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              实时观测 VPS CPU、内存、磁盘、sing-box 进程 RSS 与文件描述符；内存或磁盘超 92% 自动触发告警。
+              实时查看 CPU、内存、磁盘与 sing-box 进程占用（内存或磁盘超 92% 告警）。
             </p>
           </div>
           <Space size={8}>
             {latest && (
               <span className="text-xs text-muted-foreground tabular-nums">
-                采样：{formatTime(latest.sampled_at, true)}
+                更新于 {formatTime(latest.sampled_at, true)}
               </span>
             )}
             <AntButton
@@ -98,7 +97,7 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
               loading={metricsQuery.isFetching}
               onClick={() => setRefreshTick(t => t + 1)}
             >
-              刷新资源
+              刷新
             </AntButton>
           </Space>
         </div>
@@ -195,124 +194,124 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
             </div>
           </div>
         )}
-      </section>
-
-      <section className="panel min-w-0 p-5 sm:p-6 space-y-4" aria-label="节点运行日志">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <ScrollText size={16} className="text-primary" />
-              <span>节点运行日志</span>
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">
-              直接经加密管理通道拉取最近脱敏 sing-box 运行日志，无需登录 VPS 执行 docker logs。
-            </p>
-          </div>
-          <Space size={8} wrap>
-            {logsExpanded && (
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
-                <Switch size="small" checked={autoTail} onChange={setAutoTail} />
-                <span>5s 自动追踪</span>
-              </label>
-            )}
-            <AntButton
-              size="small"
-              type={logsExpanded ? 'default' : 'primary'}
-              icon={<ScrollText size={12} />}
-              loading={logsQuery.isFetching}
-              onClick={() => {
-                if (!logsExpanded) setLogsExpanded(true)
-                else void logsQuery.refetch()
-              }}
-            >
-              {logsExpanded ? '刷新日志' : '拉取运行日志'}
-            </AntButton>
-          </Space>
-        </div>
-
-        {logsExpanded && (
-          <div className="space-y-3">
+        <section className="border-t pt-4 space-y-3" aria-label="节点运行日志">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <Select
-                size="small"
-                aria-label="日志级别筛选"
-                style={{ width: 120 }}
-                value={logLevel}
-                onChange={setLogLevel}
-                options={[
-                  { value: '', label: '全部级别' },
-                  { value: 'error', label: 'ERROR' },
-                  { value: 'warn', label: 'WARN' },
-                  { value: 'info', label: 'INFO' },
-                  { value: 'debug', label: 'DEBUG' },
-                ]}
-              />
-              <AntInput
-                size="small"
-                aria-label="日志关键词搜索"
-                style={{ width: 220 }}
-                allowClear
-                placeholder="筛选关键字，如 timeout / reject"
-                value={logQuery}
-                onChange={e => setLogQuery(e.target.value)}
-              />
-              <Select
-                size="small"
-                aria-label="日志行数上限"
-                style={{ width: 110 }}
-                value={logLimit}
-                onChange={setLogLimit}
-                options={[
-                  { value: 100, label: '最近 100 行' },
-                  { value: 200, label: '最近 200 行' },
-                  { value: 500, label: '最近 500 行' },
-                ]}
-              />
-              {logLines.length > 0 && (
-                <AntButton size="small" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={copyLogs}>
-                  {copied ? '已复制' : `复制 (${logLines.length})`}
-                </AntButton>
-              )}
+              <h3 className="flex items-center gap-1.5 text-sm font-semibold">
+                <ScrollText size={15} className="text-primary" />
+                <span>运行日志</span>
+              </h3>
+              <span className="text-xs text-muted-foreground">在线查看 sing-box 最新日志</span>
             </div>
-
-            {logsQuery.error && <Alert type="error" showIcon title={logsQuery.error.message} />}
-            {logsQuery.data && !logsQuery.data.supported && (
-              <Alert
-                type="info"
-                showIcon
-                title="当前节点镜像暂不支持远程日志拉取"
-                description={logsQuery.data.message}
-              />
-            )}
-            {logsQuery.data?.supported && (
-              <div
-                className="max-h-80 overflow-auto rounded-lg border bg-muted/20 p-3 font-mono text-xs leading-5"
-                aria-label="节点运行日志输出"
+            <Space size={8} wrap>
+              {logsExpanded && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                  <Switch size="small" checked={autoTail} onChange={setAutoTail} />
+                  <span>自动刷新</span>
+                </label>
+              )}
+              <AntButton
+                size="small"
+                type={logsExpanded ? 'default' : 'primary'}
+                ghost={!logsExpanded}
+                icon={<ScrollText size={12} />}
+                loading={logsQuery.isFetching}
+                onClick={() => {
+                  if (!logsExpanded) setLogsExpanded(true)
+                  else void logsQuery.refetch()
+                }}
               >
-                {logLines.length === 0 ? (
-                  <p className="py-4 text-center text-muted-foreground">当前筛选条件下暂无匹配日志。</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {logLines.map((line, idx) => (
-                      <li key={`${line.timestamp}-${idx}`} className="flex items-start gap-2 break-all">
-                        {line.timestamp && (
-                          <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-                            {formatTime(line.timestamp, true)}
-                          </span>
-                        )}
-                        <Tag color={levelColor(line.level)} className="!m-0 shrink-0 !text-[10px] !leading-4">
-                          {line.level.toUpperCase()}
-                        </Tag>
-                        <span className="min-w-0 flex-1">{line.message}</span>
-                      </li>
-                    ))}
-                  </ul>
+                {logsExpanded ? '刷新日志' : '查看日志'}
+              </AntButton>
+              {logsExpanded && (
+                <AntButton size="small" type="text" onClick={() => setLogsExpanded(false)}>收起</AntButton>
+              )}
+            </Space>
+          </div>
+
+          {logsExpanded && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  size="small"
+                  aria-label="日志级别筛选"
+                  style={{ width: 120 }}
+                  value={logLevel}
+                  onChange={setLogLevel}
+                  options={[
+                    { value: '', label: '全部级别' },
+                    { value: 'error', label: 'ERROR' },
+                    { value: 'warn', label: 'WARN' },
+                    { value: 'info', label: 'INFO' },
+                    { value: 'debug', label: 'DEBUG' },
+                  ]}
+                />
+                <AntInput
+                  size="small"
+                  aria-label="日志关键词搜索"
+                  style={{ width: 220 }}
+                  allowClear
+                  placeholder="筛选关键字，如 timeout / reject"
+                  value={logQuery}
+                  onChange={e => setLogQuery(e.target.value)}
+                />
+                <Select
+                  size="small"
+                  aria-label="日志行数上限"
+                  style={{ width: 110 }}
+                  value={logLimit}
+                  onChange={setLogLimit}
+                  options={[
+                    { value: 100, label: '最近 100 行' },
+                    { value: 200, label: '最近 200 行' },
+                    { value: 500, label: '最近 500 行' },
+                  ]}
+                />
+                {logLines.length > 0 && (
+                  <AntButton size="small" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={copyLogs}>
+                    {copied ? '已复制' : `复制 (${logLines.length})`}
+                  </AntButton>
                 )}
               </div>
-            )}
-          </div>
-        )}
+
+              {logsQuery.error && <Alert type="error" showIcon title={logsQuery.error.message} />}
+              {logsQuery.data && !logsQuery.data.supported && (
+                <Alert
+                  type="info"
+                  showIcon
+                  title="当前节点镜像暂不支持远程日志拉取"
+                  description={logsQuery.data.message}
+                />
+              )}
+              {logsQuery.data?.supported && (
+                <div
+                  className="max-h-80 overflow-auto rounded-lg border bg-muted/20 p-3 font-mono text-xs leading-5"
+                  aria-label="节点运行日志输出"
+                >
+                  {logLines.length === 0 ? (
+                    <p className="py-4 text-center text-muted-foreground">当前筛选条件下暂无匹配日志。</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {logLines.map((line, idx) => (
+                        <li key={`${line.timestamp}-${idx}`} className="flex items-start gap-2 break-all">
+                          {line.timestamp && (
+                            <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                              {formatTime(line.timestamp, true)}
+                            </span>
+                          )}
+                          <Tag color={levelColor(line.level)} className="!m-0 shrink-0 !text-[10px] !leading-4">
+                            {line.level.toUpperCase()}
+                          </Tag>
+                          <span className="min-w-0 flex-1">{line.message}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+        </section>
       </section>
-    </div>
   )
 }

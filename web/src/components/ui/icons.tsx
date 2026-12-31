@@ -19,7 +19,6 @@ import {
   Copy,
   CreditCard,
   Crosshair,
-  Cube,
   Database,
   Desktop,
   FloppyDisk,
@@ -92,7 +91,6 @@ export const IconTraffic = wrap(ArrowsDownUp, 'duotone')
 export const IconAlerts = wrap(BellSimple, 'duotone')
 export const IconOperations = wrap(ListChecks, 'duotone')
 export const IconSettings = wrap(SlidersHorizontal, 'duotone')
-export const IconComponents = wrap(Cube, 'duotone')
 
 export const IconRefresh = wrap(ArrowClockwise, 'regular')
 export const IconUpgrade = wrap(RocketLaunch, 'duotone')

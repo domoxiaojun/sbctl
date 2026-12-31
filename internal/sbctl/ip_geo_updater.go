@@ -174,9 +174,6 @@ func validateIPGeoSourceURL(raw, label string, allowPrivate bool) string {
 }
 
 func (c *Control) UpdateIPGeoUpdaterConfig(in IPGeoUpdaterConfigInput, actor, key string) M {
-	if key != "" {
-		validIdentity(key)
-	}
 	allowPrivate := c.alertWebhookTransport != nil
 	path := "/settings/ip-geo/config"
 	var out M
@@ -409,12 +406,17 @@ func extractGeoPayload(body io.Reader, wantExt, dstPath string) (int64, error) {
 			return 0, fmt.Errorf("gzip 解压失败: %w", err)
 		}
 		defer gz.Close()
-		// Peek tar ustar magic at offset 257 (512-byte header) to distinguish .tar.gz from raw .mmdb.gz
-		gzBuf := bufio.NewReaderSize(gz, 1024)
+		// Peek tar ustar magic at offset 257 (512-byte header) to distinguish .tar.gz from raw .mmdb.gz.
+		// Wrap gzip output with a 512 MiB total decompression cap and 256-entry limit against zip/tar bombs.
+		limitedGZ := io.LimitReader(gz, 2*maxGeoDBBytes+1)
+		gzBuf := bufio.NewReaderSize(limitedGZ, 1024)
 		hdr, _ := gzBuf.Peek(265)
 		if len(hdr) >= 263 && string(hdr[257:262]) == "ustar" {
 			tr := tar.NewReader(gzBuf)
-			for {
+			for entries := 0; ; entries++ {
+				if entries > 256 {
+					return 0, fmt.Errorf("tar.gz 条目数量超过 256 上限")
+				}
 				th, err := tr.Next()
 				if err == io.EOF {
 					return 0, fmt.Errorf("tar.gz 压缩包内未找到 %s 数据库文件", wantExt)
@@ -555,9 +557,6 @@ func (c *Control) downloadAndInstallGeoTarget(ctx context.Context, client *http.
 }
 
 func (c *Control) UpdateIPGeoNow(actor, key string) M {
-	if key != "" {
-		validIdentity(key)
-	}
 	if !ipGeoUpdateMu.TryLock() {
 		fail("CONFLICT", "离线 IP 库正在同步更新中，请稍候片刻再试", 409)
 	}
@@ -597,10 +596,17 @@ func (c *Control) UpdateIPGeoNow(actor, key string) M {
 		}
 	}
 
-	// If switching to GeoIP2-Enterprise (single all-in-one DB) or single dual-stack China IPDB,
-	// clean stale managed china_ipv6.ipdb when preset doesn't use a separate v6 file.
-	if cfg.Preset != "custom_urls" || cfg.ChinaIPv6URL == "" || cfg.ChinaIPv6URL == cfg.ChinaIPv4URL {
-		_ = os.Remove(filepath.Join(dir, "china_ipv6.ipdb"))
+	// Clean stale managed DB files that are no longer part of the active preset/target set.
+	if updatedCount > 0 {
+		activeFiles := map[string]bool{}
+		for _, t := range targets {
+			activeFiles[filepath.Base(t.destFile)] = true
+		}
+		for _, managedFile := range []string{"world.mmdb", "asn.mmdb", "china_ipv4.ipdb", "china_ipv6.ipdb"} {
+			if !activeFiles[managedFile] {
+				_ = os.Remove(filepath.Join(dir, managedFile))
+			}
+		}
 	}
 
 	statusStr := "ok"
@@ -625,7 +631,7 @@ func (c *Control) UpdateIPGeoNow(actor, key string) M {
 			latest.LastUpdateError = errText
 			putMeta(d, ipGeoUpdaterMetaKey, "enc:"+c.Vault.Encrypt(latest))
 			if statusStr == "failed" {
-				alert(d, "controller-ip-geo:update", "离线 IP 归属地库更新失败", errText, "low", nil)
+				alert(d, "controller-ip-geo:update", "离线 IP 归属地库更新失败", errText, "info", nil)
 			} else {
 				d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "controller-ip-geo:update")
 			}

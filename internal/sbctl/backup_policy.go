@@ -198,7 +198,11 @@ func (c *Control) VerifyBackup(actor, key string, req BackupVerifyInput) M {
 			}
 		}
 
-		tmpBase, err := os.MkdirTemp("", "sbctl-verify-*")
+		// Store temporary verification restore inside the backup volume instead of /tmp
+		// so containerized deployments with a 32 MiB /tmp tmpfs do not fail with ENOSPC.
+		verifyRoot := filepath.Join(parent, ".verify-tmp")
+		check(os.MkdirAll(verifyRoot, 0700))
+		tmpBase, err := os.MkdirTemp(verifyRoot, "sbctl-verify-*")
 		check(err)
 		defer func() { _ = os.RemoveAll(tmpBase) }()
 
@@ -280,30 +284,45 @@ func (c *Control) StreamBackupArchive(w http.ResponseWriter, name string) {
 	parent, err := filepath.Abs(c.Settings.backupDir())
 	check(err)
 	dir := filepath.Join(parent, name)
-	info, statErr := os.Lstat(dir)
-	if statErr != nil || !info.IsDir() {
-		fail("NOT_FOUND", "指定的备份快照不存在", 404)
-	}
-	manifest, _ := readBackupManifest(dir, c.Vault)
-	if _, incomplete := backupFileStatus(dir, manifest); incomplete {
-		fail("BACKUP_INVALID", "该备份快照不完整或已损坏，无法下载", 409)
-	}
-
 	files := []string{"manifest.enc", "control.db", "traffic.db"}
 	type entryMeta struct {
 		name string
-		path string
+		file *os.File
 		info os.FileInfo
 	}
 	entries := make([]entryMeta, 0, len(files))
-	for _, fn := range files {
-		p := filepath.Join(dir, fn)
-		st, err := os.Lstat(p)
-		if err != nil || !st.Mode().IsRegular() {
-			fail("BACKUP_INVALID", "备份文件缺失或无效: "+fn, 409)
+	closeAll := func() {
+		for _, item := range entries {
+			if item.file != nil {
+				_ = item.file.Close()
+			}
 		}
-		entries = append(entries, entryMeta{name: fn, path: p, info: st})
 	}
+	defer closeAll()
+	lock := fileLock(filepath.Join(parent, ".backup.lock"), 10*time.Second)
+	func() {
+		defer lock()
+		info, statErr := os.Lstat(dir)
+		if statErr != nil || !info.IsDir() {
+			fail("NOT_FOUND", "指定的备份快照不存在", 404)
+		}
+		manifest, _ := readBackupManifest(dir, c.Vault)
+		if _, incomplete := backupFileStatus(dir, manifest); incomplete {
+			fail("BACKUP_INVALID", "该备份快照不完整或已损坏，无法下载", 409)
+		}
+		for _, fn := range files {
+			p := filepath.Join(dir, fn)
+			st, err := os.Lstat(p)
+			if err != nil || !st.Mode().IsRegular() {
+				fail("BACKUP_INVALID", "备份文件缺失或无效: "+fn, 409)
+			}
+			f, err := os.Open(p)
+			if err != nil {
+				fail("BACKUP_INVALID", "无法打开备份文件: "+fn, 409)
+			}
+			entries = append(entries, entryMeta{name: fn, file: f, info: st})
+		}
+	}()
 
 	w.Header().Set("Content-Type", "application/gzip")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s.tar.gz"`, name))
@@ -324,13 +343,7 @@ func (c *Control) StreamBackupArchive(w http.ResponseWriter, name string) {
 		if err := tw.WriteHeader(hdr); err != nil {
 			return
 		}
-		f, err := os.Open(item.path)
-		if err != nil {
-			return
-		}
-		_, copyErr := io.Copy(tw, f)
-		_ = f.Close()
-		if copyErr != nil {
+		if _, copyErr := io.Copy(tw, item.file); copyErr != nil {
 			return
 		}
 	}

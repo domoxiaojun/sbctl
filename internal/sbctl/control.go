@@ -36,16 +36,18 @@ type Control struct {
 	allowPrivateTLSDial   bool
 	alertWebhookTransport http.RoundTripper
 	connectionGeo         *connectionGeo
+	opsNotifyWG           *sync.WaitGroup
 }
 
 func NewControl(s Settings) *Control {
 	h := NewAgentHub()
 	registerHub(s.ControlDB, h)
 	return &Control{
-		Settings: s,
-		Vault:    NewVault(s.KeyFile),
-		Public:   s.publicStore(),
-		Hub:      h,
+		Settings:    s,
+		Vault:       NewVault(s.KeyFile),
+		Public:      s.publicStore(),
+		Hub:         h,
+		opsNotifyWG: &sync.WaitGroup{},
 	}
 }
 
@@ -301,7 +303,7 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 			fail("GRANT_EMPTY", "所选节点或分组没有通过当前配置验证的授权入口")
 		}
 		for _, n := range nodes {
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", n["id"])) > 0 {
+			if hasMutatingNodeJob(d, str(n["id"])) {
 				fail("NODE_BUSY", "所选节点正在更新管理配置，请稍后添加用户", 409)
 			}
 		}
@@ -643,7 +645,7 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		}
 		nodeRows, wantedByNode, orderedNodeIDs := resolveUserSavedTargets(d, user, false)
 		for _, nid := range orderedNodeIDs {
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','restart') AND state IN ('queued','running')", nid)) > 0 {
+			if hasMutatingNodeJob(d, nid) {
 				fail("NODE_BUSY", "所选节点正在更新管理配置，请稍后重新启用", 409)
 			}
 		}

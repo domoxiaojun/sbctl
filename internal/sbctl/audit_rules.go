@@ -375,16 +375,12 @@ func (c *Control) applyTrafficAuditPolicyToNodes(actor string, p TrafficAuditPol
 				submitted = append(submitted, M{"node_id": nid, "job_id": "", "status": "skipped", "message": "无法解密节点配置快照"})
 				continue
 			}
-			sections := M{}
-			for _, secName := range configSections {
-				sections[secName] = mapping(cfg[secName])
-			}
-			baseHash := digest(sections)
+			baseHash := configSectionsHash(cfg)
 			if !hashRE.MatchString(baseHash) {
 				submitted = append(submitted, M{"node_id": nid, "job_id": "", "status": "skipped", "message": "节点配置摘要无效"})
 				continue
 			}
-			routeSec := mapping(sections["route"])
+			routeSec := mapping(cfg["route"])
 			if routeSec == nil {
 				routeSec = M{}
 			}
@@ -393,42 +389,16 @@ func (c *Control) applyTrafficAuditPolicyToNodes(actor string, p TrafficAuditPol
 				_ = Attempt(func() { decode([]byte(raw), &prev) })
 			}
 			nextRoute, newHashes := mergeManagedAuditRulesIntoRoute(routeSec, prev.RuleHashes, compiled)
-			binding := M{}
-			if n["binding_json"] != nil {
-				binding = object([]byte(str(n["binding_json"])))
-			}
-			gRow := d.One("SELECT g.id,g.name FROM groups g JOIN group_nodes gn ON gn.group_id=g.id WHERE gn.node_id=? ORDER BY g.id LIMIT 1", nid)
-			gid, gname := "", ""
-			if gRow != nil {
-				gid, gname = str(gRow["id"]), str(gRow["name"])
-			}
-			subMode := str(n["subscription_address_mode"])
-			if subMode == "" {
-				subMode = "dual_stack"
-			}
-			draft := NodeDraft{
-				ID:                      nid,
-				Name:                    str(n["name"]),
-				Region:                  str(n["region"]),
-				Location:                str(n["location"]),
-				GroupID:                 gid,
-				GroupName:               gname,
-				Connection:              parseConnection(object([]byte(str(n["connection_json"])))),
-				Container:               str(binding["container"]),
-				ConfigDir:               str(binding["config_dir"]),
-				PublicHost:              str(n["public_host"]),
-				PublicIPv4:              str(n["public_ipv4"]),
-				PublicIPv6:              str(n["public_ipv6"]),
-				SubscriptionAddressMode: subMode,
-			}
-			if draft.ConfigDir == "" {
-				draft.ConfigDir = "/etc/sing-box"
+			draft, ver, ok := loadNodeDraftAndVersionTx(d, nid)
+			if !ok {
+				submitted = append(submitted, M{"node_id": nid, "job_id": "", "status": "skipped", "message": "节点不存在或已停用"})
+				continue
 			}
 			specs = append(specs, nodeApplySpec{
 				nodeID:     nid,
 				nodeName:   str(n["name"]),
 				draft:      draft,
-				version:    integer(n["config_version"]),
+				version:    ver,
 				baseHash:   baseHash,
 				nextRoute:  nextRoute,
 				ruleHashes: newHashes,
@@ -449,6 +419,10 @@ func (c *Control) applyTrafficAuditPolicyToNodes(actor string, p TrafficAuditPol
 					Section:  "route",
 					Content:  sp.nextRoute,
 				},
+				PendingAuditApplied: &storedAuditNodeApplied{
+					PolicyHash: pHash,
+					RuleHashes: sp.ruleHashes,
+				},
 			})
 		})
 		if err != nil {
@@ -460,14 +434,6 @@ func (c *Control) applyTrafficAuditPolicyToNodes(actor string, p TrafficAuditPol
 			})
 			continue
 		}
-		transaction(c.Settings.ControlDB, true, func(d *DB) {
-			rec := storedAuditNodeApplied{
-				PolicyHash: pHash,
-				RuleHashes: sp.ruleHashes,
-				AppliedAt:  now(),
-			}
-			putMeta(d, trafficAuditNodeAppliedPrefix+sp.nodeID, string(canonical(rec)))
-		})
 		submitted = append(submitted, M{
 			"node_id": sp.nodeID,
 			"job_id":  str(jobRes["job_id"]),
@@ -479,113 +445,114 @@ func (c *Control) applyTrafficAuditPolicyToNodes(actor string, p TrafficAuditPol
 }
 
 func (c *Control) SaveTrafficAuditPolicy(actor, key string, in TrafficAuditPolicyInput) M {
-	if key != "" {
-		validIdentity(key)
-	}
-	var saved TrafficAuditPolicy
-	var targetNodes []string
-	var replayed M
-	path := "/settings/audit-policy"
-
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if key != "" {
-			if replayed = c.replay(d, actor, key, path, in); replayed != nil {
-				return
-			}
-		}
-		p := loadTrafficAuditPolicyTx(d)
-		if in.BlockBitTorrent != nil {
-			p.BlockBitTorrent = *in.BlockBitTorrent
-		}
-		if in.BlockSMTP != nil {
-			p.BlockSMTP = *in.BlockSMTP
-		}
-		if in.BlockPrivateIP != nil {
-			p.BlockPrivateIP = *in.BlockPrivateIP
-		}
-		if in.BlockSensitivePorts != nil {
-			p.BlockSensitivePorts = *in.BlockSensitivePorts
-		}
-		if in.BlockedDomains != nil {
-			norm := make([]string, 0, len(in.BlockedDomains))
-			for _, v := range in.BlockedDomains {
-				if strings.TrimSpace(v) != "" {
-					norm = append(norm, normalizeAuditDomain(v))
-				}
-			}
-			p.BlockedDomains = dedupStringsSorted(norm, 200)
-		}
-		if in.BlockedDomainSuffixes != nil {
-			norm := make([]string, 0, len(in.BlockedDomainSuffixes))
-			for _, v := range in.BlockedDomainSuffixes {
-				if strings.TrimSpace(v) != "" {
-					norm = append(norm, normalizeAuditDomain(v))
-				}
-			}
-			p.BlockedDomainSuffixes = dedupStringsSorted(norm, 200)
-		}
-		if in.BlockedIPCIDRs != nil {
-			norm := make([]string, 0, len(in.BlockedIPCIDRs))
-			for _, v := range in.BlockedIPCIDRs {
-				if strings.TrimSpace(v) != "" {
-					norm = append(norm, normalizeAuditIPCIDR(v))
-				}
-			}
-			p.BlockedIPCIDRs = dedupStringsSorted(norm, 200)
-		}
-		if in.BlockedPorts != nil {
-			p.BlockedPorts = dedupPortsSorted(in.BlockedPorts, 100)
-		}
-		if in.AlertBlockedThreshold != nil {
-			th := *in.AlertBlockedThreshold
-			if th < 0 || th > 100000 {
-				fail("INVALID_REQUEST", "违规拦截告警阈值须为 0 或 1 至 100000", 422)
-			}
-			p.AlertBlockedThreshold = th
-		}
-		p.UpdatedAt = now()
-		putMeta(d, trafficAuditPolicyMetaKey, string(canonical(p)))
-		audit(d, actor, "update_audit_policy", "controller", fmt.Sprintf("更新全局流量审计封禁策略（共 %d 条路由规则，scope=%s）", len(compileTrafficAuditRules(p)), in.ApplyScope))
-		saved = p
-
-		switch strings.TrimSpace(in.ApplyScope) {
-		case "all":
-			for _, r := range d.Rows("SELECT id FROM nodes WHERE enabled=1 ORDER BY id") {
-				targetNodes = append(targetNodes, str(r["id"]))
-			}
-		case "selected":
-			for _, nid := range in.NodeIDs {
-				nid = strings.TrimSpace(nid)
-				if nid != "" && !slices.Contains(targetNodes, nid) {
-					targetNodes = append(targetNodes, nid)
-				}
-			}
-		}
-	})
-	if replayed != nil {
-		return replayed
-	}
-
-	submitted := []M{}
-	if len(targetNodes) > 0 {
-		submitted = c.applyTrafficAuditPolicyToNodes(actor, saved, targetNodes)
-	}
-
 	var out M
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		out = c.auditPolicyViewTx(d, saved)
-		out["submitted_jobs"] = submitted
-		if key != "" {
-			c.remember(d, actor, key, path, in, out, 200, false)
+	path := "/settings/audit-policy"
+	run := func() {
+		var saved TrafficAuditPolicy
+		var targetNodes []string
+		var replayed M
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if key != "" {
+				if replayed = c.replay(d, actor, key, path, in); replayed != nil {
+					return
+				}
+			}
+			p := loadTrafficAuditPolicyTx(d)
+			if in.BlockBitTorrent != nil {
+				p.BlockBitTorrent = *in.BlockBitTorrent
+			}
+			if in.BlockSMTP != nil {
+				p.BlockSMTP = *in.BlockSMTP
+			}
+			if in.BlockPrivateIP != nil {
+				p.BlockPrivateIP = *in.BlockPrivateIP
+			}
+			if in.BlockSensitivePorts != nil {
+				p.BlockSensitivePorts = *in.BlockSensitivePorts
+			}
+			if in.BlockedDomains != nil {
+				norm := make([]string, 0, len(in.BlockedDomains))
+				for _, v := range in.BlockedDomains {
+					if strings.TrimSpace(v) != "" {
+						norm = append(norm, normalizeAuditDomain(v))
+					}
+				}
+				p.BlockedDomains = dedupStringsSorted(norm, 200)
+			}
+			if in.BlockedDomainSuffixes != nil {
+				norm := make([]string, 0, len(in.BlockedDomainSuffixes))
+				for _, v := range in.BlockedDomainSuffixes {
+					if strings.TrimSpace(v) != "" {
+						norm = append(norm, normalizeAuditDomain(v))
+					}
+				}
+				p.BlockedDomainSuffixes = dedupStringsSorted(norm, 200)
+			}
+			if in.BlockedIPCIDRs != nil {
+				norm := make([]string, 0, len(in.BlockedIPCIDRs))
+				for _, v := range in.BlockedIPCIDRs {
+					if strings.TrimSpace(v) != "" {
+						norm = append(norm, normalizeAuditIPCIDR(v))
+					}
+				}
+				p.BlockedIPCIDRs = dedupStringsSorted(norm, 200)
+			}
+			if in.BlockedPorts != nil {
+				p.BlockedPorts = dedupPortsSorted(in.BlockedPorts, 100)
+			}
+			if in.AlertBlockedThreshold != nil {
+				th := *in.AlertBlockedThreshold
+				if th < 0 || th > 100000 {
+					fail("INVALID_REQUEST", "违规拦截告警阈值须为 0 或 1 至 100000", 422)
+				}
+				p.AlertBlockedThreshold = th
+			}
+			p.UpdatedAt = now()
+			putMeta(d, trafficAuditPolicyMetaKey, string(canonical(p)))
+			audit(d, actor, "update_audit_policy", "controller", fmt.Sprintf("更新全局流量审计封禁策略（共 %d 条路由规则，scope=%s）", len(compileTrafficAuditRules(p)), in.ApplyScope))
+			saved = p
+
+			switch strings.TrimSpace(in.ApplyScope) {
+			case "all":
+				for _, r := range d.Rows("SELECT id FROM nodes WHERE enabled=1 ORDER BY id") {
+					targetNodes = append(targetNodes, str(r["id"]))
+				}
+			case "selected":
+				for _, nid := range in.NodeIDs {
+					nid = strings.TrimSpace(nid)
+					if nid != "" && !slices.Contains(targetNodes, nid) {
+						targetNodes = append(targetNodes, nid)
+					}
+				}
+			}
+		})
+		if replayed != nil {
+			out = replayed
+			return
 		}
-	})
+
+		submitted := []M{}
+		if len(targetNodes) > 0 {
+			submitted = c.applyTrafficAuditPolicyToNodes(actor, saved, targetNodes)
+		}
+
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			out = c.auditPolicyViewTx(d, saved)
+			out["submitted_jobs"] = submitted
+			if key != "" {
+				c.remember(d, actor, key, path, in, out, 200, false)
+			}
+		})
+	}
+	if key != "" {
+		c.withIdempotencyLock(actor, path, key, run)
+	} else {
+		run()
+	}
 	return out
 }
 
 func (c *Control) QuickBlockTrafficTarget(actor, key string, in TrafficQuickBlockInput) M {
-	if key != "" {
-		validIdentity(key)
-	}
 	kind := strings.TrimSpace(in.Kind)
 	if !contains([]string{"domain", "domain_suffix", "ip_cidr", "port"}, kind) {
 		fail("INVALID_REQUEST", "封禁目标类型仅支持 domain、domain_suffix、ip_cidr 或 port", 422)
@@ -617,61 +584,68 @@ func (c *Control) QuickBlockTrafficTarget(actor, key string, in TrafficQuickBloc
 		normVal = strconv.Itoa(p)
 	}
 
-	var saved TrafficAuditPolicy
-	var targetNodes []string
-	var replayed M
-	path := "/traffic/connections/block"
-
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if key != "" {
-			if replayed = c.replay(d, actor, key, path, in); replayed != nil {
-				return
-			}
-		}
-		p := loadTrafficAuditPolicyTx(d)
-		switch kind {
-		case "domain":
-			p.BlockedDomains = dedupStringsSorted(append(p.BlockedDomains, normVal), 200)
-		case "domain_suffix":
-			p.BlockedDomainSuffixes = dedupStringsSorted(append(p.BlockedDomainSuffixes, normVal), 200)
-		case "ip_cidr":
-			p.BlockedIPCIDRs = dedupStringsSorted(append(p.BlockedIPCIDRs, normVal), 200)
-		case "port":
-			p.BlockedPorts = dedupPortsSorted(append(p.BlockedPorts, portVal), 100)
-		}
-		p.UpdatedAt = now()
-		putMeta(d, trafficAuditPolicyMetaKey, string(canonical(p)))
-		audit(d, actor, "quick_block_traffic", "controller", fmt.Sprintf("流量审查一键封禁 %s=%s（scope=%s）", kind, normVal, scope))
-		saved = p
-
-		switch scope {
-		case "all":
-			for _, r := range d.Rows("SELECT id FROM nodes WHERE enabled=1 ORDER BY id") {
-				targetNodes = append(targetNodes, str(r["id"]))
-			}
-		case "node":
-			targetNodes = []string{strings.TrimSpace(in.NodeID)}
-		}
-	})
-	if replayed != nil {
-		return replayed
-	}
-
-	submitted := []M{}
-	if len(targetNodes) > 0 {
-		submitted = c.applyTrafficAuditPolicyToNodes(actor, saved, targetNodes)
-	}
-
 	var out M
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		out = c.auditPolicyViewTx(d, saved)
-		out["blocked_kind"] = kind
-		out["blocked_value"] = normVal
-		out["submitted_jobs"] = submitted
-		if key != "" {
-			c.remember(d, actor, key, path, in, out, 200, false)
+	path := "/traffic/connections/block"
+	run := func() {
+		var saved TrafficAuditPolicy
+		var targetNodes []string
+		var replayed M
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			if key != "" {
+				if replayed = c.replay(d, actor, key, path, in); replayed != nil {
+					return
+				}
+			}
+			p := loadTrafficAuditPolicyTx(d)
+			switch kind {
+			case "domain":
+				p.BlockedDomains = dedupStringsSorted(append(p.BlockedDomains, normVal), 200)
+			case "domain_suffix":
+				p.BlockedDomainSuffixes = dedupStringsSorted(append(p.BlockedDomainSuffixes, normVal), 200)
+			case "ip_cidr":
+				p.BlockedIPCIDRs = dedupStringsSorted(append(p.BlockedIPCIDRs, normVal), 200)
+			case "port":
+				p.BlockedPorts = dedupPortsSorted(append(p.BlockedPorts, portVal), 100)
+			}
+			p.UpdatedAt = now()
+			putMeta(d, trafficAuditPolicyMetaKey, string(canonical(p)))
+			audit(d, actor, "quick_block_traffic", "controller", fmt.Sprintf("流量审查一键封禁 %s=%s（scope=%s）", kind, normVal, scope))
+			saved = p
+
+			switch scope {
+			case "all":
+				for _, r := range d.Rows("SELECT id FROM nodes WHERE enabled=1 ORDER BY id") {
+					targetNodes = append(targetNodes, str(r["id"]))
+				}
+			case "node":
+				targetNodes = []string{strings.TrimSpace(in.NodeID)}
+			}
+		})
+		if replayed != nil {
+			out = replayed
+			return
 		}
-	})
+
+		submitted := []M{}
+		if len(targetNodes) > 0 {
+			submitted = c.applyTrafficAuditPolicyToNodes(actor, saved, targetNodes)
+		}
+
+		transaction(c.Settings.ControlDB, true, func(d *DB) {
+			out = c.auditPolicyViewTx(d, saved)
+			out["blocked_kind"] = kind
+			out["blocked_value"] = normVal
+			out["submitted_jobs"] = submitted
+			if key != "" {
+				c.remember(d, actor, key, path, in, out, 200, false)
+			}
+		})
+	}
+	if key != "" {
+		c.withIdempotencyLock(actor, path, key, run)
+	} else {
+		run()
+	}
 	return out
 }
 
@@ -691,7 +665,7 @@ func (w *Worker) checkAuditViolationAlerts() {
 			})
 			return
 		}
-		since := time.Now().UTC().Add(-time.Hour).Format(time.RFC3339Nano)
+		since := connectionTime(time.Now().UTC().Add(-time.Hour))
 		var blockedCount int64
 		var topTargets []string
 		readTrafficDB(w.Control.Settings.TrafficDB, func(d *DB) {

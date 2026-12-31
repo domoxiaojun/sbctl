@@ -48,7 +48,7 @@ export function AgentAccessCard() {
     <section className="panel mt-4" aria-label="Agent 来源白名单">
       <SettingsHeader
         title="Agent 来源动态白名单"
-        description="在线维护允许接入主控控制通道的节点 IP / 网段，热更新立即生效，告别 SSH 修改 server.toml。"
+        description="管理允许接入的节点 IP 或网段，保存后立即生效。"
         action={
           <Button
             size="small"

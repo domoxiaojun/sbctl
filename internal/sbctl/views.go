@@ -16,8 +16,9 @@ import (
 )
 
 type Filters struct {
-	Q, Status, Region, Sort, Archived string
-	Page, PageSize                    int
+	Q, Status, Region, Sort, Archived     string
+	GroupID, SubscriptionState, Attention string
+	Page, PageSize                        int
 }
 
 func defaultsFilters() Filters { return Filters{Sort: "created", Page: 1, PageSize: 8} }
@@ -133,12 +134,92 @@ func Paginate(rows []M, f Filters) M {
 	return M{"items": items, "total": total, "page": f.Page, "page_size": f.PageSize}
 }
 
+func userMatchesAttention(u M, attention string, nowUTC time.Time) bool {
+	expStr := str(u["expires_at"])
+	var expTime time.Time
+	hasExp := false
+	if expStr != "" {
+		if parsed, err := time.Parse(time.RFC3339, expStr); err == nil {
+			expTime = parsed.UTC()
+			hasExp = true
+		}
+	}
+	qState := str(u["quota_state"])
+	qLimit := str(u["quota_limit_bytes"])
+	maxIPs := integer(u["max_online_ips"])
+	onlineIPs := integer(u["online_ip_count"])
+	switch attention {
+	case "expiring_7d":
+		return hasExp && expTime.After(nowUTC) && !expTime.After(nowUTC.Add(7*24*time.Hour))
+	case "expired":
+		return hasExp && !expTime.After(nowUTC)
+	case "quota_warning":
+		return qState == "warning"
+	case "quota_exceeded":
+		return qState == "exceeded"
+	case "ip_exceeded":
+		return maxIPs > 0 && onlineIPs > maxIPs
+	case "unlimited":
+		return qLimit == "" || qLimit == "0"
+	case "limited":
+		return qLimit != "" && qLimit != "0"
+	default:
+		return true
+	}
+}
+
+func PaginateUsers(rows []M, f Filters) M {
+	nowUTC := time.Now().UTC()
+	counts := M{
+		"expiring_7d":    0,
+		"expired":        0,
+		"quota_warning":  0,
+		"quota_exceeded": 0,
+		"ip_exceeded":    0,
+	}
+	scoped := make([]M, 0, len(rows))
+	for _, r := range rows {
+		if f.Archived != "all" && boolean(r["archived"]) != (f.Archived == "true") {
+			continue
+		}
+		if userMatchesAttention(r, "expiring_7d", nowUTC) {
+			counts["expiring_7d"] = integer(counts["expiring_7d"]) + 1
+		}
+		if userMatchesAttention(r, "expired", nowUTC) {
+			counts["expired"] = integer(counts["expired"]) + 1
+		}
+		if userMatchesAttention(r, "quota_warning", nowUTC) {
+			counts["quota_warning"] = integer(counts["quota_warning"]) + 1
+		}
+		if userMatchesAttention(r, "quota_exceeded", nowUTC) {
+			counts["quota_exceeded"] = integer(counts["quota_exceeded"]) + 1
+		}
+		if userMatchesAttention(r, "ip_exceeded", nowUTC) {
+			counts["ip_exceeded"] = integer(counts["ip_exceeded"]) + 1
+		}
+		if f.GroupID != "" && !contains(stringsOf(r["group_ids"]), f.GroupID) {
+			continue
+		}
+		if f.SubscriptionState != "" && str(r["subscription_state"]) != f.SubscriptionState {
+			continue
+		}
+		if f.Attention != "" && !userMatchesAttention(r, f.Attention, nowUTC) {
+			continue
+		}
+		scoped = append(scoped, r)
+	}
+	page := Paginate(scoped, f)
+	page["attention_counts"] = counts
+	return page
+}
+
 type Views struct{ Settings Settings }
 
 const maxTelemetrySnapshot = 64 * 1024 * 1024
 
 var telemetryCache = struct {
 	sync.Mutex
+	loadMu  sync.Mutex
 	path    string
 	size    int64
 	modNano int64
@@ -166,6 +247,16 @@ func (v Views) Telemetry() M {
 	if cached && cachedNodes != nil {
 		return cachedNodes
 	}
+	// Singleflight reload under loadMu to prevent concurrent 64 MiB JSON parses on cache expiry.
+	telemetryCache.loadMu.Lock()
+	defer telemetryCache.loadMu.Unlock()
+	telemetryCache.Lock()
+	if telemetryCache.path == path && telemetryCache.size == size && telemetryCache.modNano == modNano && telemetryCache.ino == ino && telemetryCache.nodes != nil {
+		cachedNodes = telemetryCache.nodes
+		telemetryCache.Unlock()
+		return cachedNodes
+	}
+	telemetryCache.Unlock()
 	var nodes M
 	readErr := Attempt(func() {
 		f, e := os.Open(path)
@@ -272,10 +363,22 @@ func (v Views) Node(id string) M {
 
 // The registered inventory is also the denominator when no node has sent a sample yet.
 func (v Views) liveNodeIDs(filter string) []string {
+	if filter == "" {
+		return v.liveNodeIDsFor(nil)
+	}
+	return v.liveNodeIDsFor([]string{filter})
+}
+
+func (v Views) liveNodeIDsFor(filter []string) []string {
 	ids := []string{}
+	allowed := nodeIDSet(filter)
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		for _, row := range d.Rows("SELECT id FROM nodes WHERE (?='' OR id=?) ORDER BY id", filter, filter) {
-			ids = append(ids, str(row["id"]))
+		for _, row := range d.Rows("SELECT id FROM nodes ORDER BY id") {
+			id := str(row["id"])
+			if len(allowed) > 0 && !allowed[id] {
+				continue
+			}
+			ids = append(ids, id)
 		}
 	})
 	return ids
@@ -390,9 +493,22 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 
 		inbounds := []M{}
 		inboundUpload, inboundDownload := new(big.Int), new(big.Int)
-		snapshot := mapping(t[id])["snapshot"]
-		for _, raw := range array(mapping(snapshot)["inbounds"]) {
-			inbounds = append(inbounds, mapping(raw))
+		nodeTelemetry := mapping(t[id])
+		snapshot := nodeTelemetry["snapshot"]
+		snapMap := mapping(snapshot)
+		baseline := decodeLedgerBaseline(nodeTelemetry["ledger_baseline"])
+		useBaseline := baseline != nil && baseline.LedgerID == str(snapMap["ledger_id"])
+		for _, raw := range array(snapMap["inbounds"]) {
+			m := mapping(raw)
+			if useBaseline {
+				key := (LedgerInbound{Tag: str(m["tag"]), Protocol: str(m["protocol"]), InboundID: str(m["inbound_id"])}).identity()
+				adjusted, keep := applyLedgerBaselineRow(m, baseline.Inbounds[key])
+				if !keep {
+					continue
+				}
+				m = adjusted
+			}
+			inbounds = append(inbounds, m)
 		}
 		for _, in := range inbounds {
 			if value, ok := new(big.Int).SetString(str(in["upload_bytes"]), 10); ok {
@@ -404,8 +520,15 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 		}
 		outbounds := []M{}
 		outboundUpload, outboundDownload := new(big.Int), new(big.Int)
-		for _, raw := range array(mapping(snapshot)["outbounds"]) {
+		for _, raw := range array(snapMap["outbounds"]) {
 			m := mapping(raw)
+			if useBaseline {
+				adjusted, keep := applyLedgerBaselineRow(m, baseline.Outbounds[str(m["tag"])])
+				if !keep {
+					continue
+				}
+				m = adjusted
+			}
 			outbounds = append(outbounds, m)
 			if value, ok := new(big.Int).SetString(str(m["upload_bytes"]), 10); ok {
 				outboundUpload.Add(outboundUpload, value)
@@ -415,8 +538,16 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 			}
 		}
 		localUsers := []M{}
-		for _, raw := range array(mapping(snapshot)["local_users"]) {
-			localUsers = append(localUsers, mapping(raw))
+		for _, raw := range array(snapMap["local_users"]) {
+			m := mapping(raw)
+			if useBaseline {
+				adjusted, keep := applyLedgerBaselineRow(m, baseline.LocalUsers[str(m["name"])])
+				if !keep {
+					continue
+				}
+				m = adjusted
+			}
+			localUsers = append(localUsers, m)
 		}
 		live := liveByNode[id]
 		ver := str(r["agent_version"])
@@ -633,6 +764,7 @@ const alertViewColumns = `id,title,description,severity,state,node_id,created_at
       WHEN dedupe_key LIKE 'subscription:%' THEN 'subscription'
       WHEN dedupe_key LIKE 'user-quota:%' THEN 'user_quota'
       WHEN dedupe_key LIKE 'user-expiry:%' THEN 'user_expiry'
+      WHEN dedupe_key LIKE 'user-ip-limit:%' THEN 'user_ip_limit'
       WHEN dedupe_key LIKE 'subscription-leak:%' THEN 'subscription_leak'
       WHEN dedupe_key LIKE 'endpoint-probe:%' THEN 'endpoint_probe'
       WHEN dedupe_key LIKE 'billing:%' OR dedupe_key LIKE 'auto-drain:%' THEN 'billing'
@@ -642,6 +774,7 @@ const alertViewColumns = `id,title,description,severity,state,node_id,created_at
       WHEN dedupe_key LIKE 'node-operation:%' THEN 'node_operation' END AS category,
  CASE WHEN dedupe_key LIKE 'user-quota:usr_%' THEN substr(dedupe_key, 12)
       WHEN dedupe_key LIKE 'user-expiry:usr_%' THEN substr(dedupe_key, 13)
+      WHEN dedupe_key LIKE 'user-ip-limit:usr_%' THEN substr(dedupe_key, 15)
       WHEN dedupe_key LIKE 'subscription-leak:usr_%' THEN substr(dedupe_key, 19)
       WHEN dedupe_key LIKE 'subscription:usr_%' THEN substr(dedupe_key, 14) END AS user_id`
 

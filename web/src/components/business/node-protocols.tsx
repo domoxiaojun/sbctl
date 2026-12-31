@@ -1,19 +1,18 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Button as AntButton, Popconfirm } from 'antd'
-import { Activity, CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, Sparkles, UserMinus, UserPlus, Users } from 'lucide-react'
+import { Popconfirm } from 'antd'
+import { Activity, CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, UserMinus, UserPlus, Users } from 'lucide-react'
 import type { Node, Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { DataTable, type DisplayColumn } from './data-table'
 import { FilterSelect, Pagination } from './common'
-import { formatBytes, formatTime } from '@/lib/format'
+import { formatTime } from '@/lib/format'
 import { useNodeCommand } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 import { InboundUsersModal } from './inbound-users-modal'
-import { InboundUpgradeModal } from './inbound-upgrade-modal'
 import { ProtocolEditor } from './protocol-editor'
 import { EndpointLatencyBadge } from './latency-badge'
 
@@ -26,7 +25,6 @@ export function NodeProtocols({ node }: { node: Node }) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item } | null>(null)
   const [usersModalItem, setUsersModalItem] = useState<Item | null>(null)
-  const [upgradeModalKey, setUpgradeModalKey] = useState<string | null>(null)
   const config = useQuery({ queryKey: ['node-config', node.id], queryFn: ({ signal }) => api.nodeConfig(node.id, signal) }), { submit, job, busy, unreadId } = useNodeCommand(node.id)
   const probeMutation = useMutation({
     mutationFn: () => api.probeNodeEndpoints(node.id, crypto.randomUUID()),
@@ -87,17 +85,11 @@ export function NodeProtocols({ node }: { node: Node }) {
     if (['anytls', 'tuic', 'hysteria2'].includes(i.protocol) && !i.tls) return '协议需要启用 TLS'
     if (!['anytls', 'tuic', 'trojan', 'hysteria2', 'vless', 'vmess', 'shadowsocks'].includes(i.protocol)) return '该协议不支持用户授权'
     if (!config.data?.draft.public_host && !config.data?.draft.public_ipv4 && !config.data?.draft.public_ipv6) return '缺少节点公网地址'
-    if (i.protocol === 'shadowsocks') return '请检查多用户配置和 Agent 版本'
-    return '暂不可授权，请检查入口配置和 Agent 版本'
+    if (i.protocol === 'shadowsocks') return '单密码 Shadowsocks 需改为多用户配置（users 数组）或 2022 协议'
+    return '点击「刷新协议配置」后即可授权用户'
   }
   const canManageUsers = (i: Item) => !unavailable(i)
-  const canUpgradeLocal = (i: Item) => !!catalog && i.enabled && !i.retirement && (
-    (i.upgrade_capability && i.upgrade_capability !== 'none') ||
-    (i.local_entries?.length ?? i.local_users?.length ?? 0) > 0
-  )
-  const localUpgradeCount = (i: Item) => i.local_entries?.length ?? i.local_users?.length ?? 0
-  const upgradeModalItem = upgradeModalKey ? items.find(i => itemKey(i) === upgradeModalKey) ?? null : null
-  const localUpgradeItems = catalog ? items.filter(i => canUpgradeLocal(i) && localUpgradeCount(i) > 0) : []
+  const localCountOf = (i: Item) => i.local_users?.length ?? 0
   const stale = !!editor && (!!config.error || editor.config.version !== config.data?.version ||
     editor.config.protocol_catalog?.hash !== catalog?.hash)
   const loadProtocols = () => submit.mutate(
@@ -108,15 +100,18 @@ export function NodeProtocols({ node }: { node: Node }) {
   const matchProbe = (i: Item) => probeEntries.find(e => (i.inbound_id && e.inbound_id === i.inbound_id) || e.tag === i.tag)
   const userSummary = (i: Item) => {
     const managedCount = i.managed_users?.length ?? 0
-    const localCount = i.local_users?.length ?? 0
     if (!catalog) return <span className="text-xs text-muted-foreground">—</span>
-    if (i.enabled && !i.retirement && !canManageUsers(i)) return <span className="text-xs text-muted-foreground">{localCount > 0 && <>本地 {localCount} · </>}{unavailable(i)}</span>
-    if (managedCount === 0 && localCount === 0 && i.user_count === 0) return <span className="text-xs text-muted-foreground">0</span>
-    return <span className="text-xs numeric">{managedCount > 0 ? `面板 ${managedCount}` : ''}{managedCount > 0 && localCount > 0 ? ' · ' : ''}{localCount > 0 ? `本地 ${localCount}` : ''}{managedCount === 0 && localCount === 0 ? `${i.user_count} 位` : ''}</span>
+    if (i.enabled && !i.retirement && !canManageUsers(i)) {
+      return <span className="text-xs text-muted-foreground">{unavailable(i)}</span>
+    }
+    return <span className="text-xs numeric">{managedCount > 0 ? `${managedCount} 位` : '0 位'}</span>
   }
   const actions = (i: Item) => <div className="flex flex-wrap gap-2" onClick={e => e.stopPropagation()}>
-    {canManageUsers(i) && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}><UserPlus size={14} />管理用户{(i.managed_users?.length ?? 0) > 0 ? ` (${i.managed_users!.length})` : ''}</Button>}
-    {canUpgradeLocal(i) && localUpgradeCount(i) > 0 && <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(i))}><Sparkles size={14} />升级为用户级 ({localUpgradeCount(i)})</Button>}
+    {canManageUsers(i) && (
+      <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}>
+        <UserPlus size={14} />管理用户{(i.managed_users?.length ?? 0) > 0 ? ` (${i.managed_users!.length})` : ''}
+      </Button>
+    )}
     <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
     <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
@@ -126,11 +121,13 @@ export function NodeProtocols({ node }: { node: Node }) {
     { id: 'tag', label: '入口标签', defaultSortDir: 'asc', sortValue: i => i.tag, render: i => <span className="inline-flex items-center gap-1.5">{selectedId === itemKey(i) ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}<code className="break-all">{i.tag}</code></span> },
     { id: 'protocol', label: '协议', defaultSortDir: 'asc', sortValue: i => i.protocol, render: i => <span className="protocol-tag">{i.protocol.toUpperCase()}</span> },
     { id: 'port', label: '监听', defaultSortDir: 'asc', sortValue: i => i.port, render: i => <span className="numeric break-all">{i.listen && `${i.listen} : `}{i.port || '—'}</span> },
-    { id: 'users', label: '关联用户', sortValue: i => (i.managed_users?.length ?? 0) + (i.local_users?.length ?? 0) || i.user_count, render: userSummary },
+    { id: 'users', label: '授权用户', sortValue: i => i.managed_users?.length ?? 0, render: userSummary },
     { id: 'status', label: '状态 / 延迟', defaultSortDir: 'asc', sortValue: i => status(i), render: i => <div className="space-y-1"><div className="flex flex-wrap items-center gap-1.5"><span className="protocol-tag">{status(i)}</span><EndpointLatencyBadge entry={matchProbe(i)} checkedAt={node.endpoint_probe?.checked_at} /></div>{i.retirement && <p className="text-xs text-muted-foreground">{formatTime(i.retirement.created_at)} · {i.retirement.message}</p>}{i.managed && !i.retirement && <p className="text-xs text-muted-foreground">{i.probe_state === 'passed' ? '连通性检测通过' : '未检测连通性'}</p>}</div> },
     { id: 'actions', label: '管理操作', render: actions },
   ]
   const protocolJob = !unreadId && job.data && ['protocols', 'protocol_change', 'verify_inbounds'].includes(job.data.kind) ? job.data : null
+  const selectedHasLocal = selected ? localCountOf(selected) > 0 : false
+
   return <section className="panel overflow-hidden" aria-labelledby="node-protocols-heading">
     <div className="p-5 sm:p-6 space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -139,32 +136,21 @@ export function NodeProtocols({ node }: { node: Node }) {
           <p className="text-sm text-muted-foreground mt-1.5">{known ? `当前启用 ${current.length} 个入口（${protocols.length} 种协议）` : '尚未收到节点协议列表。'}{catalog && items.length > current.length ? `，已停用 ${items.length - current.length} 个。` : known ? '。' : ''}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant={catalog ? 'outline' : 'default'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={16} className={busy ? 'animate-spin' : ''} />{unreadId ? '回执待核对' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
-          <Button variant="outline" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={15} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
-          <Button variant="outline" disabled={!config.data || busy || !current.some(i => i.managed)} onClick={() => submit.mutate({ key, input: { kind: 'verify_inbounds', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } }, { onSuccess: () => setKey(crypto.randomUUID()) })}>连通性检测</Button>
-          <Button variant={catalog ? 'default' : 'outline'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={16} />新增协议入口</Button>
+          <Button size="sm" variant={catalog ? 'outline' : 'default'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />{unreadId ? '状态待确认' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
+          <Button size="sm" variant="outline" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={14} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
+          <Button size="sm" variant="outline" disabled={!config.data || busy || !current.some(i => i.managed)} onClick={() => submit.mutate({ key, input: { kind: 'verify_inbounds', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } }, { onSuccess: () => setKey(crypto.randomUUID()) })}>连通性检测</Button>
+          <Button size="sm" variant={catalog ? 'default' : 'outline'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={14} />新增协议入口</Button>
         </div>
       </div>
       {!catalog && <div className="notice flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm">在线节点会自动同步协议清单；如当前尚未同步，可点击「读取协议配置」立即拉取。</p>
       </div>}
-      {catalog && localUpgradeItems.length > 0 && (
-        <div className="notice flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-0.5 text-sm">
-            <p className="font-medium text-foreground">检测到 {localUpgradeItems.length} 个入口包含节点本地密码，可一键升级为用户级托管</p>
-            <p className="text-xs text-muted-foreground">升级后每条本地密码将转为独立面板用户（或绑定已有用户），获得分用户实时流量统计、配额/有效期控制与自助订阅门户，且不中断原有连接。</p>
-          </div>
-          <AntButton size="small" type="primary" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(localUpgradeItems[0]))}>
-            立即升级首个入口
-          </AntButton>
-        </div>
-      )}
-      {catalog && <p className="text-xs text-muted-foreground">配置同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 最近延迟巡检 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 可授权入口会自动纳入托管，可直接点「管理用户」增删授权用户，点击任意行展开详情。</p>}
+      {catalog && <p className="text-xs text-muted-foreground tabular-nums">同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 巡检于 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 代理入口默认进入可用订阅列表，点「管理用户」即可分配。</p>}
       {(submit.error || config.error) && <p role="alert" className="field-error">{submit.error?.message ?? config.error?.message}</p>}
       {protocolJob && <div role={protocolJob.state === 'failed' ? 'alert' : 'status'} className={`notice flex items-center gap-2 text-sm ${protocolJob.state === 'failed' ? 'notice-warning text-destructive' : ''}`}>
         {['queued', 'running'].includes(protocolJob.state) ? <LoaderCircle size={15} className="animate-spin shrink-0" /> : protocolJob.state === 'completed' ? <CheckCircle2 size={15} className="text-success shrink-0" /> : null}
         <span>{protocolJob.state === 'completed'
-          ? (protocolJob.kind === 'verify_inbounds' ? (protocolJob.message || '连通性检测已完成。') : protocolJob.kind === 'protocols' ? '协议配置已同步，现在可以新增或编辑入口。' : '协议变更已生效，配置清单已更新。')
+          ? (protocolJob.kind === 'verify_inbounds' ? (protocolJob.message || '连通性检测已完成。') : protocolJob.kind === 'protocols' ? '协议配置已同步，现在可以新增、编辑或直接分配用户。' : '协议变更已生效，配置清单已更新。')
           : protocolJob.state === 'failed'
             ? (protocolJob.message || '执行失败，请检查节点连接或前往「管理任务」查看原因。')
             : (protocolJob.message || '正在向节点下发并验证配置，请稍候…')}</span>
@@ -173,7 +159,7 @@ export function NodeProtocols({ node }: { node: Node }) {
     </div>
     {rows.length ? <>
       <div className="desktop-table"><DataTable data={visible} columns={columns} rowId={itemKey} selectedRowId={selectedId} onRowClick={toggleSelected} /></div>
-      <div className="mobile-cards">{visible.map(i => <article className={`mobile-record ${selectedId === itemKey(i) ? 'ring-1 ring-primary' : ''}`} key={itemKey(i)}><div className="flex flex-wrap justify-between gap-2"><code className="break-all font-medium">{i.tag}</code><div className="flex items-center gap-1.5"><EndpointLatencyBadge entry={matchProbe(i)} checkedAt={node.endpoint_probe?.checked_at} /><span className="protocol-tag">{status(i)}</span></div></div><div className="record-metrics"><span className="protocol-tag">{i.protocol.toUpperCase()}</span><span>监听端口 <strong>{i.port || '—'}</strong></span><span>用户 {userSummary(i)}</span></div>{actions(i)}</article>)}</div>
+      <div className="mobile-cards">{visible.map(i => <article className={`mobile-record ${selectedId === itemKey(i) ? 'ring-1 ring-primary' : ''}`} key={itemKey(i)}><div className="flex flex-wrap justify-between gap-2"><code className="break-all font-medium">{i.tag}</code><div className="flex items-center gap-1.5"><EndpointLatencyBadge entry={matchProbe(i)} checkedAt={node.endpoint_probe?.checked_at} /><span className="protocol-tag">{status(i)}</span></div></div><div className="record-metrics"><span className="protocol-tag">{i.protocol.toUpperCase()}</span><span>监听端口 <strong>{i.port || '—'}</strong></span><span>授权用户 {userSummary(i)}</span></div>{actions(i)}</article>)}</div>
       {selected && <div className="border-t bg-muted/25 p-5 space-y-4" aria-label="选中协议入口详情">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
@@ -197,10 +183,10 @@ export function NodeProtocols({ node }: { node: Node }) {
             <Button variant="ghost" size="sm" onClick={() => setSelectedId(null)}>关闭详情</Button>
           </div>
         </div>
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className={`grid gap-4 ${selectedHasLocal ? 'md:grid-cols-2' : ''}`}>
           <div className="rounded-lg border bg-background p-4 space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />订阅授权用户 ({selected.managed_users?.length ?? 0})</div>
+              <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />已授权用户 ({selected.managed_users?.length ?? 0})</div>
               {canManageUsers(selected) ? (
                 <Button size="sm" variant="outline" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}>
                   <UserPlus size={13} />管理用户
@@ -231,60 +217,30 @@ export function NodeProtocols({ node }: { node: Node }) {
                   )}
                 </div>
               </li>)}
-            </ul> : <p className="text-xs text-muted-foreground">{unavailable(selected) || '暂无用户授权到此入口，点击右上角「管理用户」可直接勾选分配用户。'}</p>}
+            </ul> : <p className="text-xs text-muted-foreground">{unavailable(selected) || '当前 0 位授权用户，点右上角「管理用户」可直接勾选或新建用户。'}</p>}
           </div>
-          <div className="rounded-lg border bg-background p-4 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />节点本地用户 ({localUpgradeCount(selected)})</div>
-              {canUpgradeLocal(selected) && localUpgradeCount(selected) > 0 ? (
-                <Button size="sm" variant="secondary" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUpgradeModalKey(itemKey(selected))}>
-                  <Sparkles size={13} />升级为用户级
-                </Button>
-              ) : (
-                <span className="text-[11px] text-muted-foreground">来自节点 config.json</span>
-              )}
+          {selectedHasLocal && (
+            <div className="rounded-lg border bg-background p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />配置文件静态账号 ({localCountOf(selected)})</div>
+                <span className="text-[11px] text-muted-foreground">保留原配置 · 只读展示</span>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(selected.local_users ?? []).map(name => <code key={name} className="rounded border bg-muted/40 px-2 py-1 text-xs">{name}</code>)}
+              </div>
             </div>
-            {selected.local_entries && selected.local_entries.length > 0 ? <ul className="space-y-1.5 text-xs">
-              {selected.local_entries.map(entry => <li key={`${entry.name}-${entry.index}`} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-muted/20 px-2.5 py-1.5">
-                <code className="font-medium text-foreground">{entry.name}</code>
-                {entry.activity_state === 'active' ? (
-                  <span className="text-[11px] text-primary tabular-nums">近 24h {formatBytes(entry.bytes_24h ?? '0')} · 7d {formatBytes(entry.bytes_7d ?? '0')}（活跃）</span>
-                ) : entry.activity_state === 'idle' ? (
-                  <span className="text-[11px] text-success">近 7 天无流量 · 可安全清理</span>
-                ) : (
-                  <span className="text-[11px] text-muted-foreground">暂无流量记录</span>
-                )}
-              </li>)}
-            </ul> : selected.local_users && selected.local_users.length > 0 ? <div className="flex flex-wrap gap-1.5">
-              {selected.local_users.map(name => <code key={name} className="rounded border bg-muted/40 px-2 py-1 text-xs">{name}</code>)}
-            </div> : <p className="text-xs text-muted-foreground">{selected.protocol === 'direct' ? '转发入口不含用户列表。' : '节点配置文件中未检测到本地用户。'}</p>}
-          </div>
+          )}
         </div>
       </div>}
       <Pagination data={{ page, page_size: 10, total: rows.length }} onChange={next => setPage(next.page ?? 1)} />
-    </> : <p role="status" className="p-5 text-sm text-muted-foreground">{!known ? '等待节点同步后显示入口。' : !items.length ? '节点当前没有协议入口。' : '没有匹配的协议入口，请调整筛选条件。'}</p>}
-    <div className="border-t px-5 py-3.5 text-xs text-muted-foreground">
-      支持基于现有模板新增或从零生成 AnyTLS、TUIC、VLESS、VMess、Trojan、Hysteria2、Shadowsocks 与转发入口；停用保留配置，删除保留历史流量。可授权协议：{node.protocols.join('、') || '暂无'}。
-    </div>
-    {editor && <ProtocolEditor {...editor} stale={stale} onClose={() => setEditor(null)} />}
-    {usersModalItem && (
-      <InboundUsersModal
-        key={`${node.id}:${usersModalItem.inbound_id ?? usersModalItem.tag}`}
-        node={node}
-        item={usersModalItem}
-        open={!!usersModalItem}
-        onClose={() => setUsersModalItem(null)}
-      />
-    )}
-    {upgradeModalItem && config.data && (
-      <InboundUpgradeModal
-        key={`upgrade:${node.id}:${itemKey(upgradeModalItem)}:${upgradeModalItem.managed ? 'm' : 'u'}`}
-        node={node}
-        config={config.data}
-        item={upgradeModalItem}
-        open={!!upgradeModalItem}
-        onClose={() => setUpgradeModalKey(null)}
-      />
-    )}
+    </> : <p role="status" className="px-5 pb-6 text-sm text-muted-foreground">{items.length ? '没有匹配筛选条件的协议入口。' : '当前节点暂无协议入口，点击「新增协议入口」即可创建。'}</p>}
+    {editor && <ProtocolEditor key={`${editor.action}:${editor.item?.tag ?? 'new'}:${editor.config.version}`} config={editor.config} action={editor.action} item={editor.item} stale={stale} onClose={() => setEditor(null)} />}
+    <InboundUsersModal
+      key={usersModalItem ? `${node.id}:${itemKey(usersModalItem)}:${usersModalItem.managed_users?.length ?? 0}` : 'closed'}
+      node={node}
+      item={usersModalItem}
+      open={!!usersModalItem}
+      onClose={() => setUsersModalItem(null)}
+    />
   </section>
 }

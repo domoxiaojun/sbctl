@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,6 +26,7 @@ type RouteSimulateInput struct {
 	Network  string `json:"network,omitempty"`
 	Protocol string `json:"protocol,omitempty"`
 	Inbound  string `json:"inbound,omitempty"`
+	AuthUser string `json:"auth_user,omitempty"`
 }
 
 func stringListField(v any) []string {
@@ -92,16 +94,30 @@ func matchPortRanges(ranges []string, port int) bool {
 }
 
 func isPrivateOrLocalAddr(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	return addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() || tlsProbeCGNAT.Contains(addr)
+	return isBlockedTLSProbeIP(addr)
 }
 
-func evaluateRouteRule(rule M, domain string, hasIP bool, addr netip.Addr, port int, network, proto, inbound string, geo *connectionGeo) (matched bool, reason string, skippedRuleSet bool) {
+func evaluateRouteRule(rule M, domain string, hasIP bool, addr netip.Addr, port int, network, proto, inbound, authUser string, geo *connectionGeo) (matched bool, reason string, skippedRuleSet bool) {
 	if len(rule) == 0 {
 		return false, "", false
 	}
 	var checks int
 	var reasons []string
+
+	if users := stringListField(rule["auth_user"]); len(users) > 0 {
+		checks++
+		ok := false
+		for _, item := range users {
+			if authUser != "" && item == authUser {
+				ok = true
+				break
+			}
+		}
+		if !ok {
+			return boolean(rule["invert"]), "auth_user 不匹配", false
+		}
+		reasons = append(reasons, "auth_user="+authUser)
+	}
 
 	if inbs := stringListField(rule["inbound"]); len(inbs) > 0 {
 		checks++
@@ -284,6 +300,24 @@ func evaluateRouteRule(rule M, domain string, hasIP bool, addr netip.Addr, port 
 	}
 
 	if checks == 0 {
+		// Detect unsupported match keys (e.g. source_ip_cidr, ip_version, clash_mode)
+		// so we do not falsely treat them as an unconditional catch-all match.
+		metaKeys := map[string]bool{
+			"action": true, "outbound": true, "invert": true, "sniffer": true,
+			"timeout": true, "override_address": true, "override_port": true,
+			"strategy": true, "server": true, "disable_cache": true, "rewrite_ttl": true,
+			"method": true, "no_drop": true, "type": true, "mode": true,
+		}
+		var unknownKeys []string
+		for k := range rule {
+			if !metaKeys[k] {
+				unknownKeys = append(unknownKeys, k)
+			}
+		}
+		if len(unknownKeys) > 0 {
+			sort.Strings(unknownKeys)
+			return false, "含离线模拟器暂不支持的匹配条件(" + strings.Join(unknownKeys, ",") + ")，已跳过", false
+		}
 		// Action-only rule such as {"action":"sniff"} matches every flow.
 		if boolean(rule["invert"]) {
 			return false, "invert 取反不匹配", false
@@ -311,11 +345,12 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 	}
 	proto := strings.ToLower(strings.TrimSpace(input.Protocol))
 	inbound := strings.TrimSpace(input.Inbound)
+	authUser := strings.TrimSpace(input.AuthUser)
 	if input.Port < 0 || input.Port > 65535 {
 		fail("INVALID_REQUEST", "端口须在 0 到 65535 之间", 422)
 	}
-	if domain == "" && ipRaw == "" && input.Port == 0 && proto == "" {
-		fail("INVALID_REQUEST", "请至少输入域名、目标 IP、端口或应用协议中的一项", 422)
+	if domain == "" && ipRaw == "" && input.Port == 0 && proto == "" && authUser == "" {
+		fail("INVALID_REQUEST", "请至少输入域名、目标 IP、端口、应用协议或用户身份中的一项", 422)
 	}
 	if len(domain) > 253 || strings.ContainsAny(domain, " \t\r\n\x00/") {
 		fail("INVALID_REQUEST", "目标域名格式无效", 422)
@@ -410,7 +445,7 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 				action = "route"
 			}
 		}
-		ok, reason, skippedRS := evaluateRouteRule(rule, domain, hasIP, addr, input.Port, network, proto, inbound, c.geo())
+		ok, reason, skippedRS := evaluateRouteRule(rule, domain, hasIP, addr, input.Port, network, proto, inbound, authUser, c.geo())
 		if skippedRS {
 			warnings = append(warnings, fmt.Sprintf("规则 #%d 引用了外部 rule_set，离线模拟器无法展开其内容。", idx+1))
 		}
@@ -426,8 +461,8 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 		if !ok {
 			continue
 		}
-		// Non-terminal rules (e.g. sniff) continue evaluating subsequent routing rules.
-		if action == "sniff" {
+		// Non-terminal rules (e.g. sniff, resolve) continue evaluating subsequent routing rules.
+		if action == "sniff" || action == "resolve" {
 			continue
 		}
 		matched = true
@@ -635,8 +670,12 @@ func parseHostMetricsSample(raw M, fallbackTime time.Time) (HostMetricsSample, b
 		return HostMetricsSample{}, false
 	}
 	ts := strings.TrimSpace(str(raw["sampled_at"]))
-	if ts == "" {
+	if ts == "" || len(ts) > 40 {
 		ts = fallbackTime.UTC().Format(time.RFC3339)
+	} else if parsed, err := time.Parse(time.RFC3339Nano, ts); err != nil || parsed.After(fallbackTime.Add(5*time.Minute)) || parsed.Before(fallbackTime.Add(-24*time.Hour)) {
+		ts = fallbackTime.UTC().Format(time.RFC3339)
+	} else {
+		ts = parsed.UTC().Format(time.RFC3339)
 	}
 	memUsed := max(int64(0), integer(raw["mem_used_bytes"]))
 	memTotal := max(int64(0), integer(raw["mem_total_bytes"]))
@@ -869,6 +908,12 @@ func saveNodeACMEStatusCache(nodeID string, list []M) {
 	out := make([]M, len(list))
 	copy(out, list)
 	nodeACMECache[nodeID] = out
+}
+
+func deleteNodeACMEStatusCache(nodeID string) {
+	nodeACMECacheMu.Lock()
+	defer nodeACMECacheMu.Unlock()
+	delete(nodeACMECache, nodeID)
 }
 
 func resolveAlert(d *DB, dedupeKey string) {

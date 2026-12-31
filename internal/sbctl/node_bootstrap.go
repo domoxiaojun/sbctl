@@ -213,6 +213,9 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 				p.HandshakePort = 443
 			}
 			if p.HandshakePort < 1 || p.HandshakePort > 65535 {
+				fail("INVALID_REQUEST", "ShadowTLS 握手端口须为 1 至 65535", 422)
+			}
+			if p.HandshakePort < 1 || p.HandshakePort > 65535 {
 				fail("INVALID_REQUEST", "Reality 回落端口无效", 422)
 			}
 			if p.PrivateKey == "" || p.ShortID == "" {
@@ -260,6 +263,11 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 			if p.UpMbps < 0 || p.DownMbps < 0 {
 				fail("INVALID_REQUEST", "Hysteria2 带宽限制不能为负数", 422)
 			}
+			if m := strings.TrimSpace(p.Masquerade); m != "" {
+				if strings.ContainsAny(m, "\x00\r\n") || strings.HasPrefix(strings.ToLower(m), "file://") {
+					fail("INVALID_REQUEST", "Hysteria2 masquerade 不允许使用 file:// 或包含控制字符", 422)
+				}
+			}
 		case "trojan":
 			defaultTag = "trojan-in"
 			needsTLS = true
@@ -278,6 +286,9 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 			}
 			if p.HandshakePort == 0 {
 				p.HandshakePort = 443
+			}
+			if p.HandshakePort < 1 || p.HandshakePort > 65535 {
+				fail("INVALID_REQUEST", "ShadowTLS 握手端口须为 1 至 65535", 422)
 			}
 		case "socks":
 			defaultTag = "socks-in"
@@ -494,14 +505,17 @@ func nodeInstallCommand(controlURL, code string, draft NodeDraft, options NodeBo
 	compose := renderSingleContainerCompose(controlURL, draft.ID, "${SBCTL_REGISTRATION_CODE:-}", draft, options, image)
 	certPath, keyPath, serverName := "", "", ""
 	if tls != nil {
-		certPath, keyPath, serverName = tls.CertificatePath, tls.KeyPath, draft.ServerName
+		if !tls.isACME() {
+			certPath, keyPath = tls.CertificatePath, tls.KeyPath
+		}
+		serverName = draft.ServerName
 		if serverName == "" {
 			serverName = draft.PublicHost
 		}
 	}
 	var out strings.Builder
 	out.WriteString("sh <<'SBCTL_NODE_INSTALL'\nproject_dir=/opt/sbctl/node-deployment\nstate_dir=/var/lib/sing-box/sbctl\n")
-	for _, p := range []struct{ name, value string }{{"config_dir", draft.ConfigDir}, {"container_name", container}, {"management_address", draft.Connection.Address}, {"install_owner", owner}, {"registration_code", code}, {"cert_path", certPath}, {"key_path", keyPath}, {"server_name", serverName}, {"initial_config", string(canonical(initialNodeConfig(draft, options)))}} {
+	for _, p := range []struct{ name, value string }{{"config_dir", draft.ConfigDir}, {"container_name", container}, {"management_address", draft.Connection.Address}, {"install_owner", owner}, {"registration_code", code}, {"cert_path", certPath}, {"key_path", keyPath}, {"server_name", serverName}, {"initial_config", string(prettyJSON(initialNodeConfig(draft, options)))}} {
 		fmt.Fprintf(&out, "%s=%s\n", p.name, quote(p.value))
 	}
 	fmt.Fprintf(&out, "write_compose() {\ncat <<'SBCTL_COMPOSE'\n%sSBCTL_COMPOSE\n}\n%srun_bootstrap\nSBCTL_NODE_INSTALL\n", compose, nodeInstallScript)
@@ -536,6 +550,9 @@ func encryptBindingPresets(v *Vault, presets []BootstrapInboundPreset) []Bootstr
 		if out[i].ServerPassword != "" && !strings.HasPrefix(out[i].ServerPassword, "enc:") {
 			out[i].ServerPassword = "enc:" + v.Encrypt(out[i].ServerPassword)
 		}
+		if out[i].ObfsPassword != "" && !strings.HasPrefix(out[i].ObfsPassword, "enc:") {
+			out[i].ObfsPassword = "enc:" + v.Encrypt(out[i].ObfsPassword)
+		}
 	}
 	return out
 }
@@ -552,6 +569,9 @@ func decryptBindingPresets(v *Vault, presets []BootstrapInboundPreset) []Bootstr
 		}
 		if strings.HasPrefix(out[i].ServerPassword, "enc:") {
 			out[i].ServerPassword = str(v.Decrypt(strings.TrimPrefix(out[i].ServerPassword, "enc:")))
+		}
+		if strings.HasPrefix(out[i].ObfsPassword, "enc:") {
+			out[i].ObfsPassword = str(v.Decrypt(strings.TrimPrefix(out[i].ObfsPassword, "enc:")))
 		}
 	}
 	return out

@@ -121,10 +121,49 @@ func TestNodeEndpointProbeAndOpenAPIContracts(t *testing.T) {
 	closedPort := closedLn.Addr().(*net.TCPAddr).Port
 	_ = closedLn.Close()
 
+	// Start a local UDP responder returning RFC 9000 QUIC Version Negotiation.
+	udpConn, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen udp: %v", err)
+	}
+	defer udpConn.Close()
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, addr, err := udpConn.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			if n < 7 || buf[0]&0x80 == 0 {
+				continue
+			}
+			dcidLen := int(buf[5])
+			if n < 6+dcidLen+1 {
+				continue
+			}
+			dcid := buf[6 : 6+dcidLen]
+			scidLen := int(buf[6+dcidLen])
+			if n < 7+dcidLen+scidLen {
+				continue
+			}
+			scid := buf[7+dcidLen : 7+dcidLen+scidLen]
+			resp := make([]byte, 0, 7+len(scid)+len(dcid)+4)
+			resp = append(resp, 0x80, 0, 0, 0, 0)
+			resp = append(resp, byte(len(scid)))
+			resp = append(resp, scid...)
+			resp = append(resp, byte(len(dcid)))
+			resp = append(resp, dcid...)
+			resp = append(resp, 0x00, 0x00, 0x00, 0x01)
+			_, _ = udpConn.WriteTo(resp, addr)
+		}
+	}()
+	udpPort := udpConn.LocalAddr().(*net.UDPAddr).Port
+
 	eps := []Endpoint{
 		{InboundID: "inb_tcp_ok", Tag: "ss-ok", Protocol: "shadowsocks", Server: "127.0.0.1", Port: tcpPort},
 		{InboundID: "inb_tcp_fail", Tag: "ss-down", Protocol: "shadowsocks", Server: "127.0.0.1", Port: closedPort},
-		{InboundID: "inb_udp", Tag: "tuic-in", Protocol: "tuic", Server: "127.0.0.1", Port: 4443, SNI: "hk.test"},
+		{InboundID: "inb_udp", Tag: "tuic-in", Protocol: "tuic", Server: "127.0.0.1", Port: udpPort, SNI: "hk.test"},
+		{InboundID: "inb_hy2_obfs", Tag: "hy2-obfs", Protocol: "hysteria2", Server: "127.0.0.1", Port: 4444, SNI: "hk.test", ObfsType: "salamander", ObfsPassword: "secret"},
 	}
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		d.Exec("UPDATE nodes SET endpoints_json=?,public_host='127.0.0.1' WHERE id='node_hk'", string(canonical(eps)))
@@ -180,8 +219,8 @@ func TestNodeEndpointProbeAndOpenAPIContracts(t *testing.T) {
 		t.Fatalf("expected degraded probe status (1 ok, 1 down, 1 udp), got %s", probeW.Body.String())
 	}
 	entries := array(probeObj["entries"])
-	if len(entries) != 3 {
-		t.Fatalf("expected 3 probe entries, got %d", len(entries))
+	if len(entries) != 4 {
+		t.Fatalf("expected 4 probe entries, got %d", len(entries))
 	}
 	if !boolean(mapping(entries[0])["reachable"]) || integer(mapping(entries[0])["latency_ms"]) < 1 {
 		t.Fatalf("expected first TCP entry reachable with latency >= 1ms, got %+v", entries[0])
@@ -189,8 +228,11 @@ func TestNodeEndpointProbeAndOpenAPIContracts(t *testing.T) {
 	if boolean(mapping(entries[1])["reachable"]) || str(mapping(entries[1])["status"]) != "error" {
 		t.Fatalf("expected second TCP entry error, got %+v", entries[1])
 	}
-	if str(mapping(entries[2])["status"]) != "udp_skipped" {
-		t.Fatalf("expected third UDP entry udp_skipped, got %+v", entries[2])
+	if !boolean(mapping(entries[2])["reachable"]) || str(mapping(entries[2])["status"]) != "ok" || integer(mapping(entries[2])["latency_ms"]) < 1 {
+		t.Fatalf("expected third QUIC UDP entry reachable with latency >= 1ms, got %+v", entries[2])
+	}
+	if str(mapping(entries[3])["status"]) != "udp_skipped" {
+		t.Fatalf("expected fourth obfuscated QUIC entry udp_skipped, got %+v", entries[3])
 	}
 
 	// GET /api/v1/nodes/{id} must include persisted endpoint_probe and pass schema.

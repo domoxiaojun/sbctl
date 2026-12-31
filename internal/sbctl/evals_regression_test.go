@@ -500,8 +500,9 @@ func TestEvalProbeNodeEndpointsSSRFBlockAndIdempotency(t *testing.T) {
 	if boolean(tcpEntry["reachable"]) || !strings.Contains(str(tcpEntry["error"]), "保留地址") {
 		t.Fatalf("expected SSRF block message on loopback endpoint, got %#v", tcpEntry)
 	}
-	if str(mapping(entries[1])["status"]) != "udp_skipped" {
-		t.Fatalf("expected UDP endpoint skipped, got %#v", entries[1])
+	udpEntry := mapping(entries[1])
+	if boolean(udpEntry["reachable"]) || str(udpEntry["status"]) != "error" || !strings.Contains(str(udpEntry["error"]), "保留地址") {
+		t.Fatalf("expected SSRF block message on loopback QUIC UDP endpoint, got %#v", udpEntry)
 	}
 
 	// Idempotency replay returns identical checked_at timestamp without re-probing.

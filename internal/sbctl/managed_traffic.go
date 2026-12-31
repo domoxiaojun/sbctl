@@ -143,10 +143,8 @@ func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snap
 
 func (v Views) ManagedUserTraffic(q url.Values) M {
 	start, end := trafficDates(q)
-	node := strings.TrimSpace(q.Get("node"))
-	if node != "" {
-		validIdentity(node)
-	}
+	filterNodes := parseNodeFilter(q)
+	filterSet := nodeIDSet(filterNodes)
 	searchQ := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	onDates := !start.IsZero()
 	if onDates && end.Sub(start) > managedUsageDays*24*time.Hour {
@@ -155,12 +153,12 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 	reportTime := time.Now()
 	selected := map[string]bool{}
 	if exists(v.Settings.ControlDB) {
-		for _, id := range v.liveNodeIDs(node) {
+		for _, id := range v.liveNodeIDsFor(filterNodes) {
 			selected[id] = true
 		}
 	}
-	if node != "" {
-		selected[node] = true
+	for _, id := range filterNodes {
+		selected[id] = true
 	}
 	sampled := map[string]bool{}
 	totals := map[string]rawManagedTraffic{}
@@ -190,8 +188,20 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 		return result
 	}
 	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
+		nodeClause, nodeArgs := nodeSQLIn("node_id", filterNodes)
+		nodeAnd := ""
+		if nodeClause != "" {
+			nodeAnd = " AND " + nodeClause
+		}
 		if !onDates {
-			for _, row := range d.Rows("SELECT node_id,document,1 AS current FROM snapshots WHERE (?='' OR node_id=?) UNION ALL SELECT node_id,document,0 AS current FROM ledger_replacements WHERE (?='' OR node_id=?)", node, node, node, node) {
+			snapWhere := ""
+			snapArgs := []any{}
+			if nodeClause != "" {
+				snapWhere = " WHERE " + nodeClause
+				snapArgs = append(snapArgs, nodeArgs...)
+				snapArgs = append(snapArgs, nodeArgs...)
+			}
+			for _, row := range d.Rows("SELECT node_id,document,1 AS current FROM snapshots"+snapWhere+" UNION ALL SELECT node_id,document,0 AS current FROM ledger_replacements"+snapWhere, snapArgs...) {
 				id := str(row["node_id"])
 				selected[id] = true
 				var s Snapshot
@@ -233,6 +243,38 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 					addPerNode(uid, id, amt.Upload, amt.Download)
 				}
 			}
+			baselinesByNode := map[string]*ledgerBaseline{}
+			for _, br := range d.Rows("SELECT key,value FROM meta WHERE key LIKE ?", ledgerBaselinePrefix+"%") {
+				nid := strings.TrimPrefix(str(br["key"]), ledgerBaselinePrefix)
+				if nid != "" && (len(filterSet) == 0 || filterSet[nid]) {
+					if parsed := decodeLedgerBaseline(str(br["value"])); parsed != nil {
+						baselinesByNode[nid] = parsed
+					}
+				}
+			}
+			if len(baselinesByNode) > 0 {
+				totals = map[string]rawManagedTraffic{}
+				for uid, byNode := range perUserNode {
+					for nid, amt := range byNode {
+						if b := baselinesByNode[nid]; b != nil {
+							if base, ok := b.ManagedUsers[uid]; ok {
+								amt = rawManagedTraffic{
+									Upload:   bytesInt(subtractCounterStr(nonNegativeBigInt(amt.Upload).String(), base.Upload)),
+									Download: bytesInt(subtractCounterStr(nonNegativeBigInt(amt.Download).String(), base.Download)),
+								}
+								byNode[nid] = amt
+							}
+						}
+						cur := totals[uid]
+						if cur.Upload == nil {
+							cur = rawManagedTraffic{new(big.Int), new(big.Int)}
+						}
+						cur.Upload.Add(cur.Upload, nonNegativeBigInt(amt.Upload))
+						cur.Download.Add(cur.Download, nonNegativeBigInt(amt.Download))
+						totals[uid] = cur
+					}
+				}
+			}
 			return
 		}
 		f, t := start.Format(time.DateOnly), end.Format(time.DateOnly)
@@ -242,8 +284,9 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 			f = cutoff
 		}
 		perNode := map[string]map[string]M{}
-		query := " FROM managed_usage_coverage WHERE day>=? AND day<? AND (?='' OR node_id=?)"
-		for _, row := range d.Rows("SELECT day,node_id,covered_from,covered_to,incomplete"+query, f, t, node, node) {
+		covArgs := append([]any{f, t}, nodeArgs...)
+		query := " FROM managed_usage_coverage WHERE day>=? AND day<?" + nodeAnd
+		for _, row := range d.Rows("SELECT day,node_id,covered_from,covered_to,incomplete"+query, covArgs...) {
 			id := str(row["node_id"])
 			selected[id] = true
 			if perNode[id] == nil {
@@ -273,7 +316,8 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 				}
 			}
 		}
-		for _, row := range d.Rows("SELECT node_id,user_id,upload,download FROM managed_usage_days WHERE day>=? AND day<? AND (?='' OR node_id=?) UNION ALL SELECT node_id,user_id,upload,download FROM managed_usage_spans WHERE day_from>=? AND day_to<? AND (?='' OR node_id=?)", f, t, node, node, f, t, node, node) {
+		usageArgs := append(append([]any{f, t}, nodeArgs...), append([]any{f, t}, nodeArgs...)...)
+		for _, row := range d.Rows("SELECT node_id,user_id,upload,download FROM managed_usage_days WHERE day>=? AND day<?"+nodeAnd+" UNION ALL SELECT node_id,user_id,upload,download FROM managed_usage_spans WHERE day_from>=? AND day_to<?"+nodeAnd, usageArgs...) {
 			uid := str(row["user_id"])
 			nid := str(row["node_id"])
 			up, down := bytesInt(row["upload"]), bytesInt(row["download"])
@@ -311,10 +355,8 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 		})
 	}
 	allCumulativeTotals := totals
-	if onDates {
-		if loaded, err := loadManagedUserTotals(v.Settings.TrafficDB); err == nil {
-			allCumulativeTotals = loaded
-		}
+	if loaded, err := loadManagedUserTotals(v.Settings.TrafficDB); err == nil {
+		allCumulativeTotals = loaded
 	}
 
 	type rank struct {

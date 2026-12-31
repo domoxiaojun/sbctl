@@ -139,12 +139,6 @@ func ControllerMain(args []string) int {
 		}
 		cmd, rest := args[0], args[1:]
 		switch cmd {
-		case "discovery-export":
-			f := argsFor(cmd, rest)
-			path := f.String("output", "/opt/sbctl/data/discovery/tailscale.json", "")
-			parsed(f, rest, 0)
-			DiscoveryExport(*path)
-			return
 		case "version":
 			emit(M{"version": Version, "go": runtime.Version()})
 			return
@@ -381,6 +375,8 @@ func ControllerMain(args []string) int {
 			c.initialize(false)
 			switch cmd {
 			case "serve":
+				releaseRunLock := sharedFileLock(s.ControlDB + ".controller.run.lock")
+				defer releaseRunLock()
 				f := argsFor(cmd, rest)
 				listen := f.String("listen", ":8080", "")
 				agentListen := f.String("agent-listen", "", "")
@@ -501,7 +497,10 @@ func ControllerMain(args []string) int {
 				if len(rest) != 3 {
 					fail("CLI_USAGE", "需要用户标识、版本及原因")
 				}
-				rev := integer(rest[1])
+				rev, err := strconv.ParseInt(rest[1], 10, 64)
+				if err != nil || rev < 0 {
+					fail("CLI_USAGE", "用户版本必须为非负整数")
+				}
 				emit(c.DisableUser("maintenance", token(24), rest[0], DisableUser{&rev, rest[2]}))
 			case "enable-user":
 				if len(rest) != 4 {

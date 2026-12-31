@@ -4,7 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { Empty } from 'antd'
 import { Archive, LoaderCircle, Pencil, RefreshCw, RotateCcw, KeyRound, Trash2 } from 'lucide-react'
 import type { User } from '@/api/types'
-import { api } from '@/api/client'
+import { ApiError, api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
@@ -13,7 +13,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DataState } from './common'
 import { DateTimeField, ExpiryQuickChips, QuotaQuickChips, QuotaResetDayField } from './user-quota-controls'
-import { formatBytes, formatTime } from '@/lib/format'
+import { formatBytes, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/lib/timezone'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { gibToQuotaBytes, quotaBytesToGib } from '@/lib/quota'
@@ -21,6 +21,9 @@ import { toast } from '@/lib/toast'
 
 function toLocalInput(iso?: string | null): string {
   return formatDateTimeLocalInput(iso)
+}
+function isRevisionConflict(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 409 || err.code === 'STALE_REVISION' || err.code === 'CONFLICT')
 }
 function useUserRefresh() {
   const client = useQueryClient()
@@ -59,6 +62,9 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
       else toast.success('用户资料已保存')
       await refresh()
     },
+    onError: err => {
+      if (isRevisionConflict(err)) void refresh()
+    },
   })
   const openEditor = () => {
     setOriginal(user)
@@ -70,7 +76,7 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
     setMaxOnlineIps(String(user.max_online_ips ?? 0))
     setIpLimitAction(user.ip_limit_action === 'disable' ? 'disable' : 'alert')
     setAutoReenable(user.status === 'disabled' && !user.archived)
-    setKey(crypto.randomUUID())
+    setKey(generateIdempotencyKey())
     edit.reset()
     setOpen(true)
   }
@@ -90,24 +96,24 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (!stale && !edit.isPending && name.trim()) edit.mutate() }}>
           <div className="field">
             <Label htmlFor={`${id}-name`}>用户名称</Label>
-            <Input id={`${id}-name`} value={name} required maxLength={40} onChange={e => { setName(e.target.value); setKey(crypto.randomUUID()) }} />
+            <Input id={`${id}-name`} value={name} required maxLength={40} onChange={e => { setName(e.target.value); setKey(generateIdempotencyKey()) }} />
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="field">
               <div className="flex items-center justify-between">
                 <Label htmlFor={`${id}-exp`}>到期时间</Label>
-                {expiresLocal && <button type="button" className="text-xs text-primary underline" onClick={() => { setExpiresLocal(''); setKey(crypto.randomUUID()) }}>清空（永久）</button>}
+                {expiresLocal && <button type="button" className="text-xs text-primary underline" onClick={() => { setExpiresLocal(''); setKey(generateIdempotencyKey()) }}>清空（永久）</button>}
               </div>
-              <DateTimeField id={`${id}-exp`} value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(crypto.randomUUID()) }} />
-              <ExpiryQuickChips value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(crypto.randomUUID()) }} />
+              <DateTimeField id={`${id}-exp`} value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(generateIdempotencyKey()) }} />
+              <ExpiryQuickChips value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(generateIdempotencyKey()) }} />
             </div>
             <div className="field">
               <Label htmlFor={`${id}-quota`}>订阅配额 (GiB)</Label>
-              <Input id={`${id}-quota`} required type="number" min="0" step="any" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(crypto.randomUUID()) }} />
-              <QuotaQuickChips value={quotaGib} onChange={next => { setQuotaGib(next); setKey(crypto.randomUUID()) }} />
+              <Input id={`${id}-quota`} required type="number" min="0" step="any" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(generateIdempotencyKey()) }} />
+              <QuotaQuickChips value={quotaGib} onChange={next => { setQuotaGib(next); setKey(generateIdempotencyKey()) }} />
             </div>
           </div>
-          <QuotaResetDayField id={`${id}-reset-day`} value={quotaResetDay} onChange={next => { setQuotaResetDay(next); setKey(crypto.randomUUID()) }} />
+          <QuotaResetDayField id={`${id}-reset-day`} value={quotaResetDay} onChange={next => { setQuotaResetDay(next); setKey(generateIdempotencyKey()) }} />
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="field">
               <Label htmlFor={`${id}-max-ips`}>并发在线 IP 上限</Label>
@@ -118,7 +124,7 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
                 max="1000"
                 step="1"
                 value={maxOnlineIps}
-                onChange={e => { setMaxOnlineIps(e.target.value); setKey(crypto.randomUUID()) }}
+                onChange={e => { setMaxOnlineIps(e.target.value); setKey(generateIdempotencyKey()) }}
               />
               <p className="text-xs text-muted-foreground">0 表示不限制；跨全节点统计去重来源 IP。</p>
             </div>
@@ -128,7 +134,7 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
                 id={`${id}-ip-action`}
                 className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs"
                 value={ipLimitAction}
-                onChange={e => { setIpLimitAction(e.target.value === 'disable' ? 'disable' : 'alert'); setKey(crypto.randomUUID()) }}
+                onChange={e => { setIpLimitAction(e.target.value === 'disable' ? 'disable' : 'alert'); setKey(generateIdempotencyKey()) }}
               >
                 <option value="alert">仅触发告警（保留访问）</option>
                 <option value="disable">自动停用并吊销订阅</option>
@@ -137,11 +143,11 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
           </div>
           <div className="field">
             <Label htmlFor={`${id}-note`}>备注</Label>
-            <Textarea id={`${id}-note`} value={note} maxLength={160} onChange={e => { setNote(e.target.value); setKey(crypto.randomUUID()) }} />
+            <Textarea id={`${id}-note`} value={note} maxLength={160} onChange={e => { setNote(e.target.value); setKey(generateIdempotencyKey()) }} />
           </div>
           {canAutoReenable && (
             <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer">
-              <Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(crypto.randomUUID()) }} className="mt-1" />
+              <Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" />
               <span>保存后若已满足有效期与配额条件，自动重新启用此用户（签发新密码与订阅链接）</span>
             </label>
           )}
@@ -157,9 +163,9 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
 }
 export function ArchiveUsersButton({ users, restore = false, onDone }: { users: User[]; restore?: boolean; onDone?: () => void }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), refresh = useUserRefresh()
-  const mutation = useMutation({ mutationFn: () => api.archiveUsers({ users: users.map(u => ({ id: u.id, version: u.metadata_version, revision: u.revision })), archived: !restore }, key), onSuccess: async () => { setOpen(false); toast.success(restore ? '已恢复归档用户' : '已归档用户'); onDone?.(); await refresh() } })
+  const mutation = useMutation({ mutationFn: () => api.archiveUsers({ users: users.map(u => ({ id: u.id, version: u.metadata_version, revision: u.revision })), archived: !restore }, key), onSuccess: async () => { setOpen(false); toast.success(restore ? '已恢复归档用户' : '已归档用户'); onDone?.(); await refresh() }, onError: err => { if (isRevisionConflict(err)) void refresh() } })
   const label = restore ? '恢复归档' : users.length > 1 ? `归档所选 ${users.length} 位` : '归档'
-  return <><Button variant="outline" disabled={!users.length} onClick={() => { setKey(crypto.randomUUID()); mutation.reset(); setOpen(true) }}>{restore ? <RotateCcw size={14} /> : <Archive size={14} />}{label}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>{restore ? '恢复归档用户' : '归档用户'}</DialogTitle><DialogDescription>{restore ? '恢复到用户列表，仍保持禁用状态。需要访问时再单独重新启用。' : '从默认列表收起已禁用且撤销完成的用户，保留身份和操作记录。可在“已归档”中恢复。'}</DialogDescription></DialogHeader><ul className="max-h-60 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在保存…' : restore ? '确认恢复' : '确认归档'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button variant="outline" disabled={!users.length} onClick={() => { setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}>{restore ? <RotateCcw size={14} /> : <Archive size={14} />}{label}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>{restore ? '恢复归档用户' : '归档用户'}</DialogTitle><DialogDescription>{restore ? '恢复到用户列表，仍保持禁用状态。需要访问时再单独重新启用。' : '从默认列表收起已禁用且撤销完成的用户，保留身份和操作记录。可在“已归档”中恢复。'}</DialogDescription></DialogHeader><ul className="max-h-60 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在保存…' : restore ? '确认恢复' : '确认归档'}</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: () => void | Promise<unknown> }) {
   const [open, setOpen] = useState(false), [confirmation, setConfirmation] = useState(''), [key, setKey] = useState(''), [archiveKey, setArchiveKey] = useState('')
@@ -180,8 +186,11 @@ export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: (
       users.forEach(u => client.removeQueries({ queryKey: ['user', u.id], exact: true }))
       await Promise.all([refresh(), ...['operations', 'operation', 'traffic'].map(k => client.invalidateQueries({ queryKey: [k] }))])
     },
+    onError: err => {
+      if (isRevisionConflict(err)) void refresh()
+    },
   })
-  return <><Button variant="outline" className="text-destructive" disabled={!ready} onClick={() => { setConfirmation(''); setArchiveKey(crypto.randomUUID()); setKey(crypto.randomUUID()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>永久删除用户？</DialogTitle><DialogDescription>删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</DialogDescription></DialogHeader><ul className="max-h-48 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button variant="outline" className="text-destructive" disabled={!ready} onClick={() => { setConfirmation(''); setArchiveKey(generateIdempotencyKey()); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>永久删除用户？</DialogTitle><DialogDescription>删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</DialogDescription></DialogHeader><ul className="max-h-48 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function ResetUserQuotaButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), [autoReenable, setAutoReenable] = useState(true), refresh = useUserRefresh(), id = useId()
@@ -199,13 +208,16 @@ export function ResetUserQuotaButton({ user }: { user: User }) {
       else toast.success('已重置用户已用流量')
       await refresh()
     },
+    onError: err => {
+      if (isRevisionConflict(err)) void refresh()
+    },
   })
-  return <><Button variant="outline" size="sm" disabled={user.archived} onClick={() => { setReason(''); setAutoReenable(true); setKey(crypto.randomUUID()); mutation.reset(); setOpen(true) }}><RotateCcw size={14} />重置已用流量</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置「{user.display_name}」的已用流量？</DialogTitle><DialogDescription>当前已用 {formatBytes(user.quota_used_bytes)}{hasLimit ? `（上限 ${formatBytes(user.quota_limit_bytes)}）` : ''}。重置后已用流量将从 0 重新计算，不影响历史统计。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置已用流量" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(crypto.randomUUID()) }} /></div>{canAutoReenable && <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(crypto.randomUUID()) }} className="mt-1" /><span>重置后自动重新启用此用户（签发新密码与订阅链接）</span></label>}{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在重置…' : '确认重置'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button variant="outline" size="sm" disabled={user.archived} onClick={() => { setReason(''); setAutoReenable(true); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><RotateCcw size={14} />重置已用流量</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置「{user.display_name}」的已用流量？</DialogTitle><DialogDescription>当前已用 {formatBytes(user.quota_used_bytes)}{hasLimit ? `（上限 ${formatBytes(user.quota_limit_bytes)}）` : ''}。重置后已用流量将从 0 重新计算，不影响历史统计。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置已用流量" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} /></div>{canAutoReenable && <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" /><span>重置后自动重新启用此用户（签发新密码与订阅链接）</span></label>}{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在重置…' : '确认重置'}</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function ResetSubscriptionButton({ user, onResetStart }: { user: User; onResetStart?: () => void }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), refresh = useUserRefresh(), id = useId()
-  const mutation = useMutation({ mutationFn: () => api.resetSubscription(user.id, { revision: user.revision, generation: user.subscription_generation, reason: reason.trim() || '管理员重置订阅链接' }, key), onMutate: onResetStart, onSuccess: async () => { toast.success('已重置订阅链接，旧链接已失效'); await refresh(); setOpen(false) } })
-  return <><Button variant="outline" disabled={user.status !== 'active' || user.subscription_state !== 'published'} onClick={() => { setReason(''); setKey(crypto.randomUUID()); mutation.reset(); setOpen(true) }}><KeyRound size={14} />重置订阅链接</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置订阅链接？</DialogTitle><DialogDescription>旧链接立即失效，生成新链接后需重新发给用户。代理凭据和已有连接不变，不会重启节点。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置订阅链接" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(crypto.randomUUID()) }} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>确认重置</Button></DialogFooter></DialogContent></Dialog></>
+  const mutation = useMutation({ mutationFn: () => api.resetSubscription(user.id, { revision: user.revision, generation: user.subscription_generation, reason: reason.trim() || '管理员重置订阅链接' }, key), onMutate: onResetStart, onSuccess: async () => { toast.success('已重置订阅链接，旧链接已失效'); await refresh(); setOpen(false) }, onError: err => { if (isRevisionConflict(err)) void refresh() } })
+  return <><Button variant="outline" disabled={user.status !== 'active' || user.subscription_state !== 'published'} onClick={() => { setReason(''); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><KeyRound size={14} />重置订阅链接</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置订阅链接？</DialogTitle><DialogDescription>旧链接立即失效，生成新链接后需重新发给用户。代理凭据和已有连接不变，不会重启节点。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置订阅链接" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>确认重置</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function RotateCredentialsButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState(''), [resetSub, setResetSub] = useState(true)

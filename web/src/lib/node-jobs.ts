@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, ApiError } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -83,14 +83,16 @@ export function clearAllNodeJobs() {
 
 export function useNodeCommand(nodeId: string) {
   const client = useQueryClient()
-  const jobId = useSyncExternalStore(subscribe, () => readNodeJobId(nodeId), () => '')
+  const activeJobId = useSyncExternalStore(subscribe, () => readNodeJobId(nodeId), () => '')
+  const [settled, setSettled] = useState<{ nodeId: string; id: string } | null>(null)
+  const displayJobId = activeJobId || (settled?.nodeId === nodeId ? settled.id : '')
   const handled = useRef('')
   const job = useQuery({
-    queryKey: ['node-job', jobId],
-    enabled: !!jobId,
+    queryKey: ['node-job', displayJobId],
+    enabled: !!activeJobId,
     queryFn: async ({ signal }) => {
-      const receipt = await api.nodeJob(jobId, signal)
-      if (receipt.id !== jobId || receipt.node_id !== nodeId || !['queued', 'running', 'completed', 'failed'].includes(receipt.state)) {
+      const receipt = await api.nodeJob(activeJobId, signal)
+      if (receipt.id !== activeJobId || receipt.node_id !== nodeId || !['queued', 'running', 'completed', 'failed'].includes(receipt.state)) {
         throw new Error('任务回执与当前节点不符或状态无效。')
       }
       return receipt
@@ -102,6 +104,7 @@ export function useNodeCommand(nodeId: string) {
     mutationFn: async ({ input, key }: { input: Schema['NodeJobInput']; key: string }) =>
       acceptedNodeJob(await api.submitNodeJob(input, key)),
     onSuccess: async id => {
+      setSettled(null)
       setNodeJobId(nodeId, id)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node-jobs', nodeId] }),
@@ -114,15 +117,20 @@ export function useNodeCommand(nodeId: string) {
     const signature = `${job.data.id}:${job.data.state}`
     if (handled.current === signature) return
     handled.current = signature
+    setSettled({ nodeId, id: job.data.id })
+    activeJobs.delete(nodeId)
     try { sessionStorage.removeItem(storagePrefix + nodeId) } catch { /* Best effort */ }
     for (const key of [['node-config', nodeId], ['node', nodeId], ['nodes'], ['node-jobs', nodeId]]) void client.invalidateQueries({ queryKey: key })
   }, [job.data, client, nodeId])
   // The first GET may still be pending or have failed after an accepted POST.
   // An absent status is not permission to send the same command again.
-  const pending = !!jobId && !['completed', 'failed'].includes(job.data?.state ?? '')
-  const unreadId = pending && job.error ? jobId : null
+  const pending = !!activeJobId && !['completed', 'failed'].includes(job.data?.state ?? '')
+  const unreadId = pending && job.error ? activeJobId : null
   const stopTracking = () => {
-    if (unreadId && readNodeJobId(nodeId) === unreadId) setNodeJobId(nodeId, '')
+    if (unreadId && readNodeJobId(nodeId) === unreadId) {
+      setSettled(null)
+      setNodeJobId(nodeId, '')
+    }
   }
   return { submit, job, busy: submit.isPending || pending, unreadId, stopTracking }
 }

@@ -177,11 +177,16 @@ func (c *Control) releaseAPIURL() string {
 }
 
 func (c *Control) fetchLatestRelease(forceRefresh bool) (cachedReleaseInfo, string) {
+	policy := c.effectiveUpgradePolicy()
+	ttl := releaseCacheTTL
+	if policy.CheckIntervalHours >= 1 && policy.CheckIntervalHours <= 168 {
+		ttl = time.Duration(policy.CheckIntervalHours) * time.Hour
+	}
 	endpoint := c.releaseAPIURL()
 	releaseCache.Lock()
 	cached, ok := releaseCache.byURL[endpoint]
 	releaseCache.Unlock()
-	if !forceRefresh && ok && time.Since(cached.fetchedAt) < releaseCacheTTL {
+	if !forceRefresh && ok && time.Since(cached.fetchedAt) < ttl {
 		if cached.fetchError != "" && cached.latestVersion == "" {
 			return cached, "unavailable"
 		}
@@ -368,6 +373,23 @@ func (c *Control) TriggerUpgrade(actor, key string, req TriggerUpgradeInput) M {
 		parent, err := filepath.Abs(c.Settings.backupDir())
 		check(err)
 
+		// Probe updater /healthz before creating a full controller backup to avoid
+		// repeatedly generating backups when the updater daemon is offline.
+		healthCtx, healthCancel := context.WithTimeout(context.Background(), 5*time.Second)
+		healthReq, hErr := http.NewRequestWithContext(healthCtx, http.MethodGet, strings.TrimRight(c.Settings.UpdaterURL, "/")+"/healthz", nil)
+		check(hErr)
+		healthClient := &http.Client{Timeout: 5 * time.Second}
+		healthResp, healthErr := healthClient.Do(healthReq)
+		healthCancel()
+		if healthErr != nil {
+			fail("UPDATER_UNREACHABLE", "无法连接本地自动更新服务（/healthz 探测失败），已中止升级并跳过冗余备份", 502)
+		}
+		_, _ = io.Copy(io.Discard, io.LimitReader(healthResp.Body, 1024))
+		healthResp.Body.Close()
+		if healthResp.StatusCode < 200 || healthResp.StatusCode >= 300 {
+			fail("UPDATER_UNREACHABLE", fmt.Sprintf("本地自动更新服务健康检查异常（HTTP %d）", healthResp.StatusCode), 502)
+		}
+
 		backupDir := controllerBackup(c.Settings, parent, backupKeep)
 		snapshotName := filepath.Base(backupDir)
 		verified := false
@@ -495,8 +517,14 @@ func (c *Control) maybeRunScheduledUpgrade() {
 		return
 	}
 	if policy.LastUpgradeAt != "" {
-		if t, err := time.Parse(time.RFC3339Nano, policy.LastUpgradeAt); err == nil && time.Since(t) < time.Hour {
-			return
+		if t, err := time.Parse(time.RFC3339Nano, policy.LastUpgradeAt); err == nil {
+			cooldown := time.Hour
+			if policy.LastUpgradeTarget == info.latestVersion && policy.LastUpgradeStatus == "failed" {
+				cooldown = 6 * time.Hour
+			}
+			if time.Since(t) < cooldown {
+				return
+			}
 		}
 	}
 	_ = Attempt(func() {

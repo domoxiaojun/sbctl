@@ -4,8 +4,9 @@ import { Alert, Button, Input, InputNumber, Segmented, Space, Switch, Tag } from
 import { CloudDownload, CloudUpload, RefreshCw, Save, ShieldCheck } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
+import { DataState } from '@/components/business/common'
 import { SettingsHeader } from '@/components/business/settings-system'
-import { formatBytes, formatTime } from '@/lib/format'
+import { formatBytes, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 type Provider = Schema['RemoteBackupSettings']['provider']
@@ -40,7 +41,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
 
   const pullMutation = useMutation({
     mutationFn: ({ fileName, verify }: { fileName: string; verify: boolean }) =>
-      api.pullRemoteBackupSnapshot({ file_name: fileName, verify }, crypto.randomUUID()),
+      api.pullRemoteBackupSnapshot({ file_name: fileName, verify }, generateIdempotencyKey()),
     onSuccess: async res => {
       setPullResult(res)
       toast.success(res.verified ? `已拉回并校验快照 ${res.snapshot}` : `已拉回快照 ${res.snapshot} 至本地目录`)
@@ -67,7 +68,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
       s3_access_key: s3AccessKey.trim(),
       ...(s3SecretKey ? { s3_secret_key: s3SecretKey } : {}),
       keep_remote: keepRemote,
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async saved => {
       setTgToken('')
       setWebdavPass('')
@@ -80,7 +81,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
   })
 
   const syncMutation = useMutation({
-    mutationFn: () => api.syncRemoteBackup({}, crypto.randomUUID()),
+    mutationFn: () => api.syncRemoteBackup({}, generateIdempotencyKey()),
     onSuccess: async res => {
       setSyncResult(res)
       toast.success(res.message)
@@ -286,7 +287,8 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
                       <Button
                         size="small"
                         icon={<CloudDownload size={12} />}
-                        loading={pullMutation.isPending}
+                        disabled={pullMutation.isPending}
+                        loading={pullMutation.isPending && pullMutation.variables?.fileName === item.file_name && !pullMutation.variables?.verify}
                         onClick={() => { setPullResult(null); pullMutation.mutate({ fileName: item.file_name, verify: false }) }}
                       >
                         拉回本地
@@ -296,7 +298,8 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
                         type="primary"
                         ghost
                         icon={<ShieldCheck size={12} />}
-                        loading={pullMutation.isPending}
+                        disabled={pullMutation.isPending}
+                        loading={pullMutation.isPending && pullMutation.variables?.fileName === item.file_name && !!pullMutation.variables?.verify}
                         onClick={() => { setPullResult(null); pullMutation.mutate({ fileName: item.file_name, verify: true }) }}
                       >
                         拉回并校验
@@ -318,6 +321,18 @@ export function RemoteBackupCard() {
     queryKey: ['remote-backup-settings'],
     queryFn: ({ signal }) => api.remoteBackupSettings(signal),
   })
-  if (!query.data) return null
+  if (!query.data) {
+    return (
+      <section className="panel mt-4" aria-label="异地容灾自动备份">
+        <SettingsHeader
+          title="异地容灾自动备份"
+          description="将加密快照 (.tar.gz) 自动推送到 Telegram 私人对话、WebDAV 或 S3 / Cloudflare R2，主控整机故障亦零丢数据。"
+        />
+        <div className="p-5">
+          <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />
+        </div>
+      </section>
+    )
+  }
   return <RemoteBackupEditor key={query.data.updated_at ?? 'init'} data={query.data} />
 }

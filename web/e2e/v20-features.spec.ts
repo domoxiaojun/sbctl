@@ -11,7 +11,7 @@ test('订阅设置仅保留纯节点列表命名与排序，并在预览中输�
 
   await subCard.getByText('按地区分组', { exact: true }).click()
   await subCard.getByRole('button', { name: '应用订阅设置' }).click()
-  await expect(page.getByText('通知与订阅设置已保存')).toBeVisible()
+  await expect(page.getByText('订阅节点列表设置已保存')).toBeVisible()
 
   await page.goto('/users/usr-1?user_view=access')
   await page.getByRole('button', { name: '在线预览与筛选子订阅' }).click()
@@ -37,7 +37,7 @@ test('节点详情支持可视化分流编排、ACME 续签助手与安全升级
   await page.goto('/nodes/jp-05')
   const tlsSection = page.getByRole('region', { name: 'TLS 证书到期检测' })
   await expect(tlsSection).toBeVisible()
-  await tlsSection.getByRole('button', { name: 'ACME 续签助手' }).click()
+  await tlsSection.getByRole('button', { name: '续签指南' }).click()
   await expect(tlsSection).toContainText('acme.sh')
   await expect(tlsSection).toContainText('"acme"')
 
@@ -68,6 +68,7 @@ test('运行状态页支持流量库连接留存期配置与一键空间压缩',
 
   await healthPanel.getByText('30 天').click()
   await healthPanel.getByRole('button', { name: /应\s*用/ }).click()
+  await page.getByRole('button', { name: '确认缩短并清理' }).click()
   await expect(healthPanel).toContainText('已将连接明细留存期更新为 30 天')
 
   await healthPanel.getByRole('button', { name: '清理压缩' }).click()

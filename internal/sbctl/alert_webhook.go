@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -533,7 +534,7 @@ func (c *Control) TestNotificationSettings(actor, key string) M {
 			}
 			resp, reqErr := client.Do(req)
 			if reqErr != nil {
-				msg = "投递失败：" + reqErr.Error()
+				msg = "投递失败：" + sanitizeExternalError(reqErr)
 			} else {
 				defer resp.Body.Close()
 				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -608,8 +609,17 @@ func (h *alertWebhook) step(ctx context.Context) bool {
 			d.Exec("DELETE FROM alert_webhook_events WHERE event_id=? AND lease=?", event["event_id"], lease)
 			return
 		}
-		delay := min(int64(900), 5<<min(integer(event["attempts"]), 8))
-		d.Exec("UPDATE alert_webhook_events SET lease='',available_at=unixepoch()+?,last_error=? WHERE event_id=? AND lease=?", delay, failure, event["event_id"], lease)
+		attempts := integer(event["attempts"])
+		ageSec := time.Now().Unix() - integer(event["occurred_at"])
+		permanent := strings.HasPrefix(failure, "permanent:")
+		if permanent || attempts >= 24 || ageSec >= 24*3600 {
+			slog.Warn("alert_webhook_event_dropped", "event_id", str(event["event_id"]), "attempts", attempts, "error", sanitizeErrorMessage(failure))
+			d.Exec("DELETE FROM alert_webhook_events WHERE event_id=? AND lease=?", event["event_id"], lease)
+			return
+		}
+		baseDelay := min(int64(900), 5<<min(attempts, 8))
+		jitter := int64(time.Now().UnixNano() % max(int64(1), baseDelay/4+1))
+		d.Exec("UPDATE alert_webhook_events SET lease='',available_at=unixepoch()+?,last_error=? WHERE event_id=? AND lease=?", baseDelay+jitter, sanitizeErrorMessage(failure), event["event_id"], lease)
 	})
 	return true
 }
@@ -627,11 +637,11 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 	}
 	// Allowlist fields before they cross the operator-configured delivery boundary.
 	kind := str(event["category"])
-	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade", "controller-ip-geo", "audit-policy", "node-resource", "node-renewal"}, kind) {
+	if !contains([]string{"telemetry", "billing", "node-operation", "config-sync", "subscription", "auto-drain", "user-quota", "user-expiry", "user-ip-limit", "subscription-leak", "endpoint-probe", "tls-expiry", "controller-backup", "controller-failover", "controller-upgrade", "controller-ip-geo", "audit-policy", "node-resource", "node-renewal"}, kind) {
 		kind = "other"
 	}
 	severity := str(event["severity"])
-	if !contains([]string{"low", "medium", "high", "critical"}, severity) {
+	if !contains([]string{"info", "low", "medium", "high", "critical"}, severity) {
 		severity = "unknown"
 	}
 	start, end := integer(event["started_at"]), integer(event["occurred_at"])
@@ -719,6 +729,9 @@ func (h *alertWebhook) deliver(ctx context.Context, event M) string {
 	}
 	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, 4096))
+	if response.StatusCode >= 400 && response.StatusCode < 500 && response.StatusCode != 429 && response.StatusCode != 408 {
+		return fmt.Sprintf("permanent:HTTP_%d", response.StatusCode)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Sprintf("HTTP_%d", response.StatusCode)
 	}

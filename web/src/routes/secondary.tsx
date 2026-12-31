@@ -53,9 +53,9 @@ function PreferencesSettings() {
       <div className="flex-1 p-6">
         <div className="theme-options" role="group" aria-label="主题偏好">
           {([
+            { id: 'system', name: m.settings.themeSystem, icon: IconDesktop },
             { id: 'light', name: m.settings.themeLight, icon: IconSun },
             { id: 'dark', name: m.settings.themeDark, icon: IconMoon },
-            { id: 'system', name: m.settings.themeSystem, icon: IconDesktop },
           ] as const).map(({ id, name, icon: Icon }) =>
             <button key={id} type="button" aria-pressed={theme === id} onClick={() => setTheme(id)}>
               <ThemeSample mode={id} />
@@ -82,7 +82,7 @@ function PreferencesSettings() {
       <div className="flex flex-1 flex-col p-6">
         <dl>
           <KeyValue label="数据来源">{isDemo ? '本地演示数据' : '管理 API'}</KeyValue>
-          <KeyValue label="统计更新">实时流 SSE 推送 · 健康状态每 15 秒刷新</KeyValue>
+          <KeyValue label="数据刷新">页面数据自动刷新，无需手动重载</KeyValue>
           <KeyValue label="时间显示">{label}</KeyValue>
         </dl>
         <div className="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t border-border/50 pt-3.5 text-xs text-primary">

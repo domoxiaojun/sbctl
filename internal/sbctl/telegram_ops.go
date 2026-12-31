@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -179,7 +180,7 @@ func (c *Control) deliverNotificationMessage(cfg alertWebhookConfig, title, html
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return false, 0, "推送失败：" + err.Error()
+		return false, 0, "推送失败：" + sanitizeExternalError(err)
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
@@ -225,7 +226,14 @@ func (c *Control) notifyOpsEvent(category, title, htmlBody, plainBody string) {
 }
 
 func (c *Control) notifyOpsEventAsync(category, title, htmlBody, plainBody string) {
+	wg := c.opsNotifyWG
+	if wg != nil {
+		wg.Add(1)
+	}
 	go func() {
+		if wg != nil {
+			defer wg.Done()
+		}
 		defer recoverRuntimePanic("ops_notify")
 		c.notifyOpsEvent(category, title, htmlBody, plainBody)
 	}()
@@ -401,5 +409,7 @@ func (c *Control) maybeSendScheduledDigest(nowTime time.Time) {
 				audit(d, "system", "send_daily_digest", "controller", "定时推送每日运维简报："+msg)
 			})
 		})
+	} else {
+		slog.Warn("scheduled_daily_digest_failed", "date", today, "error", sanitizeErrorMessage(msg))
 	}
 }

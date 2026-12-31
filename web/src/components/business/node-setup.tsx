@@ -10,7 +10,7 @@ import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DataState, FilterSelect, KeyValue, PageHeader } from './common'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { nodeListSearch } from '@/lib/node-view'
 import {
   BillingEditor,
@@ -38,7 +38,11 @@ type PresetKey = BootstrapPreset['protocol']
 function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrollResult']; onAdopt: (id: string) => void }) {
   const search = useSearch({ strict: false })
   const id = enrolled.node_id
-  const node = useQuery({ queryKey: ['node', id], queryFn: ({ signal }) => api.node(id, signal), refetchInterval: 4000 })
+  const node = useQuery({
+    queryKey: ['node', id],
+    queryFn: ({ signal }) => api.node(id, signal),
+    refetchInterval: q => (q.state.data?.agent_state === 'online' && q.state.data?.quality.sampled_at ? false : 4000),
+  })
   const config = useQuery({ queryKey: ['node-config', id], queryFn: ({ signal }) => api.nodeConfig(id, signal), refetchInterval: q => text(asRecord(q.state.data?.binding).bootstrap_inspection_id) ? false : 4000 })
   const inspectionID = text(asRecord(config.data?.binding).bootstrap_inspection_id)
   const inspection = useNodeJob(inspectionID)
@@ -99,14 +103,19 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const [trafficInterface, setTrafficInterface] = useState(recovered?.trafficInterface ?? '')
   const [firstTLS, setFirstTLS] = useState<BootstrapTLS | null>(recovered?.firstTLS ?? null)
   const [presets, setPresets] = useState<BootstrapPreset[]>(recovered?.presets ?? [])
-  const updateTLS = (value: BootstrapTLS | null) => { setFirstTLS(value); setSubmitKey(crypto.randomUUID()) }
-  const updatePresets = (next: BootstrapPreset[]) => { setPresets(next); setSubmitKey(crypto.randomUUID()) }
-  const tlsPresetsSelected = presets.some(p => ['vless_tls', 'tuic', 'hysteria2', 'trojan', 'vmess', 'naive'].includes(p.protocol))
+  const updateTLS = (value: BootstrapTLS | null) => { setFirstTLS(value); setSubmitKey(generateIdempotencyKey()) }
+  const updatePresets = (next: BootstrapPreset[]) => { setPresets(next); setSubmitKey(generateIdempotencyKey()) }
+  const sharedTLSPresets: ReadonlySet<PresetKey> = new Set(['vless_tls', 'tuic', 'hysteria2', 'trojan', 'vmess', 'naive'])
+  const tlsPresetsSelected = presets.some(p => sharedTLSPresets.has(p.protocol))
   const [enrolled, setEnrolled] = useState<Schema['NodeEnrollResult'] | null>(null)
 
   const togglePreset = (protocol: PresetKey, checked: boolean) => {
     if (!checked) {
-      updatePresets(presets.filter(p => p.protocol !== protocol))
+      const next = presets.filter(p => p.protocol !== protocol)
+      updatePresets(next)
+      if (firstTLS && firstTLS.port === 0 && !next.some(p => sharedTLSPresets.has(p.protocol))) {
+        updateTLS(null)
+      }
       return
     }
     const defaults: Record<PresetKey, BootstrapPreset> = {
@@ -140,7 +149,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
   const [version] = useState(recovered?.version ?? initial?.version ?? 0)
-  const [submitKey, setSubmitKey] = useState(() => recovered?.submitKey ?? crypto.randomUUID())
+  const [submitKey, setSubmitKey] = useState(() => recovered?.submitKey ?? generateIdempotencyKey())
 
   const client = useQueryClient()
   const job = useNodeJob(jobId), inspection = useNodeJob(inspectionId)
@@ -166,10 +175,10 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
       setJobId(r.job_id)
       if (kind === 'inspect') setInspectionId(r.job_id)
       setStep(kind === 'inspect' ? 2 : 3)
-      setSubmitKey(crypto.randomUUID())
+      setSubmitKey(generateIdempotencyKey())
     },
   })
-  const retry = useMutation({ mutationFn: () => api.retryNodeJob(jobId, crypto.randomUUID()), onSuccess: () => client.invalidateQueries({ queryKey: ['node-job', jobId] }) })
+  const retry = useMutation({ mutationFn: () => api.retryNodeJob(jobId, generateIdempotencyKey()), onSuccess: () => client.invalidateQueries({ queryKey: ['node-job', jobId] }) })
   const busy = submit.isPending || (job.data && ['queued', 'running'].includes(job.data.state))
 
   useEffect(() => {
@@ -187,8 +196,8 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
     }
   }, [job.data?.state, recoveryKey, step])
 
-  const update = (key: keyof Draft, value: string) => { setDraft(d => ({ ...d, [key]: value })); setSubmitKey(crypto.randomUUID()) }
-  const connection = (address: string) => { setDraft(d => ({ ...d, id: mode === 'enroll' && (!d.id || d.id === suggestedID(d.connection.address)) ? suggestedID(address) : d.id, connection: { ...d.connection, address } })); setSubmitKey(crypto.randomUUID()) }
+  const update = (key: keyof Draft, value: string) => { setDraft(d => ({ ...d, [key]: value })); setSubmitKey(generateIdempotencyKey()) }
+  const connection = (address: string) => { setDraft(d => ({ ...d, id: mode === 'enroll' && (!d.id || d.id === suggestedID(d.connection.address)) ? suggestedID(address) : d.id, connection: { ...d.connection, address } })); setSubmitKey(generateIdempotencyKey()) }
   const inspected = asRecord(inspection.data?.result)
 
   const handleEnroll = (e: FormEvent) => {
@@ -257,7 +266,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                 value={draft.group_id}
                 onChange={id => {
                   setDraft(d => ({ ...d, group_id: id, group_name: availableGroups.find(g => g.id === id)?.name ?? '待分配' }))
-                  setSubmitKey(crypto.randomUUID())
+                  setSubmitKey(generateIdempotencyKey())
                 }}
                 options={[
                   ...(!availableGroups.some(g => g.id === draft.group_id) ? [{ value: draft.group_id, label: draft.group_name }] : []),

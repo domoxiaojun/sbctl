@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Empty, Popconfirm, Segmented, Select, Space, Switch, Tag } from 'antd'
 import { Check, Copy, GitCompareArrows, RefreshCw, RotateCcw } from 'lucide-react'
@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from './common'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 
@@ -144,6 +144,9 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
     })
   }, [baseItem, targetItem])
 
+  const abortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => { abortRef.current?.abort() }, [])
+
   const rollback = useMutation({
     mutationFn: async (targets?: RollbackSection[]) => {
       if (!baseItem) throw new Error('请选择要恢复的基准快照')
@@ -153,31 +156,38 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           ? [rollbackSection]
           : []
       if (list.length === 0) throw new Error('所选快照不包含可回滚的片段配置')
+      abortRef.current?.abort()
+      const ctrl = new AbortController()
+      abortRef.current = ctrl
       for (const sec of list) {
+        if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError')
         const content = baseItem.config?.[sec]
-        if (!isPlainObject(content)) continue
-        const cfg = await api.nodeConfig(nodeId)
+        if (!isPlainObject(content) && !Array.isArray(content)) continue
+        const cfg = await api.nodeConfig(nodeId, ctrl.signal)
         const readAccepted = await api.submitNodeJob({
           kind: 'config',
           expected_version: cfg.version,
           inspection_id: '',
           draft: cfg.draft,
-        }, crypto.randomUUID())
-        const readJob = await waitNodeJob(readAccepted.job_id)
-        const view = readJob.result as unknown as Schema['NodeConfigView'] | null
-        if (!view?.hash) throw new Error('无法读取节点当前配置基线哈希')
+        }, generateIdempotencyKey())
+        const readJob = await waitNodeJob(readAccepted.job_id, { signal: ctrl.signal })
+        const rawRes = readJob.result
+        const hashVal = rawRes && typeof rawRes === 'object' && 'hash' in rawRes && typeof (rawRes as { hash?: unknown }).hash === 'string'
+          ? (rawRes as { hash: string }).hash
+          : ''
+        if (!hashVal) throw new Error('无法读取节点当前配置基线哈希')
         const applyAccepted = await api.submitNodeJob({
           kind: 'config_change',
           expected_version: cfg.version,
           inspection_id: '',
           draft: cfg.draft,
           config_change: {
-            base_hash: view.hash,
+            base_hash: hashVal,
             section: sec,
             content,
           },
-        }, crypto.randomUUID())
-        await waitNodeJob(applyAccepted.job_id)
+        }, generateIdempotencyKey())
+        await waitNodeJob(applyAccepted.job_id, { signal: ctrl.signal })
       }
       const labels = list.map(s => SECTION_OPTIONS.find(o => o.value === s)?.label ?? s).join(' / ')
       return { section: labels, eventSeq: baseItem.event_seq }
@@ -264,7 +274,7 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           <span>已归档最近 {items.length} 个配置快照（最多保留 20 份，密码 / UUID / 私钥均已在服务端脱敏）。</span>
         </div>
         <Space size={6} wrap>
-          {rollbackSection && rollbackContent && baseItem && (
+          {rollbackSection && rollbackContent && baseItem && targetItem && baseItem.id !== targetItem.id && (
             <Popconfirm
               title={`恢复基准快照 #${baseItem.event_seq} 的「${rollbackSectionLabel}」配置？`}
               description="将通过节点预检（sing-box check）并热重载生效；若预检失败节点将自动回滚。"

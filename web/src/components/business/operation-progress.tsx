@@ -17,7 +17,7 @@ export function OperationProgress({ operation, detailed = false, search }: {
   const unreachable = operation.targets.filter(target => target.state === 'unreachable').length
   const ActionIcon = icons[operation.kind] ?? Clock3
   const done = total > 0 && verified === total
-  const verification = total ? `${verified}/${total} 个节点已验证` : '暂无节点回执'
+  const verification = total ? `${verified}/${total} 台已生效` : '暂无节点结果'
   const strokeColor = done ? 'var(--success)' : operation.state === 'failed' ? 'var(--destructive)' : 'var(--primary)'
 
   if (!detailed) return <article className="border-b px-4 py-3 last:border-b-0 sm:px-5">
@@ -53,9 +53,9 @@ export function OperationProgress({ operation, detailed = false, search }: {
       </section>
     </div>
     <section className="px-4 py-4 sm:px-5" aria-labelledby="target-results">
-      <h2 id="target-results">节点回执</h2>
-      <p className="mt-1 text-xs text-muted-foreground">各节点独立下发并校验，关闭页面不会中断执行。</p>
-      {total === 0 ? <p className="mt-4 text-sm text-muted-foreground">这次操作没有记录节点回执。</p> : <ul className="mt-2 divide-y">
+      <h2 id="target-results">节点执行结果</h2>
+      <p className="mt-1 text-xs text-muted-foreground">各节点独立下发并生效，关闭页面不会中断执行。</p>
+      {total === 0 ? <p className="mt-4 text-sm text-muted-foreground">这次操作没有涉及具体节点。</p> : <ul className="mt-2 divide-y">
         {operation.targets.map(target => {
           const Icon = target.state === 'verified' ? Check : target.state === 'unreachable' ? Unplug : (target.state === 'failed' || target.state === 'revoke_blocked') ? CircleAlert : Clock3
           return <li key={target.node_id} className="flex items-start gap-3 py-3">

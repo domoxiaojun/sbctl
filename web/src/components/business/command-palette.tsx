@@ -4,7 +4,7 @@ import { useNavigate } from '@tanstack/react-router'
 import { Modal } from 'antd'
 import { StatusBadge } from '@/components/business/status'
 import {
-  IconAlerts, IconDownload, IconMoon, IconNodes, IconOperations, IconOverview,
+  IconAlerts, IconDesktop, IconDownload, IconMoon, IconNodes, IconOperations, IconOverview,
   IconPlus, IconPulse, IconSearch, IconSettings, IconShield, IconSun,
   IconTraffic, IconUserPlus, IconUsers,
 } from '@/components/ui/icons'
@@ -31,7 +31,7 @@ function matchesQuery(keywords: string, tokens: string[]): boolean {
 export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const navigate = useNavigate()
   const client = useQueryClient()
-  const { resolvedTheme, setTheme } = useTheme()
+  const { theme, resolvedTheme, setTheme } = useTheme()
   const [search, setSearch] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -115,6 +115,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         }).catch(err => toast.error(err instanceof Error ? err.message : '隔离恢复验证失败'))
       }) },
       { id: 'act-theme', group: '常用操作', keywords: '切换主题 深色 浅色 dark light theme', label: <span className="flex items-center gap-2">{resolvedTheme === 'dark' ? <IconSun size={15} /> : <IconMoon size={15} />}切换为{resolvedTheme === 'dark' ? '浅色' : '深色'}主题</span>, meta: <span className="text-xs text-muted-foreground">界面外观</span>, onSelect: run(() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')) },
+      ...(theme !== 'system' ? [{ id: 'act-theme-system', group: '常用操作', keywords: '主题 跟随系统 自动 system auto theme', label: <span className="flex items-center gap-2"><IconDesktop size={15} />主题跟随系统</span>, meta: <span className="text-xs text-muted-foreground">界面外观</span>, onSelect: run(() => setTheme('system')) }] : []),
     ]
     const nodes = nodesQuery.data?.items ?? []
     if (nodes.length > 0) {
@@ -145,7 +146,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
       }
     }
     return items
-  }, [navigate, client, session.data?.admin_id, onOpenChange, resolvedTheme, setTheme, nodesQuery.data?.items, usersQuery.data?.items])
+  }, [navigate, client, session.data?.admin_id, onOpenChange, theme, resolvedTheme, setTheme, nodesQuery.data?.items, usersQuery.data?.items])
 
   const filtered = useMemo(() => {
     const tokens = search.trim().toLowerCase().split(/\s+/).filter(Boolean)

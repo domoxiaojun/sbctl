@@ -107,7 +107,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
           <Descriptions.Item label="订阅地址模式">
             <Tag color="blue" className="!m-0">{addressModeLabels[node.subscription_address_mode ?? 'dual_stack'] ?? node.subscription_address_mode}</Tag>
           </Descriptions.Item>
-          <Descriptions.Item label="管理通道">
+          <Descriptions.Item label="连接状态">
             {node.agent_state === 'online' ? '在线' : node.agent_state === 'offline' ? '失联' : '未登记'}
             {node.agent_version && ` · v${node.agent_version}`}
             {node.agent_last_seen && <span className="ml-1.5 text-xs text-muted-foreground">({formatTime(node.agent_last_seen)})</span>}

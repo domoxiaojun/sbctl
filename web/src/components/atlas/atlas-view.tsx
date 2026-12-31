@@ -7,7 +7,7 @@ import { Globe } from './globe'
 import { defaultView, regionView, type Region } from './regions'
 
 export function AtlasView({ regions }: { regions: Region[] }) {
-  const { m } = useI18n()
+  const { m, tr } = useI18n()
   const defaultId = useMemo(() => regions.find(r => r.id === 'sg')?.id ?? regions.find(r => regionView(r.id))?.id ?? regions[0]?.id ?? '', [regions])
   const [selection, setSelection] = useState('')
   const [camera, setCamera] = useState<{ key: string; lon: number; lat: number }>()
@@ -63,7 +63,7 @@ export function AtlasView({ regions }: { regions: Region[] }) {
             value={id}
             onChange={select}
             className="min-w-28 font-semibold"
-            options={shownRegions.map(region => ({ value: region.id, label: `${region.name} · ${region.id.toUpperCase()}` }))}
+            options={shownRegions.map(region => ({ value: region.id, label: `${tr(region.name)} · ${region.id.toUpperCase()}` }))}
           />
         </div>
         <div className="atlas-region-copy" aria-live="polite">

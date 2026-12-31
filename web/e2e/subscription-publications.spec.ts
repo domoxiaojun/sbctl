@@ -19,7 +19,8 @@ for (const width of [375, 1440]) test(`订阅发布明细与相邻版本 ${width
     await page.goto(`/users/${user.id}?user_view=access`)
   } else {
     await page.goto('/users')
-    await page.getByRole('link', { name: '访问与交付：' + user.display_name, exact: true }).click()
+    await page.getByRole('link', { name: '管理详情：' + user.display_name, exact: true }).click()
+    await page.getByRole('navigation', { name: '用户详情导航' }).getByRole('button', { name: '访问与交付', exact: true }).click()
   }
   await page.getByRole('button', { name: '发布明细与版本差异' }).click()
   const list = page.getByRole('region', { name: '版本入口清单' }), diff = page.getByRole('region', { name: '版本差异' })

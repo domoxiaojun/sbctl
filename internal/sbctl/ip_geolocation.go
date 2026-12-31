@@ -1247,16 +1247,17 @@ func (c *Control) ipGeoSettingsWithUpdater(cfg storedIPGeoUpdaterConfig) M {
 }
 
 func (c *Control) ReloadIPGeo(actor, key string) M {
-	if key != "" {
-		validIdentity(key)
-	}
 	fresh := loadConnectionGeo(c.Settings)
 	connectionGeoSwapMu.Lock()
 	old := c.connectionGeo
 	c.connectionGeo = fresh
 	connectionGeoSwapMu.Unlock()
 	if old != nil {
-		old.close()
+		// Delay closing old readers briefly so in-flight HTTP/CSV queries using old pointers complete cleanly.
+		go func(stale *connectionGeo) {
+			time.Sleep(5 * time.Second)
+			stale.close()
+		}(old)
 	}
 	c.hub().ClearLiveFrames()
 	if exists(c.Settings.ControlDB) {

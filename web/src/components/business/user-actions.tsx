@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Progress } from 'antd'
 import { ArrowRight, CheckCircle2, LoaderCircle, Plus, ShieldCheck, ShieldOff } from 'lucide-react'
-import { api, isDemo } from '@/api/client'
+import { ApiError, api, isDemo } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 type EndpointGrant = Schema['EndpointGrant']
 import { Button } from '@/components/ui/button'
@@ -20,6 +20,7 @@ import { SubscriptionExtras } from './subscription-delivery'
 import { SubscriptionLinkCard } from './subscription-link-card'
 import { ExpiryQuickChips, DateTimeField, QuotaQuickChips, QuotaResetDayField } from './user-quota-controls'
 import { UserPlanPresetBar } from './user-plan-presets'
+import { generateIdempotencyKey } from '@/lib/format'
 import { submitUserRequest, usePendingRequest } from '@/lib/pending-request'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { gibToQuotaBytes } from '@/lib/quota'
@@ -81,7 +82,7 @@ export function CreateUserButton() {
   })
   const fetchLinks = useMutation({
     gcTime: 0,
-    mutationFn: (userId: string) => api.subscriptionLink(userId, crypto.randomUUID()),
+    mutationFn: (userId: string) => api.subscriptionLink(userId, generateIdempotencyKey()),
     onSuccess: result => setLinks(result),
   })
   const op = opQuery.data
@@ -246,7 +247,15 @@ export function DisableUserButton({ user, size }: { user: User; size?: 'sm' | 'd
   const [open, setOpen] = useState(false), [reason, setReason] = useState('')
   const client = useQueryClient(), navigate = useNavigate()
   const pending = usePendingRequest()
-  const mutation = useMutation({ mutationFn: () => submitUserRequest('disable_user', key => api.disableUser(user.id, { revision: user.revision, reason: reason.trim() || '管理员停用' }, key), user.id), onSuccess: async result => { setOpen(false); await client.invalidateQueries({ queryKey: ['users'] }); await client.invalidateQueries({ queryKey: ['user', user.id] }); await client.invalidateQueries({ queryKey: ['overview'] }); await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } }) } })
+  const mutation = useMutation({
+    mutationFn: () => submitUserRequest('disable_user', key => api.disableUser(user.id, { revision: user.revision, reason: reason.trim() || '管理员停用' }, key), user.id),
+    onSuccess: async result => { setOpen(false); await client.invalidateQueries({ queryKey: ['users'] }); await client.invalidateQueries({ queryKey: ['user', user.id] }); await client.invalidateQueries({ queryKey: ['overview'] }); await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } }) },
+    onError: err => {
+      if (err instanceof ApiError && (err.status === 409 || err.code === 'STALE_REVISION')) {
+        void Promise.all([client.invalidateQueries({ queryKey: ['users'] }), client.invalidateQueries({ queryKey: ['user', user.id] })])
+      }
+    },
+  })
   return <><Button variant="destructive" size={size} disabled={user.status === 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldOff size={size === 'sm' ? 14 : 15} />禁用用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>禁用「{user.display_name}」？</DialogTitle><DialogDescription>将撤销其在 {user.node_count} 个节点的访问权限并立即失效订阅。节点重载时现有连接可能短暂中断，离线节点恢复后自动清理。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader><div className="field"><Label htmlFor="disable-reason">停用备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="disable-reason" placeholder="默认：管理员停用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function EnableUserButton({ user, size }: { user: User; size?: 'sm' | 'default' }) {
@@ -267,6 +276,11 @@ export function EnableUserButton({ user, size }: { user: User; size?: 'sm' | 'de
       await client.invalidateQueries({ queryKey: ['subscription', user.id] })
       await client.invalidateQueries({ queryKey: ['overview'] })
       await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } })
+    },
+    onError: err => {
+      if (err instanceof ApiError && (err.status === 409 || err.code === 'STALE_REVISION')) {
+        void Promise.all([client.invalidateQueries({ queryKey: ['users'] }), client.invalidateQueries({ queryKey: ['user', user.id] })])
+      }
     },
   })
   return <><Button size={size} disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={size === 'sm' ? 14 : 16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。{isDemo && '（演示环境）'}</DialogDescription></DialogHeader>

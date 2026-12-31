@@ -576,6 +576,28 @@ var schemaMigrations = map[string][]schemaMigration{
 				}
 			},
 		},
+		{
+			metaKey: "migration:external-outbounds-v30",
+			apply: func(d *DB) {
+				d.Exec(`CREATE TABLE IF NOT EXISTS external_outbounds (
+					id TEXT PRIMARY KEY,
+					name TEXT NOT NULL,
+					tag TEXT NOT NULL UNIQUE,
+					protocol TEXT NOT NULL,
+					server TEXT NOT NULL,
+					port INTEGER NOT NULL,
+					outbound_ciphertext TEXT NOT NULL,
+					remark TEXT NOT NULL DEFAULT '',
+					last_probe_status TEXT NOT NULL DEFAULT '',
+					last_probe_latency_ms INTEGER,
+					last_probe_error TEXT NOT NULL DEFAULT '',
+					last_probe_at TEXT,
+					created_at TEXT NOT NULL,
+					updated_at TEXT NOT NULL
+				)`)
+				d.Exec("CREATE INDEX IF NOT EXISTS external_outbounds_created ON external_outbounds(created_at DESC, id DESC)")
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {
@@ -616,6 +638,19 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_user_time ON connections(user_id,started_at DESC) WHERE user_id<>''")
 				d.Exec("CREATE TABLE IF NOT EXISTS managed_usage_hours (hour TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(hour,node_id,user_id))")
 				d.Exec("CREATE INDEX IF NOT EXISTS managed_usage_hours_user ON managed_usage_hours(user_id,hour DESC)")
+			},
+		},
+		{
+			metaKey: "migration:traffic-index-and-revision-trigger-v29",
+			apply: func(d *DB) {
+				d.Exec("CREATE INDEX IF NOT EXISTS managed_usage_days_user ON managed_usage_days(user_id,day DESC)")
+				d.Exec("DROP TRIGGER IF EXISTS connection_revision_update")
+				d.Exec(`CREATE TRIGGER connection_revision_update AFTER UPDATE ON connections
+ WHEN (NEW.node_id,NEW.user_id,NEW.inbound_tag,NEW.inbound_type,NEW.network,NEW.domain,NEW.destination,NEW.destination_ip,NEW.destination_port,NEW.source,NEW.source_ip,NEW.outbound,NEW.outbound_type,NEW.rule,NEW.upload,NEW.download,NEW.started_at,NEW.closed_at)
+ IS NOT (OLD.node_id,OLD.user_id,OLD.inbound_tag,OLD.inbound_type,OLD.network,OLD.domain,OLD.destination,OLD.destination_ip,OLD.destination_port,OLD.source,OLD.source_ip,OLD.outbound,OLD.outbound_type,OLD.rule,OLD.upload,OLD.download,OLD.started_at,OLD.closed_at) BEGIN
+ INSERT INTO connection_day_revisions VALUES(substr(OLD.started_at,1,10),1) ON CONFLICT(day) DO UPDATE SET revision=revision+1;
+ INSERT INTO connection_day_revisions SELECT substr(NEW.started_at,1,10),1 WHERE substr(NEW.started_at,1,10)<>substr(OLD.started_at,1,10) ON CONFLICT(day) DO UPDATE SET revision=revision+1;
+END`)
 			},
 		},
 	},

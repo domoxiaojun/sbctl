@@ -19,7 +19,7 @@ async function nodePage(page: Page, handle: (route: Route, path: string) => Prom
     return response ? route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() }) : route.fulfill({ status: 404, json: {} })
   })
   await page.goto(`http://127.0.0.1:14186/nodes/${node.id}?node_view=${view}`)
-  await expect(page.getByRole('heading', { name: view === 'config' ? 'sing-box 管理' : node.name, exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: view === 'config' ? '节点设置与运维' : node.name, exact: true })).toBeVisible()
   return node
 }
 
@@ -125,7 +125,7 @@ test('管理通道失联的检查虽已结束，节点详情不能报告通过�
   await expect(history).toContainText('检查结束')
   await expect(history).not.toContainText('操作已完成')
   await views.getByRole('button', { name: '运行状态', exact: true }).click()
-  await expect(page.getByText('目标版本', { exact: true })).toBeVisible()
+  await expect(page.getByText(/配置 v\d+/)).toBeVisible()
   await expect(page.getByText('已应用版本', { exact: true })).toHaveCount(0)
 })
 
@@ -264,7 +264,7 @@ test('节点月配额：非法输入不允许提交，小额配额保留到字�
   })
   await page.getByRole('button', { name: '编辑信息', exact: true }).click()
   const dialog = page.getByRole('dialog')
-  const quota = dialog.getByLabel(/代理入口月配额/), save = dialog.getByRole('button', { name: '保存信息' })
+  const quota = dialog.getByLabel(/月流量配额/), save = dialog.getByRole('button', { name: '保存信息' })
   for (const invalid of ['-1', '0.00000000001', '']) {
     await quota.fill(invalid)
     await save.click()
