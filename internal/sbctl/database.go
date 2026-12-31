@@ -599,6 +599,12 @@ var schemaMigrations = map[string][]schemaMigration{
 				d.Exec("CREATE INDEX IF NOT EXISTS external_outbounds_created ON external_outbounds(created_at DESC, id DESC)")
 			},
 		},
+		{
+			metaKey: "migration:fix-auto-sub-addr-mode-v32",
+			apply: func(d *DB) {
+				d.Exec("UPDATE nodes SET subscription_address_mode='dual_stack' WHERE subscription_address_mode='' OR subscription_address_mode='auto'")
+			},
+		},
 	},
 	"traffic": {
 		{metaKey: "migration:live-minute-rate-samples", apply: func(d *DB) {

@@ -386,7 +386,7 @@ func TestHighPrecisionDBIPEnterpriseIPinfoAndASNFusion(t *testing.T) {
 	defer g.close()
 	loc := chooseIPLocationWithASN(netip.MustParseAddr("113.108.81.189"),
 		func(netip.Addr) ipLocation { return ipLocation{provider: "maxmind", countryCode: "CN", country: "中国"} },
-		func(a netip.Addr) ipLocation { return readIPDB(g.china4, a) },
+		func(a netip.Addr) ipLocation { return readChinaLocation(g.china4, a) },
 		func(netip.Addr) (uint, string, string) { return 4134, "Chinanet", "" },
 	)
 	if loc.district != "南山区" || loc.isp != "电信" || loc.asn != 4134 || loc.asOrg != "Chinanet" {
@@ -513,5 +513,165 @@ func TestV25HighPrecisionIPGeoUpdaterAndAPI(t *testing.T) {
 	}
 	if !c.shouldRunScheduledIPGeoUpdate(time.Now().Add(7 * time.Hour)) {
 		t.Fatal("failed scheduled update should retry after 6 hours")
+	}
+}
+
+func writeTestIPv6XDB(t *testing.T, startIP, endIP, region string) string {
+	t.Helper()
+	s16 := netip.MustParseAddr(startIP).As16()
+	e16 := netip.MustParseAddr(endIP).As16()
+	regionBytes := []byte(region)
+
+	header := make([]byte, xdbHeaderLen)
+	binary.LittleEndian.PutUint16(header[0:2], 3) // Structure 3.0
+	binary.LittleEndian.PutUint16(header[2:4], 1) // VectorIndexPolicy
+	binary.LittleEndian.PutUint32(header[4:8], uint32(time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC).Unix()))
+	dataPtr := uint32(xdbHeaderLen + xdbVectorBytes)
+	segPtr := dataPtr + uint32(len(regionBytes))
+	binary.LittleEndian.PutUint32(header[8:12], segPtr)
+	binary.LittleEndian.PutUint32(header[12:16], segPtr)
+	binary.LittleEndian.PutUint16(header[16:18], 6) // IPv6
+	binary.LittleEndian.PutUint16(header[18:20], 4)
+
+	vector := make([]byte, xdbVectorBytes)
+	idx := (int(s16[0])*xdbVectorCols + int(s16[1])) * xdbVectorSize
+	binary.LittleEndian.PutUint32(vector[idx:], segPtr)
+	binary.LittleEndian.PutUint32(vector[idx+4:], segPtr)
+
+	seg := make([]byte, 38)
+	copy(seg[0:16], s16[:])
+	copy(seg[16:32], e16[:])
+	binary.LittleEndian.PutUint16(seg[32:34], uint16(len(regionBytes)))
+	binary.LittleEndian.PutUint32(seg[34:38], dataPtr)
+
+	buf := make([]byte, 0, len(header)+len(vector)+len(regionBytes)+len(seg))
+	buf = append(buf, header...)
+	buf = append(buf, vector...)
+	buf = append(buf, regionBytes...)
+	buf = append(buf, seg...)
+
+	path := filepath.Join(t.TempDir(), "test_v6.xdb")
+	if err := os.WriteFile(path, buf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestChinaDivisionResolutionAndIPv6XDBAndDefaultV6Targets(t *testing.T) {
+	t.Parallel()
+
+	// 1. Embedded GB/T 2260 administrative division lookup (province/city/district + municipalities)
+	sub, city, dist := resolveCNDivision(440511)
+	if sub != "广东省" || city != "汕头市" || dist != "金平区" {
+		t.Fatalf("resolveCNDivision(440511) = (%q, %q, %q), want (广东省, 汕头市, 金平区)", sub, city, dist)
+	}
+	sub, city, dist = resolveCNDivision(310118)
+	if sub != "上海市" || city != "" || dist != "青浦区" {
+		t.Fatalf("resolveCNDivision(310118) = (%q, %q, %q), want (上海市, '', 青浦区)", sub, city, dist)
+	}
+	sub, city, dist = resolveCNDivision(419001)
+	if sub != "河南省" || city != "济源市" || dist != "" {
+		t.Fatalf("resolveCNDivision(419001) = (%q, %q, %q), want (河南省, 济源市, '')", sub, city, dist)
+	}
+
+	// 2. Synthetic ip2region v3 IPv6 XDB reader resolves city & ISP cleanly and rejects IPv4 slot
+	xdbPath := writeTestIPv6XDB(t, "2409:8a55:4000::", "2409:8a55:40ff:ffff:ffff:ffff:ffff:ffff", "中国|广东省|汕头市|移动|CN")
+	g := loadConnectionGeo(Settings{IPGeoChinaIPv6: xdbPath})
+	defer g.close()
+	if g.china6Status != "ready" || g.china6Type != "ip2region-XDB-IPv6" {
+		t.Fatalf("expected ip2region-XDB-IPv6 ready, got status=%q type=%q", g.china6Status, g.china6Type)
+	}
+	loc := g.lookupLocation("2409:8a55:40a0:b760:188a:82a9:b2be:6265")
+	if loc.provider != "ip2region" || loc.countryCode != "CN" || loc.subdivision != "广东省" || loc.city != "汕头市" || loc.isp != "移动" {
+		t.Fatalf("unexpected IPv6 XDB lookup result: %+v", loc)
+	}
+	if lbl := loc.label(); lbl != "中国 · 广东省 · 汕头市" {
+		t.Fatalf("unexpected label: %q", lbl)
+	}
+
+	// 3. Default update presets all include dedicated high-precision China IPv6 target (GeoCN.mmdb + ip2region v6 fallback)
+	for _, preset := range []string{"high_precision_bundle", "dbip_high_precision", "maxmind_official"} {
+		targets := buildGeoDownloadTargets(storedIPGeoUpdaterConfig{
+			Preset:            preset,
+			MaxMindEdition:    "geolite2",
+			MaxMindAccountID:  "123",
+			MaxMindLicenseKey: "key",
+		}, t.TempDir(), time.Now())
+		var foundV6 *geoDownloadTarget
+		for i := range targets {
+			if targets[i].slot == "china_ipv6" {
+				foundV6 = &targets[i]
+				break
+			}
+		}
+		if foundV6 == nil || len(foundV6.urls) < 2 || !strings.Contains(foundV6.urls[0], "GeoCN.mmdb") || !strings.Contains(foundV6.urls[1], "ip2region_v6.xdb") {
+			t.Fatalf("preset %q missing GeoCN + ip2region China IPv6 target: %+v", preset, foundV6)
+		}
+	}
+
+	if realPath := os.Getenv("SBCTL_REAL_GEOCN_PATH"); realPath != "" {
+		rg := loadConnectionGeo(Settings{IPGeoChinaIPv6: realPath})
+		defer rg.close()
+		if rg.china6Status != "ready" || rg.china6Type != "GeoCN-MMDB" {
+			t.Fatalf("real GeoCN load failed: status=%q type=%q", rg.china6Status, rg.china6Type)
+		}
+		for _, ip := range []string{
+			"2409:8a55:40a0:b760:188a:82a9:b2be:6265",
+			"2409:8a1e:baa1:b7a0:14b6:9ce4:ac93:5fc1",
+			"240e:3b3:2e00::1",
+			"240e:476::1",
+			"2408:8459:100::1",
+		} {
+			got := rg.lookupLocation(ip)
+			if got.provider != "geocn" || got.countryCode != "CN" || (got.city == "" && got.district == "") {
+				t.Fatalf("real GeoCN failed for %s: %+v", ip, got)
+			}
+			t.Logf("REAL GeoCN %s => %s [%s]", ip, got.label(), got.networkLabel())
+		}
+	}
+}
+
+func TestGeoCNMunicipalityDistrictChongqingAndRegionInference(t *testing.T) {
+	t.Parallel()
+
+	// 1. Chongqing districts must NOT expose placeholder "重庆城区" / "重庆郊县".
+	sub, city, dist := resolveCNDivision(500103)
+	if sub != "重庆市" || city != "" || dist != "渝中区" {
+		t.Fatalf("resolveCNDivision(500103) = (%q, %q, %q), want (重庆市, '', 渝中区)", sub, city, dist)
+	}
+
+	// 2. Municipality with empty city but non-empty district must prefer GeoCN over World MMDB.
+	loc := chooseIPLocationWithASN(
+		netip.MustParseAddr("2409:8a1e::1"),
+		func(netip.Addr) ipLocation {
+			return ipLocation{provider: "maxmind", countryCode: "CN", country: "中国", subdivision: "上海"}
+		},
+		func(netip.Addr) ipLocation {
+			return ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "上海市", district: "青浦区", isp: "移动"}
+		},
+		func(netip.Addr) (uint, string, string) { return 9808, "China Mobile", "" },
+	)
+	if loc.provider != "geocn" || loc.district != "青浦区" || loc.isp != "移动" {
+		t.Fatalf("municipality district from GeoCN must not be overridden by World MMDB: %+v", loc)
+	}
+
+	// 3. ip2region v2 2-letter ISP abbreviation (e.g. CT) must be preserved, while v3 trailing ISO code is stripped from ISP.
+	v2 := parseXDBChinaRegion("中国|0|广东省|深圳市|CT", "2026-01-01", false)
+	if v2.isp != "CT" || v2.city != "深圳市" {
+		t.Fatalf("v2 2-letter ISP must not be discarded: %+v", v2)
+	}
+	v3 := parseXDBChinaRegion("中国|广东省|深圳市|电信|CN", "2026-01-01", true)
+	if v3.isp != "电信" || v3.countryCode != "CN" || v3.city != "深圳市" {
+		t.Fatalf("v3 region parse mismatch: %+v", v3)
+	}
+
+	// 4. Provider brand names must NOT be misclassified by high-collision 2-letter suffixes.
+	for _, brand := range []string{"vultr-edge", "linode-node", "america-01", "enterprise-gw"} {
+		if code := inferRegionFromText(brand); code != "" {
+			t.Fatalf("inferRegionFromText(%q) = %q, want empty", brand, code)
+		}
+	}
+	if code := inferRegionFromText("tokyo-jp-01"); code != "jp" {
+		t.Fatalf("expected jp for tokyo-jp-01, got %q", code)
 	}
 }

@@ -62,10 +62,23 @@ func connectionPageNumber(q url.Values, key string, fallback, limit int) int {
 }
 func parseConnectionQuery(q url.Values) connectionQuery {
 	var f connectionQuery
-	f.start, f.end = trafficDates(q)
-	if f.start.IsZero() {
-		f.end = time.Now().UTC()
-		f.start = f.end.Add(-24 * time.Hour)
+	fromTS, toTS := strings.TrimSpace(q.Get("from_ts")), strings.TrimSpace(q.Get("to_ts"))
+	if fromTS != "" || toTS != "" {
+		if fromTS == "" || toTS == "" {
+			fail("DATE_RANGE_INVALID", "精确时间切片须同时提供起止时间", 422)
+		}
+		s, err1 := time.Parse(time.RFC3339Nano, fromTS)
+		e, err2 := time.Parse(time.RFC3339Nano, toTS)
+		if err1 != nil || err2 != nil || !s.Before(e) {
+			fail("DATE_RANGE_INVALID", "精确时间切片格式或区间无效", 422)
+		}
+		f.start, f.end = s.UTC(), e.UTC()
+	} else {
+		f.start, f.end = trafficDates(q)
+		if f.start.IsZero() {
+			f.end = time.Now().UTC()
+			f.start = f.end.Add(-24 * time.Hour)
+		}
 	}
 	if f.end.Sub(f.start) > 90*24*time.Hour {
 		fail("DATE_RANGE_INVALID", "连接明细最多查询 90 天", 422)
@@ -699,8 +712,12 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	f.dbPath = v.Settings.TrafficDB
 	f.sealedStart = f.start
-	if q.Get("from") == "" {
-		f.sealedStart = f.start.UTC().Truncate(time.Hour).Add(time.Hour)
+	if q.Get("from") == "" || q.Get("from_ts") != "" {
+		if aligned := f.start.UTC().Truncate(time.Hour); aligned.Equal(f.start.UTC()) {
+			f.sealedStart = f.start
+		} else {
+			f.sealedStart = aligned.Add(time.Hour)
+		}
 	}
 	if cutoff := connectionCutoff(retentionDays, time.Now()); f.start.Before(cutoff) {
 		f.start = cutoff
@@ -716,11 +733,11 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	for _, key := range f.dimensions {
 		summary[key] = []M{}
 	}
-	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result()}
+	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}}
 	if f.trend != "" {
 		result["trend"] = []M{}
 	}
-	if slices.Contains(f.dimensions, "source_ips") {
+	if len(f.dimensions) > 0 {
 		result["source_ip_unattributed"] = M{"connections": int64(0), "upload_bytes": "0", "download_bytes": "0"}
 	}
 	if !exists(v.Settings.TrafficDB) {
@@ -758,11 +775,11 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			revisions := d.Rows("SELECT day,revision FROM connection_day_revisions WHERE day BETWEEN ? AND ? ORDER BY day", f.sealedStart.UTC().Format(time.DateOnly), cut.Add(-time.Nanosecond).UTC().Format(time.DateOnly))
 			baseKey = digest([]any{v.Settings.TrafficDB, d.Value("SELECT value FROM meta WHERE key='connection-cache-identity'"), revisions, f.conditions, f.bounds(f.sealedStart, cut)})
 		}
-		allDims := make([]string, 0, len(f.dimensions)+6)
+		allDims := make([]string, 0, len(f.dimensions)+10)
 		allDims = append(allDims, f.trend)
 		effectiveDims := append([]string(nil), f.dimensions...)
 		if len(effectiveDims) > 0 {
-			for _, extraDim := range []string{"outbound_types", "destination_ports", "source_countries", "destination_countries", "source_asns", "destination_asns"} {
+			for _, extraDim := range alwaysExtraConnectionDims {
 				if !slices.Contains(effectiveDims, extraDim) {
 					effectiveDims = append(effectiveDims, extraDim)
 					summary[extraDim] = []M{}
@@ -801,7 +818,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 				}
 			}
 		}
-		hasUnattributed := slices.Contains(f.dimensions, "source_ips")
+		hasUnattributed := slices.Contains(effectiveDims, "source_ips")
 		if hasUnattributed {
 			allDims = append(allDims, "source_ips_unattributed")
 		}
@@ -870,7 +887,13 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 				result["source_ip_unattributed"] = item
 			}
 		}
-		result["audit_insights"] = computeConnectionAuditInsights(d, f)
+		if len(f.dimensions) > 0 {
+			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f)
+			result["audit_insights"] = insights
+			result["flow_links"] = flowLinks
+			result["activity_heatmap"] = heatmap
+			result["node_hourly"] = nodeHourly
+		}
 		args := append(f.bounds(f.start, f.end), f.size, (f.page-1)*f.size)
 		pageRange := connectionRange
 		if f.sortMetric != "started_at" && f.conditions == "" && f.end.Sub(f.start) >= 30*24*time.Hour && (f.page-1)*f.size < 4096 {

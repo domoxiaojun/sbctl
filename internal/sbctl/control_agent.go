@@ -169,13 +169,15 @@ func (c *Control) authenticateAgentPeer(tok, peer string) cachedAgentAuth {
 	gen := c.hub().currentAuthGen()
 	var row M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row = d.One("SELECT a.node_id,a.last_seen,a.version,n.management_address,n.image_digest FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
+		row = d.One("SELECT a.node_id,a.last_seen,a.version,n.name,n.region,n.management_address,n.image_digest FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
 	})
 	if row == nil || str(row["node_id"]) == "" {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据无效", 401)
 	}
 	entry := cachedAgentAuth{
 		nodeID:            str(row["node_id"]),
+		nodeName:          str(row["name"]),
+		region:            str(row["region"]),
 		managementAddress: str(row["management_address"]),
 		lastSeen:          str(row["last_seen"]),
 		version:           str(row["version"]),
@@ -388,8 +390,20 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 	tokenHash := hashToken(tok)
 	versionChanged := ver != "" && ver != auth.version && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00")
 	digestChanged := newDigest != "" && newDigest != auth.imageDigest
+	var inferredRegion, inferredLocation string
+	if isUnknownRegion(auth.region) {
+		peerHost := strings.TrimSpace(peer)
+		if h, _, splitErr := net.SplitHostPort(peerHost); splitErr == nil {
+			peerHost = h
+		}
+		reg, loc := inferNodeRegionAndLocation(c.geo(), "", []string{peerHost, auth.managementAddress}, []string{auth.nodeName, nodeID}, "zz")
+		if !isUnknownRegion(reg) {
+			inferredRegion, inferredLocation = reg, loc
+		}
+	}
+	regionChanged := inferredRegion != ""
 	cutoff := nowMinus(agentHeartbeatIntervalSecs)
-	if versionChanged || digestChanged || auth.lastSeen <= cutoff {
+	if versionChanged || digestChanged || regionChanged || auth.lastSeen <= cutoff {
 		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			requireCurrentAgent(d, nodeID, tokenHash)
@@ -404,9 +418,15 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 			if digestChanged {
 				d.Exec("UPDATE nodes SET image_digest=? WHERE id=? AND image_digest<>?", newDigest, nodeID, newDigest)
 			}
+			if regionChanged {
+				d.Exec(
+					"UPDATE nodes SET region=?,location=CASE WHEN lower(trim(location)) IN ('','自动接入','待设置','zz','unassigned') THEN ? ELSE location END WHERE id=? AND lower(trim(region)) IN ('','zz','unassigned','unknown')",
+					inferredRegion, inferredLocation, nodeID,
+				)
+			}
 		})
-		if versionChanged || digestChanged {
-			// Fence in-flight cache fills rather than caching a possibly stale version/digest.
+		if versionChanged || digestChanged || regionChanged {
+			// Fence in-flight cache fills rather than caching a possibly stale version/digest/region.
 			c.hub().invalidateAgentAuth(nodeID)
 			if digestChanged {
 				c.hub().NotifyWork()

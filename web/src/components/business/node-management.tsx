@@ -230,7 +230,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
               const readOnly = multiGroup && (key === 'group_id' || key === 'group_name')
               return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个分组，请在节点列表页「分组编排」中调整组成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(crypto.randomUUID()) }} required />
             })}
-            <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="VPS 更换出口公网 IP 时可在此同步更新，并记得在主控 agent_allowed_cidrs 中放行新 IP。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(crypto.randomUUID()) }} required />
+            <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="可选；VPS 更换出口公网 IP 时可同步更新（若开启了 Agent 来源白名单需同步放行）。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(crypto.randomUUID()) }} />
           </div>
           <div className="space-y-3 rounded-xl border p-4">
             <div>

@@ -423,6 +423,17 @@ func populateEndpointFromInbound(ep *Endpoint, in M, preferCurrentSNI bool) {
 	if inSNI == "" {
 		inSNI = str(mapping(mapping(tlsObj["reality"])["handshake"])["server"])
 	}
+	if inSNI == "" && !boolean(mapping(tlsObj["reality"])["enabled"]) {
+		if acmeObj := mapping(tlsObj["acme"]); len(acmeObj) > 0 {
+			inSNI = firstNonEmptyString(acmeObj["domain"])
+		}
+	}
+	if _, parseErr := netip.ParseAddr(inSNI); parseErr == nil {
+		inSNI = ""
+	}
+	if _, parseErr := netip.ParseAddr(ep.SNI); parseErr == nil {
+		ep.SNI = ""
+	}
 	if !preferCurrentSNI && inSNI != "" {
 		ep.SNI = inSNI
 	}
@@ -540,11 +551,14 @@ func (e *Endpoint) Validate() {
 	if !isManagedProtocol(e.Protocol) || !match(`^[a-zA-Z0-9_-]{1,64}$`, e.Tag) || !match(`^[a-zA-Z0-9.:-]{1,253}$`, e.Server) || e.Port < 1 || e.Port > 65535 || len(e.ALPN) > 4 {
 		fail("ENDPOINT_INVALID", "入口配置无效")
 	}
-	if e.SNI != "" && !match(`^[a-zA-Z0-9.-]{1,253}$`, e.SNI) {
-		fail("ENDPOINT_INVALID", "入口配置无效")
-	}
-	if (e.Protocol == "anytls" || e.Protocol == "tuic" || e.Protocol == "hysteria2" || (e.TLS != nil && *e.TLS)) && e.SNI == "" {
-		fail("ENDPOINT_INVALID", "启用 TLS 的入口必须配置域名 (SNI)")
+	if e.SNI != "" {
+		if _, err := netip.ParseAddr(e.SNI); err == nil {
+			// Legacy rows or older agents may have persisted an IPv4/IPv6 literal as SNI;
+			// clear it transparently instead of failing reads or adoption.
+			e.SNI = ""
+		} else if !match(`^[a-zA-Z0-9.-]{1,253}$`, e.SNI) {
+			fail("ENDPOINT_INVALID", "入口配置无效")
+		}
 	}
 	if e.InboundID != "" {
 		validIdentity(e.InboundID)
@@ -615,6 +629,60 @@ func decodeEndpoints(value any) []Endpoint {
 		decode(canonical(value), &eps)
 	}
 	return normalizeEndpoints(eps)
+}
+
+// sanitizeAdoptedEndpoints defensively filters and cleans endpoints returned by
+// older or heterogeneous agents during node adoption/configuration:
+//   - skips unsupported protocols (e.g. local socks/http/mixed/shadowtls/naive)
+//   - skips entries missing valid tags, server addresses, or ports
+//   - clears IPv4/IPv6 literals erroneously populated as TLS SNI
+func sanitizeAdoptedEndpoints(value any) ([]Endpoint, int) {
+	var rawEps []Endpoint
+	switch raw := value.(type) {
+	case []byte:
+		decode(raw, &rawEps)
+	case string:
+		decode([]byte(raw), &rawEps)
+	default:
+		decode(canonical(value), &rawEps)
+	}
+	clean := make([]Endpoint, 0, len(rawEps))
+	seenTags := map[string]bool{}
+	seenIDs := map[string]bool{}
+	skipped := 0
+	for _, ep := range rawEps {
+		ep.Protocol = strings.ToLower(strings.TrimSpace(ep.Protocol))
+		ep.Tag = strings.TrimSpace(ep.Tag)
+		ep.Server = strings.TrimSpace(ep.Server)
+		ep.SNI = strings.TrimSpace(ep.SNI)
+		if !isManagedProtocol(ep.Protocol) || !match(`^[a-zA-Z0-9_-]{1,64}$`, ep.Tag) || !match(`^[a-zA-Z0-9.:-]{1,253}$`, ep.Server) || ep.Port < 1 || ep.Port > 65535 {
+			skipped++
+			continue
+		}
+		if ep.SNI != "" {
+			if _, err := netip.ParseAddr(ep.SNI); err == nil || !match(`^[a-zA-Z0-9.-]{1,253}$`, ep.SNI) {
+				ep.SNI = ""
+			}
+		}
+		if len(ep.ALPN) > 4 {
+			ep.ALPN = ep.ALPN[:4]
+		}
+		if ep.InboundID == "" || !identityRE.MatchString(ep.InboundID) {
+			ep.InboundID = legacyInboundID(ep)
+		}
+		if seenTags[ep.Tag] || seenIDs[ep.InboundID] {
+			skipped++
+			continue
+		}
+		if Attempt(func() { ep.Validate() }) != nil {
+			skipped++
+			continue
+		}
+		seenTags[ep.Tag] = true
+		seenIDs[ep.InboundID] = true
+		clean = append(clean, ep)
+	}
+	return normalizeEndpoints(clean), skipped
 }
 
 func endpointMapsTrusted(value any) []M {

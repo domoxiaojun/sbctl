@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, type PointerEvent } from 'react'
 import landRows from './land-mask.json'
 import { regionView, type Region, type View } from './regions'
+import type { GlobeArc } from './globe-arcs'
 import palette from '@/styles/palette.json'
 import { useTheme } from '@/lib/theme'
 
@@ -43,13 +44,59 @@ function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: num
 }
 
 type Hotspot = { x: number; y: number; id: string }
-type DrawProps = { regions: Region[]; selectedId: string; view: View }
+type PreparedArc = {
+  kind: GlobeArc['kind']
+  weight: number
+  points: Point[]
+}
+type DrawProps = { regions: Region[]; selectedId: string; view: View; preparedArcs?: PreparedArc[] }
+
+const ARC_STEPS = 26
+
+function prepareGlobeArcs(arcs?: GlobeArc[]): PreparedArc[] {
+  if (!arcs?.length) return []
+  return arcs.map(arc => {
+    const v0 = vector(arc.fromLon, arc.fromLat)
+    const v1 = vector(arc.toLon, arc.toLat)
+    const dot = Math.max(-1, Math.min(1, v0[0] * v1[0] + v0[1] * v1[1] + v0[2] * v1[2]))
+    const angle = Math.acos(dot)
+    const lift = Math.min(0.32, Math.max(0.08, angle * 0.16))
+    const points: Point[] = []
+    for (let s = 0; s <= ARC_STEPS; s++) {
+      points.push(slerpArcPoint(v0, v1, s / ARC_STEPS, lift))
+    }
+    return { kind: arc.kind, weight: arc.weight, points }
+  })
+}
+
+function slerpArcPoint(a: Point, b: Point, t: number, lift: number): Point {
+  const dot = Math.max(-1, Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]))
+  const omega = Math.acos(dot)
+  let x: number
+  let y: number
+  let z: number
+  if (omega < 1e-4) {
+    x = a[0] + (b[0] - a[0]) * t
+    y = a[1] + (b[1] - a[1]) * t
+    z = a[2] + (b[2] - a[2]) * t
+  } else {
+    const sinO = Math.sin(omega)
+    const w0 = Math.sin((1 - t) * omega) / sinO
+    const w1 = Math.sin(t * omega) / sinO
+    x = a[0] * w0 + b[0] * w1
+    y = a[1] * w0 + b[1] * w1
+    z = a[2] * w0 + b[2] * w1
+  }
+  const len = Math.hypot(x, y, z) || 1
+  const alt = 1 + lift * Math.sin(t * Math.PI)
+  return [(x / len) * alt, (y / len) * alt, (z / len) * alt]
+}
 
 function paint(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  { regions, selectedId, view }: DrawProps,
+  { regions, selectedId, view, preparedArcs }: DrawProps,
   mode: 'light' | 'dark',
   timeSec: number,
   animated: boolean,
@@ -228,6 +275,93 @@ function paint(
   }
   ctx.restore()
 
+  // Live 3D great-circle traffic arcs with animated comet pulses (using pre-sampled 3D unit points).
+  if (preparedArcs && preparedArcs.length > 0) {
+    const steps = ARC_STEPS
+    for (let aIdx = 0; aIdx < preparedArcs.length; aIdx++) {
+      const arc = preparedArcs[aIdx]
+      const proj: Array<[number, number, number]> = []
+      let anyFront = false
+      for (let s = 0; s <= steps; s++) {
+        const [px, py, pz] = tr(arc.points[s])
+        if (pz > 0) anyFront = true
+        proj.push([cx + px * r, cy + py * r, pz])
+      }
+      if (!anyFront) continue
+
+      const isInbound = arc.kind === 'inbound'
+      const baseRgb = isInbound
+        ? (isDark ? '56, 189, 248' : '2, 132, 199')
+        : (isDark ? '52, 211, 153' : '5, 150, 105')
+
+      // Base glowing ribbon
+      ctx.save()
+      ctx.lineCap = 'round'
+      ctx.lineWidth = 0.85 + arc.weight * 1.45
+      for (let s = 0; s < steps; s++) {
+        const [x0, y0, z0] = proj[s]
+        const [x1, y1, z1] = proj[s + 1]
+        const zAvg = (z0 + z1) * 0.5
+        if (zAvg < -0.06) continue
+        const alpha = Math.max(0, Math.min(1, (zAvg + 0.06) * 1.8)) * (0.18 + arc.weight * 0.32)
+        ctx.beginPath()
+        ctx.moveTo(x0, y0)
+        ctx.lineTo(x1, y1)
+        ctx.strokeStyle = `rgba(${baseRgb}, ${alpha.toFixed(3)})`
+        ctx.stroke()
+      }
+
+      // Origin & destination mini beacons on front hemisphere
+      for (const endPt of [proj[0], proj[steps]]) {
+        if (endPt[2] > 0.04) {
+          bulb(ctx, endPt[0], endPt[1], 1.8 + arc.weight * 0.9)
+          ctx.fillStyle = `rgba(${baseRgb}, ${isDark ? 0.85 : 0.72})`
+          ctx.fill()
+        }
+      }
+
+      // Animated high-speed energy comet pulse travelling along the arc
+      if (animated) {
+        const speed = 0.28 + arc.weight * 0.32
+        const headT = (timeSec * speed + aIdx * 0.27) % 1
+        const trailLen = 0.22
+        const headFloat = headT * steps
+        const headPos = Math.min(steps, Math.floor(headFloat))
+        const tailPos = Math.max(0, Math.floor((headT - trailLen) * steps))
+        for (let s = tailPos; s < headPos; s++) {
+          const [x0, y0, z0] = proj[s]
+          const [x1, y1, z1] = proj[s + 1]
+          const zAvg = (z0 + z1) * 0.5
+          if (zAvg < -0.02) continue
+          const frac = (s - tailPos + 1) / Math.max(1, headPos - tailPos)
+          const alpha = frac * frac * Math.min(1, (zAvg + 0.08) * 2.2) * (0.65 + arc.weight * 0.3)
+          ctx.beginPath()
+          ctx.moveTo(x0, y0)
+          ctx.lineTo(x1, y1)
+          ctx.lineWidth = 1.2 + frac * (1.2 + arc.weight * 1.4)
+          ctx.strokeStyle = `rgba(${baseRgb}, ${alpha.toFixed(3)})`
+          ctx.stroke()
+        }
+        const idx0 = Math.min(steps - 1, Math.floor(headFloat))
+        const segF = headFloat - idx0
+        const p0 = proj[idx0]
+        const p1 = proj[idx0 + 1]
+        const hz = p0[2] + (p1[2] - p0[2]) * segF
+        if (hz > 0) {
+          const sx = p0[0] + (p1[0] - p0[0]) * segF
+          const sy = p0[1] + (p1[1] - p0[1]) * segF
+          const glow = ctx.createRadialGradient(sx, sy, 0.4, sx, sy, 7 + arc.weight * 4)
+          glow.addColorStop(0, `rgba(255, 255, 255, 0.95)`)
+          glow.addColorStop(0.35, `rgba(${baseRgb}, 0.85)`)
+          glow.addColorStop(1, `rgba(${baseRgb}, 0)`)
+          ctx.fillStyle = glow
+          ctx.fillRect(sx - 12, sy - 12, 24, 24)
+        }
+      }
+      ctx.restore()
+    }
+  }
+
   // Region beacons with holographic radar pulse and frosted callout badge for the active region.
   const dots: Hotspot[] = []
   const markers = [...regions].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
@@ -331,23 +465,51 @@ function paint(
   return dots
 }
 
-export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps & {
+export function Globe({
+  regions,
+  selectedId,
+  view,
+  arcs,
+  forceTheme,
+  paused = false,
+  onSpin,
+  onSelect,
+}: {
+  regions: Region[]
+  selectedId: string
+  view: View
+  arcs?: GlobeArc[]
+  forceTheme?: 'dark' | 'light'
+  paused?: boolean
   onSpin: (x: number, y: number) => void
   onSelect: (id: string) => void
 }) {
-  const mode = useTheme().resolvedTheme
+  const themeMode = useTheme().resolvedTheme
+  const mode = forceTheme ?? themeMode
   const canvas = useRef<HTMLCanvasElement>(null)
   const hotspots = useRef<Hotspot[]>([])
   const renderedView = useRef(view)
+  const preparedArcs = useMemo(() => prepareGlobeArcs(arcs), [arcs])
+  const preparedArcsRef = useRef<PreparedArc[]>(preparedArcs)
+  const kickRef = useRef<(() => void) | null>(null)
+  useEffect(() => {
+    preparedArcsRef.current = preparedArcs
+    // Ensure static / reduced-motion frames also repaint when live arcs arrive.
+    kickRef.current?.()
+  }, [preparedArcs])
+
   const drag = useRef<{ id: number; x: number; y: number; travel: number } | null>(null)
-  const regionsKey = regions.map(r => `${r.id}:${r.online_count}/${r.node_count}`).join('|')
-  const stableRegions = useMemo<Region[]>(() => regionsKey ? regionsKey.split('|').map(entry => {
-    const [id, counts] = entry.split(':')
-    const [online, total] = counts.split('/')
-    return { id, online_count: Number(online), node_count: Number(total) } as Region
-  }) : [], [regionsKey])
+  const regionsKey = regions.map(r => `${encodeURIComponent(r.id)}:${r.online_count}/${r.node_count}`).join('|')
+  const regionsRef = useRef<Region[]>(regions)
+  useEffect(() => {
+    regionsRef.current = regions
+  }, [regions])
 
   useEffect(() => {
+    if (paused) {
+      kickRef.current = null
+      return
+    }
     const element = canvas.current
     if (!element) return
     const ctx = element.getContext('2d')
@@ -379,7 +541,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
         ctx,
         width,
         height,
-        { regions: stableRegions, selectedId, view: current },
+        { regions: regionsRef.current, selectedId, view: current, preparedArcs: preparedArcsRef.current },
         mode,
         now * 0.001,
         ambientMotion,
@@ -394,6 +556,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
       cancelAnimationFrame(frame)
       if (inView && pageVisible) frame = requestAnimationFrame(draw)
     }
+    kickRef.current = kick
 
     kick()
     const resizeObserver = new ResizeObserver(kick)
@@ -417,12 +580,13 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
     document.addEventListener('visibilitychange', onVisibility)
 
     return () => {
+      kickRef.current = null
       resizeObserver.disconnect()
       intersectionObserver?.disconnect()
       document.removeEventListener('visibilitychange', onVisibility)
       cancelAnimationFrame(frame)
     }
-  }, [stableRegions, selectedId, view, mode])
+  }, [regionsKey, selectedId, view, mode, paused])
 
   function start(e: PointerEvent<HTMLCanvasElement>) {
     if (!e.isPrimary || e.button !== 0) return
@@ -453,7 +617,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
     if (hit.id) onSelect(hit.id)
   }
 
-  return <canvas ref={canvas} aria-hidden="true" className="atlas-globe"
+  return <canvas ref={canvas} aria-hidden="true" className="atlas-globe block h-full w-full cursor-grab active:cursor-grabbing"
     onPointerDown={start} onPointerMove={move} onPointerUp={end}
     onPointerCancel={() => { drag.current = null }} onLostPointerCapture={() => { drag.current = null }} />
 }

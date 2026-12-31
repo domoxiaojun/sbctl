@@ -30,25 +30,28 @@ export type ConnColumnDef = {
   sortKey?: 'started_at' | 'upload' | 'download' | 'bytes'
 }
 
+// Golden 8-column default fits a single desktop viewport cleanly without horizontal scrolling;
+// secondary details (duration, geo, inbound/protocol, rule) appear inline as compact subtitles
+// and in the click-to-open ConnectionDetailDrawer.
 export const CONN_COLUMNS: readonly ConnColumnDef[] = [
   { id: 'started_at', label: '建立时间', defaultVisible: true, sortKey: 'started_at' },
-  { id: 'duration', label: '连接时长', defaultVisible: true },
+  { id: 'duration', label: '连接时长', defaultVisible: false },
   { id: 'closed_at', label: '结束时间', defaultVisible: false },
   { id: 'target', label: '目标 / 域名', defaultVisible: true },
   { id: 'destination_ip', label: '目标 IP', defaultVisible: false },
   { id: 'destination_port', label: '目标端口', defaultVisible: false },
-  { id: 'destination_geo', label: '目标归属地', defaultVisible: true },
+  { id: 'destination_geo', label: '目标归属地', defaultVisible: false },
   { id: 'requested_destination', label: '原始请求', defaultVisible: false },
   { id: 'source_ip', label: '来源 IP', defaultVisible: true },
   { id: 'source_geo', label: '来源归属地', defaultVisible: false },
   { id: 'source', label: '来源地址', defaultVisible: false },
-  { id: 'node', label: '节点', defaultVisible: true },
-  { id: 'inbound', label: '入站标签', defaultVisible: true },
+  { id: 'node', label: '节点 / 入站', defaultVisible: true },
+  { id: 'inbound', label: '入站标签', defaultVisible: false },
   { id: 'protocol', label: '入站协议', defaultVisible: false },
   { id: 'network', label: '传输层', defaultVisible: false },
-  { id: 'outbound', label: '出站', defaultVisible: true },
+  { id: 'outbound', label: '出站 / 规则', defaultVisible: true },
   { id: 'chain', label: '代理链', defaultVisible: false },
-  { id: 'rule', label: '命中规则', defaultVisible: true },
+  { id: 'rule', label: '命中规则', defaultVisible: false },
   { id: 'upload', label: '上传', defaultVisible: true, align: 'right', sortKey: 'upload' },
   { id: 'download', label: '下载', defaultVisible: true, align: 'right', sortKey: 'download' },
   { id: 'total', label: '合计', defaultVisible: true, align: 'right', sortKey: 'bytes' },
@@ -64,19 +67,33 @@ export type ConnColumnPrefs = {
   visible: ConnColumnId[]
 }
 
-const STORAGE_KEY = 'sbctl-conn-table-columns-v1'
+const STORAGE_KEY = 'sbctl-conn-table-columns-v2'
 
 export const DEFAULT_CONN_COLUMN_PREFS: ConnColumnPrefs = {
   order: CONN_COLUMNS.map(c => c.id),
   visible: CONN_COLUMNS.filter(c => c.defaultVisible).map(c => c.id),
 }
 
-export const COMPACT_CONN_VISIBLE: ConnColumnId[] = [
+export const STANDARD_CONN_VISIBLE: ConnColumnId[] = [
   'started_at',
   'duration',
   'target',
+  'destination_geo',
+  'source_ip',
+  'node',
+  'inbound',
   'outbound',
+  'rule',
   'upload',
+  'download',
+  'total',
+]
+
+export const COMPACT_CONN_VISIBLE: ConnColumnId[] = [
+  'started_at',
+  'target',
+  'source_ip',
+  'outbound',
   'download',
   'total',
 ]

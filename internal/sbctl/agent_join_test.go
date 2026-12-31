@@ -2,6 +2,7 @@ package sbctl
 
 import (
 	"bytes"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -254,5 +255,384 @@ func TestClusterJoinTokenAndAutoAdopt(t *testing.T) {
 	poll := c.AgentPollWaitPeer(t.Context(), str(res1["agent_token"]), "198.51.100.81", 0)
 	if str(poll["node_id"]) != nodeID1 {
 		t.Fatalf("expected already-joined node to stay connected after join token rotation")
+	}
+}
+
+func TestAgentJoinDualStackAndMigrationHeal(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	adminHandler := AdminOnlyAPI(c)
+	agentHandler := AgentAPI(c)
+	callAPI, validateOpenAPI := newV22APITestHelper(t, c, adminHandler)
+
+	enabled := validateOpenAPI("/api/v1/cluster/join-token", "post", callAPI("POST", "/api/v1/cluster/join-token", M{
+		"enabled":            true,
+		"default_group_id":   "grp_hk",
+		"default_group_name": "香港",
+		"default_region":     "zz",
+		"control_url":        "https://panel.example.com",
+	}, "bug1-enable-00000001"))
+	joinTok := str(enabled["join_token"])
+
+	joinReq := httptest.NewRequest(http.MethodPost, "/api/v1/agent/join", bytes.NewReader(canonical(M{
+		"join_token": joinTok,
+		"hostname":   "yxvmhk.local",
+		"public_key": "sbctl-singbox-" + strings.Repeat("5", 32),
+		"version":    "1.14.4-sbctl.12",
+	})))
+	joinReq.RemoteAddr = "203.0.113.91:55555"
+	joinReq.Header.Set("Content-Type", "application/json")
+	joinRec := httptest.NewRecorder()
+	agentHandler.ServeHTTP(joinRec, joinReq)
+	if joinRec.Code != 201 {
+		t.Fatalf("expected 201, got %d: %s", joinRec.Code, joinRec.Body.String())
+	}
+	nodeID := str(object(joinRec.Body.Bytes())["node_id"])
+	if nodeID != "yxvmhk" {
+		t.Fatalf("expected .local stripped from node_id, got %q", nodeID)
+	}
+
+	// Node detail and config MUST validate cleanly against OpenAPI (subscription_address_mode=dual_stack, not "auto").
+	nodeObj := validateOpenAPI("/api/v1/nodes/{node_id}", "get", callAPI("GET", "/api/v1/nodes/"+nodeID, nil, ""))
+	if str(nodeObj["subscription_address_mode"]) != "dual_stack" {
+		t.Fatalf("expected dual_stack, got %q", str(nodeObj["subscription_address_mode"]))
+	}
+	if str(nodeObj["region"]) != "hk" {
+		t.Fatalf("expected region inferred from hostname yxvmhk -> hk, got %q", str(nodeObj["region"]))
+	}
+	cfgObj := validateOpenAPI("/api/v1/nodes/{id}/config", "get", callAPI("GET", "/api/v1/nodes/"+nodeID+"/config", nil, ""))
+	draft := mapping(cfgObj["draft"])
+	if str(draft["subscription_address_mode"]) != "dual_stack" {
+		t.Fatalf("expected config draft dual_stack, got %q", str(draft["subscription_address_mode"]))
+	}
+
+	// Editing node metadata with empty connection.address must succeed (Bug #7).
+	draft["name"] = "YXVM 香港新名"
+	conn := mapping(draft["connection"])
+	conn["address"] = ""
+	draft["connection"] = conn
+	saved := validateOpenAPI("/api/v1/nodes/{id}/metadata", "post", callAPI("POST", "/api/v1/nodes/"+nodeID+"/metadata", M{
+		"draft":   draft,
+		"version": cfgObj["version"],
+	}, "bug1-edit-0000000001"))
+	if !boolean(saved["saved"]) {
+		t.Fatalf("expected metadata save to succeed with empty address, got %#v", saved)
+	}
+
+	// Simulate legacy DB row written with invalid "auto" mode -> view & config auto-heal + migration fixes DB.
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE nodes SET subscription_address_mode='auto' WHERE id=?", nodeID)
+		d.Exec("DELETE FROM meta WHERE key='migration:fix-auto-sub-addr-mode-v32'")
+	})
+	if str(Views{c.Settings}.Node(nodeID)["subscription_address_mode"]) != "dual_stack" {
+		t.Fatalf("expected read-layer fallback from auto -> dual_stack")
+	}
+	healedCfg := validateOpenAPI("/api/v1/nodes/{id}/config", "get", callAPI("GET", "/api/v1/nodes/"+nodeID+"/config", nil, ""))
+	if str(mapping(healedCfg["draft"])["subscription_address_mode"]) != "dual_stack" {
+		t.Fatalf("expected NodeConfig fallback from auto -> dual_stack, got %#v", healedCfg["draft"])
+	}
+	c.Initialize()
+	var dbMode string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		dbMode = str(d.Value("SELECT subscription_address_mode FROM nodes WHERE id=?", nodeID))
+	})
+	if dbMode != "dual_stack" {
+		t.Fatalf("expected migration to rewrite auto -> dual_stack in DB, got %q", dbMode)
+	}
+}
+
+func TestRegionInferenceAutoDetectAndHeartbeatBackfill(t *testing.T) {
+	t.Parallel()
+	cases := map[string]string{
+		"yxvmhk":         "hk",
+		"stonehk":        "hk",
+		"dmit-lax-01":    "us",
+		"vultr-nrt-edge": "jp",
+		"fra-de-02":      "de",
+		"sg-bgp-01":      "sg",
+		"ams-vps":        "nl",
+		"tw-hinet":       "tw",
+		"my-random-box":  "zz",
+	}
+	for host, want := range cases {
+		reg, _ := inferNodeRegionAndLocation(nil, "", nil, []string{host}, "zz")
+		if reg != want {
+			t.Errorf("inferNodeRegionAndLocation(%q) = %q, want %q", host, reg, want)
+		}
+	}
+
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	adminHandler := AdminOnlyAPI(c)
+	callAPI, validateOpenAPI := newV22APITestHelper(t, c, adminHandler)
+
+	// Insert two legacy unknown-region nodes: one identifiable by hostname ("stonehk"), one unidentifiable ("mystery_01"),
+	// plus one disabled node that must be excluded from Overview (Bug #8).
+	zeros := strings.Repeat("0", 64)
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+			"stonehk", "stonehk", "zz", "自动接入", "198.51.100.11", "", "dual_stack", `{"address":"198.51.100.11"}`, "[]", zeros, "sha256:"+zeros, now())
+		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?)",
+			"mystery_01", "mystery_01", "zz", "自动接入", "198.51.100.12", "", "dual_stack", `{"address":"198.51.100.12"}`, "[]", zeros, "sha256:"+zeros, now())
+		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,0,?)",
+			"disabled_us", "停用节点", "us", "美国", "198.51.100.13", "", "dual_stack", `{"address":"198.51.100.13"}`, "[]", zeros, "sha256:"+zeros, now())
+	})
+
+	// Bug #8: Overview must exclude disabled_us (only 3 enabled nodes: node_hk + stonehk + mystery_01).
+	ovBefore := Views{c.Settings}.Overview()
+	if integer(ovBefore["node_count"]) != 3 {
+		t.Fatalf("expected Overview node_count=3 (excluding disabled node), got %v", ovBefore["node_count"])
+	}
+	for _, r := range ovBefore["regions"].([]M) {
+		if str(r["id"]) == "us" {
+			t.Fatalf("disabled node region 'us' leaked into Overview regions: %#v", ovBefore["regions"])
+		}
+	}
+
+	// Bug #3: POST /api/v1/nodes/auto-regions validates against OpenAPI and fills stonehk -> hk while leaving mystery_01.
+	res := validateOpenAPI("/api/v1/nodes/auto-regions", "post", callAPI("POST", "/api/v1/nodes/auto-regions", M{}, "auto-regions-0000001"))
+	if integer(res["updated_count"]) != 1 || integer(res["remaining_count"]) != 1 {
+		t.Fatalf("expected updated=1 remaining=1, got %#v", res)
+	}
+	if str(Views{c.Settings}.Node("stonehk")["region"]) != "hk" {
+		t.Fatalf("expected stonehk region updated to hk")
+	}
+
+	// Heartbeat auto-backfill: rename mystery_01 to dmit_jp and send telemetry -> region auto-updated to jp.
+	reg := c.CreateAgentRegistration("admin", "hb-backfill-reg-0001", "mystery_01")
+	registered := c.AgentRegister(M{
+		"node_id":           "mystery_01",
+		"registration_code": reg["registration_code"],
+		"public_key":        "sbctl-singbox-" + strings.Repeat("7", 32),
+		"version":           "1.14.4-sbctl.12",
+	}, "198.51.100.12:41000")
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE nodes SET name='dmit-tokyo-01' WHERE id='mystery_01'")
+	})
+	c.hub().invalidateAgentAuth("mystery_01")
+	c.AgentTelemetryPeer(str(registered["agent_token"]), "198.51.100.12", M{
+		"node_id": "mystery_01",
+		"version": "1.14.4-sbctl.12",
+	})
+	if gotReg := str(Views{c.Settings}.Node("mystery_01")["region"]); gotReg != "jp" {
+		t.Fatalf("expected heartbeat telemetry to backfill region jp, got %q", gotReg)
+	}
+}
+
+func TestAgentJoinSameIPReconnectReusesNodeAndAutoAdoptFallbackHost(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	adminHandler := AdminOnlyAPI(c)
+	agentHandler := AgentAPI(c)
+	callAPI, _ := newV22APITestHelper(t, c, adminHandler)
+
+	enabled := object(callAPI("POST", "/api/v1/cluster/join-token", M{
+		"enabled":            true,
+		"default_group_id":   "grp_hk",
+		"default_group_name": "香港",
+		"default_region":     "zz",
+	}, "bug4-enable-00000001").Body.Bytes())
+	joinTok := str(enabled["join_token"])
+
+	postJoin := func(body M, ip string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/join", bytes.NewReader(canonical(body)))
+		req.RemoteAddr = ip + ":52222"
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		agentHandler.ServeHTTP(rec, req)
+		return rec
+	}
+
+	r1 := postJoin(M{
+		"join_token": joinTok,
+		"hostname":   "rejoin-jp-01",
+		"public_key": "sbctl-singbox-" + strings.Repeat("8", 32),
+		"version":    "1.14.4-sbctl.12",
+	}, "198.51.100.77")
+	if r1.Code != 201 {
+		t.Fatalf("first join failed: %d %s", r1.Code, r1.Body.String())
+	}
+	id1 := str(object(r1.Body.Bytes())["node_id"])
+
+	// Simulate stateless container restart: mark previous agent offline, join again from same IP & hostname.
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE agents SET state='offline', last_seen='2020-01-01T00:00:00Z' WHERE node_id=?", id1)
+	})
+	r2 := postJoin(M{
+		"join_token": joinTok,
+		"hostname":   "rejoin-jp-01",
+		"public_key": "sbctl-singbox-" + strings.Repeat("9", 32),
+		"version":    "1.14.4-sbctl.12",
+	}, "198.51.100.77")
+	if r2.Code != 201 {
+		t.Fatalf("reconnect join failed: %d %s", r2.Code, r2.Body.String())
+	}
+	id2 := str(object(r2.Body.Bytes())["node_id"])
+	if id2 != id1 {
+		t.Fatalf("expected same-IP offline reconnect to reuse node_id %q, got duplicate %q", id1, id2)
+	}
+
+	// Bug #9: auto_adopt backfills empty public_host (e.g. when node joined via private/proxy IP) from discovered endpoint Server/SNI.
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE nodes SET public_host='' WHERE id=?", id1)
+	})
+	ft := funcTransport(func(_ NodeConnection, body M, stats bool) M {
+		if stats {
+			return M{"ready": true}
+		}
+		switch str(body["action"]) {
+		case "inspect":
+			return M{"node_id": id1, "can_adopt": true, "endpoints": []Endpoint{{Protocol: "vless", Tag: "vless-in", Server: "jp.example.com", SNI: "jp.example.com", Port: 443}}}
+		case "configure":
+			return M{
+				"node_id":         id1,
+				"ready":           true,
+				"template_hash":   strings.Repeat("a", 64),
+				"engine_build_id": strings.Repeat("b", 64),
+				"version":         "sing-box version 1.14.4-sbctl.12",
+				"endpoints":       []Endpoint{{InboundID: "inb_jp_1", Protocol: "vless", Tag: "vless-in", Server: "jp.example.com", SNI: "jp.example.com", Port: 443}},
+			}
+		case "protocols":
+			return M{"node_id": id1, "inbounds": []M{}}
+		default:
+			return M{"node_id": id1}
+		}
+	})
+	w := NewWorker(c, ft)
+	for {
+		job := w.ClaimNodeJob()
+		if job == nil {
+			break
+		}
+		w.RunNodeJob(job)
+	}
+	var gotHost string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		gotHost = str(d.Value("SELECT public_host FROM nodes WHERE id=?", id1))
+	})
+	if gotHost != "jp.example.com" {
+		t.Fatalf("expected auto_adopt to backfill empty public_host from endpoint SNI/Server, got %q", gotHost)
+	}
+}
+
+func TestAutoAdoptSanitizesLegacyAgentDirtyEndpointsAndIPv6AnyTLS(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	adminHandler := AdminOnlyAPI(c)
+	agentHandler := AgentAPI(c)
+	callAPI, _ := newV22APITestHelper(t, c, adminHandler)
+
+	enabled := object(callAPI("POST", "/api/v1/cluster/join-token", M{
+		"enabled":            true,
+		"default_group_id":   "grp_hk",
+		"default_group_name": "香港",
+		"default_region":     "hk",
+	}, "dirty-ep-enable-0001").Body.Bytes())
+	joinTok := str(enabled["join_token"])
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/join", bytes.NewReader(canonical(M{
+		"join_token": joinTok,
+		"hostname":   "edge-v6-legacy",
+		"region":     "hk",
+		"public_key": "sbctl-singbox-" + strings.Repeat("d", 32),
+		"version":    "1.14.4-sbctl.12",
+	})))
+	req.RemoteAddr = "[2400:6180:0:d0::123:4567]:50000"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	agentHandler.ServeHTTP(rec, req)
+	if rec.Code != 201 {
+		t.Fatalf("join failed: %d %s", rec.Code, rec.Body.String())
+	}
+	nodeID := str(object(rec.Body.Bytes())["node_id"])
+
+	tlsTrue := true
+	ft := funcTransport(func(_ NodeConnection, body M, stats bool) M {
+		if stats {
+			return M{"ready": true}
+		}
+		switch str(body["action"]) {
+		case "inspect":
+			return M{"node_id": nodeID, "can_adopt": true, "endpoints": []M{}}
+		case "configure":
+			// Simulate an un-upgraded v1.14.4-sbctl.12 agent returning empty tag, socks/http/shadowtls, and IPv6 as AnyTLS SNI.
+			return M{
+				"node_id":         nodeID,
+				"ready":           true,
+				"template_hash":   strings.Repeat("5", 64),
+				"engine_build_id": strings.Repeat("6", 64),
+				"version":         "sing-box version 1.14.4-sbctl.12",
+				"endpoints": []Endpoint{
+					{Protocol: "socks", Tag: "local-socks", Server: "2400:6180:0:d0::123:4567", Port: 1080},
+					{Protocol: "http", Tag: "local-http", Server: "2400:6180:0:d0::123:4567", Port: 8080},
+					{Protocol: "shadowtls", Tag: "stls-in", Server: "2400:6180:0:d0::123:4567", Port: 9443},
+					{Protocol: "anytls", Tag: "", Server: "2400:6180:0:d0::123:4567", Port: 443, SNI: "2400:6180:0:d0::123:4567"},
+					{Protocol: "anytls", Tag: "anytls-v6", Server: "2400:6180:0:d0::123:4567", Port: 4443, SNI: "2400:6180:0:d0::123:4567"},
+					{Protocol: "vless", Tag: "vless-ok", Server: "2400:6180:0:d0::123:4567", Port: 443, SNI: "www.microsoft.com", TLS: &tlsTrue, RealityPublicKey: "pubKey123456"},
+				},
+			}
+		case "protocols":
+			return M{"node_id": nodeID, "inbounds": []M{}}
+		default:
+			return M{"node_id": nodeID}
+		}
+	})
+	w := NewWorker(c, ft)
+	job := w.ClaimNodeJob()
+	if job == nil {
+		t.Fatal("expected queued auto_adopt job")
+	}
+	w.RunNodeJob(job)
+
+	var jobState, epsRaw string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		jobState = str(d.Value("SELECT state FROM node_jobs WHERE id=?", job["id"]))
+		epsRaw = str(d.Value("SELECT endpoints_json FROM nodes WHERE id=?", nodeID))
+	})
+	if jobState != "completed" {
+		t.Fatalf("expected auto_adopt to succeed after sanitizing dirty legacy endpoints, got job state=%q", jobState)
+	}
+	eps := decodeEndpoints(epsRaw)
+	if len(eps) != 2 {
+		t.Fatalf("expected 2 valid endpoints retained (anytls-v6 + vless-ok), got %d: %+v", len(eps), eps)
+	}
+	var anyEp Endpoint
+	for _, ep := range eps {
+		if ep.Tag == "anytls-v6" {
+			anyEp = ep
+		}
+	}
+	if anyEp.Tag != "anytls-v6" || anyEp.SNI != "" {
+		t.Fatalf("expected anytls-v6 retained with IPv6 SNI cleared, got %+v", anyEp)
+	}
+
+	// Verify subscription rendering handles empty-SNI IPv6 AnyTLS cleanly without emitting "sni=" or invalid YAML.
+	artifacts, _ := renderSubscriptions([]M{{
+		"node_id":               nodeID,
+		"node_name":             "Edge V6",
+		"inbound_id":            anyEp.InboundID,
+		"tag":                   anyEp.Tag,
+		"protocol":              "anytls",
+		"server":                "2400:6180:0:d0::123:4567",
+		"port":                  4443,
+		"sni":                   "",
+		"password":              "pass123",
+		"credential_generation": 1,
+	}})
+	if strings.Contains(artifacts["surge.conf"], "sni=,") {
+		t.Fatalf("Surge output must omit empty sni, got: %s", artifacts["surge.conf"])
+	}
+	rawURIs, err := base64.StdEncoding.DecodeString(artifacts["v2ray.txt"])
+	if err != nil {
+		t.Fatalf("decode v2ray.txt: %v", err)
+	}
+	if strings.Contains(string(rawURIs), "sni=") {
+		t.Fatalf("URI output must omit empty sni query param, got: %s", string(rawURIs))
+	}
+	if strings.Contains(artifacts["mihomo.yaml"], "sni:") {
+		t.Fatalf("Mihomo YAML must omit empty sni, got: %s", artifacts["mihomo.yaml"])
 	}
 }

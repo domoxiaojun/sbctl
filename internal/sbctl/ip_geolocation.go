@@ -2,7 +2,6 @@ package sbctl
 
 import (
 	"fmt"
-	"io"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -86,7 +85,7 @@ type connectionGeo struct {
 	mu                                                  sync.RWMutex
 	world                                               *geoWorldReader
 	asn                                                 *geoASNReader
-	china4, china6                                      *ipdb.City
+	china4, china6                                      *geoChinaReader
 	worldStatus, asnStatus, china4Status, china6Status  string
 	worldDate, asnDate, china4Date, china6Date          string
 	worldType, asnType, china4Type, china6Type          string
@@ -490,7 +489,7 @@ func chooseIPLocationWithASN(addr netip.Addr, world, mainland ipLookup, asnFn as
 	} else {
 		domestic := mainland(addr)
 		if domestic.countryCode == "CN" && (outside.countryCode == "" ||
-			domestic.city != "" || (outside.city == "" && domestic.subdivision != "")) {
+			domestic.city != "" || domestic.district != "" || (outside.city == "" && domestic.subdivision != "")) {
 			chosen = domestic
 			// Preserve ASN/ASOrg if the global enterprise/IPinfo reader already resolved them.
 			if chosen.asn == 0 && outside.asn > 0 {
@@ -629,39 +628,6 @@ func (l ipLocation) response() M {
 }
 
 const maxGeoDBBytes = 256 << 20 // Applies per file; IPDB's aggregate RAM budget is the same.
-
-func readGeoIPDB(path string, limit int64) (db *ipdb.City, size int64, err error) {
-	defer func() {
-		if recover() != nil {
-			db, size, err = nil, 0, fmt.Errorf("invalid IPDB")
-		}
-	}()
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !info.Mode().IsRegular() || info.Size() < 5 || info.Size() > limit {
-		return nil, 0, fmt.Errorf("IPDB file size or type is unsupported")
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(data)) != info.Size() {
-		return nil, 0, fmt.Errorf("IPDB could not be read")
-	}
-	db, err = ipdb.NewCityFromBytes(data)
-	if err != nil {
-		return nil, 0, err
-	}
-	if (!slices.Contains(db.Languages(), "CN") && !slices.Contains(db.Languages(), "EN")) ||
-		!slices.Contains(db.Fields(), "country_name") || !slices.Contains(db.Fields(), "city_name") {
-		return nil, 0, fmt.Errorf("IPDB is not a city database")
-	}
-	return db, int64(len(data)), nil
-}
 
 func supportedWorldMMDBType(dbType string) bool {
 	_, _, _, _, ok := classifyWorldMMDBType(dbType)
@@ -868,24 +834,38 @@ func resolveGeoPathsWithOverride(s Settings, managedOverride bool) resolvedGeoPa
 	if dir == "" {
 		return res
 	}
-	pickManaged := func(explicit, candidate string) (string, bool) {
-		if exists(candidate) {
-			if explicit == "" || managedOverride {
-				return candidate, true
+	pickManagedFirst := func(explicit string, candidates ...string) (string, bool) {
+		for _, candidate := range candidates {
+			if exists(candidate) {
+				if explicit == "" || managedOverride {
+					return candidate, true
+				}
 			}
 		}
 		return explicit, false
 	}
-	res.world, res.worldManaged = pickManaged(res.world, filepath.Join(dir, "world.mmdb"))
-	res.asn, res.asnManaged = pickManaged(res.asn, filepath.Join(dir, "asn.mmdb"))
-	cn4Managed := filepath.Join(dir, "china_ipv4.ipdb")
-	cn6Managed := filepath.Join(dir, "china_ipv6.ipdb")
-	res.china4, res.china4Managed = pickManaged(res.china4, cn4Managed)
-	if exists(cn6Managed) {
-		res.china6, res.china6Managed = pickManaged(res.china6, cn6Managed)
-	} else if exists(cn4Managed) {
-		// Single dual-stack managed China IPDB serves both IPv4 & IPv6 with one load.
-		res.china6, res.china6Managed = pickManaged(res.china6, cn4Managed)
+	res.world, res.worldManaged = pickManagedFirst(res.world, filepath.Join(dir, "world.mmdb"))
+	res.asn, res.asnManaged = pickManagedFirst(res.asn, filepath.Join(dir, "asn.mmdb"))
+	cn4Candidates := []string{
+		filepath.Join(dir, "china_ipv4.db"),
+		filepath.Join(dir, "china_ipv4.mmdb"),
+		filepath.Join(dir, "china_ipv4.xdb"),
+		filepath.Join(dir, "china_ipv4.ipdb"),
+	}
+	cn6Candidates := []string{
+		filepath.Join(dir, "china_ipv6.db"),
+		filepath.Join(dir, "china_ipv6.mmdb"),
+		filepath.Join(dir, "china_ipv6.xdb"),
+		filepath.Join(dir, "china_ipv6.ipdb"),
+	}
+	res.china4, res.china4Managed = pickManagedFirst(res.china4, cn4Candidates...)
+	if p, ok := pickManagedFirst(res.china6, cn6Candidates...); ok {
+		res.china6, res.china6Managed = p, true
+	} else if res.china4Managed && res.china4 != "" {
+		// Single dual-stack managed China database serves both IPv4 & IPv6 with one load.
+		res.china6, res.china6Managed = pickManagedFirst(res.china6, res.china4)
+	} else {
+		res.china6, res.china6Managed = pickManagedFirst(res.china6, cn4Candidates...)
 	}
 	return res
 }
@@ -919,51 +899,46 @@ func loadConnectionGeo(s Settings) *connectionGeo {
 	} else {
 		g.asnPrec = "none"
 	}
-	cached := map[string]*ipdb.City{}
-	cachedSizes := map[string]int64{}
+	cached := map[string]*geoChinaReader{}
 	budget := int64(maxGeoDBBytes)
-	load := func(path string, v4 bool) (*ipdb.City, string, int64) {
+	load := func(path string, v4 bool) (*geoChinaReader, string, int64) {
 		if path == "" {
 			return nil, "not_configured", 0
 		}
 		db := cached[path]
-		size := cachedSizes[path]
 		if db == nil {
 			var err error
-			db, size, err = readGeoIPDB(path, budget)
+			db, err = openGeoChina(path, budget)
 			if err != nil {
 				return nil, "unavailable", 0
 			}
-			budget -= size
+			budget -= db.size
 			cached[path] = db
-			cachedSizes[path] = size
 		}
-		if (v4 && !db.IsIPv4()) || (!v4 && !db.IsIPv6()) {
+		if (v4 && !db.isIPv4()) || (!v4 && !db.isIPv6()) {
 			return nil, "unsupported", 0
 		}
-		return db, "ready", size
+		return db, "ready", db.size
 	}
 	g.china4, g.china4Status, g.china4Size = load(paths.china4, true)
 	g.china6, g.china6Status, g.china6Size = load(paths.china6, false)
-	if g.china4 != nil {
-		g.china4Date = geoDate(g.china4.BuildTime())
-		g.china4Prec = "high"
-		if g.china4.IsIPv6() {
-			g.china4Type = "IPDB-DualStack"
-		} else {
-			g.china4Type = "IPDB-IPv4"
+	// Close any cached reader that failed family validation and is referenced by neither slot.
+	for _, db := range cached {
+		if db != g.china4 && db != g.china6 {
+			db.close()
 		}
+	}
+	if g.china4 != nil {
+		g.china4Date = g.china4.dbDate
+		g.china4Prec = "high"
+		g.china4Type = g.china4.dbType
 	} else {
 		g.china4Prec = "none"
 	}
 	if g.china6 != nil {
-		g.china6Date = geoDate(g.china6.BuildTime())
+		g.china6Date = g.china6.dbDate
 		g.china6Prec = "high"
-		if g.china6.IsIPv4() {
-			g.china6Type = "IPDB-DualStack"
-		} else {
-			g.china6Type = "IPDB-IPv6"
-		}
+		g.china6Type = g.china6.dbType
 	} else {
 		g.china6Prec = "none"
 	}
@@ -985,6 +960,12 @@ func (g *connectionGeo) close() {
 		g.asn.close()
 		g.asn = nil
 	}
+	if g.china4 != nil {
+		g.china4.close()
+	}
+	if g.china6 != nil && g.china6 != g.china4 {
+		g.china6.close()
+	}
 	g.china4, g.china6 = nil, nil
 }
 
@@ -993,9 +974,17 @@ func (g *connectionGeo) lookupLocked(addr netip.Addr) ipLocation {
 		return readWorldMMDB(g.world, a)
 	}, func(a netip.Addr) ipLocation {
 		if a.Is4() {
-			return readIPDB(g.china4, a)
+			loc := readChinaLocation(g.china4, a)
+			if g.china6 != nil && g.china6 != g.china4 && g.china6.isIPv4() {
+				if loc.countryCode == "" || (loc.city == "" && loc.district == "") {
+					if alt := readChinaLocation(g.china6, a); alt.countryCode == "CN" && (alt.city != "" || alt.district != "") {
+						return alt
+					}
+				}
+			}
+			return loc
 		}
-		return readIPDB(g.china6, a)
+		return readChinaLocation(g.china6, a)
 	}, func(a netip.Addr) (uint, string, string) {
 		return readASNMMDB(g.asn, a)
 	})
@@ -1264,6 +1253,7 @@ func (c *Control) ReloadIPGeo(actor, key string) M {
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			audit(d, actor, "reload_ip_geo", "controller", "热重载本地离线 IP 归属地数据库")
 		})
+		_, _, _ = c.autoFillUnknownNodeRegions(actor)
 	}
 	return c.IPGeoSettings()
 }

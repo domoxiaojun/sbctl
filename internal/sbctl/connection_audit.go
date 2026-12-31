@@ -2,8 +2,10 @@ package sbctl
 
 import (
 	"context"
+	"database/sql"
 	"encoding/csv"
 	"fmt"
+	"math"
 	"math/big"
 	"net/http"
 	"net/url"
@@ -15,11 +17,19 @@ import (
 )
 
 const (
-	auditLargeConnBytes      int64 = 50 << 20 // 50 MiB
-	auditUploadHeavyMinBytes int64 = 1 << 20  // 1 MiB
-	auditLongConnSeconds           = 600.0    // 10 minutes
-	maxConnectionCSVRows           = 10000
+	auditLargeConnBytes      uint64 = 50 << 20 // 50 MiB
+	auditUploadHeavyMinBytes uint64 = 1 << 20  // 1 MiB
+	auditLongConnSeconds            = 600.0    // 10 minutes
+	maxConnectionCSVRows            = 10000
+	maxFlowStageDistinctKeys        = 50000
 )
+
+var alwaysExtraConnectionDims = []string{
+	"domains", "destination_ips", "source_ips",
+	"outbound_types", "destination_ports",
+	"source_countries", "destination_countries",
+	"source_asns", "destination_asns",
+}
 
 var sensitivePorts = map[int64]bool{
 	22: true, 23: true, 25: true, 135: true, 139: true, 445: true,
@@ -107,9 +117,48 @@ func isBlockedOutbound(outboundType, outbound string) bool {
 	return ot == "block" || ot == "reject" || ob == "block" || ob == "reject"
 }
 
+func validDatePrefix(raw string) bool {
+	if len(raw) < 10 || raw[4] != '-' || raw[7] != '-' {
+		return false
+	}
+	for _, i := range []int{0, 1, 2, 3, 5, 6, 8, 9} {
+		if raw[i] < '0' || raw[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseClockSeconds(raw string) (int, bool) {
+	if !validMinSecSuffix(raw) || raw[10] != 'T' {
+		return 0, false
+	}
+	h1, h2 := raw[11], raw[12]
+	if h1 < '0' || h1 > '2' || h2 < '0' || h2 > '9' {
+		return 0, false
+	}
+	h := int(h1-'0')*10 + int(h2-'0')
+	if h > 23 {
+		return 0, false
+	}
+	m := int(raw[14]-'0')*10 + int(raw[15]-'0')
+	s := int(raw[17]-'0')*10 + int(raw[18]-'0')
+	return h*3600 + m*60 + s, true
+}
+
 func connectionDurationSeconds(startedAt, closedAt string) float64 {
 	if len(startedAt) < 19 || len(closedAt) < 19 {
 		return 0
+	}
+	if startedAt[:10] == closedAt[:10] && validDatePrefix(startedAt) {
+		if sSec, ok1 := parseClockSeconds(startedAt); ok1 {
+			if eSec, ok2 := parseClockSeconds(closedAt); ok2 {
+				if eSec <= sSec {
+					return 0
+				}
+				return float64(eSec - sSec)
+			}
+		}
 	}
 	s, err1 := time.Parse("2006-01-02T15:04:05", startedAt[:19])
 	e, err2 := time.Parse("2006-01-02T15:04:05", closedAt[:19])
@@ -119,43 +168,168 @@ func connectionDurationSeconds(startedAt, closedAt string) float64 {
 	return e.Sub(s).Seconds()
 }
 
+type fastByteCounter struct {
+	u64 uint64
+	big *big.Int
+}
+
+func (c *fastByteCounter) addUint64(u uint64) {
+	if u == 0 {
+		return
+	}
+	if c.big != nil {
+		c.big.Add(c.big, new(big.Int).SetUint64(u))
+		return
+	}
+	if math.MaxUint64-c.u64 < u {
+		c.big = new(big.Int).SetUint64(c.u64)
+		c.big.Add(c.big, new(big.Int).SetUint64(u))
+		c.u64 = 0
+		return
+	}
+	c.u64 += u
+}
+
+func (c *fastByteCounter) addInt64(v int64) {
+	if v > 0 {
+		c.addUint64(uint64(v))
+		return
+	}
+	if v < 0 {
+		if c.big == nil {
+			c.big = new(big.Int).SetUint64(c.u64)
+			c.u64 = 0
+		}
+		c.big.Add(c.big, big.NewInt(v))
+	}
+}
+
+func (c *fastByteCounter) addBig(b *big.Int) {
+	if b == nil || b.Sign() == 0 {
+		return
+	}
+	if c.big == nil {
+		c.big = new(big.Int).SetUint64(c.u64)
+		c.u64 = 0
+	}
+	c.big.Add(c.big, b)
+}
+
+func (c *fastByteCounter) addCounter(other fastByteCounter) {
+	if other.big != nil {
+		c.addBig(other.big)
+		return
+	}
+	c.addUint64(other.u64)
+}
+
+func (c fastByteCounter) isZero() bool {
+	if c.big != nil {
+		return c.big.Sign() == 0
+	}
+	return c.u64 == 0
+}
+
+func (c fastByteCounter) cmp(other fastByteCounter) int {
+	if c.big == nil && other.big == nil {
+		if c.u64 < other.u64 {
+			return -1
+		}
+		if c.u64 > other.u64 {
+			return 1
+		}
+		return 0
+	}
+	return c.toBig().Cmp(other.toBig())
+}
+
+func (c fastByteCounter) toBig() *big.Int {
+	if c.big != nil {
+		return new(big.Int).Set(c.big)
+	}
+	return new(big.Int).SetUint64(c.u64)
+}
+
+func (c fastByteCounter) String() string {
+	if c.big != nil {
+		return c.big.String()
+	}
+	return strconv.FormatUint(c.u64, 10)
+}
+
+func sumNonNegativeBytes(up, down int64) (uint64, *big.Int) {
+	var u, d uint64
+	if up > 0 {
+		u = uint64(up)
+	}
+	if down > 0 {
+		d = uint64(down)
+	}
+	if math.MaxUint64-u >= d {
+		return u + d, nil
+	}
+	b := new(big.Int).SetUint64(u)
+	b.Add(b, new(big.Int).SetUint64(d))
+	return 0, b
+}
+
+func sumRowBytes(up, down int64) (uint64, *big.Int) {
+	if up >= 0 && down >= 0 {
+		u, d := uint64(up), uint64(down)
+		if math.MaxUint64-u >= d {
+			return u + d, nil
+		}
+		b := new(big.Int).SetUint64(u)
+		b.Add(b, new(big.Int).SetUint64(d))
+		return 0, b
+	}
+	return 0, new(big.Int).Add(big.NewInt(up), big.NewInt(down))
+}
+
+func addRowBytesTo(dst *fastByteCounter, u uint64, b *big.Int) {
+	if b != nil {
+		dst.addBig(b)
+	} else {
+		dst.addUint64(u)
+	}
+}
+
+func rowBytesAtLeast(u uint64, b *big.Int, threshold uint64) bool {
+	if b == nil {
+		return u >= threshold
+	}
+	return b.Cmp(new(big.Int).SetUint64(threshold)) >= 0
+}
+
 type auditInsightAccumulator struct {
 	sourceIPs   map[string]struct{}
 	domains     map[string]struct{}
 	destIPs     map[string]struct{}
 	tcpCount    int64
-	tcpBytes    *big.Int
+	tcpBytes    fastByteCounter
 	udpCount    int64
-	udpBytes    *big.Int
+	udpBytes    fastByteCounter
 	ipv4Count   int64
-	ipv4Bytes   *big.Int
+	ipv4Bytes   fastByteCounter
 	ipv6Count   int64
-	ipv6Bytes   *big.Int
+	ipv6Bytes   fastByteCounter
 	upHeavyCnt  int64
-	upHeavyByte *big.Int
+	upHeavyByte fastByteCounter
 	sensCnt     int64
-	sensBytes   *big.Int
+	sensBytes   fastByteCounter
 	blockCnt    int64
-	blockBytes  *big.Int
+	blockBytes  fastByteCounter
 	largeCnt    int64
-	largeBytes  *big.Int
+	largeBytes  fastByteCounter
 	longCnt     int64
 	directCnt   int64
 }
 
 func newAuditInsightAccumulator() *auditInsightAccumulator {
 	return &auditInsightAccumulator{
-		sourceIPs:   map[string]struct{}{},
-		domains:     map[string]struct{}{},
-		destIPs:     map[string]struct{}{},
-		tcpBytes:    new(big.Int),
-		udpBytes:    new(big.Int),
-		ipv4Bytes:   new(big.Int),
-		ipv6Bytes:   new(big.Int),
-		upHeavyByte: new(big.Int),
-		sensBytes:   new(big.Int),
-		blockBytes:  new(big.Int),
-		largeBytes:  new(big.Int),
+		sourceIPs: map[string]struct{}{},
+		domains:   map[string]struct{}{},
+		destIPs:   map[string]struct{}{},
 	}
 }
 
@@ -172,39 +346,39 @@ func (a *auditInsightAccumulator) observe(inboundType, network, sourceIP, domain
 	if destIP != "" {
 		a.destIPs[destIP] = struct{}{}
 	}
-	rowTotal := new(big.Int).Add(big.NewInt(up), big.NewInt(down))
-	switch strings.ToLower(network) {
-	case "tcp":
+	rowU, rowBig := sumRowBytes(up, down)
+	switch {
+	case strings.EqualFold(network, "tcp"):
 		a.tcpCount++
-		a.tcpBytes.Add(a.tcpBytes, rowTotal)
-	case "udp":
+		addRowBytesTo(&a.tcpBytes, rowU, rowBig)
+	case strings.EqualFold(network, "udp"):
 		a.udpCount++
-		a.udpBytes.Add(a.udpBytes, rowTotal)
+		addRowBytesTo(&a.udpBytes, rowU, rowBig)
 	}
 	if destIP != "" {
-		if strings.Contains(destIP, ":") {
+		if strings.IndexByte(destIP, ':') >= 0 {
 			a.ipv6Count++
-			a.ipv6Bytes.Add(a.ipv6Bytes, rowTotal)
+			addRowBytesTo(&a.ipv6Bytes, rowU, rowBig)
 		} else {
 			a.ipv4Count++
-			a.ipv4Bytes.Add(a.ipv4Bytes, rowTotal)
+			addRowBytesTo(&a.ipv4Bytes, rowU, rowBig)
 		}
 	}
-	if up > down && rowTotal.Cmp(big.NewInt(auditUploadHeavyMinBytes)) >= 0 {
+	if up > down && rowBytesAtLeast(rowU, rowBig, auditUploadHeavyMinBytes) {
 		a.upHeavyCnt++
-		a.upHeavyByte.Add(a.upHeavyByte, rowTotal)
+		addRowBytesTo(&a.upHeavyByte, rowU, rowBig)
 	}
 	if sensitivePorts[destPort] {
 		a.sensCnt++
-		a.sensBytes.Add(a.sensBytes, rowTotal)
+		addRowBytesTo(&a.sensBytes, rowU, rowBig)
 	}
 	if isBlockedOutbound(outboundType, outbound) {
 		a.blockCnt++
-		a.blockBytes.Add(a.blockBytes, rowTotal)
+		addRowBytesTo(&a.blockBytes, rowU, rowBig)
 	}
-	if rowTotal.Cmp(big.NewInt(auditLargeConnBytes)) >= 0 {
+	if rowBytesAtLeast(rowU, rowBig, auditLargeConnBytes) {
 		a.largeCnt++
-		a.largeBytes.Add(a.largeBytes, rowTotal)
+		addRowBytesTo(&a.largeBytes, rowU, rowBig)
 	}
 	if connectionDurationSeconds(startedAt, closedAt) >= auditLongConnSeconds {
 		a.longCnt++
@@ -237,24 +411,416 @@ func (a *auditInsightAccumulator) result() M {
 	}
 }
 
-func computeConnectionAuditInsights(d *DB, f connectionQuery) M {
+type flowPairKey struct {
+	source string
+	target string
+}
+
+type flowEdgeAgg struct {
+	bytes       fastByteCounter
+	connections int64
+}
+
+type flowLinkAccumulator struct {
+	sourceTotals   map[string]*flowEdgeAgg
+	nodeTotals     map[string]*flowEdgeAgg
+	outboundTotals map[string]*flowEdgeAgg
+	targetTotals   map[string]*flowEdgeAgg
+	sourceNode     map[flowPairKey]*flowEdgeAgg
+	nodeOutbound   map[flowPairKey]*flowEdgeAgg
+	outboundTarget map[flowPairKey]*flowEdgeAgg
+}
+
+func newFlowLinkAccumulator() *flowLinkAccumulator {
+	return &flowLinkAccumulator{
+		sourceTotals:   map[string]*flowEdgeAgg{},
+		nodeTotals:     map[string]*flowEdgeAgg{},
+		outboundTotals: map[string]*flowEdgeAgg{},
+		targetTotals:   map[string]*flowEdgeAgg{},
+		sourceNode:     map[flowPairKey]*flowEdgeAgg{},
+		nodeOutbound:   map[flowPairKey]*flowEdgeAgg{},
+		outboundTarget: map[flowPairKey]*flowEdgeAgg{},
+	}
+}
+
+func addFlowNodeTotal(m map[string]*flowEdgeAgg, key string, rowU uint64, rowBig *big.Int) string {
+	cur := m[key]
+	if cur == nil {
+		if len(m) >= maxFlowStageDistinctKeys {
+			key = "__other__"
+			cur = m[key]
+		}
+		if cur == nil {
+			cur = &flowEdgeAgg{}
+			m[key] = cur
+		}
+	}
+	cur.connections++
+	addRowBytesTo(&cur.bytes, rowU, rowBig)
+	return key
+}
+
+func addFlowEdge(m map[flowPairKey]*flowEdgeAgg, src, dst string, rowU uint64, rowBig *big.Int) {
+	k := flowPairKey{source: src, target: dst}
+	cur := m[k]
+	if cur == nil {
+		cur = &flowEdgeAgg{}
+		m[k] = cur
+	}
+	cur.connections++
+	addRowBytesTo(&cur.bytes, rowU, rowBig)
+}
+
+func (f *flowLinkAccumulator) observe(sourceIP, nodeID, outbound, outboundType, domain, destIP string, up, down int64) {
+	src := strings.TrimSpace(sourceIP)
+	if src == "" {
+		src = "__unknown__"
+	}
+	node := strings.TrimSpace(nodeID)
+	if node == "" {
+		node = "__unknown__"
+	}
+	out := strings.TrimSpace(outbound)
+	if out == "" {
+		out = strings.TrimSpace(outboundType)
+	}
+	if out == "" {
+		out = "__unknown__"
+	}
+	tgt := strings.TrimSpace(domain)
+	if tgt == "" {
+		tgt = strings.TrimSpace(destIP)
+	}
+	if tgt == "" {
+		tgt = "__unknown__"
+	}
+	rowU, rowBig := sumNonNegativeBytes(up, down)
+	src = addFlowNodeTotal(f.sourceTotals, src, rowU, rowBig)
+	node = addFlowNodeTotal(f.nodeTotals, node, rowU, rowBig)
+	out = addFlowNodeTotal(f.outboundTotals, out, rowU, rowBig)
+	tgt = addFlowNodeTotal(f.targetTotals, tgt, rowU, rowBig)
+	addFlowEdge(f.sourceNode, src, node, rowU, rowBig)
+	addFlowEdge(f.nodeOutbound, node, out, rowU, rowBig)
+	addFlowEdge(f.outboundTarget, out, tgt, rowU, rowBig)
+}
+
+func topFlowKeys(totals map[string]*flowEdgeAgg, limit int) map[string]bool {
+	type kv struct {
+		key string
+		agg *flowEdgeAgg
+	}
+	list := make([]kv, 0, len(totals))
+	for k, v := range totals {
+		if k == "__other__" {
+			continue
+		}
+		list = append(list, kv{key: k, agg: v})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if c := list[i].agg.bytes.cmp(list[j].agg.bytes); c != 0 {
+			return c > 0
+		}
+		if list[i].agg.connections != list[j].agg.connections {
+			return list[i].agg.connections > list[j].agg.connections
+		}
+		return list[i].key < list[j].key
+	})
+	keep := make(map[string]bool, min(limit, len(list)))
+	for i := 0; i < len(list) && i < limit; i++ {
+		keep[list[i].key] = true
+	}
+	return keep
+}
+
+func foldStageEdges(stage string, edges map[flowPairKey]*flowEdgeAgg, keepSrc, keepDst map[string]bool) []M {
+	if len(edges) == 0 {
+		return nil
+	}
+	folded := make(map[flowPairKey]*flowEdgeAgg, min(len(edges), 49))
+	for k, agg := range edges {
+		s := k.source
+		if !keepSrc[s] {
+			s = "__other__"
+		}
+		d := k.target
+		if !keepDst[d] {
+			d = "__other__"
+		}
+		fk := flowPairKey{source: s, target: d}
+		cur := folded[fk]
+		if cur == nil {
+			cur = &flowEdgeAgg{}
+			folded[fk] = cur
+		}
+		cur.connections += agg.connections
+		cur.bytes.addCounter(agg.bytes)
+	}
+	type item struct {
+		key flowPairKey
+		agg *flowEdgeAgg
+	}
+	list := make([]item, 0, len(folded))
+	for k, agg := range folded {
+		if agg.connections == 0 && agg.bytes.isZero() {
+			continue
+		}
+		list = append(list, item{key: k, agg: agg})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if c := list[i].agg.bytes.cmp(list[j].agg.bytes); c != 0 {
+			return c > 0
+		}
+		if list[i].agg.connections != list[j].agg.connections {
+			return list[i].agg.connections > list[j].agg.connections
+		}
+		if list[i].key.source != list[j].key.source {
+			return list[i].key.source < list[j].key.source
+		}
+		return list[i].key.target < list[j].key.target
+	})
+	out := make([]M, 0, len(list))
+	for _, entry := range list {
+		out = append(out, M{
+			"stage":       stage,
+			"source":      entry.key.source,
+			"target":      entry.key.target,
+			"bytes":       entry.agg.bytes.String(),
+			"connections": entry.agg.connections,
+		})
+	}
+	return out
+}
+
+func (f *flowLinkAccumulator) result() []M {
+	if len(f.sourceNode) == 0 {
+		return []M{}
+	}
+	keepSrc := topFlowKeys(f.sourceTotals, 6)
+	keepNode := topFlowKeys(f.nodeTotals, 6)
+	keepOut := topFlowKeys(f.outboundTotals, 6)
+	keepTgt := topFlowKeys(f.targetTotals, 6)
+	out := make([]M, 0, 48)
+	out = append(out, foldStageEdges("source_node", f.sourceNode, keepSrc, keepNode)...)
+	out = append(out, foldStageEdges("node_outbound", f.nodeOutbound, keepNode, keepOut)...)
+	out = append(out, foldStageEdges("outbound_target", f.outboundTarget, keepOut, keepTgt)...)
+	return out
+}
+
+type heatmapCellKey struct {
+	day  string
+	hour int
+}
+
+type nodeHourKey struct {
+	nodeID  string
+	hourISO string
+}
+
+type temporalHourEntry struct {
+	day          string
+	hour         int
+	hourISO      string
+	hourStartUTC time.Time
+}
+
+type temporalMatrixAccumulator struct {
+	heatmap       map[heatmapCellKey]*flowEdgeAgg
+	nodeHours     map[nodeHourKey]*flowEdgeAgg
+	nodeSum       map[string]*flowEdgeAgg
+	cutoffHourUTC time.Time
+	cutoffSecHour int
+	hourCache     map[string]temporalHourEntry
+	lastPrefix    string
+	lastEntry     temporalHourEntry
+}
+
+func newTemporalMatrixAccumulator(end time.Time) *temporalMatrixAccumulator {
+	if end.IsZero() {
+		end = time.Now().UTC()
+	}
+	cutoff := end.UTC().Add(-24 * time.Hour).Truncate(time.Second)
+	return &temporalMatrixAccumulator{
+		heatmap:       map[heatmapCellKey]*flowEdgeAgg{},
+		nodeHours:     map[nodeHourKey]*flowEdgeAgg{},
+		nodeSum:       map[string]*flowEdgeAgg{},
+		cutoffHourUTC: cutoff.Truncate(time.Hour),
+		cutoffSecHour: cutoff.Minute()*60 + cutoff.Second(),
+		hourCache:     make(map[string]temporalHourEntry, 48),
+	}
+}
+
+func (m *temporalMatrixAccumulator) resolveHour(startedAt string) (temporalHourEntry, bool) {
+	if !validMinSecSuffix(startedAt) {
+		return temporalHourEntry{}, false
+	}
+	prefix := startedAt[:13]
+	if prefix == m.lastPrefix && m.lastPrefix != "" {
+		return m.lastEntry, true
+	}
+	if entry, ok := m.hourCache[prefix]; ok {
+		m.lastPrefix, m.lastEntry = prefix, entry
+		return entry, true
+	}
+	ts, err := time.Parse("2006-01-02T15:04:05", startedAt[:19])
+	if err != nil {
+		return temporalHourEntry{}, false
+	}
+	tsHourUTC := ts.UTC().Truncate(time.Hour)
+	loc := tsHourUTC.In(trafficZone)
+	entry := temporalHourEntry{
+		day:          loc.Format("2006-01-02"),
+		hour:         loc.Hour(),
+		hourISO:      loc.Format("2006-01-02T15") + ":00:00+08:00",
+		hourStartUTC: tsHourUTC,
+	}
+	m.hourCache[prefix] = entry
+	m.lastPrefix, m.lastEntry = prefix, entry
+	return entry, true
+}
+
+func (m *temporalMatrixAccumulator) observe(nodeID, startedAt string, up, down int64) {
+	entry, ok := m.resolveHour(startedAt)
+	if !ok {
+		return
+	}
+	rowU, rowBig := sumNonNegativeBytes(up, down)
+
+	hk := heatmapCellKey{day: entry.day, hour: entry.hour}
+	hc := m.heatmap[hk]
+	if hc == nil {
+		hc = &flowEdgeAgg{}
+		m.heatmap[hk] = hc
+	}
+	hc.connections++
+	addRowBytesTo(&hc.bytes, rowU, rowBig)
+
+	if nodeID != "" {
+		in24h := entry.hourStartUTC.After(m.cutoffHourUTC)
+		if !in24h && entry.hourStartUTC.Equal(m.cutoffHourUTC) {
+			sec := int(startedAt[14]-'0')*600 + int(startedAt[15]-'0')*60 + int(startedAt[17]-'0')*10 + int(startedAt[18]-'0')
+			in24h = sec >= m.cutoffSecHour
+		}
+		if in24h {
+			nk := nodeHourKey{nodeID: nodeID, hourISO: entry.hourISO}
+			nc := m.nodeHours[nk]
+			if nc == nil {
+				nc = &flowEdgeAgg{}
+				m.nodeHours[nk] = nc
+			}
+			nc.connections++
+			addRowBytesTo(&nc.bytes, rowU, rowBig)
+			addFlowNodeTotal(m.nodeSum, nodeID, rowU, rowBig)
+		}
+	}
+}
+
+func (m *temporalMatrixAccumulator) heatmapResult() []M {
+	if len(m.heatmap) == 0 {
+		return []M{}
+	}
+	// Keep at most the latest 14 distinct calendar days (up to 336 cells) for crisp matrix density.
+	daysSet := map[string]bool{}
+	for k := range m.heatmap {
+		daysSet[k.day] = true
+	}
+	days := make([]string, 0, len(daysSet))
+	for d := range daysSet {
+		days = append(days, d)
+	}
+	sort.Strings(days)
+	if len(days) > 14 {
+		days = days[len(days)-14:]
+	}
+	keepDays := make(map[string]bool, len(days))
+	for _, d := range days {
+		keepDays[d] = true
+	}
+
+	type cell struct {
+		key heatmapCellKey
+		agg *flowEdgeAgg
+	}
+	list := make([]cell, 0, len(m.heatmap))
+	for k, agg := range m.heatmap {
+		if !keepDays[k.day] {
+			continue
+		}
+		list = append(list, cell{key: k, agg: agg})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].key.day != list[j].key.day {
+			return list[i].key.day < list[j].key.day
+		}
+		return list[i].key.hour < list[j].key.hour
+	})
+	out := make([]M, 0, len(list))
+	for _, c := range list {
+		out = append(out, M{
+			"day":         c.key.day,
+			"hour":        c.key.hour,
+			"bytes":       c.agg.bytes.String(),
+			"connections": c.agg.connections,
+		})
+	}
+	return out
+}
+
+func (m *temporalMatrixAccumulator) nodeHourlyResult() []M {
+	if len(m.nodeHours) == 0 {
+		return []M{}
+	}
+	keepNodes := topFlowKeys(m.nodeSum, 30)
+	type cell struct {
+		key nodeHourKey
+		agg *flowEdgeAgg
+	}
+	list := make([]cell, 0, len(m.nodeHours))
+	for k, agg := range m.nodeHours {
+		if !keepNodes[k.nodeID] {
+			continue
+		}
+		list = append(list, cell{key: k, agg: agg})
+	}
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].key.nodeID != list[j].key.nodeID {
+			return list[i].key.nodeID < list[j].key.nodeID
+		}
+		return list[i].key.hourISO < list[j].key.hourISO
+	})
+	out := make([]M, 0, len(list))
+	for _, c := range list {
+		out = append(out, M{
+			"node_id":     c.key.nodeID,
+			"hour_iso":    c.key.hourISO,
+			"bytes":       c.agg.bytes.String(),
+			"connections": c.agg.connections,
+		})
+	}
+	return out
+}
+
+func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery) (M, []M, []M, []M) {
 	acc := newAuditInsightAccumulator()
+	flows := newFlowLinkAccumulator()
+	matrix := newTemporalMatrixAccumulator(f.end)
 	if !f.start.Before(f.end) {
-		return acc.result()
+		return acc.result(), flows.result(), matrix.heatmapResult(), matrix.nodeHourlyResult()
 	}
 	rows, err := d.conn.QueryContext(context.Background(),
-		"SELECT inbound_type,network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
+		"SELECT node_id,inbound_type,network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
 		f.bounds(f.start, f.end)...)
 	check(err)
 	defer rows.Close()
 	for rows.Next() {
-		var inboundType, network, sourceIP, domain, destIP, outboundType, outbound, startedAt, closedAt string
+		var nodeID, inboundType, network, sourceIP, domain, destIP, outboundType, outbound, startedAt, closedAt string
 		var destPort, up, down int64
-		check(rows.Scan(&inboundType, &network, &sourceIP, &domain, &destIP, &destPort, &outboundType, &outbound, &up, &down, &startedAt, &closedAt))
+		check(rows.Scan(&nodeID, &inboundType, &network, &sourceIP, &domain, &destIP, &destPort, &outboundType, &outbound, &up, &down, &startedAt, &closedAt))
 		acc.observe(inboundType, network, sourceIP, domain, destIP, destPort, outboundType, outbound, up, down, startedAt, closedAt)
+		flows.observe(sourceIP, nodeID, outbound, outboundType, domain, destIP, up, down)
+		matrix.observe(nodeID, startedAt, up, down)
 	}
 	check(rows.Err())
-	return acc.result()
+	return acc.result(), flows.result(), matrix.heatmapResult(), matrix.nodeHourlyResult()
 }
 
 func countryBucketForIP(geo *connectionGeo, raw string) (code, label string) {
@@ -398,10 +964,129 @@ func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank stri
 	return out
 }
 
+const connectionSelectCols = "node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,source,outbound,source_ip,destination_ip,destination_port,requested_destination,domain_source,outbound_type,chain_json,rule,upload,download,started_at,closed_at"
+
+type scannedConnectionRow struct {
+	nodeID               string
+	connectionID         string
+	userID               string
+	inboundID            string
+	inboundTag           string
+	inboundType          string
+	network              string
+	domain               string
+	destination          string
+	source               string
+	outbound             string
+	sourceIP             string
+	destIP               string
+	destPort             int64
+	requestedDestination string
+	domainSource         string
+	outboundType         string
+	chainJSON            string
+	rule                 string
+	upload               int64
+	download             int64
+	startedAt            string
+	closedAt             string
+}
+
+func (r *scannedConnectionRow) scan(rows *sql.Rows) error {
+	return rows.Scan(
+		&r.nodeID, &r.connectionID, &r.userID, &r.inboundID, &r.inboundTag,
+		&r.inboundType, &r.network, &r.domain, &r.destination, &r.source,
+		&r.outbound, &r.sourceIP, &r.destIP, &r.destPort,
+		&r.requestedDestination, &r.domainSource, &r.outboundType, &r.chainJSON,
+		&r.rule, &r.upload, &r.download, &r.startedAt, &r.closedAt,
+	)
+}
+
+func (r *scannedConnectionRow) toItem() M {
+	var chain []string
+	decodeTrusted([]byte(r.chainJSON), &chain)
+	if chain == nil {
+		chain = []string{}
+	}
+	item := M{
+		"node_id":        r.nodeID,
+		"connection_id":  r.connectionID,
+		"inbound_id":     r.inboundID,
+		"inbound":        r.inboundTag,
+		"inbound_type":   r.inboundType,
+		"network":        r.network,
+		"domain":         r.domain,
+		"destination":    r.destination,
+		"source":         r.source,
+		"outbound":       r.outbound,
+		"outbound_type":  r.outboundType,
+		"rule":           r.rule,
+		"started_at":     r.startedAt,
+		"closed_at":      r.closedAt,
+		"chain":          chain,
+		"upload_bytes":   strconv.FormatInt(r.upload, 10),
+		"download_bytes": strconv.FormatInt(r.download, 10),
+	}
+	if r.userID != "" {
+		item["user_id"] = r.userID
+	}
+	if r.destIP != "" {
+		item["destination_ip"] = r.destIP
+	}
+	if r.sourceIP != "" {
+		item["source_ip"] = r.sourceIP
+	}
+	if r.requestedDestination != "" {
+		item["requested_destination"] = r.requestedDestination
+	}
+	if r.domainSource != "" {
+		item["domain_source"] = r.domainSource
+	}
+	if r.destPort > 0 {
+		item["destination_port"] = r.destPort
+	}
+	return item
+}
+
+func (r *scannedConnectionRow) dimText(dim string) string {
+	switch dim {
+	case "domains":
+		return r.domain
+	case "destinations":
+		return r.destination
+	case "outbounds":
+		return r.outbound
+	case "outbound_types":
+		return r.outboundType
+	case "rules":
+		return r.rule
+	case "inbounds":
+		return r.inboundTag
+	case "protocols":
+		return r.inboundType
+	case "networks":
+		return r.network
+	case "nodes":
+		return r.nodeID
+	case "destination_ips":
+		return r.destIP
+	case "source_ips":
+		return r.sourceIP
+	default:
+		return ""
+	}
+}
+
 func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, result M, summary M) {
-	rows := d.Rows("SELECT *"+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
+	rows, err := d.conn.QueryContext(context.Background(), "SELECT "+connectionSelectCols+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
+	check(err)
+	defer rows.Close()
+
 	geoCache := map[string][2]string{}
 	lookupBucket := func(raw string) (string, string) {
+		if raw == "" {
+			return "", ""
+		}
 		if cached, ok := geoCache[raw]; ok {
 			return cached[0], cached[1]
 		}
@@ -411,6 +1096,9 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	}
 	asnCache := map[string][2]string{}
 	lookupASN := func(raw string) (string, string) {
+		if raw == "" {
+			return "", ""
+		}
 		if cached, ok := asnCache[raw]; ok {
 			return cached[0], cached[1]
 		}
@@ -419,69 +1107,114 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		return code, label
 	}
 
-	var matched []M
-	var total int64
-	upTotal, downTotal := new(big.Int), new(big.Int)
-	acc := newAuditInsightAccumulator()
-	trendAcc := map[string]*connectionGroup{}
-	dimAcc := map[string]map[string]*connectionGroup{}
-	countryLabels := map[string]string{}
-	asnLabels := map[string]string{}
-	if len(f.dimensions) > 0 {
-		for _, extraDim := range []string{"outbound_types", "destination_ports", "source_countries", "destination_countries", "source_asns", "destination_asns"} {
+	wantSummary := len(f.dimensions) > 0
+	if wantSummary {
+		for _, extraDim := range alwaysExtraConnectionDims {
 			if !slices.Contains(f.dimensions, extraDim) {
 				f.dimensions = append(f.dimensions, extraDim)
 				summary[extraDim] = []M{}
 			}
 		}
 	}
-	for _, dim := range f.dimensions {
-		dimAcc[dim] = map[string]*connectionGroup{}
-	}
-	unattrib := &connectionGroup{up: new(big.Int), down: new(big.Int)}
+	wantSrcCountries := slices.Contains(f.dimensions, "source_countries")
+	wantDstCountries := slices.Contains(f.dimensions, "destination_countries")
+	wantSrcASNs := slices.Contains(f.dimensions, "source_asns")
+	wantDstASNs := slices.Contains(f.dimensions, "destination_asns")
 
-	addGroup := func(m map[string]*connectionGroup, key string, up, down int64) {
+	offset := (f.page - 1) * f.size
+	pageEnd := offset + f.size
+	pageItems := make([]M, 0, min(f.size, 64))
+	var total int64
+	var upTotal, downTotal fastByteCounter
+	var acc *auditInsightAccumulator
+	var flows *flowLinkAccumulator
+	var matrix *temporalMatrixAccumulator
+	if wantSummary {
+		acc = newAuditInsightAccumulator()
+		flows = newFlowLinkAccumulator()
+		matrix = newTemporalMatrixAccumulator(f.end)
+	}
+	trendAcc := map[string]*fastConnGroup{}
+	dimAcc := make(map[string]map[string]*fastConnGroup, len(f.dimensions))
+	for _, dim := range f.dimensions {
+		dimAcc[dim] = map[string]*fastConnGroup{}
+	}
+	countryLabels := map[string]string{}
+	asnLabels := map[string]string{}
+	var unattrib fastConnGroup
+	portStrCache := map[int64]string{}
+	var lastTrendPrefix, lastTrendKey string
+	trendPrefixCache := map[string]string{}
+
+	addGroup := func(m map[string]*fastConnGroup, key string, up, down int64) {
 		if key == "" {
 			return
 		}
 		g := m[key]
 		if g == nil {
-			g = &connectionGroup{name: key, up: new(big.Int), down: new(big.Int)}
+			g = &fastConnGroup{name: key}
 			m[key] = g
 		}
-		g.count++
-		if up != 0 {
-			g.up.Add(g.up, big.NewInt(up))
-		}
-		if down != 0 {
-			g.down.Add(g.down, big.NewInt(down))
-		}
+		g.add(up, down)
 	}
 
-	for _, r := range rows {
-		srcIP := str(r["source_ip"])
+	var r scannedConnectionRow
+	for rows.Next() {
+		check(r.scan(rows))
+		srcIP := r.sourceIP
 		if srcIP == "" {
-			srcIP = observedSourceIP(str(r["source"]))
+			srcIP = observedSourceIP(r.source)
 		}
-		dstIP := str(r["destination_ip"])
+		dstIP := r.destIP
 		if dstIP == "" {
-			dstIP = str(r["destination"])
+			dstIP = r.destination
 		}
-		srcCode, srcLabel := lookupBucket(srcIP)
-		dstCode, dstLabel := lookupBucket(dstIP)
-		srcASN, srcASNLabel := lookupASN(srcIP)
-		dstASN, dstASNLabel := lookupASN(dstIP)
-		if f.sourceCountry != "" && srcCode != f.sourceCountry {
-			continue
+
+		// Short-circuit GeoIP/ASN lookups: evaluate only active filters first before
+		// computing secondary dimensions for non-matching rows.
+		var srcCode, srcLabel, dstCode, dstLabel string
+		var srcASN, srcASNLabel, dstASN, dstASNLabel string
+		var srcGeoDone, dstGeoDone, srcASNDone, dstASNDone bool
+		if f.sourceCountry != "" {
+			srcCode, srcLabel = lookupBucket(srcIP)
+			srcGeoDone = true
+			if srcCode != f.sourceCountry {
+				continue
+			}
 		}
-		if f.destinationCountry != "" && dstCode != f.destinationCountry {
-			continue
+		if f.destinationCountry != "" {
+			dstCode, dstLabel = lookupBucket(dstIP)
+			dstGeoDone = true
+			if dstCode != f.destinationCountry {
+				continue
+			}
 		}
-		if f.sourceASN != "" && srcASN != f.sourceASN {
-			continue
+		if f.sourceASN != "" {
+			srcASN, srcASNLabel = lookupASN(srcIP)
+			srcASNDone = true
+			if srcASN != f.sourceASN {
+				continue
+			}
 		}
-		if f.destinationASN != "" && dstASN != f.destinationASN {
-			continue
+		if f.destinationASN != "" {
+			dstASN, dstASNLabel = lookupASN(dstIP)
+			dstASNDone = true
+			if dstASN != f.destinationASN {
+				continue
+			}
+		}
+
+		if wantSrcCountries && !srcGeoDone {
+			srcCode, srcLabel = lookupBucket(srcIP)
+		}
+		if wantDstCountries && !dstGeoDone {
+			dstCode, dstLabel = lookupBucket(dstIP)
+		}
+		if wantSrcASNs && !srcASNDone {
+			srcASN, srcASNLabel = lookupASN(srcIP)
+		}
+		if wantDstASNs && !dstASNDone {
+			dstASN, dstASNLabel = lookupASN(dstIP)
 		}
 		if srcCode != "" && srcLabel != "" {
 			countryLabels[srcCode] = srcLabel
@@ -496,67 +1229,87 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 			asnLabels[dstASN] = dstASNLabel
 		}
 
-		matched = append(matched, r)
-		up, down := integer(r["upload"]), integer(r["download"])
+		if int(total) >= offset && int(total) < pageEnd {
+			pageItems = append(pageItems, r.toItem())
+		}
 		total++
-		upTotal.Add(upTotal, big.NewInt(up))
-		downTotal.Add(downTotal, big.NewInt(down))
-		startedAt := str(r["started_at"])
-		closedAt := str(r["closed_at"])
-		destPort := integer(r["destination_port"])
-		acc.observe(str(r["inbound_type"]), str(r["network"]), str(r["source_ip"]), str(r["domain"]), str(r["destination_ip"]), destPort, str(r["outbound_type"]), str(r["outbound"]), up, down, startedAt, closedAt)
+		upTotal.addInt64(r.upload)
+		downTotal.addInt64(r.download)
 
-		if f.trend != "" && len(startedAt) >= 19 {
-			if ts, err := time.Parse("2006-01-02T15:04:05", startedAt[:19]); err == nil {
+		if wantSummary {
+			acc.observe(r.inboundType, r.network, r.sourceIP, r.domain, r.destIP, r.destPort, r.outboundType, r.outbound, r.upload, r.download, r.startedAt, r.closedAt)
+			flows.observe(r.sourceIP, r.nodeID, r.outbound, r.outboundType, r.domain, r.destIP, r.upload, r.download)
+			matrix.observe(r.nodeID, r.startedAt, r.upload, r.download)
+		}
+
+		if f.trend != "" && validMinSecSuffix(r.startedAt) {
+			prefix := r.startedAt[:13]
+			var tk string
+			if prefix == lastTrendPrefix && lastTrendPrefix != "" {
+				tk = lastTrendKey
+			} else if cached, ok := trendPrefixCache[prefix]; ok {
+				tk = cached
+				lastTrendPrefix, lastTrendKey = prefix, tk
+			} else if ts, err := time.Parse("2006-01-02T15:04:05", r.startedAt[:19]); err == nil {
 				loc := ts.UTC().In(trafficZone)
-				var tk string
 				if f.trend == "day" {
 					tk = loc.Format("2006-01-02") + "T00:00:00+08:00"
 				} else {
 					tk = loc.Format("2006-01-02T15") + ":00:00+08:00"
 				}
-				addGroup(trendAcc, tk, up, down)
+				trendPrefixCache[prefix] = tk
+				lastTrendPrefix, lastTrendKey = prefix, tk
+			}
+			if tk != "" {
+				addGroup(trendAcc, tk, r.upload, r.download)
 			}
 		}
-		if str(r["source_ip"]) == "" {
-			unattrib.count++
-			unattrib.up.Add(unattrib.up, big.NewInt(up))
-			unattrib.down.Add(unattrib.down, big.NewInt(down))
+		if r.sourceIP == "" {
+			unattrib.add(r.upload, r.download)
 		}
 		for _, dim := range f.dimensions {
 			switch dim {
 			case "source_countries":
-				addGroup(dimAcc[dim], srcCode, up, down)
+				addGroup(dimAcc[dim], srcCode, r.upload, r.download)
 			case "destination_countries":
-				addGroup(dimAcc[dim], dstCode, up, down)
+				addGroup(dimAcc[dim], dstCode, r.upload, r.download)
 			case "source_asns":
-				addGroup(dimAcc[dim], srcASN, up, down)
+				addGroup(dimAcc[dim], srcASN, r.upload, r.download)
 			case "destination_asns":
-				addGroup(dimAcc[dim], dstASN, up, down)
+				addGroup(dimAcc[dim], dstASN, r.upload, r.download)
 			case "ip_versions":
-				if dip := str(r["destination_ip"]); dip != "" {
-					if strings.Contains(dip, ":") {
-						addGroup(dimAcc[dim], "ipv6", up, down)
+				if r.destIP != "" {
+					if strings.IndexByte(r.destIP, ':') >= 0 {
+						addGroup(dimAcc[dim], "ipv6", r.upload, r.download)
 					} else {
-						addGroup(dimAcc[dim], "ipv4", up, down)
+						addGroup(dimAcc[dim], "ipv4", r.upload, r.download)
 					}
 				}
 			case "destination_ports":
-				if destPort > 0 {
-					addGroup(dimAcc[dim], strconv.FormatInt(destPort, 10), up, down)
+				if r.destPort > 0 {
+					ps, ok := portStrCache[r.destPort]
+					if !ok {
+						ps = strconv.FormatInt(r.destPort, 10)
+						portStrCache[r.destPort] = ps
+					}
+					addGroup(dimAcc[dim], ps, r.upload, r.download)
 				}
 			default:
-				if col := connectionDimensions[dim]; col != "" {
-					addGroup(dimAcc[dim], str(r[col]), up, down)
-				}
+				addGroup(dimAcc[dim], r.dimText(dim), r.upload, r.download)
 			}
 		}
 	}
+	check(rows.Err())
 
 	result["total"] = total
 	result["upload_bytes"] = upTotal.String()
 	result["download_bytes"] = downTotal.String()
-	result["audit_insights"] = acc.result()
+	if wantSummary {
+		result["audit_insights"] = acc.result()
+		result["flow_links"] = flows.result()
+		result["activity_heatmap"] = matrix.heatmapResult()
+		result["node_hourly"] = matrix.nodeHourlyResult()
+	}
 
 	if f.trend != "" {
 		keys := make([]string, 0, len(trendAcc))
@@ -566,8 +1319,7 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		sort.Strings(keys)
 		trend := make([]M, 0, len(keys))
 		for _, k := range keys {
-			g := trendAcc[k]
-			p := g.item()
+			p := trendAcc[k].toConnectionGroup().item()
 			delete(p, "name")
 			p["timestamp"] = k
 			trend = append(trend, p)
@@ -578,8 +1330,7 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	for _, dim := range f.dimensions {
 		list := make([]connectionGroup, 0, len(dimAcc[dim]))
 		for _, g := range dimAcc[dim] {
-			g.total = new(big.Int).Add(g.up, g.down)
-			list = append(list, *g)
+			list = append(list, g.toConnectionGroup())
 		}
 		sort.Slice(list, func(i, j int) bool {
 			return list[i].better(list[j], f.rank)
@@ -600,22 +1351,14 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		summary[dim] = items
 	}
 	if slices.Contains(f.dimensions, "source_ips") {
+		ug := unattrib.toConnectionGroup()
 		result["source_ip_unattributed"] = M{
-			"connections":    unattrib.count,
-			"upload_bytes":   unattrib.up.String(),
-			"download_bytes": unattrib.down.String(),
+			"connections":    ug.count,
+			"upload_bytes":   ug.up.String(),
+			"download_bytes": ug.down.String(),
 		}
 	}
-
-	offset := (f.page - 1) * f.size
-	if offset < len(matched) {
-		endIdx := min(offset+f.size, len(matched))
-		items := make([]M, 0, endIdx-offset)
-		for _, r := range matched[offset:endIdx] {
-			items = append(items, connectionRowToItem(r))
-		}
-		result["items"] = items
-	}
+	result["items"] = pageItems
 }
 
 func connectionRowToItem(r M) M {
@@ -629,7 +1372,7 @@ func connectionRowToItem(r M) M {
 	item["chain"] = chain
 	item["upload_bytes"] = fmt.Sprint(r["upload"])
 	item["download_bytes"] = fmt.Sprint(r["download"])
-	for _, k := range []string{"destination_ip", "source_ip", "requested_destination", "domain_source"} {
+	for _, k := range []string{"user_id", "destination_ip", "source_ip", "requested_destination", "domain_source"} {
 		if str(r[k]) != "" {
 			item[k] = r[k]
 		}
@@ -697,53 +1440,80 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 		})
 	}
 
-	var rows []M
+	var rows []scannedConnectionRow
 	if exists(v.Settings.TrafficDB) {
 		readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
-			if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
-				all := d.Rows("SELECT *"+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
-				for _, r := range all {
-					src := str(r["source_ip"])
+			hasGeoFilter := f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != ""
+			var querySQL string
+			var queryArgs []any
+			if hasGeoFilter {
+				querySQL = "SELECT " + connectionSelectCols + connectionRange + f.conditions + " ORDER BY " + f.orderBy
+				queryArgs = f.bounds(f.start, f.end)
+			} else {
+				querySQL = "SELECT " + connectionSelectCols + connectionRange + f.conditions + " ORDER BY " + f.orderBy + " LIMIT ?"
+				queryArgs = append(f.bounds(f.start, f.end), maxConnectionCSVRows)
+			}
+			dbRows, err := d.conn.QueryContext(context.Background(), querySQL, queryArgs...)
+			check(err)
+			defer dbRows.Close()
+
+			geoCodeCache := map[string]string{}
+			asnCodeCache := map[string]string{}
+			cachedCountry := func(ip string) string {
+				if ip == "" {
+					return ""
+				}
+				if c, ok := geoCodeCache[ip]; ok {
+					return c
+				}
+				c, _ := countryBucketForIP(geo, ip)
+				geoCodeCache[ip] = c
+				return c
+			}
+			cachedASN := func(ip string) string {
+				if ip == "" {
+					return ""
+				}
+				if a, ok := asnCodeCache[ip]; ok {
+					return a
+				}
+				a, _ := asnBucketForIP(geo, ip)
+				asnCodeCache[ip] = a
+				return a
+			}
+
+			rows = make([]scannedConnectionRow, 0, 256)
+			var r scannedConnectionRow
+			for dbRows.Next() {
+				check(r.scan(dbRows))
+				if hasGeoFilter {
+					src := r.sourceIP
 					if src == "" {
-						src = observedSourceIP(str(r["source"]))
+						src = observedSourceIP(r.source)
 					}
-					dst := str(r["destination_ip"])
+					dst := r.destIP
 					if dst == "" {
-						dst = str(r["destination"])
+						dst = r.destination
 					}
-					if f.sourceCountry != "" {
-						c, _ := countryBucketForIP(geo, src)
-						if c != f.sourceCountry {
-							continue
-						}
+					if f.sourceCountry != "" && cachedCountry(src) != f.sourceCountry {
+						continue
 					}
-					if f.destinationCountry != "" {
-						c, _ := countryBucketForIP(geo, dst)
-						if c != f.destinationCountry {
-							continue
-						}
+					if f.destinationCountry != "" && cachedCountry(dst) != f.destinationCountry {
+						continue
 					}
-					if f.sourceASN != "" {
-						a, _ := asnBucketForIP(geo, src)
-						if a != f.sourceASN {
-							continue
-						}
+					if f.sourceASN != "" && cachedASN(src) != f.sourceASN {
+						continue
 					}
-					if f.destinationASN != "" {
-						a, _ := asnBucketForIP(geo, dst)
-						if a != f.destinationASN {
-							continue
-						}
-					}
-					rows = append(rows, r)
-					if len(rows) >= maxConnectionCSVRows {
-						break
+					if f.destinationASN != "" && cachedASN(dst) != f.destinationASN {
+						continue
 					}
 				}
-			} else {
-				args := append(f.bounds(f.start, f.end), maxConnectionCSVRows)
-				rows = d.Rows("SELECT *"+connectionRange+f.conditions+" ORDER BY "+f.orderBy+" LIMIT ?", args...)
+				rows = append(rows, r)
+				if len(rows) >= maxConnectionCSVRows {
+					break
+				}
 			}
+			check(dbRows.Err())
 		})
 	}
 
@@ -781,52 +1551,51 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 		geoNetCache[raw] = v
 		return v
 	}
-	for _, r := range rows {
-		nid := str(r["node_id"])
-		nname := nodeNames[nid]
+	for i := range rows {
+		r := &rows[i]
+		nname := nodeNames[r.nodeID]
 		if nname == "" {
-			nname = nid
+			nname = r.nodeID
 		}
-		srcIP := str(r["source_ip"])
+		srcIP := r.sourceIP
 		if srcIP == "" {
-			srcIP = observedSourceIP(str(r["source"]))
+			srcIP = observedSourceIP(r.source)
 		}
-		dstIP := str(r["destination_ip"])
-		port := integer(r["destination_port"])
 		portStr := ""
-		if port > 0 {
-			portStr = strconv.FormatInt(port, 10)
+		if r.destPort > 0 {
+			portStr = strconv.FormatInt(r.destPort, 10)
 		}
-		up, down := integer(r["upload"]), integer(r["download"])
-		total := new(big.Int).Add(big.NewInt(up), big.NewInt(down))
-		dur := connectionDurationSeconds(str(r["started_at"]), str(r["closed_at"]))
+		var total fastByteCounter
+		total.addInt64(r.upload)
+		total.addInt64(r.download)
+		dur := connectionDurationSeconds(r.startedAt, r.closedAt)
 		durStr := ""
 		if dur > 0 {
 			durStr = strconv.FormatInt(int64(dur), 10)
 		}
 		_ = cw.Write([]string{
-			csvSafeCell(str(r["started_at"])),
-			csvSafeCell(str(r["closed_at"])),
+			csvSafeCell(r.startedAt),
+			csvSafeCell(r.closedAt),
 			durStr,
 			csvSafeCell(nname),
-			csvSafeCell(nid),
-			csvSafeCell(str(r["inbound_tag"])),
-			csvSafeCell(str(r["inbound_type"])),
-			csvSafeCell(str(r["network"])),
+			csvSafeCell(r.nodeID),
+			csvSafeCell(r.inboundTag),
+			csvSafeCell(r.inboundType),
+			csvSafeCell(r.network),
 			csvSafeCell(srcIP),
 			csvSafeCell(cachedGeo(srcIP)),
 			csvSafeCell(cachedNet(srcIP)),
-			csvSafeCell(str(r["domain"])),
-			csvSafeCell(dstIP),
-			csvSafeCell(cachedGeo(dstIP)),
-			csvSafeCell(cachedNet(dstIP)),
+			csvSafeCell(r.domain),
+			csvSafeCell(r.destIP),
+			csvSafeCell(cachedGeo(r.destIP)),
+			csvSafeCell(cachedNet(r.destIP)),
 			portStr,
-			portServiceName(port),
-			csvSafeCell(str(r["outbound"])),
-			csvSafeCell(str(r["outbound_type"])),
-			csvSafeCell(str(r["rule"])),
-			strconv.FormatInt(up, 10),
-			strconv.FormatInt(down, 10),
+			portServiceName(r.destPort),
+			csvSafeCell(r.outbound),
+			csvSafeCell(r.outboundType),
+			csvSafeCell(r.rule),
+			strconv.FormatInt(r.upload, 10),
+			strconv.FormatInt(r.download, 10),
 			total.String(),
 		})
 	}

@@ -264,6 +264,7 @@ export const api = {
   nodes: (f?: Filters, signal?: AbortSignal) => request<Schema['NodePage']>(`/nodes${query(f)}`, 'GET', undefined, undefined, signal),
   node: (id: string, signal?: AbortSignal) => request<Schema['Node']>(`/nodes/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   nodeOnboarding: (signal?: AbortSignal) => request<Schema['NodeOnboarding']>('/node-onboarding', 'GET', undefined, undefined, signal),
+  autoDetectNodeRegions: (key: string) => request<Schema['AutoDetectRegionsResult']>('/nodes/auto-regions', 'POST', {}, key),
   enrollNode: (body: Schema['NodeEnrollInput'], key: string) => request<Schema['NodeEnrollResult']>('/nodes/enroll', 'POST', body, key),
   agentRegistration: (id: string, key: string) => request<Schema['AgentRegistration']>(`/nodes/${encodeURIComponent(id)}/agent-registration`, 'POST', undefined, key),
   nodeConfig: (id: string, signal?: AbortSignal) => request<Schema['NodeConfiguration']>(`/nodes/${encodeURIComponent(id)}/config`, 'GET', undefined, undefined, signal),

@@ -9,6 +9,7 @@ import type { Filters } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { formatRegionName } from '@/components/atlas/regions'
 import { useI18n } from '@/lib/i18n'
 
 export { DataState } from './data-state'
@@ -34,37 +35,29 @@ function writeStoredPageSize(size: number) {
   } catch { /* ignore */ }
 }
 
-const defaultRegionLabels: Record<string, string> = {
-  sg: '新加坡',
-  jp: '日本',
-  hk: '中国香港',
-  us: '美国',
-  de: '德国',
-  tw: '台湾',
-  kr: '韩国',
-  uk: '英国',
-  fr: '法国',
-  nl: '荷兰',
-  au: '澳大利亚',
-  ca: '加拿大',
-}
-
 function RegionFilterSelect({ value, onChange, extraOptions }: { value: string; onChange: (region: string) => void; extraOptions?: { value: string; label: string }[] }) {
+  const { locale, m } = useI18n()
   const overview = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
-  const map = new Map<string, string>([['sg', '新加坡'], ['jp', '日本'], ['hk', '中国香港'], ['us', '美国'], ['de', '德国']])
+  const map = new Map<string, string>()
   for (const r of overview.data?.regions ?? []) {
     if (!r.id) continue
-    map.set(r.id, (r.name && r.name !== r.id ? r.name : defaultRegionLabels[r.id]) ?? r.id)
+    map.set(r.id.toLowerCase(), formatRegionName(r.id, locale, r.name))
   }
   for (const item of extraOptions ?? []) {
     if (!item.value) continue
-    map.set(item.value, (item.label && item.label !== item.value ? item.label : defaultRegionLabels[item.value]) ?? item.value)
+    const code = item.value.toLowerCase()
+    if (!map.has(code)) {
+      map.set(code, formatRegionName(item.value, locale, item.label))
+    }
   }
-  if (value && value !== 'all' && !map.has(value)) {
-    map.set(value, defaultRegionLabels[value] ?? value)
+  if (value && value !== 'all') {
+    const code = value.toLowerCase()
+    if (!map.has(code)) {
+      map.set(code, formatRegionName(value, locale))
+    }
   }
-  const options = [{ value: 'all', label: '全部地区' }, ...[...map.entries()].map(([code, label]) => ({ value: code, label }))]
-  return <FilterSelect label="筛选地区" value={value} onChange={onChange} options={options} />
+  const options = [{ value: 'all', label: m.common.allRegions }, ...[...map.entries()].map(([code, label]) => ({ value: code, label }))]
+  return <FilterSelect label="筛选地区" value={value ? value.toLowerCase() : 'all'} onChange={onChange} options={options} />
 }
 
 export function PageHeader({ title, description, action }: { title: string; description: string; action?: ReactNode; eyebrow?: string }) {

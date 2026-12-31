@@ -6,6 +6,7 @@ import {
   CONN_COLUMN_MAP,
   CONN_COLUMNS,
   DEFAULT_CONN_COLUMN_PREFS,
+  STANDARD_CONN_VISIBLE,
   normalizeConnColumnPrefs,
   saveConnColumnPrefs,
   type ConnColumnId,
@@ -72,13 +73,16 @@ export function ConnectionColumnSettings({
 
       <div className="flex flex-wrap items-center gap-1.5 border-y py-2 text-xs">
         <AntButton size="small" onClick={() => commit({ ...prefs, visible: DEFAULT_CONN_COLUMN_PREFS.visible })}>
-          推荐默认
+          推荐一屏 ({DEFAULT_CONN_COLUMN_PREFS.visible.length})
+        </AntButton>
+        <AntButton size="small" onClick={() => commit({ ...prefs, visible: STANDARD_CONN_VISIBLE })}>
+          展开 ({STANDARD_CONN_VISIBLE.length})
+        </AntButton>
+        <AntButton size="small" onClick={() => commit({ ...prefs, visible: COMPACT_CONN_VISIBLE })}>
+          极简 ({COMPACT_CONN_VISIBLE.length})
         </AntButton>
         <AntButton size="small" onClick={() => commit({ ...prefs, visible: CONN_COLUMNS.map(c => c.id) })}>
           全选 ({CONN_COLUMNS.length})
-        </AntButton>
-        <AntButton size="small" onClick={() => commit({ ...prefs, visible: COMPACT_CONN_VISIBLE })}>
-          精简
         </AntButton>
         <AntButton
           size="small"

@@ -413,11 +413,11 @@ export function TrafficLedger({ search, update }: {
           </div>
 
           {/* 底部用量明细：所有细粒度搜索、过滤、状态、导出均优雅下沉到此处 */}
-          <section className="min-w-0 overflow-hidden rounded-xl border bg-card" aria-label="用量明细">
+          <section className="panel min-w-0 overflow-hidden" aria-label="用量明细">
             <div className="space-y-2.5 border-b px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold">用量明细</h2>
                     <span className="text-xs text-muted-foreground tabular-nums">{`共 ${rows.length} 条`}</span>
                     <span role="status" className="text-xs text-muted-foreground">
@@ -427,6 +427,14 @@ export function TrafficLedger({ search, update }: {
                   <p className="mt-0.5 text-xs text-muted-foreground">{scopeHints[scope]}</p>
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<ArrowUpRight size={13} />}
+                    onClick={() => change({ traffic_view: 'connections' })}
+                  >
+                    连接审计
+                  </Button>
                   {hasAnyFilters && (
                     <Button
                       size="small"

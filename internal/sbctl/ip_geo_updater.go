@@ -19,12 +19,14 @@ import (
 )
 
 const (
-	ipGeoUpdaterMetaKey   = "ip-geo-updater-config"
-	defaultGeoCityURL     = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb"
-	defaultGeoASNURL      = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb"
-	defaultGeoChinaDualIP = "https://cdn.jsdelivr.net/npm/qqwry.ipdb/qqwry.ipdb"
-	maxmindDownloadBase   = "https://download.maxmind.com/geoip/databases"
-	dbipCityLiteBase      = "https://download.db-ip.com/free"
+	ipGeoUpdaterMetaKey          = "ip-geo-updater-config"
+	defaultGeoCityURL            = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-City.mmdb"
+	defaultGeoASNURL             = "https://github.com/P3TERX/GeoLite.mmdb/raw/download/GeoLite2-ASN.mmdb"
+	defaultGeoChinaDualIP        = "https://cdn.jsdelivr.net/npm/qqwry.ipdb/qqwry.ipdb"
+	defaultGeoChinaV6URL         = "https://github.com/ljxi/GeoCN/releases/latest/download/GeoCN.mmdb"
+	defaultGeoChinaV6XDBFallback = "https://raw.githubusercontent.com/lionsoul2014/ip2region/master/data/ip2region_v6.xdb"
+	maxmindDownloadBase          = "https://download.maxmind.com/geoip/databases"
+	dbipCityLiteBase             = "https://download.db-ip.com/free"
 )
 
 type storedIPGeoUpdaterConfig struct {
@@ -305,16 +307,23 @@ func dbipCityLiteCandidateURLs(ref time.Time) []string {
 
 func buildGeoDownloadTargets(cfg storedIPGeoUpdaterConfig, dir string, ref time.Time) []geoDownloadTarget {
 	targets := []geoDownloadTarget{}
-	cnDefault := cfg.ChinaIPv4URL
-	if cnDefault == "" {
-		cnDefault = defaultGeoChinaDualIP
+	cn4URLs := []string{defaultGeoChinaDualIP}
+	if cfg.ChinaIPv4URL != "" {
+		cn4URLs = []string{cfg.ChinaIPv4URL}
 	}
+	cn6URLs := []string{defaultGeoChinaV6URL, defaultGeoChinaV6XDBFallback}
+	if cfg.ChinaIPv6URL != "" {
+		cn6URLs = []string{cfg.ChinaIPv6URL}
+	}
+	cn4Dest := filepath.Join(dir, "china_ipv4.db")
+	cn6Dest := filepath.Join(dir, "china_ipv6.db")
 	switch cfg.Preset {
 	case "dbip_high_precision":
 		targets = append(targets,
 			geoDownloadTarget{slot: "world", urls: dbipCityLiteCandidateURLs(ref), ext: ".mmdb", destFile: filepath.Join(dir, "world.mmdb")},
 			geoDownloadTarget{slot: "asn", urls: []string{defaultGeoASNURL}, ext: ".mmdb", destFile: filepath.Join(dir, "asn.mmdb")},
-			geoDownloadTarget{slot: "china_ipv4", urls: []string{cnDefault}, ext: ".ipdb", destFile: filepath.Join(dir, "china_ipv4.ipdb")},
+			geoDownloadTarget{slot: "china_ipv4", urls: cn4URLs, ext: "china", destFile: cn4Dest},
+			geoDownloadTarget{slot: "china_ipv6", urls: cn6URLs, ext: "china", destFile: cn6Dest},
 		)
 	case "maxmind_official":
 		basic := "Basic " + base64.StdEncoding.EncodeToString([]byte(cfg.MaxMindAccountID+":"+cfg.MaxMindLicenseKey))
@@ -335,7 +344,8 @@ func buildGeoDownloadTargets(cfg storedIPGeoUpdaterConfig, dir string, ref time.
 			)
 		}
 		targets = append(targets,
-			geoDownloadTarget{slot: "china_ipv4", urls: []string{cnDefault}, ext: ".ipdb", destFile: filepath.Join(dir, "china_ipv4.ipdb")},
+			geoDownloadTarget{slot: "china_ipv4", urls: cn4URLs, ext: "china", destFile: cn4Dest},
+			geoDownloadTarget{slot: "china_ipv6", urls: cn6URLs, ext: "china", destFile: cn6Dest},
 		)
 	case "custom_urls":
 		if cfg.WorldURL != "" {
@@ -345,16 +355,17 @@ func buildGeoDownloadTargets(cfg storedIPGeoUpdaterConfig, dir string, ref time.
 			targets = append(targets, geoDownloadTarget{slot: "asn", urls: []string{cfg.ASNURL}, authHeader: cfg.AuthHeader, ext: ".mmdb", destFile: filepath.Join(dir, "asn.mmdb")})
 		}
 		if cfg.ChinaIPv4URL != "" {
-			targets = append(targets, geoDownloadTarget{slot: "china_ipv4", urls: []string{cfg.ChinaIPv4URL}, authHeader: cfg.AuthHeader, ext: ".ipdb", destFile: filepath.Join(dir, "china_ipv4.ipdb")})
+			targets = append(targets, geoDownloadTarget{slot: "china_ipv4", urls: []string{cfg.ChinaIPv4URL}, authHeader: cfg.AuthHeader, ext: "china", destFile: cn4Dest})
 		}
 		if cfg.ChinaIPv6URL != "" && cfg.ChinaIPv6URL != cfg.ChinaIPv4URL {
-			targets = append(targets, geoDownloadTarget{slot: "china_ipv6", urls: []string{cfg.ChinaIPv6URL}, authHeader: cfg.AuthHeader, ext: ".ipdb", destFile: filepath.Join(dir, "china_ipv6.ipdb")})
+			targets = append(targets, geoDownloadTarget{slot: "china_ipv6", urls: []string{cfg.ChinaIPv6URL}, authHeader: cfg.AuthHeader, ext: "china", destFile: cn6Dest})
 		}
 	default: // high_precision_bundle
 		targets = append(targets,
 			geoDownloadTarget{slot: "world", urls: []string{defaultGeoCityURL}, ext: ".mmdb", destFile: filepath.Join(dir, "world.mmdb")},
 			geoDownloadTarget{slot: "asn", urls: []string{defaultGeoASNURL}, ext: ".mmdb", destFile: filepath.Join(dir, "asn.mmdb")},
-			geoDownloadTarget{slot: "china_ipv4", urls: []string{cnDefault}, ext: ".ipdb", destFile: filepath.Join(dir, "china_ipv4.ipdb")},
+			geoDownloadTarget{slot: "china_ipv4", urls: cn4URLs, ext: "china", destFile: cn4Dest},
+			geoDownloadTarget{slot: "china_ipv6", urls: cn6URLs, ext: "china", destFile: cn6Dest},
 		)
 	}
 	return targets
@@ -417,7 +428,12 @@ func extractGeoPayload(body io.Reader, wantExt, dstPath string) (int64, error) {
 				if th.Typeflag != tar.TypeReg {
 					continue
 				}
-				if strings.HasSuffix(strings.ToLower(th.Name), wantExt) {
+				lowerName := strings.ToLower(th.Name)
+				matched := strings.HasSuffix(lowerName, wantExt)
+				if wantExt == "china" {
+					matched = strings.HasSuffix(lowerName, ".mmdb") || strings.HasSuffix(lowerName, ".xdb") || strings.HasSuffix(lowerName, ".ipdb")
+				}
+				if matched {
 					return writeLimited(tr)
 				}
 			}
@@ -444,31 +460,25 @@ func validateDownloadedGeoFile(slot, path string) (dbType, dbDate, precision str
 		defer r.close()
 		return r.dbType, r.dbDate, "asn", r.fileSize, nil
 	case "china_ipv4":
-		db, sz, readErr := readGeoIPDB(path, maxGeoDBBytes)
+		db, readErr := openGeoChina(path, maxGeoDBBytes)
 		if readErr != nil || db == nil {
-			return "", "", "", 0, fmt.Errorf("国内 IPDB 校验失败: %v", readErr)
+			return "", "", "", 0, fmt.Errorf("国内 IPv4 库校验失败: %v", readErr)
 		}
-		if !db.IsIPv4() {
-			return "", "", "", 0, fmt.Errorf("该 IPDB 不包含 IPv4 地址段")
+		defer db.close()
+		if !db.isIPv4() {
+			return "", "", "", 0, fmt.Errorf("该数据库不包含 IPv4 地址段")
 		}
-		kind := "IPDB-IPv4"
-		if db.IsIPv6() {
-			kind = "IPDB-DualStack"
-		}
-		return kind, geoDate(db.BuildTime()), "high", sz, nil
+		return db.dbType, db.dbDate, "high", db.size, nil
 	case "china_ipv6":
-		db, sz, readErr := readGeoIPDB(path, maxGeoDBBytes)
+		db, readErr := openGeoChina(path, maxGeoDBBytes)
 		if readErr != nil || db == nil {
-			return "", "", "", 0, fmt.Errorf("国内 IPv6 IPDB 校验失败: %v", readErr)
+			return "", "", "", 0, fmt.Errorf("国内 IPv6 库校验失败: %v", readErr)
 		}
-		if !db.IsIPv6() {
-			return "", "", "", 0, fmt.Errorf("该 IPDB 不包含 IPv6 地址段")
+		defer db.close()
+		if !db.isIPv6() {
+			return "", "", "", 0, fmt.Errorf("该数据库不包含 IPv6 地址段")
 		}
-		kind := "IPDB-IPv6"
-		if db.IsIPv4() {
-			kind = "IPDB-DualStack"
-		}
-		return kind, geoDate(db.BuildTime()), "high", sz, nil
+		return db.dbType, db.dbDate, "high", db.size, nil
 	default:
 		return "", "", "", 0, fmt.Errorf("未知库槽位: %s", slot)
 	}
@@ -518,6 +528,16 @@ func (c *Control) downloadAndInstallGeoTarget(ctx context.Context, client *http.
 		if err := os.Rename(tmpPath, target.destFile); err != nil {
 			lastErr = err
 			continue
+		}
+		// Clean up legacy extension variants for the same managed slot so resolveGeoPaths never picks a stale copy.
+		if target.slot == "china_ipv4" || target.slot == "china_ipv6" {
+			dir := filepath.Dir(target.destFile)
+			for _, oldExt := range []string{".ipdb", ".mmdb", ".xdb"} {
+				stale := filepath.Join(dir, target.slot+oldExt)
+				if stale != target.destFile {
+					_ = os.Remove(stale)
+				}
+			}
 		}
 		msg := fmt.Sprintf("已更新 %s", dbType)
 		if prec == "country_only" {
@@ -586,15 +606,24 @@ func (c *Control) UpdateIPGeoNow(actor, key string) M {
 		}
 	}
 
-	// Clean stale managed DB files that are no longer part of the active preset/target set.
+	// Clean stale managed DB files only for slots that are no longer part of the active target set.
+	// Slots that ARE in targets but failed this run keep their previous working database intact.
 	if updatedCount > 0 {
-		activeFiles := map[string]bool{}
+		activeSlots := map[string]bool{}
 		for _, t := range targets {
-			activeFiles[filepath.Base(t.destFile)] = true
+			activeSlots[t.slot] = true
 		}
-		for _, managedFile := range []string{"world.mmdb", "asn.mmdb", "china_ipv4.ipdb", "china_ipv6.ipdb"} {
-			if !activeFiles[managedFile] {
-				_ = os.Remove(filepath.Join(dir, managedFile))
+		slotFiles := map[string][]string{
+			"world":      {"world.mmdb"},
+			"asn":        {"asn.mmdb"},
+			"china_ipv4": {"china_ipv4.db", "china_ipv4.mmdb", "china_ipv4.xdb", "china_ipv4.ipdb"},
+			"china_ipv6": {"china_ipv6.db", "china_ipv6.mmdb", "china_ipv6.xdb", "china_ipv6.ipdb"},
+		}
+		for slot, files := range slotFiles {
+			if !activeSlots[slot] {
+				for _, fname := range files {
+					_ = os.Remove(filepath.Join(dir, fname))
+				}
 			}
 		}
 	}

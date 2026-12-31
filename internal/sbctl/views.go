@@ -125,8 +125,17 @@ func Paginate(rows []M, f Filters) M {
 		if f.Status != "" && status != f.Status {
 			continue
 		}
-		if f.Region != "" && str(r["region"]) != f.Region && !contains(stringsOf(r["_regions"]), f.Region) {
-			continue
+		if f.Region != "" && !strings.EqualFold(str(r["region"]), f.Region) {
+			matchedRegion := false
+			for _, reg := range stringsOf(r["_regions"]) {
+				if strings.EqualFold(reg, f.Region) {
+					matchedRegion = true
+					break
+				}
+			}
+			if !matchedRegion {
+				continue
+			}
 		}
 		filtered = append(filtered, r)
 	}
@@ -517,7 +526,7 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 			row["endpoint_probe"] = nil
 		}
 		subMode := str(r["subscription_address_mode"])
-		if subMode == "" {
+		if subMode == "" || subMode == "auto" {
 			subMode = "dual_stack"
 		}
 		row["subscription_address_mode"] = subMode
@@ -915,10 +924,21 @@ func summarizeOverviewNodes(nodes []M) (overviewCounters, []M) {
 	groups := make(map[string]*group)
 	for _, node := range nodes {
 		fleet.add(node)
-		id := str(node["region"])
+		id := strings.ToLower(strings.TrimSpace(str(node["region"])))
+		if id == "" {
+			id = "zz"
+		}
 		entry := groups[id]
 		if entry == nil {
-			name := str(node["location"])
+			name := ""
+			if !isUnknownRegion(id) {
+				if def := regionDefaultLocation(id); !isGenericLocation(def) {
+					name = def
+				}
+			}
+			if name == "" {
+				name = str(node["location"])
+			}
 			if name == "" {
 				name = id
 			}
@@ -946,7 +966,7 @@ func (v Views) Overview() M {
 	var openAlerts []M
 	recentOps := []M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		nodeRows = d.Rows("SELECT n.id,n.region,n.location,n.revision,n.applied_revision,n.created_at,COALESCE(cs.state,'unknown') AS config_sync_state,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id LIMIT 1001")
+		nodeRows = d.Rows("SELECT n.id,n.region,n.location,n.revision,n.applied_revision,n.created_at,COALESCE(cs.state,'unknown') AS config_sync_state,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE n.enabled=1 ORDER BY n.id LIMIT 1001")
 		userCount = integer(d.Value("SELECT count(*) FROM users WHERE status='active'"))
 		pendingCount = integer(d.Value("SELECT count(*) FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') AND state NOT IN ('completed','failed','superseded')"))
 		openAlerts = d.Rows("SELECT " + alertViewColumns + " FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 5")

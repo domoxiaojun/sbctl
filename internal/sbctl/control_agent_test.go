@@ -591,3 +591,45 @@ func TestLegacyNodeJobConnection(t *testing.T) {
 		t.Fatalf("lost stored connection: %+v", job.Draft.Connection)
 	}
 }
+
+func TestMultiNodeLiveHistoryCarriesAcrossJitterBuckets(t *testing.T) {
+	t.Parallel()
+	h := NewAgentHub()
+	// Align base to a clean 5-second boundary just in the past.
+	base := time.Now().UTC().Truncate(5 * time.Second).Add(-25 * time.Second)
+	push := func(node string, at time.Time, down, up int64) {
+		h.updateLive(node, M{
+			"sampled_at":         at.Format(time.RFC3339Nano),
+			"download_bps":       down,
+			"upload_bps":         up,
+			"active_connections": 1,
+			"rate_valid":         true,
+			"active_items":       []M{},
+		}, 0, "", false)
+	}
+	// Node A reports every 5s; Node B misses the +5s bucket due to jitter and reports at +11s.
+	push("n1", base, 1000, 100)
+	push("n1", base.Add(5*time.Second), 1000, 100)
+	push("n1", base.Add(10*time.Second), 1000, 100)
+	push("n1", base.Add(25*time.Second), 1000, 100)
+
+	push("n2", base, 2000, 200)
+	push("n2", base.Add(11*time.Second), 2000, 200)
+
+	history := array(h.LiveSnapshot([]string{"n1", "n2"})["history"])
+	byTs := map[int64]M{}
+	for _, raw := range history {
+		m := mapping(raw)
+		byTs[stamp(str(m["timestamp"])).Unix()] = m
+	}
+	// At base+5s, n2's fresh sample from base (5s old <= 10s carry) should keep coverage at 2/2 without a cliff drop.
+	mid := byTs[base.Add(5*time.Second).Unix()]
+	if integer(mid["sampled_nodes"]) != 2 || integer(mid["download_bps"]) != 3000 {
+		t.Fatalf("expected carried 2/2 coverage at +5s bucket, got %v (full=%v)", mid, history)
+	}
+	// At base+25s, n2 has been silent for 14s (>10s carry), so it drops out cleanly instead of fabricating stale data.
+	late := byTs[base.Add(25*time.Second).Unix()]
+	if integer(late["sampled_nodes"]) != 1 || integer(late["download_bps"]) != 1000 {
+		t.Fatalf("expected stale node to drop out at +25s bucket, got %v (full=%v)", late, history)
+	}
+}

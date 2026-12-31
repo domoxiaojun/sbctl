@@ -25,23 +25,23 @@ type MaxMindEdition = Schema['IPGeoUpdaterConfig']['maxmind_edition']
 const PRESET_OPTIONS: Array<{ value: PresetKey; label: string; hint: string }> = [
   {
     value: 'high_precision_bundle',
-    label: '默认组合（GeoLite2-City + GeoLite2-ASN + 国内双栈 IPDB）',
-    hint: '免 Key：包含全球城市（约 48 MB）、全球 ASN（约 8.7 MB）和国内 IPv4/IPv6 省市运营商库（约 42 MB）。',
+    label: '默认推荐（GeoLite2-City + ASN + 国内 IPv4 + GeoCN 高精度 IPv6 区县库）',
+    hint: '免 Key：全球城市（~48 MB）+ ASN（~9 MB）+ 国内 IPv4（~42 MB）+ GeoCN 国内 IPv6 省市区县/宽带基站库（~9 MB，备选 ip2region v6）。',
   },
   {
     value: 'dbip_high_precision',
-    label: 'DB-IP City + GeoLite2-ASN + 国内双栈 IPDB',
-    hint: '使用 DB-IP 当月城市库（约 119 MB），搭配全球 ASN 与国内双栈库，海外城市细分更全。',
+    label: 'DB-IP City + ASN + 国内 IPv4 + GeoCN 高精度 IPv6 区县库',
+    hint: '使用 DB-IP 当月城市库（~119 MB）强化海外城市细分，并搭配 GeoCN 国内 IPv6 省市区县库。',
   },
   {
     value: 'maxmind_official',
-    label: 'MaxMind 官方源（GeoIP2 / GeoLite2）',
-    hint: '使用自有 Account ID 与 License Key 拉取官方 .tar.gz 归档并校验替换。',
+    label: 'MaxMind 官方源（GeoIP2 / GeoLite2 + GeoCN 国内 IPv6）',
+    hint: '使用自有 Account ID 与 License Key 拉取官方 .tar.gz 归档，国内 IPv6 自动搭配 GeoCN 区县库。',
   },
   {
     value: 'custom_urls',
-    label: '自定义 HTTPS 源（IPinfo / DB-IP / IPIP 商业版）',
-    hint: '指定自有授权库直链（支持 .mmdb / .mmdb.gz / .tar.gz / .ipdb 与可选 Authorization 头）。',
+    label: '自定义 HTTPS 源（GeoCN / ip2region / IPinfo / DB-IP / IPIP）',
+    hint: '指定自有直链（支持 .mmdb / .xdb / .ipdb / .gz / .tar.gz 与可选 Authorization 鉴权头）。',
   },
 ]
 
@@ -395,19 +395,19 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内 IPv4 / 双栈 IPDB（HTTPS）</div>
+                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内 IPv4 / 双栈库（HTTPS）</div>
                   <Input
                     size="small"
-                    placeholder=".ipdb 或 .ipdb.gz 下载地址"
+                    placeholder="支持 GeoCN .mmdb / ip2region .xdb / .ipdb(.gz)"
                     value={china4Url}
                     onChange={e => setDraft(d => ({ ...d, china_ipv4_url: e.target.value }))}
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内 IPv6 IPDB（可选）</div>
+                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内高精度 IPv6 库（推荐 GeoCN.mmdb）</div>
                   <Input
                     size="small"
-                    placeholder="双栈单库时留空即可"
+                    placeholder="支持 GeoCN .mmdb / ip2region_v6.xdb / .ipdb"
                     value={china6Url}
                     onChange={e => setDraft(d => ({ ...d, china_ipv6_url: e.target.value }))}
                   />

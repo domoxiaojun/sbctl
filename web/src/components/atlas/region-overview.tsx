@@ -1,32 +1,16 @@
-import { useMemo } from 'react'
 import { Link } from '@tanstack/react-router'
 import { IconArrowDown, IconArrowUp, IconGlobe } from '@/components/ui/icons'
 import type { Schema } from '@/api/types'
 import { formatRate } from '@/lib/format'
-import { formatMessage, useI18n, type Locale } from '@/lib/i18n'
-
-function regionLabel(region: Schema['Region'], locale: Locale, displayNames: Intl.DisplayNames) {
-  const id = region.id.toUpperCase()
-  if (locale === 'zh-CN') {
-    if (id === 'HK') return '中国香港'
-    if (id === 'MO') return '中国澳门'
-    if (id === 'UK') return '英国'
-  } else if (locale === 'zh-TW') {
-    if (id === 'HK') return '香港'
-    if (id === 'MO') return '澳門'
-    if (id === 'UK') return '英國'
-  }
-  const iso = id === 'UK' ? 'GB' : id
-  return (/^[A-Z]{2}$/.test(iso) && iso !== 'ZZ' ? displayNames.of(iso) : undefined) || region.name || region.id
-}
+import { formatMessage, useI18n } from '@/lib/i18n'
+import { formatRegionName } from './regions'
 
 export function RegionOverview({ regions }: { regions: Schema['Region'][] }) {
   const { locale, m } = useI18n()
-  const displayNames = useMemo(() => new Intl.DisplayNames(locale, { type: 'region', fallback: 'none' }), [locale])
   const active = regions.filter(region => region.node_count > 0)
     .map(region => ({
       ...region,
-      label: regionLabel(region, locale, displayNames),
+      label: formatRegionName(region.id, locale, region.name),
       totalBps: region.snapshot && region.snapshot.rate_node_count > 0
         ? region.snapshot.download_bps + region.snapshot.upload_bps
         : 0,

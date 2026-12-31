@@ -1,6 +1,8 @@
 import type { Schema } from '@/api/types'
 
 const geoSourceLabel: Record<Schema['IPGeolocation']['source'], string> = {
+  geocn: 'GeoCN',
+  ip2region: 'ip2region',
   ipip: 'IPIP',
   maxmind: 'MaxMind',
   dbip: 'DB-IP',

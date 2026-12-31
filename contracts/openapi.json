@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.32.0",
+    "version": "0.32.1",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -2245,6 +2245,24 @@
               "type": "string",
               "format": "date"
             }
+          },
+          {
+            "name": "from_ts",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "精确时间切片起点（RFC3339，优先于 from/to）"
+          },
+          {
+            "name": "to_ts",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "精确时间切片终点（RFC3339，不含，优先于 from/to）"
           },
           {
             "name": "page",
@@ -5565,6 +5583,24 @@
             }
           },
           {
+            "name": "from_ts",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "精确时间切片起点（RFC3339，优先于 from/to）"
+          },
+          {
+            "name": "to_ts",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "精确时间切片终点（RFC3339，不含，优先于 from/to）"
+          },
+          {
             "name": "protocol",
             "in": "query",
             "schema": {
@@ -8168,6 +8204,42 @@
           },
           "422": {
             "description": "Invalid request"
+          }
+        }
+      }
+    },
+    "/api/v1/nodes/auto-regions": {
+      "post": {
+        "summary": "Auto-detect and Backfill Regions for Unknown-Region Nodes",
+        "operationId": "post__nodes__auto_regions",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoDetectRegionsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
           }
         }
       }
@@ -11305,7 +11377,9 @@
               "ipip",
               "maxmind",
               "dbip",
-              "ipinfo"
+              "ipinfo",
+              "geocn",
+              "ip2region"
             ]
           },
           "country_code": {
@@ -11491,6 +11565,9 @@
             "minimum": 0
           },
           "source_ip": {
+            "type": "string"
+          },
+          "user_id": {
             "type": "string"
           }
         },
@@ -11738,6 +11815,24 @@
           },
           "audit_insights": {
             "$ref": "#/components/schemas/TrafficAuditInsights"
+          },
+          "flow_links": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficFlowLink"
+            }
+          },
+          "activity_heatmap": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficHeatmapCell"
+            }
+          },
+          "node_hourly": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficNodeHourlyCell"
+            }
           }
         },
         "required": [
@@ -11751,6 +11846,97 @@
           "as_of",
           "summary",
           "history_gap"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficHeatmapCell": {
+        "type": "object",
+        "properties": {
+          "day": {
+            "type": "string",
+            "format": "date"
+          },
+          "hour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 23
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "day",
+          "hour",
+          "bytes",
+          "connections"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficNodeHourlyCell": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "hour_iso": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "node_id",
+          "hour_iso",
+          "bytes",
+          "connections"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficFlowLink": {
+        "type": "object",
+        "properties": {
+          "stage": {
+            "type": "string",
+            "enum": [
+              "source_node",
+              "node_outbound",
+              "outbound_target"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "stage",
+          "source",
+          "target",
+          "bytes",
+          "connections"
         ],
         "additionalProperties": false
       },
@@ -20210,6 +20396,31 @@
         "required": [
           "join_token",
           "public_key"
+        ],
+        "additionalProperties": false
+      },
+      "AutoDetectRegionsResult": {
+        "type": "object",
+        "properties": {
+          "updated_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "remaining_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updated_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "updated_count",
+          "remaining_count",
+          "updated_ids"
         ],
         "additionalProperties": false
       }

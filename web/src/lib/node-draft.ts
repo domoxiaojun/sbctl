@@ -17,7 +17,7 @@ export const emptyDraft = (): Draft => ({
   location: '待设置',
   group_id: 'grp_unassigned',
   group_name: '待分配',
-  connection: { address: '', version: '1.14.4-sbctl.3' },
+  connection: { address: '', version: '1.14.4-sbctl.13' },
   container: '',
   config_dir: '/etc/sing-box',
   public_host: '',

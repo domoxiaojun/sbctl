@@ -394,29 +394,54 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 			if !match(`^[A-Za-z0-9./_-]{1,32}$`, alpn[0]) {
 				fail("SUBSCRIPTION_INVALID", "ALPN 字段无效")
 			}
-			p = M{"name": name, "type": "tuic", "server": server, "port": port, "uuid": uuidStr, "password": password, "sni": sni, "alpn": alpn, "congestion-controller": "cubic", "udp-relay-mode": "native", "skip-cert-verify": false, "udp": true}
-			surge = append(surge, fmt.Sprintf("%s = tuic-v5, %s, %d, uuid=%s, password=%s, sni=%s, alpn=%s, skip-cert-verify=false", name, server, port, uuidStr, password, sni, alpn[0]))
+			p = M{"name": name, "type": "tuic", "server": server, "port": port, "uuid": uuidStr, "password": password, "alpn": alpn, "congestion-controller": "cubic", "udp-relay-mode": "native", "skip-cert-verify": false, "udp": true}
+			surgeLine := fmt.Sprintf("%s = tuic-v5, %s, %d, uuid=%s, password=%s", name, server, port, uuidStr, password)
+			if sni != "" {
+				p["sni"] = sni
+				surgeLine += fmt.Sprintf(", sni=%s", sni)
+			}
+			surgeLine += fmt.Sprintf(", alpn=%s, skip-cert-verify=false", alpn[0])
+			surge = append(surge, surgeLine)
 			sbOutbound = M{
 				"type": "tuic", "tag": name, "server": server, "server_port": port,
 				"uuid": uuidStr, "password": password, "congestion_control": "cubic", "udp_relay_mode": "native",
 				"tls": buildSBTLS(sni, alpn),
 			}
-			uri = fmt.Sprintf("tuic://%s:%s@%s:%d?congestion_control=cubic&udp_relay_mode=native&alpn=%s&sni=%s#%s",
+			tq := url.Values{
+				"congestion_control": {"cubic"},
+				"udp_relay_mode":     {"native"},
+				"alpn":               {alpn[0]},
+			}
+			if sni != "" {
+				tq.Set("sni", sni)
+			}
+			uri = fmt.Sprintf("tuic://%s:%s@%s:%d?%s#%s",
 				url.QueryEscape(uuidStr), url.QueryEscape(password),
 				hostForURI(server), port,
-				url.QueryEscape(alpn[0]), url.QueryEscape(sni), url.PathEscape(name))
+				tq.Encode(), url.PathEscape(name))
 		case "anytls":
-			p = M{"name": name, "type": "anytls", "server": server, "port": port, "password": password, "sni": sni, "skip-cert-verify": false, "udp": true}
+			p = M{"name": name, "type": "anytls", "server": server, "port": port, "password": password, "skip-cert-verify": false, "udp": true}
 			if len(alpn) > 0 {
 				p["alpn"] = alpn
 			}
-			surge = append(surge, fmt.Sprintf("%s = anytls, %s, %d, password=%s, sni=%s, skip-cert-verify=false", name, server, port, password, sni))
+			surgeLine := fmt.Sprintf("%s = anytls, %s, %d, password=%s", name, server, port, password)
+			if sni != "" {
+				p["sni"] = sni
+				surgeLine += fmt.Sprintf(", sni=%s", sni)
+			}
+			surgeLine += ", skip-cert-verify=false"
+			surge = append(surge, surgeLine)
 			sbOutbound = M{
 				"type": "anytls", "tag": name, "server": server, "server_port": port,
 				"password": password, "tls": buildSBTLS(sni, alpn),
 			}
-			uri = fmt.Sprintf("anytls://%s@%s:%d?sni=%s#%s",
-				url.QueryEscape(password), hostForURI(server), port, url.QueryEscape(sni), url.PathEscape(name))
+			if sni != "" {
+				uri = fmt.Sprintf("anytls://%s@%s:%d?sni=%s#%s",
+					url.QueryEscape(password), hostForURI(server), port, url.QueryEscape(sni), url.PathEscape(name))
+			} else {
+				uri = fmt.Sprintf("anytls://%s@%s:%d#%s",
+					url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
+			}
 		case "vless":
 			p = M{"name": name, "type": "vless", "server": server, "port": port, "uuid": uuidStr, "udp": true}
 			if flow != "" {
@@ -447,12 +472,15 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 				if realitySID != "" {
 					sbReality["short_id"] = realitySID
 				}
-				sbOutbound["tls"] = M{
-					"enabled":     true,
-					"server_name": sni,
-					"utls":        M{"enabled": true, "fingerprint": "chrome"},
-					"reality":     sbReality,
+				sbTLS := M{
+					"enabled": true,
+					"utls":    M{"enabled": true, "fingerprint": "chrome"},
+					"reality": sbReality,
 				}
+				if sni != "" {
+					sbTLS["server_name"] = sni
+				}
+				sbOutbound["tls"] = sbTLS
 				q.Set("security", "reality")
 				q.Set("pbk", realityPub)
 				q.Set("fp", "chrome")
@@ -574,7 +602,10 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 				uri = fmt.Sprintf("trojan://%s@%s:%d#%s", url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
 			}
 		case "hysteria2":
-			p = M{"name": name, "type": "hysteria2", "server": server, "port": port, "password": password, "sni": sni, "skip-cert-verify": false, "udp": true}
+			p = M{"name": name, "type": "hysteria2", "server": server, "port": port, "password": password, "skip-cert-verify": false, "udp": true}
+			if sni != "" {
+				p["sni"] = sni
+			}
 			if len(alpn) > 0 {
 				p["alpn"] = alpn
 			}
@@ -590,7 +621,11 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 					p["obfs-password"] = obfsPassword
 				}
 			}
-			surgeLine := fmt.Sprintf("%s = hysteria2, %s, %d, password=%s, sni=%s, skip-cert-verify=false", name, server, port, password, sni)
+			surgeLine := fmt.Sprintf("%s = hysteria2, %s, %d, password=%s", name, server, port, password)
+			if sni != "" {
+				surgeLine += fmt.Sprintf(", sni=%s", sni)
+			}
+			surgeLine += ", skip-cert-verify=false"
 			if downMbps > 0 {
 				surgeLine += fmt.Sprintf(", download-bandwidth=%d", downMbps)
 			}
@@ -612,14 +647,21 @@ func renderSubscriptions(endpoints []M, presetArgs ...string) (map[string]string
 				}
 				sbOutbound["obfs"] = obfsObj
 			}
-			q := url.Values{"sni": {sni}}
+			q := url.Values{}
+			if sni != "" {
+				q.Set("sni", sni)
+			}
 			if obfsType != "" {
 				q.Set("obfs", obfsType)
 				if obfsPassword != "" {
 					q.Set("obfs-password", obfsPassword)
 				}
 			}
-			uri = fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", url.QueryEscape(password), hostForURI(server), port, q.Encode(), url.PathEscape(name))
+			if rawQ := q.Encode(); rawQ != "" {
+				uri = fmt.Sprintf("hysteria2://%s@%s:%d?%s#%s", url.QueryEscape(password), hostForURI(server), port, rawQ, url.PathEscape(name))
+			} else {
+				uri = fmt.Sprintf("hysteria2://%s@%s:%d#%s", url.QueryEscape(password), hostForURI(server), port, url.PathEscape(name))
+			}
 		case "shadowsocks":
 			if method == "" {
 				method = "2022-blake3-aes-128-gcm"

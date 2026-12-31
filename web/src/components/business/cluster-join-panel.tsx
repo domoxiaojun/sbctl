@@ -9,7 +9,7 @@ import { copyText, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 const regionOptions = [
-  { value: 'zz', label: '自动 / 待定 (ZZ)' },
+  { value: 'zz', label: '自动识别（按 IP / 主机名，未知归 ZZ）' },
   { value: 'hk', label: '中国香港 (HK)' },
   { value: 'jp', label: '日本 (JP)' },
   { value: 'sg', label: '新加坡 (SG)' },
@@ -111,8 +111,10 @@ export function ClusterJoinPanel() {
         <div className="flex flex-wrap items-center gap-2">
           <Switch
             checked={effectiveEnabled}
+            disabled={saveMutation.isPending}
             loading={saveMutation.isPending}
             onChange={checked => {
+              if (saveMutation.isPending) return
               setEnabledDraft(checked)
               saveMutation.mutate({ enabled: checked })
             }}

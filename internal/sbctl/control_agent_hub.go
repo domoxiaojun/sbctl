@@ -76,6 +76,8 @@ type NodeLiveState struct {
 
 type cachedAgentAuth struct {
 	nodeID            string
+	nodeName          string
+	region            string
 	managementAddress string
 	lastSeen          string
 	version           string
@@ -870,30 +872,74 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 	}
 
 	if len(nodeIDs) > 1 {
-		// Nodes report independently. Use the latest sample per node per five-second bucket.
-		totals := map[int64]LivePoint{}
+		// Nodes report independently with slight clock/network jitter (1-10s).
+		// Aggregate onto a uniform 5-second grid using a bounded 10-second carry-forward
+		// per node so a single node arriving 0.3s late never causes false cliff drops
+		// or rate_nodes oscillation, while genuinely offline nodes still drop out cleanly.
+		const bucketSec = int64(5)
+		const maxCarrySec = int64(10)
+		type timedSample struct {
+			ts  int64
+			pt  LivePoint
+		}
+		perNode := make([][]timedSample, 0, len(copied))
+		var minTs, maxTs int64
 		for i := range copied {
 			st := &copied[i]
-			latest := map[int64]LivePoint{}
+			if len(st.history) == 0 {
+				continue
+			}
+			series := make([]timedSample, 0, len(st.history))
 			for _, sample := range st.history {
-				bucket := stamp(sample.Timestamp).Truncate(5 * time.Second).Unix()
-				latest[bucket] = sample
+				sec := stamp(sample.Timestamp).Unix()
+				if sec <= 0 {
+					continue
+				}
+				if minTs == 0 || sec < minTs {
+					minTs = sec
+				}
+				if sec > maxTs {
+					maxTs = sec
+				}
+				series = append(series, timedSample{ts: sec, pt: sample})
 			}
-			for bucket, sample := range latest {
-				pt := totals[bucket]
-				pt.Timestamp = time.Unix(bucket, 0).UTC().Format(time.RFC3339)
-				pt.UploadBps += sample.UploadBps
-				pt.DownloadBps += sample.DownloadBps
-				pt.ActiveConnections += sample.ActiveConnections
-				pt.SampledNodes++
-				pt.RateNodes += sample.RateNodes
-				totals[bucket] = pt
+			if len(series) > 0 {
+				perNode = append(perNode, series)
 			}
 		}
-		for _, pt := range totals {
-			mergedHistory = append(mergedHistory, pt)
+		if maxTs > 0 {
+			endBucket := (maxTs / bucketSec) * bucketSec
+			startBucket := (minTs / bucketSec) * bucketSec
+			windowStart := endBucket - int64(maxLiveHistoryPoints-1)*bucketSec
+			if startBucket < windowStart {
+				startBucket = windowStart
+			}
+			cursors := make([]int, len(perNode))
+			for b := startBucket; b <= endBucket; b += bucketSec {
+				bucketEnd := b + bucketSec - 1
+				var pt LivePoint
+				for idx, series := range perNode {
+					cur := cursors[idx]
+					for cur+1 < len(series) && series[cur+1].ts <= bucketEnd {
+						cur++
+					}
+					cursors[idx] = cur
+					s := series[cur]
+					if s.ts > bucketEnd || b-s.ts > maxCarrySec {
+						continue
+					}
+					pt.UploadBps += s.pt.UploadBps
+					pt.DownloadBps += s.pt.DownloadBps
+					pt.ActiveConnections += s.pt.ActiveConnections
+					pt.SampledNodes++
+					pt.RateNodes += s.pt.RateNodes
+				}
+				if pt.SampledNodes > 0 {
+					pt.Timestamp = time.Unix(b, 0).UTC().Format(time.RFC3339)
+					mergedHistory = append(mergedHistory, pt)
+				}
+			}
 		}
-		sort.Slice(mergedHistory, func(i, j int) bool { return mergedHistory[i].Timestamp < mergedHistory[j].Timestamp })
 		if len(mergedHistory) > maxLiveHistoryPoints {
 			mergedHistory = mergedHistory[len(mergedHistory)-maxLiveHistoryPoints:]
 		}
@@ -932,6 +978,9 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 			"download_bps":   cand.downBps,
 			"started_at":     item.StartedAt,
 			"closed_at":      "",
+		}
+		if uid := strings.TrimSpace(item.User); uid != "" {
+			row["user_id"] = uid
 		}
 		if srcIP := observedSourceIP(item.Source); srcIP != "" {
 			row["source_ip"] = srcIP

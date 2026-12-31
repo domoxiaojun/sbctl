@@ -1,13 +1,17 @@
-import { useRef, useState, type MouseEvent } from 'react'
+import { useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Button } from 'antd'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
+import { Maximize2 } from 'lucide-react'
 import { api } from '@/api/client'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { AtlasView } from '@/components/atlas/atlas-view'
+import { buildLiveGlobeArcs } from '@/components/atlas/globe-arcs'
 import { RegionOverview } from '@/components/atlas/region-overview'
+import { NocWallboard } from '@/components/business/noc-wallboard'
 import { OverviewTasks } from '@/components/business/overview-tasks'
 import { StatusBadge } from '@/components/business/status'
+import { fetchAllNodes } from '@/lib/grants'
 import {
   IconAlerts, IconArrowDown, IconArrowRight, IconArrowUp, IconArrowUpRight,
   IconClock, IconCoins, IconRefresh,
@@ -76,7 +80,26 @@ function ThroughputSparkline({ samples }: { samples: number[] }) {
 export default function Overview() {
   const { m, t } = useI18n()
   const { label: tzLabel } = useTimezone()
-  const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: 5_000 })
+  const [wallboardOpen, setWallboardOpen] = useState(false)
+  const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: wallboardOpen ? false : 5_000 })
+  const liveFeed = useQuery({
+    queryKey: ['overview-live-arcs'],
+    queryFn: ({ signal }) => api.trafficLive(undefined, signal),
+    refetchInterval: wallboardOpen ? false : 10_000,
+    staleTime: 5_000,
+  })
+  const nodesInventory = useQuery({
+    queryKey: ['overview-node-regions'],
+    queryFn: ({ signal }) => fetchAllNodes(signal, { sort: 'name' }),
+    staleTime: 60_000,
+  })
+  const nodeRegions = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const n of nodesInventory.data ?? []) if (n.region) map.set(n.id, n.region)
+    return map
+  }, [nodesInventory.data])
+  const nodeNames = useMemo(() => new Map((nodesInventory.data ?? []).map(n => [n.id, n.name])), [nodesInventory.data])
+  const liveArcs = useMemo(() => buildLiveGlobeArcs(liveFeed.data, nodeRegions, 14), [liveFeed.data, nodeRegions])
   const data = query.data
   const surfaceRef = useRef<HTMLDivElement>(null)
   const [rateTrack, setRateTrack] = useState<{ asOf: string; samples: number[] }>({ asOf: '', samples: [] })
@@ -126,6 +149,7 @@ export default function Overview() {
 
   const refresh = () => {
     void query.refetch()
+    void liveFeed.refetch()
     if (hasPending) void partial.refetch()
     if (hasDegraded) void attentionNodes.refetch()
     if (data) {
@@ -143,7 +167,8 @@ export default function Overview() {
       </div>
       {data && <div className="atlas-snapshot">
         <span>{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time> · {tzLabel}</span>
-        <Button aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
+        <Button size="small" icon={<Maximize2 size={12} />} onClick={() => setWallboardOpen(true)}>态势大屏</Button>
+        <Button className="atlas-refresh-btn" aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
       </div>}
     </div>
     {data && query.error && <StaleErrorBanner error={query.error} onRetry={refresh} />}
@@ -200,7 +225,7 @@ export default function Overview() {
             </div>
           </section>
         </div>
-        <AtlasView regions={data.regions} />
+        <AtlasView regions={data.regions} arcs={liveArcs} paused={wallboardOpen} />
       </div>
 
       <div className="atlas-followup">
@@ -338,6 +363,14 @@ export default function Overview() {
           </Link>
         </li>)}</ol> : <p>暂无操作记录。</p>}
       </section>
+      <NocWallboard
+        open={wallboardOpen}
+        onClose={() => setWallboardOpen(false)}
+        regions={data.regions}
+        nodeRegions={nodeRegions}
+        nodeNames={nodeNames}
+        initialLive={liveFeed.data}
+      />
     </>}
   </div>
 }

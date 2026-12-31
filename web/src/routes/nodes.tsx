@@ -3,7 +3,8 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
 import { IconNodes } from '@/components/ui/icons'
-import { Activity, ArrowLeft, ArrowUpRight, Globe, Layers, LayoutGrid, List, Plus, Radio, RotateCcw, Route, Users } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowUpRight, Globe, Layers, LayoutGrid, List, Plus, Radio, RotateCcw, Route, Sparkles, Users } from 'lucide-react'
+import { formatRegionName, isUnknownRegionCode } from '@/components/atlas/regions'
 import { Button } from '@/components/ui/button'
 import { NodeBatch, NodeSelectAllBox, NodeSelectBox } from '@/components/business/node-batch'
 import { NodeBatchConfigModal } from '@/components/business/node-batch-config-modal'
@@ -114,7 +115,8 @@ function BillingBar({ node }: { node: Node }) {
 }
 
 export function NodesPage() {
-  const { m } = useI18n()
+  const { locale, m } = useI18n()
+  const client = useQueryClient()
   const search = useSearch({ strict: false })
   const navigate = useNavigate()
   const listSearch = useMemo(() => nodeListSearch(search), [search])
@@ -137,8 +139,44 @@ export function NodesPage() {
     })
   }
   const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: 5_000 })
-  const nodes = query.data?.items ?? []
-  const regionOptions = Array.from(new Map(nodes.map(n => [n.region, { value: n.region, label: n.location || n.region }])).values())
+  const overviewQuery = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
+  const nodes = useMemo(() => query.data?.items ?? [], [query.data?.items])
+  const regionOptions = useMemo(() => {
+    const map = new Map<string, { value: string; label: string }>()
+    for (const r of overviewQuery.data?.regions ?? []) {
+      const code = r.id.toLowerCase()
+      if (code) map.set(code, { value: code, label: formatRegionName(r.id, locale, r.name) })
+    }
+    for (const n of nodes) {
+      const code = n.region.toLowerCase()
+      if (code && !map.has(code)) map.set(code, { value: code, label: formatRegionName(n.region, locale, n.location) })
+    }
+    return [...map.values()]
+  }, [overviewQuery.data?.regions, nodes, locale])
+  const unknownRegionCount = useMemo(() => {
+    const fromOverview = (overviewQuery.data?.regions ?? [])
+      .filter(r => isUnknownRegionCode(r.id))
+      .reduce((sum, r) => sum + r.node_count, 0)
+    if (fromOverview > 0) return fromOverview
+    return nodes.filter(n => isUnknownRegionCode(n.region)).length
+  }, [overviewQuery.data?.regions, nodes])
+  const detectRegions = useMutation({
+    mutationFn: () => api.autoDetectNodeRegions(crypto.randomUUID()),
+    onSuccess: async res => {
+      if (res.updated_count > 0) {
+        toast.success(`已自动识别 ${res.updated_count} 台节点的地区${res.remaining_count > 0 ? `（仍有 ${res.remaining_count} 台需手动指定）` : ''}`)
+      } else if (res.remaining_count > 0) {
+        toast.info(`暂未能自动识别剩余 ${res.remaining_count} 台节点，可在「系统 → 离线 IP 归属地库」更新后重试或进入节点详情手动修改`)
+      } else {
+        toast.info('所有节点均已识别地区')
+      }
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+      ])
+    },
+    onError: error => toast.error(error.message),
+  })
   const columns = useMemo<DisplayColumn<Node>[]>(() => [
     { id: 'select', label: m.nodes.colSelect, header: <div className="flex items-center"><NodeSelectAllBox /></div>, render: n => <div className="flex items-center"><NodeSelectBox node={n} /></div> },
     { id: 'name', label: m.nodes.colNode, defaultSortDir: 'asc', sortValue: n => n.name, render: n => <NodeLink node={n} search={listSearch} /> },
@@ -182,6 +220,20 @@ export function NodesPage() {
       <ExternalOutboundsView nodes={nodes} />
     ) : <>
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
+    {unknownRegionCount > 0 && (
+      <Alert
+        type="info"
+        showIcon
+        className="!mb-4"
+        title={`有 ${unknownRegionCount} 台节点尚未识别地区（暂未在 3D 地球标注）`}
+        description="点击右侧按钮可按服务器公网 IP 归属地与节点名称一键自动补全地区。"
+        action={
+          <AntButton size="small" type="primary" icon={<Sparkles size={13} />} loading={detectRegions.isPending} onClick={() => detectRegions.mutate()}>
+            自动识别地区
+          </AntButton>
+        }
+      />
+    )}
     <section className="panel node-directory overflow-hidden" aria-label={m.nodes.viewDirectory}>
       <FilterBar placeholder={m.nodes.searchPlaceholder} filters={filters} onChange={update} statuses={[['online', m.status.online], ['degraded', m.status.degraded], ['offline', m.overview.offline]]} regions={regionOptions.length ? regionOptions : true} sort={true} />
       <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>

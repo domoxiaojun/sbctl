@@ -2441,6 +2441,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/nodes/auto-regions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Auto-detect and Backfill Regions for Unknown-Region Nodes */
+        post: operations["post__nodes__auto_regions"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3299,7 +3316,7 @@ export interface components {
         /** @description 可选的高精度离线 IP 归属地与 ASN/运营商估计（本地内存查询，绝不外发连接 IP）。 */
         IPGeolocation: {
             /** @enum {string} */
-            source: "ipip" | "maxmind" | "dbip" | "ipinfo";
+            source: "ipip" | "maxmind" | "dbip" | "ipinfo" | "geocn" | "ip2region";
             country_code: string;
             country: string;
             subdivision?: string;
@@ -3352,6 +3369,7 @@ export interface components {
             upload_bps?: number;
             download_bps?: number;
             source_ip?: string;
+            user_id?: string;
         };
         TrafficConnectionReport: {
             ip_geolocation?: components["schemas"]["IPGeolocationStatus"];
@@ -3402,6 +3420,31 @@ export interface components {
                 download_bytes: string;
             };
             audit_insights?: components["schemas"]["TrafficAuditInsights"];
+            flow_links?: components["schemas"]["TrafficFlowLink"][];
+            activity_heatmap?: components["schemas"]["TrafficHeatmapCell"][];
+            node_hourly?: components["schemas"]["TrafficNodeHourlyCell"][];
+        };
+        TrafficHeatmapCell: {
+            /** Format: date */
+            day: string;
+            hour: number;
+            bytes: string;
+            connections: number;
+        };
+        TrafficNodeHourlyCell: {
+            node_id: string;
+            /** Format: date-time */
+            hour_iso: string;
+            bytes: string;
+            connections: number;
+        };
+        TrafficFlowLink: {
+            /** @enum {string} */
+            stage: "source_node" | "node_outbound" | "outbound_target";
+            source: string;
+            target: string;
+            bytes: string;
+            connections: number;
         };
         TrafficConnectionSummary: {
             name: string;
@@ -5323,6 +5366,11 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        AutoDetectRegionsResult: {
+            updated_count: number;
+            remaining_count: number;
+            updated_ids: string[];
+        };
     };
     responses: {
         /** @description Bad Request */
@@ -6873,6 +6921,10 @@ export interface operations {
                 rule?: string;
                 from?: string;
                 to?: string;
+                /** @description 精确时间切片起点（RFC3339，优先于 from/to） */
+                from_ts?: string;
+                /** @description 精确时间切片终点（RFC3339，不含，优先于 from/to） */
+                to_ts?: string;
                 page?: number;
                 page_size?: number;
                 protocol?: string;
@@ -9029,6 +9081,10 @@ export interface operations {
                 rule?: string;
                 from?: string;
                 to?: string;
+                /** @description 精确时间切片起点（RFC3339，优先于 from/to） */
+                from_ts?: string;
+                /** @description 精确时间切片终点（RFC3339，不含，优先于 from/to） */
+                to_ts?: string;
                 protocol?: string;
                 destination_ip?: string;
                 destination_port?: number;
@@ -10541,6 +10597,30 @@ export interface operations {
                 };
                 content?: never;
             };
+        };
+    };
+    post__nodes__auto_regions: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AutoDetectRegionsResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
         };
     };
 }

@@ -1,14 +1,15 @@
+import type { MouseEvent } from 'react'
 import { Tag } from 'antd'
+import { ChevronRight } from 'lucide-react'
 import type { Schema } from '@/api/types'
 import { exactBytes, formatBytes, formatTime } from '@/lib/format'
 import type { TrafficFilters } from '@/lib/traffic'
 import { formatDuration } from '@/lib/connection-analysis'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
-import type { ConnColumnDef } from '@/lib/connection-columns'
+import { identifyService, serviceToneClass } from '@/lib/service-intel'
+import type { ConnColumnDef, ConnColumnId } from '@/lib/connection-columns'
 import { IPGeoBadge } from './ip-geo-badge'
 import { QuickBlockTrigger } from './traffic-quick-block'
-
-const domainSources: Record<string, string> = { requested: '请求域名', routed: '路由域名', metadata: '连接元数据' }
 
 export function GeoHint({ label, geo, compact = false }: { label: string; geo: Schema['IPGeolocation']; compact?: boolean }) {
   const location = formatGeoLocation(geo)
@@ -26,9 +27,12 @@ export function GeoHint({ label, geo, compact = false }: { label: string; geo: S
 function DrillButton({ label, value, mono = false, onClick }: { label: string; value: string; mono?: boolean; onClick: () => void }) {
   return <button
     type="button"
-    onClick={onClick}
+    onClick={e => {
+      e.stopPropagation()
+      onClick()
+    }}
     title={`点击按${label}「${value}」筛选`}
-    className={`max-w-full text-left hover:text-primary hover:underline focus-visible:outline-ring ${mono ? 'break-all font-mono text-xs' : 'break-words'}`}
+    className={`max-w-full truncate text-left hover:text-primary hover:underline focus-visible:outline-ring ${mono ? 'font-mono text-xs' : ''}`}
   >
     {value}
   </button>
@@ -38,40 +42,62 @@ export function ConnectionRow({
   row,
   nodeNames,
   columns,
+  visibleSet,
+  selected = false,
   onFilter,
+  onSelect,
 }: {
   row: Schema['TrafficConnection']
   nodeNames: Map<string, string>
   columns: ConnColumnDef[]
+  visibleSet: ReadonlySet<ConnColumnId>
+  selected?: boolean
   onFilter: (patch: TrafficFilters) => void
+  onSelect: (row: Schema['TrafficConnection']) => void
 }) {
   const duration = formatDuration(row.started_at, row.closed_at)
   const nodeName = nodeNames.get(row.node_id) ?? row.node_id
   const srcIp = row.source_ip || normalizeIpLiteral(row.source)
   const dstIp = row.destination_ip || normalizeIpLiteral(row.destination)
   const svc = portServiceInfo(row.destination_port)
-  const targetMeta = [
-    row.domain_source ? (domainSources[row.domain_source] ?? row.domain_source) : '',
-    row.destination_ip ? `IP ${row.destination_ip}` : '',
-    row.destination_port ? `:${row.destination_port}` : '',
-  ].filter(Boolean).join(' · ')
+  const appMatch = identifyService({ domain: row.domain, ip: dstIp, geo: row.destination_geo })
   const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
   const isL4Forward = (row.inbound_type || '').toLowerCase() === 'direct'
   const rowTotalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
+
+  const showInlineDuration = !visibleSet.has('duration')
+  const showInlineDstGeo = !visibleSet.has('destination_geo')
+  const showInlineSrcGeo = !visibleSet.has('source_geo')
+  const showInlineInbound = !visibleSet.has('inbound')
+  const showInlineProtocol = !visibleSet.has('protocol')
+  const showInlineRule = !visibleSet.has('rule')
+
+  const dstGeoShort = row.destination_geo ? formatGeoLocation(row.destination_geo) : ''
+  const srcGeoShort = row.source_geo ? formatGeoLocation(row.source_geo) : ''
+
+  const handleRowClick = (e: MouseEvent<HTMLTableRowElement>) => {
+    const sel = typeof window !== 'undefined' ? window.getSelection()?.toString() : ''
+    if (sel) return
+    if ((e.target as HTMLElement).closest('button, a, input, [role="dialog"]')) return
+    onSelect(row)
+  }
 
   const renderCell = (col: ConnColumnDef) => {
     switch (col.id) {
       case 'started_at':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 tabular-nums">
-            {formatTime(row.started_at, true)}
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+            <div className="text-xs font-medium text-foreground">{formatTime(row.started_at, true)}</div>
+            {showInlineDuration && duration && (
+              <div className="mt-0.5 text-[11px] text-muted-foreground">{duration}</div>
+            )}
           </td>
         )
       case 'duration':
         return (
           <td
             key={col.id}
-            className="whitespace-nowrap px-2 py-2.5 text-muted-foreground tabular-nums"
+            className="whitespace-nowrap px-3 py-2.5 text-xs text-muted-foreground tabular-nums"
             title={row.closed_at ? `结束于 ${formatTime(row.closed_at, true)}` : '结束时间未记录'}
           >
             {duration || '—'}
@@ -79,49 +105,64 @@ export function ConnectionRow({
         )
       case 'closed_at':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-muted-foreground tabular-nums">
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 text-xs text-muted-foreground tabular-nums">
             {row.closed_at ? formatTime(row.closed_at, true) : '—'}
           </td>
         )
-      case 'target':
+      case 'target': {
+        const subParts = [
+          row.destination_ip && row.domain ? row.destination_ip : '',
+          row.destination_port ? `:${row.destination_port}` : '',
+          showInlineDstGeo && dstGeoShort ? dstGeoShort : '',
+        ].filter(Boolean)
         return (
-          <td key={col.id} className="min-w-40 max-w-64 break-words px-2 py-2.5">
-            <div className="flex flex-wrap items-center gap-1.5 font-medium">
-              {row.domain ? (
-                <DrillButton label="域名" value={row.domain} onClick={() => onFilter({ conn_domain: row.domain })} />
-              ) : row.destination_ip ? (
-                <DrillButton label="目标 IP" value={row.destination_ip} mono onClick={() => onFilter({ conn_ip: row.destination_ip })} />
-              ) : (
-                <span className="text-muted-foreground">未记录目标</span>
+          <td key={col.id} className="min-w-44 max-w-[19rem] px-3 py-2.5">
+            <div className="flex items-center gap-1.5 font-medium">
+              <span className="min-w-0 flex-1 truncate">
+                {row.domain ? (
+                  <DrillButton label="域名" value={row.domain} onClick={() => onFilter({ conn_domain: row.domain })} />
+                ) : row.destination_ip ? (
+                  <DrillButton label="目标 IP" value={row.destination_ip} mono onClick={() => onFilter({ conn_ip: row.destination_ip })} />
+                ) : (
+                  <span className="text-muted-foreground">未记录目标</span>
+                )}
+              </span>
+              {appMatch && (
+                <span
+                  title={`${appMatch.name} · ${appMatch.categoryLabel}`}
+                  className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0 text-[10px] font-medium leading-4 ${serviceToneClass(appMatch.tone)}`}
+                >
+                  {appMatch.name}
+                </span>
               )}
               {isL4Forward && (
                 <Tag
                   color="orange"
                   title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
-                  className="!m-0 text-[10px] leading-4"
+                  className="!m-0 shrink-0 text-[10px] leading-4"
                 >
-                  L4 转发
+                  L4
                 </Tag>
               )}
-              {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
-              {!blocked && <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />}
+              {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+              {svc?.sensitive && appMatch && <Tag color="error" className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+              {!blocked && (
+                <span
+                  className="shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100"
+                  onClick={e => e.stopPropagation()}
+                >
+                  <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />
+                </span>
+              )}
             </div>
-            {targetMeta && <small className="block break-all text-muted-foreground">{targetMeta}</small>}
-            <details className="mt-0.5">
-              <summary className="cursor-pointer py-0.5 text-[11px] text-primary">连接详情</summary>
-              <p className="mt-0.5 space-y-0.5 break-all text-xs text-muted-foreground">
-                原始请求 {row.requested_destination || '未记录'}<br />
-                路由目标 {row.destination || '未记录'}<br />
-                目标 IP {row.destination_ip || '未记录'}{row.destination_geo ? `（${formatGeoLocation(row.destination_geo)}${formatGeoSource(row.destination_geo) ? ` · ${formatGeoSource(row.destination_geo)}` : ''}）` : ''}<br />
-                来源 IP {row.source_ip || '未记录'}{row.source_geo ? `（${formatGeoLocation(row.source_geo)}${formatGeoSource(row.source_geo) ? ` · ${formatGeoSource(row.source_geo)}` : ''}）` : ''}<br />
-                原始来源 {row.source || '未记录'}<br />
-                路由规则 {row.rule || '未记录'}
-                {row.chain.length > 1 && <><br />代理链 {row.chain.join(' → ')}</>}
-                {isL4Forward && <><br /><span className="text-warning">L4 转发说明：direct 端口转发仅可见下一跳/落地服务器。</span></>}
-              </p>
-            </details>
+            {subParts.length > 0 && (
+              <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums" title={subParts.join(' · ')}>
+                {subParts.join(' · ')}
+              </div>
+            )}
           </td>
         )
+      }
       case 'destination_ip':
         return (
           <td key={col.id} className="whitespace-nowrap px-3 py-2.5">
@@ -149,7 +190,7 @@ export function ConnectionRow({
         )
       case 'destination_geo':
         return (
-          <td key={col.id} className="min-w-28 max-w-44 px-2 py-2.5">
+          <td key={col.id} className="min-w-28 max-w-44 px-3 py-2.5">
             {row.destination_geo ? (
               <GeoHint label="目标 IP" geo={row.destination_geo} compact />
             ) : dstIp ? (
@@ -161,25 +202,32 @@ export function ConnectionRow({
         )
       case 'requested_destination':
         return (
-          <td key={col.id} className="max-w-48 truncate px-2 py-2.5 font-mono text-xs text-muted-foreground" title={row.requested_destination || undefined}>
+          <td key={col.id} className="max-w-48 truncate px-3 py-2.5 font-mono text-xs text-muted-foreground" title={row.requested_destination || undefined}>
             {row.requested_destination || '—'}
           </td>
         )
       case 'source_ip':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
-            {row.source_ip ? (
-              <DrillButton label="来源 IP" value={row.source_ip} mono onClick={() => onFilter({ conn_source_ip: row.source_ip })} />
-            ) : srcIp ? (
-              <span className="font-mono text-xs text-muted-foreground">{srcIp}</span>
-            ) : (
-              <span className="text-muted-foreground">—</span>
+          <td key={col.id} className="max-w-48 px-3 py-2.5">
+            <div className="truncate">
+              {row.source_ip ? (
+                <DrillButton label="来源 IP" value={row.source_ip} mono onClick={() => onFilter({ conn_source_ip: row.source_ip })} />
+              ) : srcIp ? (
+                <span className="font-mono text-xs text-muted-foreground">{srcIp}</span>
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
+            </div>
+            {showInlineSrcGeo && srcGeoShort && (
+              <div className="mt-0.5 truncate text-[11px] text-muted-foreground" title={srcGeoShort}>
+                {srcGeoShort}
+              </div>
             )}
           </td>
         )
       case 'source_geo':
         return (
-          <td key={col.id} className="min-w-28 max-w-44 px-2 py-2.5">
+          <td key={col.id} className="min-w-28 max-w-44 px-3 py-2.5">
             {row.source_geo ? (
               <GeoHint label="来源 IP" geo={row.source_geo} compact />
             ) : srcIp ? (
@@ -191,19 +239,31 @@ export function ConnectionRow({
         )
       case 'source':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 font-mono text-xs text-muted-foreground">
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 font-mono text-xs text-muted-foreground">
             {row.source || '—'}
           </td>
         )
-      case 'node':
+      case 'node': {
+        const subMeta = [
+          showInlineInbound && row.inbound ? row.inbound : '',
+          showInlineProtocol && row.inbound_type ? row.inbound_type.toUpperCase() : '',
+        ].filter(Boolean).join(' · ')
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
-            <DrillButton label="节点" value={nodeName} onClick={() => onFilter({ node: row.node_id })} />
+          <td key={col.id} className="max-w-40 px-3 py-2.5">
+            <div className="truncate text-xs font-medium">
+              <DrillButton label="节点" value={nodeName} onClick={() => onFilter({ node: row.node_id })} />
+            </div>
+            {subMeta && (
+              <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={subMeta}>
+                {subMeta}
+              </div>
+            )}
           </td>
         )
+      }
       case 'inbound':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 font-medium">
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 text-xs font-medium">
             {row.inbound ? (
               <DrillButton label="入站标签" value={row.inbound} onClick={() => onFilter({ conn_inbound: row.inbound })} />
             ) : (
@@ -213,11 +273,14 @@ export function ConnectionRow({
         )
       case 'protocol':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5">
             {row.inbound_type ? (
               <button
                 type="button"
-                onClick={() => onFilter({ protocol: row.inbound_type })}
+                onClick={e => {
+                  e.stopPropagation()
+                  onFilter({ protocol: row.inbound_type })
+                }}
                 className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] uppercase hover:border-primary/40 hover:text-primary"
               >
                 {row.inbound_type}
@@ -229,11 +292,14 @@ export function ConnectionRow({
         )
       case 'network':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5">
             {row.network ? (
               <button
                 type="button"
-                onClick={() => onFilter({ conn_network: row.network === 'udp' ? 'udp' : 'tcp' })}
+                onClick={e => {
+                  e.stopPropagation()
+                  onFilter({ conn_network: row.network === 'udp' ? 'udp' : 'tcp' })
+                }}
                 className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] uppercase hover:border-primary/40 hover:text-primary"
               >
                 {row.network}
@@ -245,29 +311,31 @@ export function ConnectionRow({
         )
       case 'outbound':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5">
-            <div className="inline-flex items-center gap-1.5">
+          <td key={col.id} className="max-w-36 px-3 py-2.5">
+            <div className="flex items-center gap-1.5 text-xs">
               {row.outbound ? (
-                <strong><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
+                <strong className="min-w-0 truncate"><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
               ) : (
                 <span className="text-muted-foreground">—</span>
               )}
-              {blocked && <Tag color="error" className="!m-0 text-[10px]">已拦截</Tag>}
+              {blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px]">拦截</Tag>}
             </div>
-            {row.outbound_type && row.outbound_type !== row.outbound && (
-              <small className="block text-[11px] text-muted-foreground">{row.outbound_type}</small>
+            {showInlineRule && row.rule && (
+              <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={row.rule}>
+                {row.rule}
+              </div>
             )}
           </td>
         )
       case 'chain':
         return (
-          <td key={col.id} className="max-w-44 truncate px-2 py-2.5 text-xs text-muted-foreground" title={row.chain.join(' → ') || undefined}>
+          <td key={col.id} className="max-w-44 truncate px-3 py-2.5 text-xs text-muted-foreground" title={row.chain.join(' → ') || undefined}>
             {row.chain.length > 0 ? row.chain.join(' → ') : (row.outbound || '—')}
           </td>
         )
       case 'rule':
         return (
-          <td key={col.id} className="max-w-36 truncate px-2 py-2.5 text-xs text-muted-foreground" title={row.rule || undefined}>
+          <td key={col.id} className="max-w-36 truncate px-3 py-2.5 text-xs text-muted-foreground" title={row.rule || undefined}>
             {row.rule ? (
               <DrillButton label="命中规则" value={row.rule} onClick={() => onFilter({ conn_rule: row.rule })} />
             ) : (
@@ -277,30 +345,53 @@ export function ConnectionRow({
         )
       case 'upload':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" title={exactBytes(row.upload_bytes)}>
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 text-right text-xs text-muted-foreground tabular-nums" title={exactBytes(row.upload_bytes)}>
             {formatBytes(row.upload_bytes)}
           </td>
         )
       case 'download':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-right tabular-nums" title={exactBytes(row.download_bytes)}>
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 text-right text-xs tabular-nums" title={exactBytes(row.download_bytes)}>
             {formatBytes(row.download_bytes)}
           </td>
         )
       case 'total':
         return (
-          <td key={col.id} className="whitespace-nowrap px-2 py-2.5 text-right font-semibold tabular-nums" title={exactBytes(rowTotalBytes)}>
+          <td key={col.id} className="whitespace-nowrap px-3 py-2.5 text-right text-xs font-semibold tabular-nums text-foreground" title={exactBytes(rowTotalBytes)}>
             {formatBytes(rowTotalBytes)}
           </td>
         )
       case 'connection_id':
         return (
-          <td key={col.id} className="max-w-28 truncate px-2 py-2.5 font-mono text-[11px] text-muted-foreground" title={row.connection_id}>
+          <td key={col.id} className="max-w-28 truncate px-3 py-2.5 font-mono text-[11px] text-muted-foreground" title={row.connection_id}>
             {row.connection_id}
           </td>
         )
     }
   }
 
-  return <tr className="border-b align-top hover:bg-muted/25 last:border-0">{columns.map(renderCell)}</tr>
+  return (
+    <tr
+      onClick={handleRowClick}
+      className={`group/row cursor-pointer border-b align-middle transition-colors last:border-0 ${
+        selected ? 'bg-primary/[0.08]' : 'hover:bg-primary/[0.04]'
+      }`}
+    >
+      {columns.map(renderCell)}
+      <td className="w-10 whitespace-nowrap px-2 py-2.5 text-right">
+        <button
+          type="button"
+          aria-label="连接详情"
+          title="查看连接卡片详情"
+          onClick={e => {
+            e.stopPropagation()
+            onSelect(row)
+          }}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
+        >
+          <ChevronRight size={15} />
+        </button>
+      </td>
+    </tr>
+  )
 }

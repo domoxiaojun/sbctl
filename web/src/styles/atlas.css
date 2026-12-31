@@ -50,7 +50,7 @@
 
   .atlas-snapshot { gap: 8px; color: var(--atlas-muted); font-size: 12px; }
   .atlas-snapshot time { color: var(--atlas-ink); font-weight: 560; font-variant-numeric: tabular-nums; }
-  .atlas-snapshot .ant-btn { width: 32px; min-width: 32px; height: 32px; margin-right: -8px; }
+  .atlas-snapshot .atlas-refresh-btn { width: 32px; min-width: 32px; height: 32px; margin-right: -8px; }
 
   /* Liquid Glass Holographic Telemetry Cockpit with interactive interior + border Spotlight */
   .atlas-surface {

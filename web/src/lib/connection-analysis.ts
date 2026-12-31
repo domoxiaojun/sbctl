@@ -30,8 +30,11 @@ export type Metric = keyof typeof metrics
 export type FilterDimension = keyof typeof filterDimensions
 export type PortGroup = 'web' | 'dns' | 'ssh_rdp' | 'mail' | 'sensitive' | 'high_ports'
 export type TrafficDirection = 'upload_heavy' | 'download_heavy'
+export type LiveRankDimension = 'source_ips' | 'nodes' | 'domains' | 'destination_ips'
 export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDimension]['key'], string>> & {
   conn_q?: string
+  conn_from_ts?: string
+  conn_to_ts?: string
   conn_min_bytes?: number
   conn_min_duration?: number
   conn_direction?: TrafficDirection
@@ -45,7 +48,7 @@ export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDime
   conn_page?: number
   minute_range?: 60 | 360 | 1440
   minute_to?: string
-  live_dimension?: 'domains' | 'destination_ips'
+  live_dimension?: LiveRankDimension
 }
 
 export function searchText(value: unknown, maxLen: number): string | undefined {
@@ -63,6 +66,8 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   }
   const connQ = searchText(raw.conn_q, 256)
   if (connQ) search.conn_q = connQ
+  if (typeof raw.conn_from_ts === 'string' && Number.isFinite(Date.parse(raw.conn_from_ts))) search.conn_from_ts = raw.conn_from_ts
+  if (typeof raw.conn_to_ts === 'string' && Number.isFinite(Date.parse(raw.conn_to_ts))) search.conn_to_ts = raw.conn_to_ts
   const minBytes = Number(raw.conn_min_bytes)
   if (Number.isSafeInteger(minBytes) && minBytes > 0) search.conn_min_bytes = minBytes
   const minDur = Number(raw.conn_min_duration)
@@ -80,7 +85,9 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   const range = Number(raw.minute_range)
   if (range === 60 || range === 360 || range === 1440) search.minute_range = range
   if (typeof raw.minute_to === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(raw.minute_to) && Number.isFinite(Date.parse(raw.minute_to))) search.minute_to = raw.minute_to
-  if (raw.live_dimension === 'destination_ips') search.live_dimension = raw.live_dimension
+  if (raw.live_dimension === 'destination_ips' || raw.live_dimension === 'source_ips' || raw.live_dimension === 'nodes' || raw.live_dimension === 'domains') {
+    search.live_dimension = raw.live_dimension
+  }
   return search
 }
 

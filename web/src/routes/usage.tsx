@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Button as AntButton, Dropdown, Segmented, Tag } from 'antd'
-import { MoreHorizontal, Trash2, User } from 'lucide-react'
+import { Button as AntButton, Dropdown, Segmented } from 'antd'
+import { MoreHorizontal, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import { fetchAllNodes } from '@/lib/grants'
 import { TrafficConnections } from '@/components/business/traffic-connections'
@@ -31,7 +31,7 @@ type PrimaryTab = 'ledger' | 'realtime' | 'connections'
 
 async function trafficNodes(signal: AbortSignal) {
   const nodes = await fetchAllNodes(signal, { sort: 'name' })
-  return nodes.map(({ id, name }) => ({ id, name }))
+  return nodes.map(({ id, name, region }) => ({ id, name, region }))
 }
 
 async function trafficUsers(signal: AbortSignal) {
@@ -115,9 +115,6 @@ export default function UsagePage() {
 
   const selectedNodeIds = parseSelectedNodes(search.node)
   const defaultPurgeNode = selectedNodeIds.length === 1 ? selectedNodeIds[0] : undefined
-  const activeUserName = search.user_id
-    ? (userInventory.data?.find(u => u.id === search.user_id)?.display_name || search.user_id)
-    : undefined
 
   return (
     <div className="min-w-0">
@@ -139,7 +136,7 @@ export default function UsagePage() {
             userId={search.user_id}
             onChange={user_id => {
               if (user_id !== search.user_id) {
-                update({ user_id, traffic_view: isRealtime && user_id ? 'ledger' : view })
+                update({ user_id, conn_from_ts: undefined, conn_to_ts: undefined })
               }
             }}
           />
@@ -180,7 +177,7 @@ export default function UsagePage() {
             mode={view === 'ledger' && search.user_id ? 'managed-users' : view}
             from={search.from}
             to={search.to}
-            onChange={dates => update({ from: dates.from || undefined, to: dates.to || undefined })}
+            onChange={dates => update({ from: dates.from || undefined, to: dates.to || undefined, conn_from_ts: undefined, conn_to_ts: undefined })}
           />
         ) : (
           <div className="flex flex-wrap items-center gap-2.5">
@@ -224,28 +221,36 @@ export default function UsagePage() {
       >
         {error && <p className="notice notice-warning" role="alert">{error}</p>}
 
-        {search.user_id && view === 'connections' && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-2 text-xs">
-            <div className="flex items-center gap-2">
-              <User size={14} className="text-primary" />
-              <span>当前正在按单用户审计历史连接：</span>
-              <Tag color="blue" closable onClose={() => update({ user_id: undefined })} className="!m-0">
-                {activeUserName}
-              </Tag>
-            </div>
-            <button
-              type="button"
-              onClick={() => update({ traffic_view: 'ledger' })}
-              className="font-medium text-primary hover:underline"
-            >
-              返回单用户统计总览
-            </button>
-          </div>
+        {view === 'live' && (
+          <TrafficLivePanel
+            key={search.node ?? ''}
+            node={search.node}
+            userId={search.user_id}
+            nodes={inventory.data ?? []}
+            users={userInventory.data ?? []}
+            search={search}
+            update={update}
+            onDrill={drill}
+          />
         )}
-
-        {view === 'live' && <TrafficLivePanel key={search.node ?? ''} node={search.node} search={search} update={update} onDrill={drill} />}
-        {view === 'minutes' && <TrafficMinutes node={search.node} search={search} update={update} />}
-        {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} />}
+        {view === 'minutes' && (
+          <>
+            {search.user_id && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
+                <span>分钟级回看为节点维度吞吐留存，不支持按单个用户拆分；如需查看该用户明细，可切换「连接审计」。</span>
+                <button
+                  type="button"
+                  className="font-medium text-primary hover:underline"
+                  onClick={() => update({ traffic_view: 'connections' })}
+                >
+                  前往连接审计
+                </button>
+              </div>
+            )}
+            <TrafficMinutes node={search.node} search={search} update={update} />
+          </>
+        )}
+        {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} users={userInventory.data ?? []} />}
         {view === 'managed-users' && !error && (
           <ManagedUserTraffic
             node={search.node}

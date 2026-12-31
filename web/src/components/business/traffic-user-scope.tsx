@@ -409,11 +409,27 @@ export function TrafficUserScopeView({
                       if (!active || !payload?.length) return null
                       const p = payload[0].payload as Schema['UserTrafficPoint']
                       return (
-                        <div className="chart-tooltip">
-                          <strong>{p.bucket.replace('T', ' ')}</strong>
-                          <p>上传 {formatBytes(p.upload_bytes)}</p>
-                          <p>下载 {formatBytes(p.download_bytes)}</p>
-                          <p>合计 {formatBytes(p.total_bytes)}</p>
+                        <div className="min-w-44 rounded-xl border border-border/80 bg-card/94 px-3 py-2.5 text-xs shadow-lg backdrop-blur-xl">
+                          <div className="mb-1.5 border-b border-border/60 pb-1 font-mono font-semibold text-foreground tabular-nums">
+                            {p.bucket.replace('T', ' ')}
+                          </div>
+                          <div className="space-y-1 tabular-nums">
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />下载
+                              </span>
+                              <strong className="text-foreground">{formatBytes(p.download_bytes)}</strong>
+                            </div>
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="inline-flex items-center gap-1.5 text-muted-foreground">
+                                <span className="h-2 w-2 rounded-full bg-[var(--chart-2)]" />上传
+                              </span>
+                              <strong className="text-foreground">{formatBytes(p.upload_bytes)}</strong>
+                            </div>
+                            <div className="mt-1 border-t border-border/50 pt-1 text-[11px] text-muted-foreground">
+                              合计 {formatBytes(p.total_bytes)}
+                            </div>
+                          </div>
                         </div>
                       )
                     }}

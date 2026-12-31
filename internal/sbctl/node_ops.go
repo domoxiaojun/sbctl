@@ -462,7 +462,9 @@ func (c *Control) probeNodeTLS(id string) M {
 		}
 		sni := ep.SNI
 		if sni == "" {
-			sni = dialHost
+			if _, err := netip.ParseAddr(dialHost); err != nil {
+				sni = dialHost
+			}
 		}
 		tasks = append(tasks, probeTask{
 			ep:       ep,
@@ -554,13 +556,20 @@ func (c *Control) probeNodeTLS(id string) M {
 			for _, ic := range certs[1:] {
 				intermediates.AddCert(ic)
 			}
+			verifyHost := t.sni
+			if verifyHost == "" {
+				verifyHost = t.dialHost
+			}
 			days := int(math.Floor(leaf.NotAfter.Sub(nowTime).Hours() / 24))
 			_, verifyErr := leaf.Verify(x509.VerifyOptions{
-				DNSName:       t.sni,
+				DNSName:       verifyHost,
 				Intermediates: intermediates,
 				CurrentTime:   nowTime,
 			})
-			hostErr := leaf.VerifyHostname(t.sni)
+			var hostErr error
+			if verifyHost != "" {
+				hostErr = leaf.VerifyHostname(verifyHost)
+			}
 
 			entry["not_after"] = leaf.NotAfter.UTC().Format(time.RFC3339)
 			entry["days_remaining"] = days
@@ -812,7 +821,9 @@ func (c *Control) probeEndpoints(id string) M {
 		}
 		sni := ep.SNI
 		if sni == "" {
-			sni = dialHost
+			if _, err := netip.ParseAddr(dialHost); err != nil {
+				sni = dialHost
+			}
 		}
 		isUDP := ep.Protocol == "tuic" || ep.Protocol == "hysteria2" || ep.Protocol == "hysteria"
 		if dialHost == "" || ep.Port < 1 || ep.Port > 65535 {
