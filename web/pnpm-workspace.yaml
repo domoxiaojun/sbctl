@@ -1,14 +1,16 @@
 minimumReleaseAgeExclude:
   - '@playwright/test@1.66.1'
-  - lucide-react@1.73.0
+  - lucide-react@1.97.0
   - playwright-core@1.66.1
   - playwright@1.66.1
-  - '@isaacs/nonrecursive-glob-match@1.1.8'
-  - minimatch@11.0.18
+  - '@isaacs/nonrecursive-glob-match@1.1.14'
+  - minimatch@11.0.31
+  - js-yaml@4.3.3
 
 overrides:
   cross-spawn@7.0.6: 7.1.1
-  minimatch@10.2.6: 11.0.18
+  'minimatch@>=10.0.0 <11.0.31': 11.0.31
+  'js-yaml@>=4.0.0 <4.3.3': 4.3.3
 
 patchedDependencies:
   deepmerge@4.3.1: patches/deepmerge@4.3.1.patch

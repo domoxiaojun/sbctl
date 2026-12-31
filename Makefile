@@ -1,4 +1,4 @@
-PNPM_VERSION := 12.29.0
+PNPM_VERSION := 12.31.0
 PNPM ?= $(shell if command -v pnpm >/dev/null 2>&1 && [ "$$(pnpm --version 2>/dev/null)" = "$(PNPM_VERSION)" ]; then echo pnpm; else echo "npm exec --yes --package=pnpm@$(PNPM_VERSION) -- pnpm"; fi)
 
 .PHONY: help test check build-linux version-check bump script-check web-check check-all

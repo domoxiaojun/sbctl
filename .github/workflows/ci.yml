@@ -38,7 +38,7 @@ jobs:
           bash scripts/release-gate-test.sh
       - name: Security audit (Go & npm) and workflow lint
         run: |
-          npm install --global pnpm@12.29.0
+          npm install --global pnpm@12.31.0
           pnpm --dir web audit --audit-level=high
           GOFLAGS="" go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           "$(go env GOPATH)/bin/govulncheck" ./...
@@ -79,7 +79,7 @@ jobs:
           node-version-file: .node-version
       - name: Install frozen frontend dependencies
         run: |
-          npm install --global pnpm@12.29.0
+          npm install --global pnpm@12.31.0
           pnpm --dir web install --frozen-lockfile
       - name: Verify frontend (contract, unit tests, lint, typecheck, production build)
         run: |
@@ -111,7 +111,7 @@ jobs:
           path: web/dist
       - name: Install frozen frontend dependencies
         run: |
-          npm install --global pnpm@12.29.0
+          npm install --global pnpm@12.31.0
           pnpm --dir web install --frozen-lockfile
       - name: Verify browser lifecycle
         working-directory: web
