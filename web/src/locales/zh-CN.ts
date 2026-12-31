@@ -3,8 +3,6 @@ export const zhCN = {
     title: '运维控制台',
     footer: '运维控制台',
     backHome: '返回总览',
-    demo: '演示',
-    demoTip: '演示环境，数据不连接真实服务器',
     search: '搜索',
     searchTitle: '快捷搜索 (⌘K / Ctrl+K)',
     logout: '退出登录',
@@ -45,7 +43,6 @@ export const zhCN = {
     totpHint: '设备遗失时可输入启用两步验证时保存的恢复码，或在主控执行 sbctl reset-totp。',
     submit: '登录',
     submitting: '正在登录…',
-    demoNote: '演示环境：任意填写即可登录，请勿输入真实密码。',
     expired: '登录状态已过期，请重新登录。',
   },
   common: {

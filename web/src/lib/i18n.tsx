@@ -1,9 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { zhCN } from '@/locales/zh-CN'
-import { zhTW } from '@/locales/zh-TW'
-import { enUS } from '@/locales/en-US'
-import { translateRuntimeText } from '@/locales/runtime-i18n'
 
 export type Locale = 'zh-CN' | 'zh-TW' | 'en-US'
 
@@ -15,11 +12,30 @@ export const LOCALE_OPTIONS: ReadonlyArray<{ value: Locale; label: string; short
 
 const STORAGE_KEY = 'sbctl-locale'
 
-const bundles = {
+type Bundle = typeof zhCN
+type RuntimeTranslator = (zhText: string, locale: Locale) => string
+
+const loadedBundles: Partial<Record<Locale, Bundle>> = {
   'zh-CN': zhCN,
-  'zh-TW': zhTW,
-  'en-US': enUS,
-} as const
+}
+let loadedRuntimeTranslator: RuntimeTranslator | null = null
+
+async function loadLocaleAssets(locale: Locale): Promise<{ bundle: Bundle; translate: RuntimeTranslator | null }> {
+  if (locale === 'zh-CN') return { bundle: zhCN, translate: null }
+  const [bundle, runtimeMod] = await Promise.all([
+    loadedBundles[locale]
+      ? Promise.resolve(loadedBundles[locale]!)
+      : (locale === 'zh-TW'
+          ? import('@/locales/zh-TW').then(m => m.zhTW as unknown as Bundle)
+          : import('@/locales/en-US').then(m => m.enUS as unknown as Bundle)),
+    loadedRuntimeTranslator
+      ? Promise.resolve(loadedRuntimeTranslator)
+      : import('@/locales/runtime-i18n').then(m => m.translateRuntimeText),
+  ])
+  loadedBundles[locale] = bundle
+  loadedRuntimeTranslator = runtimeMod
+  return { bundle, translate: runtimeMod }
+}
 
 let activeLocale: Locale = 'zh-CN'
 
@@ -48,6 +64,11 @@ export function getActiveLocale(): Locale {
   return activeLocale
 }
 
+export function translateActiveText(zhText: string): string {
+  if (activeLocale === 'zh-CN' || !loadedRuntimeTranslator) return zhText
+  return loadedRuntimeTranslator(zhText, activeLocale)
+}
+
 function shouldSkipElement(el: Element | null): boolean {
   let cur: Element | null = el
   while (cur) {
@@ -57,14 +78,13 @@ function shouldSkipElement(el: Element | null): boolean {
   return false
 }
 
-function translateAttrOnElement(el: Element, locale: Locale) {
+function translateAttrOnElement(el: Element, locale: Locale, translate: RuntimeTranslator | null) {
   for (const attr of TRANSLATABLE_ATTRS) {
     const curAttr = el.getAttribute(attr)
     if (!curAttr) continue
     let map = attrOriginals.get(el)
     let writtenMap = attrLastWritten.get(el)
     const lastWritten = writtenMap?.get(attr)
-    // If React updated the attribute to a new string (different from what we last wrote), refresh the cached original.
     if (lastWritten !== undefined && curAttr !== lastWritten) {
       if (/[\u4e00-\u9fff]/.test(curAttr)) {
         if (!map) { map = new Map(); attrOriginals.set(el, map) }
@@ -80,21 +100,20 @@ function translateAttrOnElement(el: Element, locale: Locale) {
     }
     const base = map?.get(attr)
     if (!base) continue
-    const next = locale === 'zh-CN' ? base : translateRuntimeText(base, locale)
+    const next = locale === 'zh-CN' || !translate ? base : translate(base, locale)
     if (!writtenMap) { writtenMap = new Map(); attrLastWritten.set(el, writtenMap) }
     writtenMap.set(attr, next)
     if (next !== curAttr) el.setAttribute(attr, next)
   }
 }
 
-function applyLocaleToNode(root: Node, locale: Locale) {
+function applyLocaleToNode(root: Node, locale: Locale, translate: RuntimeTranslator | null) {
   if (root.nodeType === Node.TEXT_NODE) {
     const node = root as Text
     if (shouldSkipElement(node.parentElement)) return
     const curVal = node.nodeValue ?? ''
     if (!curVal.trim()) return
     const lastWritten = textLastWritten.get(node)
-    // If React re-used this Text node with fresh dynamic content, never overwrite it with the stale original!
     if (lastWritten !== undefined && curVal !== lastWritten) {
       if (/[\u4e00-\u9fff]/.test(curVal)) {
         textOriginals.set(node, curVal)
@@ -108,7 +127,7 @@ function applyLocaleToNode(root: Node, locale: Locale) {
     }
     const base = textOriginals.get(node)
     if (!base) return
-    const next = locale === 'zh-CN' ? base : translateRuntimeText(base, locale)
+    const next = locale === 'zh-CN' || !translate ? base : translate(base, locale)
     textLastWritten.set(node, next)
     if (next !== curVal) node.nodeValue = next
     return
@@ -118,24 +137,22 @@ function applyLocaleToNode(root: Node, locale: Locale) {
   const el = root as Element
   if (shouldSkipElement(el)) return
 
-  translateAttrOnElement(el, locale)
+  translateAttrOnElement(el, locale, translate)
 
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT)
   let current = walker.nextNode()
   while (current) {
     if (current.nodeType === Node.TEXT_NODE) {
-      applyLocaleToNode(current, locale)
+      applyLocaleToNode(current, locale, translate)
     } else if (current.nodeType === Node.ELEMENT_NODE) {
       const childEl = current as Element
       if (!shouldSkipElement(childEl)) {
-        translateAttrOnElement(childEl, locale)
+        translateAttrOnElement(childEl, locale, translate)
       }
     }
     current = walker.nextNode()
   }
 }
-
-type Bundle = (typeof bundles)[Locale]
 
 type I18nContextValue = {
   locale: Locale
@@ -159,6 +176,9 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     activeLocale = initial
     return initial
   })
+  const [loadedMap, setLoadedMap] = useState<Partial<Record<Locale, Bundle>>>(() => ({ ...loadedBundles }))
+  const [translator, setTranslator] = useState<RuntimeTranslator | null>(() => loadedRuntimeTranslator)
+  const bundle = loadedMap[locale] ?? zhCN
 
   const setLocale = useCallback((next: Locale) => {
     activeLocale = next
@@ -169,13 +189,25 @@ export function I18nProvider({ children }: { children: ReactNode }) {
   }, [])
 
   useEffect(() => {
+    if (locale === 'zh-CN' || (loadedBundles[locale] && loadedRuntimeTranslator)) return
+    let cancelled = false
+    void loadLocaleAssets(locale).then(({ bundle: nextBundle, translate }) => {
+      if (cancelled) return
+      setLoadedMap(prev => (prev[locale] === nextBundle ? prev : { ...prev, [locale]: nextBundle }))
+      setTranslator(() => translate)
+    })
+    return () => { cancelled = true }
+  }, [locale])
+
+  useEffect(() => {
     activeLocale = locale
     document.documentElement.lang = locale
-    document.title = bundles[locale].app.title
+    document.title = bundle.app.title
 
     if (typeof document === 'undefined' || !document.body) return
-    // Restore original zh-CN text when switching back, or translate DOM when zh-TW / en-US.
-    applyLocaleToNode(document.body, locale)
+    if (locale !== 'zh-CN' && !translator) return
+
+    applyLocaleToNode(document.body, locale, translator)
     if (locale === 'zh-CN') return
 
     let scheduled = false
@@ -184,7 +216,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       scheduled = false
       const batch = [...pendingNodes]
       pendingNodes.clear()
-      for (const n of batch) applyLocaleToNode(n, locale)
+      for (const n of batch) applyLocaleToNode(n, locale, translator)
     }
     const observer = new MutationObserver(mutations => {
       for (const mut of mutations) {
@@ -207,17 +239,17 @@ export function I18nProvider({ children }: { children: ReactNode }) {
       attributeFilter: [...TRANSLATABLE_ATTRS],
     })
     return () => observer.disconnect()
-  }, [locale])
+  }, [locale, bundle, translator])
 
-  const tr = useCallback((zhText: string) => translateRuntimeText(zhText, locale), [locale])
+  const tr = useCallback((zhText: string) => (locale === 'zh-CN' || !translator ? zhText : translator(zhText, locale)), [locale, translator])
 
   const value = useMemo<I18nContextValue>(() => ({
     locale,
     setLocale,
-    m: bundles[locale],
+    m: bundle,
     t: formatMessage,
     tr,
-  }), [locale, setLocale, tr])
+  }), [locale, setLocale, bundle, tr])
 
   return <I18nContext value={value}>{children}</I18nContext>
 }

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
@@ -18,8 +19,6 @@ import (
 	"syscall"
 	"time"
 )
-
-var tlsProbeCGNAT = netip.MustParsePrefix("100.64.0.0/10")
 
 var blockedPublicPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("0.0.0.0/8"),
@@ -57,6 +56,36 @@ func newPublicOnlyDialer(timeout time.Duration, blockMsg string) *net.Dialer {
 		return nil
 	}
 	return dialer
+}
+
+type safeOutboundClientConfig struct {
+	DialTimeout           time.Duration
+	TLSHandshakeTimeout   time.Duration
+	ResponseHeaderTimeout time.Duration
+	Timeout               time.Duration
+	BlockMessage          string
+	CheckRedirect         func(*http.Request, []*http.Request) error
+}
+
+func newSafeOutboundHTTPClient(customTransport http.RoundTripper, cfg safeOutboundClientConfig) http.Client {
+	transport := customTransport
+	if transport == nil {
+		dialer := newPublicOnlyDialer(cfg.DialTimeout, cfg.BlockMessage)
+		transport = &http.Transport{
+			DialContext:           dialer.DialContext,
+			TLSHandshakeTimeout:   cfg.TLSHandshakeTimeout,
+			ResponseHeaderTimeout: cfg.ResponseHeaderTimeout,
+		}
+	}
+	checkRedirect := cfg.CheckRedirect
+	if checkRedirect == nil {
+		checkRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
+	return http.Client{
+		Timeout:       cfg.Timeout,
+		Transport:     transport,
+		CheckRedirect: checkRedirect,
+	}
 }
 
 func isBlockedTLSProbeIP(addr netip.Addr) bool {

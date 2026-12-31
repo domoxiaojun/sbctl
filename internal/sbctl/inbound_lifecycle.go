@@ -45,3 +45,46 @@ func beginInboundRetirement(d *DB, jobID, nodeID string, change ProtocolChange) 
 func retirementUsers(d *DB, nodeID, inboundID string) []M {
 	return d.Rows("SELECT DISTINCT user_id FROM credentials WHERE node_id=? AND inbound_id=?", nodeID, inboundID)
 }
+
+func saveProbeVerification(d *DB, node string, result M) bool {
+	proof := mapping(result["probe_verification"])
+	if proof["status"] == "not_run" {
+		return false
+	}
+	if proof["template_hash"] == result["template_hash"] && proof["endpoints_hash"] == digest(decodeEndpoints(result["endpoints"])) &&
+		hashRE.MatchString(str(proof["config_hash"])) && str(proof["runtime_epoch"]) != "" && str(proof["checked_at"]) != "" {
+		putMeta(d, "inbound-probe:"+node, string(canonical(proof)))
+		return true
+	}
+	return false
+}
+
+func probeVerified(d *DB, node M) bool {
+	raw := str(d.Value("SELECT value FROM meta WHERE key=?", "inbound-probe:"+str(node["id"])))
+	if raw == "" {
+		return false
+	}
+	proof := object([]byte(raw))
+	if proof["status"] == "not_applicable" || proof["status"] == "not_run" {
+		return false
+	}
+	return proof["template_hash"] == node["template_hash"] && proof["endpoints_hash"] == digest(decodeEndpoints(node["endpoints_json"]))
+}
+
+func grantableEndpoints(d *DB, node M) []Endpoint {
+	state := str(d.Value("SELECT state FROM node_config_snapshots WHERE node_id=?", node["id"]))
+	if contains([]string{"pending_restart", "pending_sync", "conflict"}, state) {
+		return nil
+	}
+	eps := []Endpoint{}
+	for _, endpoint := range decodeEndpoints(node["endpoints_json"]) {
+		if !retiringInbound(d, str(node["id"]), endpoint.InboundID) {
+			eps = append(eps, endpoint)
+		}
+	}
+	return eps
+}
+
+func retiringInbound(d *DB, nodeID, inboundID string) bool {
+	return d.One("SELECT 1 FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.node_id=? AND r.inbound_id=? AND j.state<>'completed'", nodeID, inboundID) != nil
+}

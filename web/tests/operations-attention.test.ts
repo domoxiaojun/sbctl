@@ -1,16 +1,36 @@
 import { describe, expect, test } from 'vitest'
-import { fixtures } from '../src/demo/fixtures'
-import type { Operation, Schema } from '../src/api/types'
+import type { Node, Operation, Schema } from '../src/api/types'
 import { pendingRevocations, restorePoint, syncConcern } from '../src/lib/operations-attention'
 
 const stamp = Date.parse('2026-12-16T11:00:00Z')
 const ago = (seconds: number) => new Date(stamp - 1000 * seconds).toISOString()
 
+const baseOp: Operation = {
+  id: 'op-test-001',
+  kind: 'disable_user',
+  subject: '陈同学',
+  user_id: 'usr-1',
+  state: 'partial',
+  created_at: ago(120),
+  targets: [{ node_id: 'a', name: 'A', state: 'unreachable', message: '等待回执' }],
+  subscription_state: 'revoke_pending',
+}
+
+const baseNode = {
+  id: 'sg-01',
+  name: '新加坡 01',
+  region: 'sg',
+  location: '新加坡',
+  status: 'online',
+  enabled: true,
+  config_sync_state: 'pending_sync',
+  config_sync_error: null,
+  config_sync_at: ago(60),
+} as unknown as Node
+
 describe('只对当前、有确切证据的状态提示运维动作', () => {
   test('不把尚未验证的新增授权误报为待撤销，不复活旧的部分完成快照', () => {
-    const base = fixtures(stamp).operations[0]
-    const op: Operation = { ...base, kind: 'disable_user', state: 'partial',
-      targets: [{ node_id: 'a', name: 'A', state: 'unreachable', message: '等待回执' }] }
+    const op: Operation = { ...baseOp }
     expect(pendingRevocations([op, op])).toMatchObject([{ operation: { id: op.id }, pending: 1 }])
     expect(pendingRevocations([{ ...op, state: 'completed' }, op])).toEqual([])
     expect(pendingRevocations([{ ...op, kind: 'update_grants' }])).toEqual([])
@@ -35,7 +55,7 @@ describe('只对当前、有确切证据的状态提示运维动作', () => {
   })
 
   test('正在进行的新同步和更新时间不明的同步不误报停滞', () => {
-    const node = { ...fixtures(stamp).nodes[0], config_sync_state: 'pending_sync' as const, config_sync_error: null }
+    const node: Node = { ...baseNode, config_sync_state: 'pending_sync', config_sync_error: null }
     expect(syncConcern({ ...node, config_sync_at: null }, stamp)).toBeUndefined()
     expect(syncConcern({ ...node, config_sync_at: ago(299) }, stamp)).toBeUndefined()
     expect(syncConcern({ ...node, config_sync_at: ago(300) }, stamp)).toContain('5 分钟')

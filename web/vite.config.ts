@@ -1,25 +1,12 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
-function blockDemoInProduction(): Plugin {
-  return {
-    name: 'sbctl-block-demo-in-production',
-    apply: 'build',
-    resolveId(source) {
-      if (process.env.VITE_DEMO_MODE === 'true') return null
-      const normalized = source.replace(/\\/g, '/')
-      if (normalized.includes('/src/demo/') || normalized.startsWith('@/demo/') || /(?:^|\/)demo\//.test(normalized)) {
-        throw new Error(`Demo module import forbidden in production build: ${source}`)
-      }
-      return null
-    },
-  }
-}
+const apiTarget = process.env.SBCTL_API_TARGET || 'http://127.0.0.1:8080'
 
 export default defineConfig({
-  plugins: [blockDemoInProduction(), react(), tailwindcss()],
+  plugins: [react(), tailwindcss()],
   resolve: {
     dedupe: ['react', 'react-dom'],
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
@@ -45,6 +32,12 @@ export default defineConfig({
       },
     },
   },
-  server: { port: 5186, strictPort: true, ...(process.env.SBCTL_E2E === '1' ? { watch: null, hmr: false } : {}) },
+  server: {
+    port: 5186,
+    strictPort: true,
+    proxy: {
+      '/api': { target: apiTarget, changeOrigin: true },
+    },
+  },
   preview: { port: 4186, strictPort: true },
 })

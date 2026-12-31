@@ -119,20 +119,13 @@ func alertWebhookRouteHash(urlStr, format, chatID string) string {
 }
 
 func newAlertWebhookClient(customTransport http.RoundTripper) http.Client {
-	transport := customTransport
-	if transport == nil {
-		dialer := newPublicOnlyDialer(5*time.Second, "禁止向本机或内网保留地址投递告警 Webhook")
-		transport = &http.Transport{
-			DialContext:           dialer.DialContext,
-			TLSHandshakeTimeout:   5 * time.Second,
-			ResponseHeaderTimeout: 5 * time.Second,
-		}
-	}
-	return http.Client{
-		Timeout:       5 * time.Second,
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	return newSafeOutboundHTTPClient(customTransport, safeOutboundClientConfig{
+		DialTimeout:           5 * time.Second,
+		TLSHandshakeTimeout:   5 * time.Second,
+		ResponseHeaderTimeout: 5 * time.Second,
+		Timeout:               5 * time.Second,
+		BlockMessage:          "禁止向本机或内网保留地址投递告警 Webhook",
+	})
 }
 
 func newAlertWebhook(s Settings) *alertWebhook {

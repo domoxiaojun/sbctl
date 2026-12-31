@@ -123,9 +123,9 @@ var dbPool = struct {
 
 func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB {
 	u := url.URL{Scheme: "file", Path: path}
-	cachePragma := "cache_size(-8192)"
+	cachePragma := "cache_size(-16384)"
 	if maxConns > 1 {
-		cachePragma = "cache_size(-4096)"
+		cachePragma = "cache_size(-8192)"
 	}
 	pragmas := make([]string, 0, 4+len(extraPragmas))
 	pragmas = append(pragmas, "foreign_keys(1)", "busy_timeout(10000)", cachePragma, "temp_store(MEMORY)")
@@ -135,7 +135,7 @@ func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB
 	db, e := sql.Open("sqlite", u.String())
 	check(e)
 	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(min(maxConns, 4))
+	db.SetMaxIdleConns(min(maxConns, 8))
 	if maxConns > 1 {
 		db.SetConnMaxIdleTime(2 * time.Minute)
 	}
@@ -262,6 +262,7 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
 }
 
 func invalidatePooledDB(path string) {
+	invalidateSessionCacheForDB(path)
 	var closeNow *pooledHandle
 	dbPool.Lock()
 	if h, ok := dbPool.entries[path]; ok {

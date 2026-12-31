@@ -30,48 +30,101 @@ function bulb(ctx: CanvasRenderingContext2D, x: number, y: number, r: number) {
   ctx.beginPath()
   ctx.arc(x, y, r, 0, Math.PI * 2)
 }
+
+function roundedRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, radius: number) {
+  const r = Math.min(radius, w / 2, h / 2)
+  ctx.beginPath()
+  ctx.moveTo(x + r, y)
+  ctx.arcTo(x + w, y, x + w, y + h, r)
+  ctx.arcTo(x + w, y + h, x, y + h, r)
+  ctx.arcTo(x, y + h, x, y, r)
+  ctx.arcTo(x, y, x + w, y, r)
+  ctx.closePath()
+}
+
 type Hotspot = { x: number; y: number; id: string }
 type DrawProps = { regions: Region[]; selectedId: string; view: View }
-function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, selectedId, view }: DrawProps, mode: 'light' | 'dark'): Hotspot[] {
+
+function paint(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  { regions, selectedId, view }: DrawProps,
+  mode: 'light' | 'dark',
+  timeSec: number,
+  animated: boolean,
+): Hotspot[] {
   const tone = palette.globe[mode]
   const semantic = palette[mode]
+  const isDark = mode === 'dark'
   ctx.clearRect(0, 0, w, h)
   const cx = w * .5, cy = h * .5
-  const r = Math.max(12, Math.min(w * .43, h * .447))
+  const r = Math.max(12, Math.min(w * .425, h * .442))
   const tr = project(view)
-  const aura = ctx.createRadialGradient(cx - r * .14, cy - r * .08, r * .42, cx, cy, Math.min(r * 1.35, h * .498))
+
+  // Deep atmospheric aura behind the globe.
+  const aura = ctx.createRadialGradient(cx - r * .14, cy - r * .08, r * .42, cx, cy, Math.min(r * 1.42, h * .5))
   aura.addColorStop(0, tone.auraCore)
-  aura.addColorStop(.58, tone.auraMiddle)
+  aura.addColorStop(.54, tone.auraMiddle)
   aura.addColorStop(1, tone.auraOuter)
   ctx.fillStyle = aura
   ctx.fillRect(0, 0, w, h)
 
-  // One quiet orbital guide; no implied links between regions.
+  const orbitRx = Math.min(r * 1.34, w * .485)
+  const orbitRy = r * .31
+  const orbitTilt = -.21
+  const satelliteAngle = animated ? ((timeSec * 0.44) % (Math.PI * 2)) : 0.72
+
+  // Back half of primary orbital ring + faint counter-tilted telemetry guide (behind the sphere).
   ctx.save()
   ctx.translate(cx, cy)
-  ctx.rotate(-.2)
+  ctx.rotate(.44)
   ctx.beginPath()
-  ctx.ellipse(0, 0, Math.min(r * 1.35, w * .49), r * .32, 0, 0, Math.PI * 2)
-  ctx.strokeStyle = tone.ring
-  ctx.lineWidth = 1
+  ctx.setLineDash([2.5, 5.5])
+  ctx.ellipse(0, 0, Math.min(r * 1.24, w * .46), r * .24, 0, Math.PI, Math.PI * 2)
+  ctx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.16)' : 'rgba(0, 102, 255, 0.14)'
+  ctx.lineWidth = .85
   ctx.stroke()
+  ctx.setLineDash([])
   ctx.restore()
 
-  const globe = ctx.createRadialGradient(cx - r * .29, cy - r * .32, r * .07, cx + r * .14, cy + r * .16, r * 1.15)
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(orbitTilt)
+  ctx.beginPath()
+  ctx.ellipse(0, 0, orbitRx, orbitRy, 0, Math.PI, Math.PI * 2)
+  ctx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(56, 189, 248, 0.30)'
+  ctx.lineWidth = .95
+  ctx.stroke()
+  // Satellite bead when travelling behind the sphere.
+  if (Math.sin(satelliteAngle) < 0) {
+    const sx = Math.cos(satelliteAngle) * orbitRx
+    const sy = Math.sin(satelliteAngle) * orbitRy
+    bulb(ctx, sx, sy, 2.2)
+    ctx.fillStyle = isDark ? 'rgba(125, 211, 252, 0.42)' : 'rgba(0, 102, 255, 0.32)'
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // Sphere base shading.
+  const globe = ctx.createRadialGradient(cx - r * .30, cy - r * .32, r * .06, cx + r * .14, cy + r * .16, r * 1.15)
   globe.addColorStop(0, tone.shellCore)
-  globe.addColorStop(.67, tone.shellMiddle)
+  globe.addColorStop(.66, tone.shellMiddle)
   globe.addColorStop(1, tone.shellEdge)
   bulb(ctx, cx, cy, r)
   ctx.fillStyle = globe
   ctx.fill()
-  ctx.strokeStyle = tone.shellStroke
-  ctx.lineWidth = 1.05
-  ctx.stroke()
+
   ctx.save()
   ctx.clip()
-  ctx.strokeStyle = tone.grid
+
+  // Graticule lines (equator slightly more luminous for spatial orientation).
   ctx.lineWidth = .7
-  for (const line of graticule) {
+  for (let idx = 0; idx < graticule.length; idx++) {
+    const line = graticule[idx]
+    ctx.strokeStyle = idx === 4
+      ? (isDark ? 'rgba(56, 189, 248, 0.25)' : 'rgba(0, 102, 255, 0.22)')
+      : tone.grid
     ctx.beginPath()
     let previous = false
     for (const point of line) {
@@ -82,15 +135,16 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     }
     ctx.stroke()
   }
+
   // Single-pass projection into three shading buckets (66% fewer 3D projections per frame).
   const bucketLow: number[] = []
   const bucketMid: number[] = []
   const bucketHigh: number[] = []
-  const baseDot = Math.max(.65, r * .0048)
+  const baseDot = Math.max(.68, r * .005)
   for (const p of land) {
     const [x, y, z] = tr(p)
     if (z < 0) continue
-    const size = baseDot * (.64 + z * .48)
+    const size = baseDot * (.64 + z * .5)
     const px = cx + r * x, py = cy + r * y
     if (z < .34) bucketLow.push(px, py, size)
     else if (z < .68) bucketMid.push(px, py, size)
@@ -107,8 +161,74 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     ctx.fillStyle = fill
     ctx.fill()
   }
+
+  // Fresnel atmospheric rim light + specular glass reflection inside the sphere clip.
+  const rim = ctx.createRadialGradient(cx, cy, r * .72, cx, cy, r * 1.01)
+  rim.addColorStop(0, 'rgba(56, 189, 248, 0)')
+  rim.addColorStop(.78, isDark ? 'rgba(56, 189, 248, 0.08)' : 'rgba(0, 102, 255, 0.05)')
+  rim.addColorStop(1, isDark ? 'rgba(125, 211, 252, 0.34)' : 'rgba(6, 182, 212, 0.24)')
+  ctx.fillStyle = rim
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+
+  const spec = ctx.createRadialGradient(cx - r * .36, cy - r * .38, r * .02, cx - r * .28, cy - r * .30, r * .62)
+  spec.addColorStop(0, isDark ? 'rgba(224, 242, 254, 0.14)' : 'rgba(255, 255, 255, 0.65)')
+  spec.addColorStop(1, 'rgba(255, 255, 255, 0)')
+  ctx.fillStyle = spec
+  ctx.fillRect(cx - r, cy - r, r * 2, r * 2)
+
   ctx.restore()
 
+  // Crisp sphere atmospheric rim stroke.
+  bulb(ctx, cx, cy, r)
+  ctx.strokeStyle = tone.shellStroke
+  ctx.lineWidth = 1.15
+  ctx.stroke()
+
+  // Front half of orbital rings (passing cleanly in front of the sphere).
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(.44)
+  ctx.beginPath()
+  ctx.setLineDash([2.5, 5.5])
+  ctx.ellipse(0, 0, Math.min(r * 1.24, w * .46), r * .24, 0, 0, Math.PI)
+  ctx.strokeStyle = isDark ? 'rgba(45, 212, 191, 0.24)' : 'rgba(6, 182, 212, 0.22)'
+  ctx.lineWidth = .9
+  ctx.stroke()
+  ctx.setLineDash([])
+  ctx.restore()
+
+  ctx.save()
+  ctx.translate(cx, cy)
+  ctx.rotate(orbitTilt)
+  ctx.beginPath()
+  ctx.ellipse(0, 0, orbitRx, orbitRy, 0, 0, Math.PI)
+  ctx.strokeStyle = tone.ring
+  ctx.lineWidth = 1.15
+  ctx.stroke()
+
+  // Luminous orbital telemetry beacon + trailing arc when passing in front of the sphere.
+  if (Math.sin(satelliteAngle) >= 0) {
+    const trailStart = Math.max(0, satelliteAngle - 0.36)
+    ctx.beginPath()
+    ctx.ellipse(0, 0, orbitRx, orbitRy, 0, trailStart, satelliteAngle)
+    ctx.strokeStyle = isDark ? 'rgba(125, 211, 252, 0.65)' : 'rgba(0, 102, 255, 0.48)'
+    ctx.lineWidth = 1.7
+    ctx.stroke()
+
+    const sx = Math.cos(satelliteAngle) * orbitRx
+    const sy = Math.sin(satelliteAngle) * orbitRy
+    const glow = ctx.createRadialGradient(sx, sy, 0.5, sx, sy, 10)
+    glow.addColorStop(0, isDark ? 'rgba(125, 211, 252, 0.95)' : 'rgba(0, 102, 255, 0.85)')
+    glow.addColorStop(1, 'rgba(56, 189, 248, 0)')
+    ctx.fillStyle = glow
+    ctx.fillRect(sx - 10, sy - 10, 20, 20)
+    bulb(ctx, sx, sy, 2.5)
+    ctx.fillStyle = isDark ? '#e0f2fe' : '#ffffff'
+    ctx.fill()
+  }
+  ctx.restore()
+
+  // Region beacons with holographic radar pulse and frosted callout badge for the active region.
   const dots: Hotspot[] = []
   const markers = [...regions].sort((a, b) => Number(a.id === selectedId) - Number(b.id === selectedId))
   for (const region of markers) {
@@ -120,34 +240,93 @@ function paint(ctx: CanvasRenderingContext2D, w: number, h: number, { regions, s
     dots.push({ x: px, y: py, id: region.id })
     const active = region.id === selectedId, incomplete = region.online_count < region.node_count
     const color = incomplete ? semantic.atlasGold : semantic.atlasGreen
-    const halo = ctx.createRadialGradient(px, py, 1, px, py, active ? 24 : 17)
+    const halo = ctx.createRadialGradient(px, py, 1, px, py, active ? 28 : 17)
     halo.addColorStop(0, incomplete ? tone.haloWarn : tone.haloGood)
     halo.addColorStop(1, incomplete ? tone.haloWarnClear : tone.haloGoodClear)
     ctx.fillStyle = halo
-    ctx.fillRect(px - 25, py - 25, 50, 50)
-    bulb(ctx, px, py, active ? 12 : 7)
-    ctx.strokeStyle = color
-    ctx.lineWidth = active ? 1.5 : .9
-    ctx.stroke()
-    bulb(ctx, px, py, active ? 4.3 : 2.6)
+    ctx.fillRect(px - 29, py - 29, 58, 58)
+
+    // Animated dual-phase radar pulse rings on the selected region.
+    if (active && animated) {
+      for (const offset of [0, 0.5]) {
+        const phase = (timeSec * 0.48 + offset) % 1
+        const pulseR = 7 + phase * 21
+        ctx.save()
+        ctx.globalAlpha = (1 - phase) * (1 - phase) * (isDark ? 0.68 : 0.52)
+        bulb(ctx, px, py, pulseR)
+        ctx.strokeStyle = color
+        ctx.lineWidth = 1.25
+        ctx.stroke()
+        ctx.restore()
+      }
+    }
+
+    if (active) {
+      // Precision rotating reticle brackets around the focused region.
+      const reticleAngle = animated ? timeSec * 0.55 : 0.4
+      ctx.save()
+      ctx.translate(px, py)
+      ctx.rotate(reticleAngle)
+      ctx.strokeStyle = color
+      ctx.lineWidth = 1.5
+      for (let seg = 0; seg < 4; seg++) {
+        const a0 = seg * (Math.PI / 2) + 0.28
+        ctx.beginPath()
+        ctx.arc(0, 0, 11.5, a0, a0 + Math.PI / 2 - 0.56)
+        ctx.stroke()
+      }
+      ctx.restore()
+    } else {
+      bulb(ctx, px, py, 6.8)
+      ctx.strokeStyle = color
+      ctx.lineWidth = .95
+      ctx.stroke()
+    }
+
+    bulb(ctx, px, py, active ? 4.4 : 2.7)
     ctx.fillStyle = color
     ctx.fill()
+
+    // Inner bright core specular dot.
+    bulb(ctx, px, py, active ? 1.7 : 1.0)
+    ctx.fillStyle = isDark ? '#f8fafc' : '#ffffff'
+    ctx.fill()
+
     if (!active) continue
 
-    const label = region.id.toUpperCase().slice(0, 8)
-    const direction = px > cx + r * .30 ? -1 : 1
-    const ox = px + direction * 28, oy = py - 32
+    const label = `${region.id.toUpperCase().slice(0, 8)} · ${region.online_count}/${region.node_count}`
+    ctx.font = '600 10.5px ui-monospace, SFMono-Regular, Menlo, monospace'
+    const textW = ctx.measureText(label).width
+    const badgeW = textW + 16
+    const badgeH = 22
+    const preferLeft = px > cx + r * .24
+    const direction = preferLeft ? -1 : 1
+    const rawOx = px + direction * 24
+    const oy = Math.max(18, py - 30)
+    const badgeX = Math.max(8, Math.min(w - badgeW - 8, direction > 0 ? rawOx + 10 : rawOx - 10 - badgeW))
+    const badgeY = oy - badgeH / 2
+    const anchorX = direction > 0 ? badgeX : badgeX + badgeW
+
     ctx.beginPath()
-    ctx.moveTo(px + direction * 13, py - 5)
-    ctx.lineTo(ox, oy)
-    ctx.lineTo(ox + direction * 21, oy)
+    ctx.moveTo(px + direction * 12, py - 5)
+    ctx.lineTo(rawOx, oy)
+    ctx.lineTo(anchorX, oy)
     ctx.strokeStyle = color
-    ctx.lineWidth = .85
+    ctx.lineWidth = 1
     ctx.stroke()
+
+    roundedRect(ctx, badgeX, badgeY, badgeW, badgeH, 7)
+    ctx.fillStyle = isDark ? 'rgba(9, 17, 32, 0.84)' : 'rgba(255, 255, 255, 0.90)'
+    ctx.fill()
+    ctx.strokeStyle = isDark ? 'rgba(125, 211, 252, 0.36)' : 'rgba(0, 102, 255, 0.24)'
+    ctx.lineWidth = 1
+    ctx.stroke()
+
     ctx.fillStyle = semantic.atlasInk
-    ctx.font = '600 11px monospace'
-    ctx.textAlign = direction > 0 ? 'left' : 'right'
-    ctx.fillText(label, ox + direction * 4, oy - 6)
+    ctx.textAlign = 'left'
+    ctx.textBaseline = 'middle'
+    ctx.fillText(label, badgeX + 8, oy + 0.5)
+    ctx.textBaseline = 'alphabetic'
   }
   return dots
 }
@@ -167,18 +346,24 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
     const [online, total] = counts.split('/')
     return { id, online_count: Number(online), node_count: Number(total) } as Region
   }) : [], [regionsKey])
+
   useEffect(() => {
     const element = canvas.current
     if (!element) return
     const ctx = element.getContext('2d')
     if (!ctx) return
     let frame = 0
+    let inView = true
+    let pageVisible = typeof document === 'undefined' ? true : !document.hidden
     const previous = renderedView.current
     const lonDelta = ((view.lon - previous.lon + 540) % 360) - 180
     const latDelta = view.lat - previous.lat
     const start = performance.now()
-    const animate = !drag.current && !window.matchMedia('(prefers-reduced-motion: reduce)').matches
-      && Math.max(Math.abs(lonDelta), Math.abs(latDelta)) > 5
+    const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const animateView = !drag.current && !reducedMotion && Math.max(Math.abs(lonDelta), Math.abs(latDelta)) > 5
+    const ambientMotion = !reducedMotion
+
     const draw = (now: number) => {
       const { width, height } = element.getBoundingClientRect()
       if (!width || !height) return
@@ -186,22 +371,57 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
       const pw = Math.ceil(width * dpr), ph = Math.ceil(height * dpr)
       if (element.width !== pw) element.width = pw
       if (element.height !== ph) element.height = ph
-      const progress = animate ? Math.max(0, Math.min(1, (now - start) / 380)) : 1
-      const eased = 1 - (1 - progress) ** 3
+      const progress = animateView ? Math.max(0, Math.min(1, (now - start) / 420)) : 1
+      const eased = 1 - (1 - progress) ** 4
       const current = progress >= 1 ? view : { lon: previous.lon + lonDelta * eased, lat: previous.lat + latDelta * eased }
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      hotspots.current = paint(ctx, width, height, { regions: stableRegions, selectedId, view: current }, mode)
+      hotspots.current = paint(
+        ctx,
+        width,
+        height,
+        { regions: stableRegions, selectedId, view: current },
+        mode,
+        now * 0.001,
+        ambientMotion,
+      )
       renderedView.current = current
-      if (progress < 1) frame = requestAnimationFrame(draw)
+      if ((progress < 1 || ambientMotion) && inView && pageVisible) {
+        frame = requestAnimationFrame(draw)
+      }
     }
-    const render = () => {
+
+    const kick = () => {
       cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(draw)
+      if (inView && pageVisible) frame = requestAnimationFrame(draw)
     }
-    render()
-    const observer = new ResizeObserver(render)
-    observer.observe(element)
-    return () => { observer.disconnect(); cancelAnimationFrame(frame) }
+
+    kick()
+    const resizeObserver = new ResizeObserver(kick)
+    resizeObserver.observe(element)
+
+    let intersectionObserver: IntersectionObserver | undefined
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(entries => {
+        inView = entries.some(entry => entry.isIntersecting)
+        if (inView) kick()
+        else cancelAnimationFrame(frame)
+      }, { threshold: 0.02 })
+      intersectionObserver.observe(element)
+    }
+
+    const onVisibility = () => {
+      pageVisible = !document.hidden
+      if (pageVisible) kick()
+      else cancelAnimationFrame(frame)
+    }
+    document.addEventListener('visibilitychange', onVisibility)
+
+    return () => {
+      resizeObserver.disconnect()
+      intersectionObserver?.disconnect()
+      document.removeEventListener('visibilitychange', onVisibility)
+      cancelAnimationFrame(frame)
+    }
   }, [stableRegions, selectedId, view, mode])
 
   function start(e: PointerEvent<HTMLCanvasElement>) {
@@ -229,7 +449,7 @@ export function Globe({ regions, selectedId, view, onSpin, onSelect }: DrawProps
     const hit = hotspots.current.reduce<{ id?: string; distance: number }>((closest, p) => {
       const distance = Math.hypot(px - p.x, py - p.y)
       return distance < closest.distance ? { id: p.id, distance } : closest
-    }, { distance: 16 })
+    }, { distance: 18 })
     if (hit.id) onSelect(hit.id)
   }
 

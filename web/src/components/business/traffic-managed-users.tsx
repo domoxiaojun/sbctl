@@ -6,7 +6,7 @@ import { ChevronDown, ChevronRight, Download, Search } from 'lucide-react'
 import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { exactBytes, formatBytes, totalBytes } from '@/lib/format'
+import { csvSafeCell, exactBytes, formatBytes, totalBytes } from '@/lib/format'
 import { sharePercent } from '@/lib/connection-analysis'
 import { downloadTrafficCsv } from '@/lib/traffic'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
@@ -18,11 +18,6 @@ type UserSortKey = 'name' | 'upload' | 'download' | 'total'
 
 function Bytes({ value }: { value: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={exactBytes(value)}>{formatBytes(value)}</span>
-}
-
-function csvCell(value: string | number) {
-  const text = /^(?:[\t\r\n]|\s*[=+\-@])/.test(String(value)) ? `'${value}` : String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
 export function ManagedUserTraffic({ node, from, to, onSelectUser }: Props) {
@@ -76,7 +71,7 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser }: Props) {
       (row.node_breakdown ?? []).map(nb => `${nb.node_name}:${formatBytes(totalBytes(nb))}`).join(' / '),
       range,
     ])
-    const csv = '\uFEFF' + [header, ...body].map(r => r.map(csvCell).join(',')).join('\r\n') + '\r\n'
+    const csv = '\uFEFF' + [header, ...body].map(r => r.map(csvSafeCell).join(',')).join('\r\n') + '\r\n'
     downloadTrafficCsv(csv, `sbctl-managed-users-${report.scope === 'period' ? `${report.from}_${report.to}` : 'all'}.csv`)
   }
 

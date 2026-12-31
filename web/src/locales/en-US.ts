@@ -3,8 +3,6 @@ export const enUS = {
     title: 'Operations Console',
     footer: 'Operations Console',
     backHome: 'Back to Overview',
-    demo: 'Demo',
-    demoTip: 'Demo mode — data is local and not connected to a live server',
     search: 'Search',
     searchTitle: 'Quick Search (⌘K / Ctrl+K)',
     logout: 'Sign out',
@@ -45,7 +43,6 @@ export const enUS = {
     totpHint: 'If your authenticator is unavailable, use a saved recovery code or run sbctl reset-totp on the controller.',
     submit: 'Sign in',
     submitting: 'Signing in…',
-    demoNote: 'Demo mode: any credentials work. Do not enter real passwords.',
     expired: 'Your session has expired. Please sign in again.',
   },
   common: {

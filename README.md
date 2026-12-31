@@ -36,7 +36,7 @@
 
 ## 本地开发与验证
 
-依赖固定版本：Go 1.27.5（见 `go.mod`）、Node.js 26.15.1（见 `.node-version`）、pnpm 12.29.0（见 `web/package.json`）。所有测试均使用临时目录的内嵌 SQLite 与模拟器，**无需本机 Docker 或外部数据库**。
+依赖固定版本：Go 1.27.5（见 `go.mod`）、Node.js 26.15.1（见 `.node-version`）、pnpm 12.31.0（见 `web/package.json`）。所有测试均使用临时目录的内嵌 SQLite 与模拟器，**无需本机 Docker 或外部数据库**。
 
 ```sh
 # 启动前端演示开发服务器（http://127.0.0.1:5186，无需后端）
@@ -45,7 +45,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-若本机 `pnpm` 版本不匹配，可使用固定版本入口：`npm exec --yes --package=pnpm@12.29.0 -- pnpm <命令>`。开发模式默认由 `web/.env.development` 启用内存演示数据（含 `/components` 组件验收页），生产构建会由 `web/scripts/check-production.mjs` 强制确保演示代码不进入 `web/dist`。
+若本机 `pnpm` 版本不匹配，可使用固定版本入口：`npm exec --yes --package=pnpm@12.31.0 -- pnpm <命令>`。开发模式默认由 `web/.env.development` 启用内存演示数据（含 `/components` 组件验收页），生产构建会由 `web/scripts/check-production.mjs` 强制确保演示代码不进入 `web/dist`。
 
 ```sh
 # 后端校验与交叉编译

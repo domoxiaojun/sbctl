@@ -4,7 +4,6 @@ import type { TrafficFilters } from '@/lib/traffic'
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message) }
 }
-export const isDemo = import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true'
 let csrfToken = ''
 let csrfOwner = ''
 let csrfRefreshPromise: Promise<Schema['Session']> | null = null
@@ -86,10 +85,6 @@ async function refreshSessionSingleFlight(signal?: AbortSignal): Promise<Schema[
 }
 
 async function transport(request: Request): Promise<Response> {
-  if (import.meta.env.DEV && import.meta.env.VITE_DEMO_MODE === 'true') {
-    const { demoFetch } = await import('../demo/transport')
-    return demoFetch(request)
-  }
   return fetch(request)
 }
 

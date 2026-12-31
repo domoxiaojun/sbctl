@@ -19,7 +19,80 @@ var (
 
 	indexCacheMu sync.RWMutex
 	indexCache   = map[string]cachedIndexEntry{}
+
+	pubFileCache = struct {
+		mu      sync.RWMutex
+		entries map[string]cachedPubFile
+		order   []string
+		bytes   int
+	}{entries: map[string]cachedPubFile{}}
 )
+
+const (
+	maxPubFileCacheBytes   = 32 << 20
+	maxPubFileCacheEntries = 2048
+)
+
+type cachedPubFile struct {
+	inode   uint64
+	size    int64
+	modNano int64
+	sha256  string
+	body    []byte
+}
+
+func purgePubFileCachePrefix(prefix string) {
+	pubFileCache.mu.Lock()
+	defer pubFileCache.mu.Unlock()
+	if len(pubFileCache.entries) == 0 {
+		return
+	}
+	pubFileCache.order = slices.DeleteFunc(pubFileCache.order, func(k string) bool {
+		if !strings.HasPrefix(k, prefix) {
+			return false
+		}
+		if e, ok := pubFileCache.entries[k]; ok {
+			pubFileCache.bytes -= len(e.body)
+			delete(pubFileCache.entries, k)
+		}
+		return true
+	})
+}
+
+func lookupPubFileCache(path string, ino uint64, size, modNano int64, expectedHash string) ([]byte, bool) {
+	pubFileCache.mu.RLock()
+	e, ok := pubFileCache.entries[path]
+	pubFileCache.mu.RUnlock()
+	if ok && e.inode == ino && e.size == size && e.modNano == modNano && e.sha256 == expectedHash {
+		return e.body, true
+	}
+	return nil, false
+}
+
+func storePubFileCache(path string, ino uint64, size, modNano int64, sha string, body []byte) {
+	if len(body) > 2<<20 {
+		return
+	}
+	pubFileCache.mu.Lock()
+	defer pubFileCache.mu.Unlock()
+	if prev, ok := pubFileCache.entries[path]; ok {
+		pubFileCache.bytes -= len(prev.body)
+		pubFileCache.entries[path] = cachedPubFile{inode: ino, size: size, modNano: modNano, sha256: sha, body: body}
+		pubFileCache.bytes += len(body)
+		return
+	}
+	for len(pubFileCache.order) > 0 && (len(pubFileCache.order) >= maxPubFileCacheEntries || pubFileCache.bytes+len(body) > maxPubFileCacheBytes) {
+		old := pubFileCache.order[0]
+		pubFileCache.order = pubFileCache.order[1:]
+		if prev, ok := pubFileCache.entries[old]; ok {
+			pubFileCache.bytes -= len(prev.body)
+			delete(pubFileCache.entries, old)
+		}
+	}
+	pubFileCache.entries[path] = cachedPubFile{inode: ino, size: size, modNano: modNano, sha256: sha, body: body}
+	pubFileCache.order = append(pubFileCache.order, path)
+	pubFileCache.bytes += len(body)
+}
 
 type cachedIndexEntry struct {
 	inode   uint64
@@ -385,6 +458,7 @@ func (p PublicStore) Revoke(key string) {
 	delete(idx, key)
 	p.writeIndex(idx)
 	if hashRE.MatchString(key) {
+		purgePubFileCachePrefix(filepath.Join(p.Root, "data", key) + string(filepath.Separator))
 		publicAccessWriter.drop(p.accessDir(), key)
 		_ = os.RemoveAll(filepath.Join(p.Root, "data", key))
 		_ = os.Remove(filepath.Join(p.accessDir(), key+".jsonl"))
@@ -549,6 +623,7 @@ func (b *PublicIndexBatch) Commit() {
 	if len(b.revoked) > 0 {
 		accessDir := b.store.accessDir()
 		for _, key := range b.revoked {
+			purgePubFileCachePrefix(filepath.Join(b.store.Root, "data", key) + string(filepath.Separator))
 			publicAccessWriter.drop(accessDir, key)
 			_ = os.RemoveAll(filepath.Join(b.store.Root, "data", key))
 			_ = os.Remove(filepath.Join(accessDir, key+".jsonl"))
@@ -557,8 +632,21 @@ func (b *PublicIndexBatch) Commit() {
 	}
 }
 
+func isValidPublicToken(t string) bool {
+	if len(t) < 40 || len(t) > 100 {
+		return false
+	}
+	for i := 0; i < len(t); i++ {
+		c := t[i]
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
 func (p PublicStore) ReadWithMeta(t, name string) ([]byte, M) {
-	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) || !contains(subscriptionFiles, name) {
+	if !isValidPublicToken(t) || !contains(subscriptionFiles, name) {
 		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
 	}
 	key := hash([]byte(t))
@@ -574,10 +662,18 @@ func (p PublicStore) ReadWithMeta(t, name string) ([]byte, M) {
 	if rev < 1 {
 		fail("PUBLICATION_INVALID", "订阅暂不可用", 503)
 	}
-	b := read(filepath.Join(p.Root, "data", key, fmt.Sprint(rev), name))
+	filePath := filepath.Join(p.Root, "data", key, fmt.Sprint(rev), name)
+	info, statErr := os.Stat(filePath)
+	check(statErr)
+	ino, size, modNano := inode(info), info.Size(), info.ModTime().UnixNano()
+	if cached, ok := lookupPubFileCache(filePath, ino, size, modNano, expectedHash); ok {
+		return cached, M{"userinfo": str(entry["userinfo"])}
+	}
+	b := read(filePath)
 	if len(b) > 1024*1024 || hash(b) != expectedHash {
 		fail("PUBLICATION_INVALID", "订阅暂不可用", 503)
 	}
+	storePubFileCache(filePath, ino, size, modNano, expectedHash, b)
 	return b, M{"userinfo": str(entry["userinfo"])}
 }
 func (p PublicStore) Read(t, name string) []byte {

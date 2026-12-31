@@ -34,7 +34,6 @@ import {
   Pulse,
   RocketLaunch,
   ShieldCheck,
-  SidebarSimple,
   SignOut,
   SlidersHorizontal,
   SquaresFour,
@@ -45,7 +44,7 @@ import {
   type IconProps,
 } from '@phosphor-icons/react'
 
-export type ConsoleIconProps = Omit<IconProps, 'size'> & {
+type ConsoleIconProps = Omit<IconProps, 'size'> & {
   size?: number
   strokeWidth?: number
 }
@@ -108,8 +107,6 @@ export const IconClock = wrap(Clock, 'duotone')
 export const IconChevronRight = wrap(CaretRight, 'bold')
 export const IconChevronLeft = wrap(CaretLeft, 'bold')
 export const IconChevronDown = wrap(CaretDown, 'bold')
-export const IconSidebarCollapse = wrap(SidebarSimple, 'duotone')
-export const IconSidebarExpand = wrap(SidebarSimple, 'regular')
 export const IconMenu = wrap(List, 'regular')
 export const IconSun = wrap(SunDim, 'duotone')
 export const IconMoon = wrap(MoonStars, 'duotone')

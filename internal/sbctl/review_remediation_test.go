@@ -362,9 +362,21 @@ func TestReviewUpdaterDaemonReplayProtectionAndStatus(t *testing.T) {
 
 func TestReviewOpenAPIIdempotencyKeyParity(t *testing.T) {
 	t.Parallel()
-	apiSrc, err := os.ReadFile("api.go")
+	routeFiles, err := filepath.Glob("api*.go")
 	if err != nil {
-		t.Fatalf("read api.go: %v", err)
+		t.Fatalf("glob api*.go: %v", err)
+	}
+	var apiSources strings.Builder
+	for _, name := range routeFiles {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, readErr := os.ReadFile(name)
+		if readErr != nil {
+			t.Fatalf("read %s: %v", name, readErr)
+		}
+		apiSources.Write(raw)
+		apiSources.WriteByte('\n')
 	}
 	var spec struct {
 		Paths map[string]map[string]struct {
@@ -398,7 +410,7 @@ func TestReviewOpenAPIIdempotencyKeyParity(t *testing.T) {
 	routeRE := regexp.MustCompile(`"((?:POST|PUT|PATCH|DELETE)\s+/api/v1/[^"]+)"`)
 	curRoute := ""
 	checked := 0
-	for _, line := range strings.Split(string(apiSrc), "\n") {
+	for _, line := range strings.Split(apiSources.String(), "\n") {
 		if m := routeRE.FindStringSubmatch(line); len(m) == 2 {
 			curRoute = m[1]
 		}
@@ -407,9 +419,9 @@ func TestReviewOpenAPIIdempotencyKeyParity(t *testing.T) {
 			key := parts[0] + " " + normPath(parts[1])
 			hasIdem, exists := specLookup[key]
 			if !exists {
-				t.Errorf("api.go route %q reads Idempotency-Key but is missing from contracts/openapi.json", curRoute)
+				t.Errorf("route %q reads Idempotency-Key but is missing from contracts/openapi.json", curRoute)
 			} else if !hasIdem {
-				t.Errorf("api.go route %q reads Idempotency-Key but contracts/openapi.json lacks Idempotency-Key header parameter", curRoute)
+				t.Errorf("route %q reads Idempotency-Key but contracts/openapi.json lacks Idempotency-Key header parameter", curRoute)
 			}
 			checked++
 			curRoute = ""

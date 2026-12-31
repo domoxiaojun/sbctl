@@ -2,18 +2,17 @@ import palette from '@/styles/palette.json'
 import { useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
 import { Link, useSearch } from '@tanstack/react-router'
-import { motion } from 'motion/react'
 import {
   IconAlerts, IconArrowUpRight, IconDesktop, IconDownload, IconMoon,
   IconPulse, IconShield, IconSun,
 } from '@/components/ui/icons'
-import { isDemo } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { AlertsCenter } from '@/components/business/alerts-center'
 import { FilterSelect, KeyValue, PageHeader } from '@/components/business/common'
 import { NotificationSettingsPanel } from '@/components/business/settings-notifications'
 import { SecuritySettings } from '@/components/business/settings-security'
 import { SettingsHeader, SystemMaintenance } from '@/components/business/settings-system'
+import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
 import { LOCALE_OPTIONS, useI18n, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
@@ -81,7 +80,7 @@ function PreferencesSettings() {
       <SettingsHeader title={m.settings.prefEnvTitle} description={m.settings.prefEnvDesc} />
       <div className="flex flex-1 flex-col p-6">
         <dl>
-          <KeyValue label="数据来源">{isDemo ? '本地演示数据' : '管理 API'}</KeyValue>
+          <KeyValue label="数据来源">管理 API</KeyValue>
           <KeyValue label="数据刷新">页面数据自动刷新，无需手动重载</KeyValue>
           <KeyValue label="时间显示">{label}</KeyValue>
         </dl>
@@ -96,34 +95,32 @@ function PreferencesSettings() {
 }
 
 export function SettingsPage() {
-  const { m } = useI18n()
+  const { locale, m } = useI18n()
   const { settings_view: view = 'health' } = useSearch({ strict: false })
   const adminId = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false }).data?.admin_id ?? ''
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
 
   return <>
     <PageHeader title={m.settings.title} description={m.settings.description} />
-    <nav aria-label="设置分类" className="mb-6 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:inline-grid sm:grid-cols-5">
+    <SlidingPillTrack
+      activeKey={`${view}:${locale}`}
+      ariaLabel="设置分类"
+      className="subnav-pill-track mb-6 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:inline-grid sm:grid-cols-5"
+      pillClassName="dock-nav-pill !rounded-xl"
+    >
       {settingsViews.map(({ id, key, icon: Icon }) => {
         const selected = view === id
         return (
           <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
             aria-current={selected ? 'page' : false}
-            className={`relative flex min-h-9 items-center justify-center gap-2 rounded-xl px-4 py-1 text-[13px] font-medium transition-colors ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
-            {selected && (
-              <motion.span
-                layoutId="settings-subtab-pill"
-                className="dock-nav-pill !rounded-xl"
-                transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                aria-hidden="true"
-              />
-            )}
-            <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={`relative z-10 ${selected ? 'text-primary' : ''}`} />
-            <span className="relative z-10">{m.settings[key]}</span>
+            data-pill-active={selected ? 'true' : undefined}
+            className={`relative z-10 flex min-h-9 items-center justify-center gap-2 rounded-xl px-4 py-1 text-[13px] font-medium transition-colors ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+            <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={selected ? 'text-primary' : ''} />
+            <span>{m.settings[key]}</span>
           </Link>
         )
       })}
-    </nav>
+    </SlidingPillTrack>
     {view === 'notifications' ? <NotificationSettingsPanel />
       : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
       : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}

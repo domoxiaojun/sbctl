@@ -5,17 +5,7 @@ import { Check, Copy, Cpu, HardDrive, MemoryStick, RefreshCw, ScrollText, Shield
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
-import { formatBytes, formatTime } from '@/lib/format'
-
-function formatUptime(sec: number): string {
-  if (!sec || sec < 60) return `${Math.max(0, Math.round(sec))} 秒`
-  const days = Math.floor(sec / 86400)
-  const hours = Math.floor((sec % 86400) / 3600)
-  const mins = Math.floor((sec % 3600) / 60)
-  if (days > 0) return `${days} 天 ${hours} 小时`
-  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
-  return `${mins} 分钟`
-}
+import { formatBytes, formatTime, formatUptime } from '@/lib/format'
 
 function progressColor(pct: number): string {
   if (pct >= 90) return '#ef4444'

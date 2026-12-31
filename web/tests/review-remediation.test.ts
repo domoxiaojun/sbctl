@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { csvSafeCell, generateIdempotencyKey } from '../src/lib/format'
-import { demoFetch } from '../src/demo/transport'
 
 describe('全面审查回归测试（前端）', () => {
   it('generateIdempotencyKey 在无 crypto.randomUUID 时仍生成合法幂等键', () => {
@@ -36,22 +35,6 @@ describe('全面审查回归测试（前端）', () => {
     expect(csvSafeCell('@SUM(A1)')).toBe("'@SUM(A1)")
     expect(csvSafeCell('a,"b"\nc')).toBe('"a,""b""\nc"')
     expect(csvSafeCell(null)).toBe('')
-  })
-
-  it('demoFetch 允许 POST /api/v1/routing/preview 免 Idempotency-Key 访问', async () => {
-    const login = await demoFetch(new Request('http://demo.invalid/api/v1/session', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ login_name: 'admin', password: 'demo-password' }),
-    }))
-    expect(login.status).toBe(200)
-    const { csrf_token } = await login.json() as { csrf_token: string }
-    const res = await demoFetch(new Request('http://demo.invalid/api/v1/routing/preview', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf_token },
-      body: JSON.stringify({}),
-    }))
-    expect(res.status).toBe(200)
   })
 })
 

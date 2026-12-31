@@ -6,6 +6,28 @@
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-31
+
+### Added
+- **Liquid Glass 2.0 全站视觉与微交互升级**：
+  - 新增零依赖 GPU 弹性滑动胶囊组件（`SlidingPillTrack`），为顶部主导航、设置子分类与操作记录视图切换提供 60fps 弹簧滑行交互；
+  - 升级首页 3D 交互地球（`Globe`）：新增菲涅尔大气边光、左上角镜面反光、前后 3D 遮挡双轨道与巡航遥测光点、选中地区双相雷达脉冲波纹/旋转准星与防溢出磨砂地区标牌，并在不可见或后台标签页自动停帧零空耗；
+  - 升级首页指挥舱（`Overview`）边框聚光灯、平滑贝塞尔吞吐曲线（带末端呼吸光点）、流光比例条、KPI 光学磁贴，以及全站精密微点阵背景、镜面光谱高光边框、旗舰级毛玻璃登录页与状态徽章描边呼吸光环。
+- **性能基准与缓存一致性测试套件**：新增 `internal/sbctl/perf_bench_test.go`，覆盖热路径基准测试与会话/订阅缓存失效回归校验。
+
+### Changed
+- **全栈热路径性能优化**：
+  - Go 后端：`/assets/*` 静态资源内存预压缩 + ETag 304（提速 69.7x–75.6x）与 API `gzip.BestSpeed`；会话认证零分配热缓存（提速 54.6x，全写点精确失效）；公开订阅防篡改文件缓存（提速 19.1x，内存降低 99.2%）；首页 `Overview()` 单事务轻量投影（提速 10.1x）与 `PaginateUsers`（提速 2.1x）；受管流量批量预取与预编译 UPSERT（提速 3.83x）；连接报表 `uint64` 快速累加、`WriteExport` `json.RawMessage` 透传及连接批量预编译写入。
+  - Web 前端：移除 3 处 `motion/react` 运行时依赖并将非默认语言包及对应 `antd` / `dayjs` locale 改为按需动态加载，显著降低首屏初始 JS 体积。
+- **前后端深度结构性重构与代码整治**：
+  - Go 后端拆分 `api_routes_{system,traffic,nodes,users}.go`、`worker_reconcile.go`、`telegram_bot_commands.go`，合并入站生命周期为 `inbound_lifecycle.go`；
+  - Web 前端拆分 `traffic-connections`、`routing-templates-view`、`node-routing-editor`、`traffic-audit-policy-modal` 等大型组件为高内聚模块；
+  - 开发态 `vite.config.ts` 改为直接代理 `/api` 至 `SBCTL_API_TARGET`（默认 `http://127.0.0.1:8080`）。
+- **配套节点镜像升级至 `v1.14.4-sbctl.11`**：默认一键部署镜像摘要更新至 `ghcr.io/domoxiaojun/sing-box@sha256:d45da9073d67e346f85e5cb5ee960b5e9864cdd13c69fb1aea4882bb8ca84856`，节点侧 `sbctlagent` 配置写入全面改用 2 空格缩进换行格式化并在首次修改前自动保留 `config.json.orig`。
+
+### Removed
+- **彻底移除前端 Demo 模式与冗余死代码**：删除 `web/src/demo/` 全部演示夹具、`web/.env.development`、全仓 `isDemo` 运行时分支、2 个旧假后端单测及 30 个依赖 Demo 环境的旧 Playwright E2E（保留直连生产预览服与 `page.route` 的核心 E2E）；清理后端 13 个未引用死符号与冗余碎片文件。
+
 ## [0.30.0] - 2026-12-31
 
 ### Added

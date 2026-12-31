@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, Space, Tag } from 'antd'
 import { ArrowLeft, ArrowUpRight, ListFilter, LoaderCircle, Search, Server, ShieldCheck } from 'lucide-react'
-import { api, ApiError, isDemo } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { Node, Schema, User } from '@/api/types'
 import {
   grantableNodeEndpoints,
@@ -372,7 +372,6 @@ export function UserGrantsButton({
             {preview.data
               ? '第 2 步 · 确认节点与协议变更'
               : '第 1 步 · 可直接勾选单个节点/协议，也可按节点组快捷授权（两者取并集，账号与历史流量保留）。'}
-            {isDemo && '（演示数据）'}
           </DialogDescription>
         </DialogHeader>
         {!preview.data ? (

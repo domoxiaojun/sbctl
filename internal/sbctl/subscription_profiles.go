@@ -949,10 +949,6 @@ func detectSubscriptionClient(ua string) string {
 	}
 }
 
-func enrichSubscriptionAccess(settings Settings, report M) M {
-	return enrichSubscriptionAccessWithGeo(settings, nil, report)
-}
-
 func enrichSubscriptionAccessWithGeo(settings Settings, shared *connectionGeo, report M) M {
 	geo := shared
 	owned := false

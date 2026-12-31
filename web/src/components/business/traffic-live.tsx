@@ -2,13 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Tag } from 'antd'
 import { Activity, ArrowDownLeft, ArrowUpRight, Download, Pause, Play, Radio, Search } from 'lucide-react'
-import { api, isDemo } from '@/api/client'
+import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { FilterSelect } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
-import { QuickBlockTrigger } from './traffic-audit-policy-modal'
+import { QuickBlockTrigger } from './traffic-quick-block'
 import { normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
@@ -107,9 +107,9 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
   const [fallbackArmedFor, setFallbackArmedFor] = useState<{ node?: string; armed: boolean }>(() => ({
     node,
-    armed: isDemo || typeof EventSource === 'undefined',
+    armed: typeof EventSource === 'undefined',
   }))
-  const fallbackArmed = isDemo || typeof EventSource === 'undefined' || (fallbackArmedFor.node === node && fallbackArmedFor.armed)
+  const fallbackArmed = typeof EventSource === 'undefined' || (fallbackArmedFor.node === node && fallbackArmedFor.armed)
   const frozenData = frozen && frozen.node === node ? frozen.data : undefined
   const isFrozen = Boolean(frozenData)
   const markDisconnected = useCallback(() => setStream(previous => previous?.connected ? { ...previous, connected: false } : previous), [])
@@ -137,7 +137,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   }, [markDisconnected])
 
   useEffect(() => {
-    if (!visible || !online || isFrozen || isDemo || typeof EventSource === 'undefined') return
+    if (!visible || !online || isFrozen || typeof EventSource === 'undefined') return
     const url = `/api/v1/traffic/live/stream${node ? `?node=${encodeURIComponent(node)}` : ''}`
     let closed = false
     let attempt = 0
@@ -214,7 +214,7 @@ export function TrafficLivePanel({ node, search, update, onDrill }: LiveProps) {
   const fallback = useQuery({
     queryKey: ['traffic-live', node ?? ''],
     queryFn: ({ signal }) => api.trafficLive(node, signal),
-    enabled: visible && online && !isFrozen && (isDemo || (fallbackArmed && !streamConnected)),
+    enabled: visible && online && !isFrozen && fallbackArmed && !streamConnected,
     refetchInterval: 2_500,
   })
 

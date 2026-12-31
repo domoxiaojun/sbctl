@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"golang.org/x/crypto/argon2"
 	"net/netip"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 )
 
@@ -302,6 +305,48 @@ func ResetAdminPassword(s Settings, name, password string) {
 		d.Exec("DELETE FROM login_failures")
 		audit(d, "maintenance", "reset_password", str(admin["id"]), "维护命令重置管理员密码并结束该账号的全部会话")
 	})
+	invalidateSessionCacheForDB(s.ControlDB)
+}
+
+type sessionCacheKey struct {
+	controlDB string
+	sum       [32]byte
+}
+
+type cachedSessionEntry struct {
+	adminID     string
+	displayName string
+	sessionExp  float64
+	cacheUntil  int64
+}
+
+const (
+	sessionCacheTTL        = int64(5 * time.Second)
+	maxCachedSessionTokens = 512
+)
+
+var sessionAuthCache = struct {
+	mu      sync.RWMutex
+	gen     uint64
+	entries map[sessionCacheKey]cachedSessionEntry
+}{entries: map[sessionCacheKey]cachedSessionEntry{}}
+
+func invalidateSessionToken(controlDB string, sum [32]byte) {
+	sessionAuthCache.mu.Lock()
+	sessionAuthCache.gen++
+	delete(sessionAuthCache.entries, sessionCacheKey{controlDB: controlDB, sum: sum})
+	sessionAuthCache.mu.Unlock()
+}
+
+func invalidateSessionCacheForDB(controlDB string) {
+	sessionAuthCache.mu.Lock()
+	sessionAuthCache.gen++
+	for k := range sessionAuthCache.entries {
+		if k.controlDB == controlDB {
+			delete(sessionAuthCache.entries, k)
+		}
+	}
+	sessionAuthCache.mu.Unlock()
 }
 
 // Login is the password-only entry point. Follow the same credential and
@@ -313,15 +358,59 @@ func Authenticate(s Settings, t string) M {
 	if t == "" || len(t) > 256 {
 		fail("UNAUTHENTICATED", "请登录管理后台", 401)
 	}
+	var raw [256]byte
+	n := copy(raw[:], t)
+	sum := sha256.Sum256(raw[:n])
+	cacheKey := sessionCacheKey{controlDB: s.ControlDB, sum: sum}
+	nowNano := time.Now().UnixNano()
+	nowUnix := float64(nowNano) / 1e9
+
+	sessionAuthCache.mu.RLock()
+	entry, ok := sessionAuthCache.entries[cacheKey]
+	gen := sessionAuthCache.gen
+	sessionAuthCache.mu.RUnlock()
+	if ok && nowNano < entry.cacheUntil && nowUnix < entry.sessionExp {
+		return M{"admin_id": entry.adminID, "display_name": entry.displayName}
+	}
+
+	tokHash := hex.EncodeToString(sum[:])
 	var a M
 	transaction(s.ControlDB, false, func(d *DB) {
-		a = d.One("SELECT a.id,a.display_name FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=? AND s.expires_at>? AND a.enabled=1", hash([]byte(t)), timestamp())
+		a = d.One("SELECT a.id,a.display_name,s.expires_at FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=? AND s.expires_at>? AND a.enabled=1", tokHash, nowUnix)
 	})
 	if a == nil {
 		fail("UNAUTHENTICATED", "请重新登录", 401)
 	}
-	return M{"admin_id": a["id"], "display_name": a["display_name"]}
+	adminID := str(a["id"])
+	displayName := str(a["display_name"])
+	sessExp := floatVal(a["expires_at"])
+	if sessExp > nowUnix {
+		sessionAuthCache.mu.Lock()
+		if sessionAuthCache.gen == gen {
+			if len(sessionAuthCache.entries) >= maxCachedSessionTokens {
+				for k, v := range sessionAuthCache.entries {
+					if nowNano >= v.cacheUntil {
+						delete(sessionAuthCache.entries, k)
+					}
+				}
+				if len(sessionAuthCache.entries) >= maxCachedSessionTokens {
+					sessionAuthCache.entries = map[sessionCacheKey]cachedSessionEntry{}
+				}
+			}
+			sessionAuthCache.entries[cacheKey] = cachedSessionEntry{
+				adminID:     adminID,
+				displayName: displayName,
+				sessionExp:  sessExp,
+				cacheUntil:  nowNano + sessionCacheTTL,
+			}
+		}
+		sessionAuthCache.mu.Unlock()
+	}
+	return M{"admin_id": adminID, "display_name": displayName}
 }
 func Logout(s Settings, t string) {
-	transaction(s.ControlDB, true, func(d *DB) { d.Exec("DELETE FROM sessions WHERE token_hash=?", hash([]byte(t))) })
+	sum := sha256.Sum256([]byte(t))
+	tokHash := hex.EncodeToString(sum[:])
+	transaction(s.ControlDB, true, func(d *DB) { d.Exec("DELETE FROM sessions WHERE token_hash=?", tokHash) })
+	invalidateSessionToken(s.ControlDB, sum)
 }

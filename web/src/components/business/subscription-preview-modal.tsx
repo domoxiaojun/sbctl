@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Input as AntInput, Modal, Select, Space, Switch, Tag } from 'antd'
 import { Check, Copy, FileCode2, Filter, LoaderCircle, RefreshCw } from 'lucide-react'
-import { api, isDemo } from '@/api/client'
+import { api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 
@@ -228,7 +228,6 @@ export function SubscriptionPreviewModal({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-medium text-muted-foreground">
                 {data?.query_string ? '当前筛选对应的子订阅 URL（直接发给客户端即可）' : '对应格式的订阅 URL'}
-                {isDemo && ' · 演示链接不可连接'}
               </span>
               <AntButton
                 size="small"

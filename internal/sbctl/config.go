@@ -617,17 +617,6 @@ func decodeEndpoints(value any) []Endpoint {
 	return normalizeEndpoints(eps)
 }
 
-func endpointMaps(value any) []M {
-	eps := decodeEndpoints(value)
-	out := make([]M, 0, len(eps))
-	for _, ep := range eps {
-		var m M
-		decodeTrusted(canonical(ep), &m)
-		out = append(out, m)
-	}
-	return out
-}
-
 func endpointMapsTrusted(value any) []M {
 	var eps []Endpoint
 	switch raw := value.(type) {

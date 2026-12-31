@@ -12,9 +12,9 @@ import (
 	"golang.org/x/crypto/curve25519"
 )
 
-// This released manifest includes both supported Linux architectures (v1.14.4-sbctl.10).
+// This released manifest includes both supported Linux architectures (v1.14.4-sbctl.11).
 const defaultAgentRepo = "ghcr.io/domoxiaojun/sing-box"
-const bootstrapImage = defaultAgentRepo + "@sha256:988128627075107b5f374e474e4114cba3f1b51627e78162ff3496acecb50d95"
+const bootstrapImage = defaultAgentRepo + "@sha256:d45da9073d67e346f85e5cb5ee960b5e9864cdd13c69fb1aea4882bb8ca84856"
 
 //go:embed bootstrap/install.sh
 var nodeInstallScript string

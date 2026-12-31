@@ -253,22 +253,12 @@ func (f connectionQuery) bounds(start, end time.Time) []any {
 
 const connectionRange = " FROM connections WHERE started_at>=? AND started_at<?"
 
-// Each 21-bit limb remains within SQLite's exact signed integer SUM for up to four trillion rows per group.
-const summedCounters = `count(*), coalesce(sum(upload&2097151),0),coalesce(sum((upload>>21)&2097151),0),coalesce(sum(upload>>42),0),coalesce(sum(download&2097151),0),coalesce(sum((download>>21)&2097151),0),coalesce(sum(download>>42),0)`
-
 type connectionGroup struct {
 	name            string
 	count           int64
 	up, down, total *big.Int
 }
 
-func joinCounter(lo, mid, hi int64) *big.Int {
-	n := big.NewInt(hi)
-	n.Lsh(n, 21)
-	n.Add(n, big.NewInt(mid))
-	n.Lsh(n, 21)
-	return n.Add(n, big.NewInt(lo))
-}
 func (g connectionGroup) item() M {
 	return M{"name": g.name, "connections": g.count, "upload_bytes": g.up.String(), "download_bytes": g.down.String()}
 }
@@ -294,79 +284,6 @@ func (g connectionGroup) better(b connectionGroup, rank string) bool {
 		return g.count > b.count
 	}
 	return g.name < b.name
-}
-
-func (f connectionQuery) groups(d *DB, dim string, start, end time.Time) iter.Seq[connectionGroup] {
-	return func(yield func(connectionGroup) bool) {
-		if !start.Before(end) {
-			return
-		}
-		expr := connectionDimensions[dim]
-		extra := ""
-		groupBy := " GROUP BY 1 ORDER BY 1"
-		switch dim {
-		case "":
-			expr = "''"
-			groupBy = ""
-		case "day", "hour":
-			pattern := "%Y-%m-%dT00:00:00+08:00"
-			if dim == "hour" {
-				pattern = "%Y-%m-%dT%H:00:00+08:00"
-			}
-			expr = "strftime('" + pattern + "',substr(started_at,1,19),'+8 hours')"
-		case "source_ips_unattributed":
-			expr = "''"
-			groupBy = ""
-			extra = " AND source_ip=''"
-		case "destination_ports":
-			extra = " AND destination_port>0"
-			expr = "CAST(destination_port AS TEXT)"
-		default:
-			extra = " AND " + expr + "<>''"
-		}
-		var last string
-		emitted := false
-		// Most reports fit in SQLite's integer sum. Retry any overflowing group on exact limbs within the same read snapshot.
-		for _, wide := range []bool{false, true} {
-			columns := "count(*),coalesce(sum(upload),0),coalesce(sum(download),0)"
-			if wide {
-				columns = summedCounters
-			}
-			rows, err := d.conn.QueryContext(context.Background(), "SELECT "+expr+","+columns+connectionRange+f.conditions+extra+groupBy, f.bounds(start, end)...)
-			if err == nil {
-				func() {
-					defer rows.Close()
-					for rows.Next() {
-						var n connectionGroup
-						var upLo, upMid, upHi, downLo, downMid, downHi int64
-						if wide {
-							check(rows.Scan(&n.name, &n.count, &upLo, &upMid, &upHi, &downLo, &downMid, &downHi))
-							if emitted && n.name <= last {
-								continue
-							}
-							n.up, n.down = joinCounter(upLo, upMid, upHi), joinCounter(downLo, downMid, downHi)
-						} else {
-							check(rows.Scan(&n.name, &n.count, &upLo, &downLo))
-							n.up, n.down = big.NewInt(upLo), big.NewInt(downLo)
-						}
-						n.total = new(big.Int).Add(n.up, n.down)
-						last, emitted = n.name, true
-						if !yield(n) {
-							return
-						}
-					}
-					err = rows.Err()
-				}()
-			}
-			if err == nil {
-				return
-			}
-			if wide || !strings.Contains(err.Error(), "integer overflow") {
-				check(err)
-			}
-		}
-
-	}
 }
 
 // The cache stores all groups for a closed part of the range. Keeping only earlier top-20 would misrank names shared with the current day.
@@ -398,52 +315,6 @@ func purgeCachedConnectionGroups(path string, cutoff time.Time) {
 		delete(cache.entries, key)
 		return true
 	})
-}
-func cachedConnectionGroups(key, dbPath string, start time.Time, source iter.Seq[connectionGroup]) iter.Seq[connectionGroup] {
-	return func(yield func(connectionGroup) bool) {
-		cache := &historicalConnectionGroups
-		cache.Lock()
-		entry, found := cache.entries[key]
-		cache.Unlock()
-		if found {
-			for _, g := range entry.groups {
-				if !yield(g) {
-					return
-				}
-			}
-			return
-		}
-		saved := []connectionGroup{}
-		size := 128
-		for g := range source {
-			size += len(g.name) + 256
-			if size <= 2<<20 {
-				saved = append(saved, g)
-			} else {
-				saved = nil
-			}
-			if !yield(g) {
-				return
-			}
-		}
-		if size > 2<<20 {
-			return
-		}
-		cache.Lock()
-		defer cache.Unlock()
-		if _, ok := cache.entries[key]; ok {
-			return
-		}
-		for len(cache.order) >= 128 || cache.bytes+size > 16<<20 {
-			old := cache.order[0]
-			cache.order = cache.order[1:]
-			cache.bytes -= cache.entries[old].bytes
-			delete(cache.entries, old)
-		}
-		cache.entries[key] = connectionCacheEntry{start, dbPath, size, saved}
-		cache.order = append(cache.order, key)
-		cache.bytes += size
-	}
 }
 
 func lookupCachedConnectionGroups(key string) ([]connectionGroup, bool) {
@@ -482,8 +353,87 @@ func storeCachedConnectionGroups(key, dbPath string, start time.Time, groups []c
 	cache.bytes += size
 }
 
+type fastConnGroup struct {
+	name    string
+	count   int64
+	upU64   uint64
+	downU64 uint64
+	upBig   *big.Int
+	downBig *big.Int
+}
+
+func (g *fastConnGroup) add(up, down int64) {
+	g.count++
+	if up > 0 {
+		u := uint64(up)
+		if g.upBig != nil {
+			g.upBig.Add(g.upBig, new(big.Int).SetUint64(u))
+		} else if math.MaxUint64-g.upU64 < u {
+			g.upBig = new(big.Int).SetUint64(g.upU64)
+			g.upBig.Add(g.upBig, new(big.Int).SetUint64(u))
+			g.upU64 = 0
+		} else {
+			g.upU64 += u
+		}
+	} else if up < 0 {
+		if g.upBig == nil {
+			g.upBig = new(big.Int).SetUint64(g.upU64)
+			g.upU64 = 0
+		}
+		g.upBig.Add(g.upBig, big.NewInt(up))
+	}
+	if down > 0 {
+		u := uint64(down)
+		if g.downBig != nil {
+			g.downBig.Add(g.downBig, new(big.Int).SetUint64(u))
+		} else if math.MaxUint64-g.downU64 < u {
+			g.downBig = new(big.Int).SetUint64(g.downU64)
+			g.downBig.Add(g.downBig, new(big.Int).SetUint64(u))
+			g.downU64 = 0
+		} else {
+			g.downU64 += u
+		}
+	} else if down < 0 {
+		if g.downBig == nil {
+			g.downBig = new(big.Int).SetUint64(g.downU64)
+			g.downU64 = 0
+		}
+		g.downBig.Add(g.downBig, big.NewInt(down))
+	}
+}
+
+func (g *fastConnGroup) toConnectionGroup() connectionGroup {
+	up := g.upBig
+	if up == nil {
+		up = new(big.Int).SetUint64(g.upU64)
+	}
+	down := g.downBig
+	if down == nil {
+		down = new(big.Int).SetUint64(g.downU64)
+	}
+	return connectionGroup{
+		name:  g.name,
+		count: g.count,
+		up:    up,
+		down:  down,
+		total: new(big.Int).Add(up, down),
+	}
+}
+
+func validMinSecSuffix(raw string) bool {
+	if len(raw) < 19 || raw[13] != ':' || raw[16] != ':' {
+		return false
+	}
+	m1, m2, s1, s2 := raw[14], raw[15], raw[17], raw[18]
+	if m1 < '0' || m1 > '5' || m2 < '0' || m2 > '9' || s1 < '0' || s1 > '5' || s2 < '0' || s2 > '9' {
+		return false
+	}
+	return true
+}
+
 // Single-pass streaming aggregator: scans matching connections once and accumulates
-// totals, trend buckets, and all requested dimensions simultaneously using arbitrary-precision big.Int.
+// totals, trend buckets, and all requested dimensions simultaneously using fast uint64
+// accumulators with automatic big.Int overflow promotion.
 func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time.Time) map[string][]connectionGroup {
 	out := make(map[string][]connectionGroup, len(dims))
 	if !start.Before(end) || len(dims) == 0 {
@@ -503,13 +453,13 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 	}
 	type dimSpec struct {
 		dim    string
-		kind   int // 0=total, 1=day, 2=hour, 3=unattributed, 4=port, 5=text
+		kind   int // 0=total, 1=day, 2=hour, 3=unattributed, 4=port, 5=text, 6=ip_version
 		colPos int
-		acc    map[string]*connectionGroup
+		acc    map[string]*fastConnGroup
 	}
 	specs := make([]dimSpec, len(dims))
 	for i, dim := range dims {
-		spec := dimSpec{dim: dim, acc: map[string]*connectionGroup{}}
+		spec := dimSpec{dim: dim, acc: map[string]*fastConnGroup{}}
 		switch dim {
 		case "":
 			spec.kind = 0
@@ -551,20 +501,47 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 			ptrs[i] = &strVals[i]
 		}
 	}
-	addTo := func(acc map[string]*connectionGroup, key string, up, down int64) {
+	addTo := func(acc map[string]*fastConnGroup, key string, up, down int64) {
 		g := acc[key]
 		if g == nil {
-			g = &connectionGroup{name: key, up: new(big.Int), down: new(big.Int)}
+			g = &fastConnGroup{name: key}
 			acc[key] = g
 		}
-		g.count++
-		if up != 0 {
-			g.up.Add(g.up, big.NewInt(up))
-		}
-		if down != 0 {
-			g.down.Add(g.down, big.NewInt(down))
-		}
+		g.add(up, down)
 	}
+	// Cache UTC YYYY-MM-DDTHH prefix -> (dayKey, hourKey) in fixed UTC+8 zone.
+	var lastPrefix, lastDayKey, lastHourKey string
+	var hourBucketCache map[string][2]string
+	var portStrCache map[int64]string
+	resolveBucket := func(raw string) (string, string, bool) {
+		if !validMinSecSuffix(raw) {
+			return "", "", false
+		}
+		prefix := raw[:13]
+		if prefix == lastPrefix {
+			return lastDayKey, lastHourKey, true
+		}
+		if hourBucketCache != nil {
+			if pair, ok := hourBucketCache[prefix]; ok {
+				lastPrefix, lastDayKey, lastHourKey = prefix, pair[0], pair[1]
+				return pair[0], pair[1], true
+			}
+		}
+		ts, parseErr := time.Parse("2006-01-02T15:04:05", raw[:19])
+		if parseErr != nil {
+			return "", "", false
+		}
+		loc := ts.UTC().In(trafficZone)
+		dayKey := loc.Format("2006-01-02") + "T00:00:00+08:00"
+		hourKey := loc.Format("2006-01-02T15") + ":00:00+08:00"
+		if hourBucketCache == nil {
+			hourBucketCache = make(map[string][2]string, 32)
+		}
+		hourBucketCache[prefix] = [2]string{dayKey, hourKey}
+		lastPrefix, lastDayKey, lastHourKey = prefix, dayKey, hourKey
+		return dayKey, hourKey, true
+	}
+
 	for rows.Next() {
 		check(rows.Scan(ptrs...))
 		for i := range specs {
@@ -572,19 +549,13 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 			switch sp.kind {
 			case 0:
 				addTo(sp.acc, "", upVal, downVal)
-			case 1, 2:
-				raw := strVals[sp.colPos]
-				if len(raw) >= 19 {
-					if ts, parseErr := time.Parse("2006-01-02T15:04:05", raw[:19]); parseErr == nil {
-						loc := ts.UTC().In(trafficZone)
-						var key string
-						if sp.kind == 1 {
-							key = loc.Format("2006-01-02") + "T00:00:00+08:00"
-						} else {
-							key = loc.Format("2006-01-02T15") + ":00:00+08:00"
-						}
-						addTo(sp.acc, key, upVal, downVal)
-					}
+			case 1:
+				if dayKey, _, ok := resolveBucket(strVals[sp.colPos]); ok {
+					addTo(sp.acc, dayKey, upVal, downVal)
+				}
+			case 2:
+				if _, hourKey, ok := resolveBucket(strVals[sp.colPos]); ok {
+					addTo(sp.acc, hourKey, upVal, downVal)
 				}
 			case 3:
 				if strVals[sp.colPos] == "" {
@@ -592,7 +563,15 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 				}
 			case 4:
 				if p := intVals[sp.colPos]; p > 0 {
-					addTo(sp.acc, strconv.FormatInt(p, 10), upVal, downVal)
+					if portStrCache == nil {
+						portStrCache = make(map[int64]string, 32)
+					}
+					ps, ok := portStrCache[p]
+					if !ok {
+						ps = strconv.FormatInt(p, 10)
+						portStrCache[p] = ps
+					}
+					addTo(sp.acc, ps, upVal, downVal)
 				}
 			case 5:
 				if val := strVals[sp.colPos]; val != "" {
@@ -600,7 +579,7 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 				}
 			case 6:
 				if val := strVals[sp.colPos]; val != "" {
-					if strings.Contains(val, ":") {
+					if strings.IndexByte(val, ':') >= 0 {
 						addTo(sp.acc, "ipv6", upVal, downVal)
 					} else {
 						addTo(sp.acc, "ipv4", upVal, downVal)
@@ -613,8 +592,7 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 	for _, sp := range specs {
 		slice := make([]connectionGroup, 0, len(sp.acc))
 		for _, g := range sp.acc {
-			g.total = new(big.Int).Add(g.up, g.down)
-			slice = append(slice, *g)
+			slice = append(slice, g.toConnectionGroup())
 		}
 		slices.SortFunc(slice, func(a, b connectionGroup) int { return strings.Compare(a.name, b.name) })
 		out[sp.dim] = slice
@@ -680,19 +658,6 @@ func (f connectionQuery) reportAllGroups(d *DB, dims []string, cut time.Time, ba
 	return out
 }
 
-func (f connectionQuery) reportGroups(d *DB, dim string, cut time.Time, baseKey string) iter.Seq[connectionGroup] {
-	if baseKey == "" {
-		return f.groups(d, dim, f.start, f.end)
-	}
-	sealed := cachedConnectionGroups(baseKey+"/"+dim, f.dbPath, f.sealedStart, f.groups(d, dim, f.sealedStart, cut))
-	if f.start.Before(f.sealedStart) {
-		sealed = mergeConnectionGroups(f.groups(d, dim, f.start, f.sealedStart), sealed)
-	}
-	if !cut.Before(f.end) {
-		return sealed
-	}
-	return mergeConnectionGroups(sealed, f.groups(d, dim, cut, f.end))
-}
 func mergeConnectionGroups(earlier, later iter.Seq[connectionGroup]) iter.Seq[connectionGroup] {
 	return func(yield func(connectionGroup) bool) {
 		next, stop := iter.Pull(earlier)

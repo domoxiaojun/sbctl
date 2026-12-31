@@ -57,7 +57,7 @@ flowchart LR
 1. **契约先行**：编辑 `contracts/openapi.json`。
 2. **后端实现**：更新 `internal/sbctl/` 领域逻辑、`api.go` 路由与数据库迁移（如有表变更，在 `database.go` 的 `schemaMigrations` 中做向后兼容的增量迁移），补充 Go 单测并校验响应符合 JSON Schema。
 3. **前端同步**：在 `web/` 执行 `pnpm api:generate` 更新 `src/api/generated/schema.d.ts`。
-4. **演示后端与 UI**：同步更新 `web/src/demo/transport.ts`（确保 `pnpm dev` 与 E2E 可运行）及页面组件，补充 Vitest / Playwright 用例。
+4. **前端 UI 与测试**：更新页面组件并补充 Vitest / Playwright 用例。
 5. **变更记录**：在 `CHANGELOG.md` 的 `[Unreleased]` 节追加 1–2 行简明记录。
 
 ### 3.3 提交前本地门禁
@@ -68,10 +68,10 @@ make check-all
 ```
 
 该命令依次执行：
-1. `make version-check`（校验 6 处版本号完全一致）
+1. `make version-check`（校验版本号完全一致）
 2. `shellcheck`（若本机已安装）+ `scripts/controller-preflight-test.sh` + `scripts/release-gate-test.sh`
 3. `make check`（`go vet ./...` + `go test -race ./...`）
-4. 前端 `api:check`、`theme:check`、`test`、`lint`、`typecheck`、`build`（含生产包演示代码隔离检查）
+4. 前端 `api:check`、`theme:check`、`test`、`lint`、`typecheck`、`build`（含同源字体 CSP 检查）
 
 涉及前端交互或路由改动时，额外运行浏览器 E2E：
 

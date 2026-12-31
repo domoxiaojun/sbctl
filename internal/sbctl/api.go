@@ -5,13 +5,14 @@ import (
 	"compress/gzip"
 	"crypto/hmac"
 	"errors"
-	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -22,7 +23,7 @@ import (
 
 var gzipWriterPool = sync.Pool{
 	New: func() any {
-		w, _ := gzip.NewWriterLevel(io.Discard, gzip.DefaultCompression)
+		w, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
 		return w
 	},
 }
@@ -35,8 +36,9 @@ func shouldGzipRequest(r *http.Request) bool {
 		return false
 	}
 	p := r.URL.Path
+	// /assets/ is handled by the pre-compressed immutable asset cache.
 	// Never compress SSE streams, auth/token endpoints or public subscriptions (BREACH defense), agent polling, or already-compressed binaries.
-	if strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.HasPrefix(p, "/s/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
+	if strings.HasPrefix(p, "/assets/") || strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.HasPrefix(p, "/s/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
 		return false
 	}
 	for _, ext := range []string{".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".gz", ".br", ".zip"} {
@@ -138,10 +140,6 @@ func isHTTPSRequest(r *http.Request, s *Settings) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
-func protect(next http.Handler) http.Handler {
-	return protectWithSettings(next, nil)
-}
-
 func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w)
@@ -189,7 +187,7 @@ func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 			getLogger().Error("http_request", attrs...)
 		case status >= 400:
 			getLogger().Warn("http_request", attrs...)
-		case r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/api/v1/agent/poll":
+		case r.URL.Path == "/healthz" || r.URL.Path == "/readyz" || r.URL.Path == "/api/v1/agent/poll" || strings.HasPrefix(r.URL.Path, "/assets/"):
 			getLogger().Debug("http_request", attrs...)
 		default:
 			getLogger().Info("http_request", attrs...)
@@ -345,10 +343,32 @@ func sameHTTPOrigin(a, b string) bool {
 	return originKey(a) != "" && originKey(a) == originKey(b)
 }
 
+type apiRouter struct {
+	mux          *http.ServeMux
+	c            *Control
+	s            Settings
+	v            Views
+	includeAgent bool
+}
+
+func (rt *apiRouter) auth(pattern string, fn func(http.ResponseWriter, *http.Request, M)) {
+	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		t := cookie(r)
+		a := Authenticate(rt.s, t)
+		if r.Method != "GET" && r.Method != "HEAD" {
+			origin(rt.s, r)
+			if !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(rt.c.Vault.CSRF(t))) {
+				fail("CSRF_REJECTED", "会话校验失败，请刷新后重试", 403)
+			}
+		}
+		fn(w, r, a)
+	})
+}
+
 func buildAPI(c *Control, includeAgent bool) http.Handler {
 	mux := http.NewServeMux()
 	s := c.Settings
-	v := Views{s}
+	rt := &apiRouter{mux: mux, c: c, s: s, v: Views{s}, includeAgent: includeAgent}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		jsonResponse(w, 200, M{"status": "ok", "version": Version, "language": "go"})
 	})
@@ -385,774 +405,20 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, renderPrometheus(c))
 	})
-	mux.HandleFunc("POST /api/v1/session", func(w http.ResponseWriter, r *http.Request) {
-		body := requestBody(w, r)
-		var input struct {
-			LoginName string `json:"login_name"`
-			Password  string `json:"password"`
-			TOTPCode  string `json:"totp_code,omitempty"`
-		}
-		decode(body, &input)
-		if utf8.RuneCountInString(input.LoginName) < 1 || utf8.RuneCountInString(input.LoginName) > 80 || utf8.RuneCountInString(input.Password) < 1 || utf8.RuneCountInString(input.Password) > 1024 || utf8.RuneCountInString(input.TOTPCode) > 32 {
-			fail("INVALID_REQUEST", "请求参数不符合接口约定", 422)
-		}
-		origin(s, r)
-		t, a := LoginWithTOTP(c, input.LoginName, input.Password, input.TOTPCode, clientAddress(s, r))
-		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: t, MaxAge: s.SessionSeconds, HttpOnly: true, Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode, Path: "/"})
-		a["csrf_token"] = c.Vault.CSRF(t)
-		jsonResponse(w, 200, a)
-	})
-	auth := func(pattern string, fn func(http.ResponseWriter, *http.Request, M)) {
-		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-			t := cookie(r)
-			a := Authenticate(s, t)
-			if r.Method != "GET" && r.Method != "HEAD" {
-				origin(s, r)
-				if !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(c.Vault.CSRF(t))) {
-					fail("CSRF_REJECTED", "会话校验失败，请刷新后重试", 403)
-				}
-			}
-			fn(w, r, a)
-		})
-	}
-	auth("GET /api/v1/session", func(w http.ResponseWriter, r *http.Request, a M) {
-		a["csrf_token"] = c.Vault.CSRF(cookie(r))
-		jsonResponse(w, 200, a)
-	})
-	auth("GET /api/v1/session/security", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.AdminSecurity(str(a["admin_id"]), cookie(r)))
-	})
-	auth("POST /api/v1/session/password", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			CurrentPassword string `json:"current_password"`
-			NewPassword     string `json:"new_password"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.ChangeAdminPassword(str(a["admin_id"]), cookie(r), r.Header.Get("Idempotency-Key"), input.CurrentPassword, input.NewPassword, clientAddress(s, r)))
-	})
-	auth("POST /api/v1/session/revoke-others", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.RevokeOtherSessions(str(a["admin_id"]), cookie(r), r.Header.Get("Idempotency-Key")))
-	})
-	auth("POST /api/v1/session/totp/setup", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			CurrentPassword string `json:"current_password"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SetupAdminTOTP(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.CurrentPassword, clientAddress(s, r)))
-	})
-	auth("POST /api/v1/session/totp/enable", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			Code string `json:"code"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.EnableAdminTOTP(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.Code, clientAddress(s, r)))
-	})
-	auth("POST /api/v1/session/totp/disable", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			CurrentPassword string `json:"current_password"`
-			Code            string `json:"code"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.DisableAdminTOTP(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.CurrentPassword, input.Code, clientAddress(s, r)))
-	})
-	auth("GET /api/v1/system/health", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.SystemHealth())
-	})
-	auth("GET /api/v1/system/releases", func(w http.ResponseWriter, r *http.Request, a M) {
-		refresh := r.URL.Query().Get("refresh") == "1" || strings.EqualFold(r.URL.Query().Get("refresh"), "true")
-		jsonResponse(w, 200, c.ReleaseStatus(refresh))
-	})
-	auth("POST /api/v1/system/upgrade/policy", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input UpgradePolicyInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.UpdateUpgradePolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/system/upgrade", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
-		var input TriggerUpgradeInput
-		if body := requestBody(w, r); len(bytes.TrimSpace(body)) > 0 {
-			decode(body, &input)
-		}
-		jsonResponse(w, 200, c.TriggerUpgrade(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/system/backup", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
-		jsonResponse(w, 201, c.TriggerBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("GET /api/v1/system/backup/{name}/download", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
-		c.StreamBackupArchive(w, r.PathValue("name"))
-	})
-	auth("DELETE /api/v1/system/backup/{name}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.DeleteBackup(str(a["admin_id"]), r.PathValue("name")))
-	})
-	auth("GET /api/v1/system/backup/remote", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.RemoteBackupSettings())
-	})
-	auth("POST /api/v1/system/backup/remote", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input RemoteBackupSettingsInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveRemoteBackupSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/system/backup/remote/sync", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Minute))
-		var input RemoteBackupSyncInput
-		if body := requestBody(w, r); len(bytes.TrimSpace(body)) > 0 {
-			decode(body, &input)
-		}
-		jsonResponse(w, 200, c.SyncRemoteBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("GET /api/v1/system/backup/remote/snapshots", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ListRemoteBackupSnapshots())
-	})
-	auth("POST /api/v1/system/backup/remote/pull", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
-		var input RemoteBackupPullInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.PullRemoteBackupSnapshot(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/system/backup/policy", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input BackupPolicyInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.UpdateBackupPolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/system/backup/verify", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
-		var input BackupVerifyInput
-		if body := requestBody(w, r); len(bytes.TrimSpace(body)) > 0 {
-			decode(body, &input)
-		}
-		jsonResponse(w, 200, c.VerifyBackup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/system/storage/retention", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		var input struct {
-			ConnectionRetentionDays int `json:"connection_retention_days"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.UpdateStorageRetention(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.ConnectionRetentionDays))
-	})
-	auth("POST /api/v1/system/storage/compact", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		jsonResponse(w, 200, c.CompactStorage(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("GET /api/v1/settings/notifications", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NotificationSettings())
-	})
-	auth("POST /api/v1/settings/notifications", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NotificationSettingsInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveNotificationSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/settings/notifications/test", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.TestNotificationSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("POST /api/v1/settings/notifications/digest", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.SendDailyDigestNow(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("GET /api/v1/settings/failover", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NodeFailoverPolicy())
-	})
-	auth("POST /api/v1/settings/failover", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeFailoverPolicyInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveNodeFailoverPolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("GET /api/v1/settings/agent-access", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.AgentAccessSettings())
-	})
-	auth("POST /api/v1/settings/agent-access", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input AgentAccessSettingsInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveAgentAccessSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.AuditPage(r.URL.Query()))
-	})
-	auth("GET /api/v1/user-plans", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.UserPlans())
-	})
-	auth("POST /api/v1/user-plans", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input UserPlanInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveUserPlan(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("DELETE /api/v1/user-plans/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.DeleteUserPlan(str(a["admin_id"]), r.PathValue("id")))
-	})
-	auth("DELETE /api/v1/session", func(w http.ResponseWriter, r *http.Request, a M) {
-		c.clearEphemeralForActor(str(a["admin_id"]))
-		Logout(s, cookie(r))
-		http.SetCookie(w, &http.Cookie{Name: CookieName, MaxAge: -1, HttpOnly: true, Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode, Path: "/"})
-		w.WriteHeader(204)
-	})
-	auth("GET /api/v1/overview", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Overview()) })
-	auth("GET /api/v1/overview/costs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.FleetCostSummary(time.Now())) })
-	auth("GET /api/v1/traffic", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.TrafficReport(r.URL.Query()))
-	})
-	auth("GET /api/v1/traffic/history/summary", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.TrafficHistorySummary(r.URL.Query()))
-	})
-	auth("POST /api/v1/traffic/history/purge", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		var input TrafficHistoryPurgeInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.PurgeTrafficHistory(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("GET /api/v1/traffic/managed-users", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.ManagedUserTraffic(r.URL.Query()))
-	})
-	auth("GET /api/v1/settings/ip-geo", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.IPGeoSettings())
-	})
-	auth("GET /api/v1/settings/audit-policy", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.TrafficAuditPolicyView())
-	})
-	auth("POST /api/v1/settings/audit-policy", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input TrafficAuditPolicyInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveTrafficAuditPolicy(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/traffic/connections/block", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input TrafficQuickBlockInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.QuickBlockTrafficTarget(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/tools/protocol-keygen", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input ProtocolKeygenInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.GenerateProtocolKeypair(input))
-	})
-	auth("GET /api/v1/protocol-templates", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ListProtocolTemplates())
-	})
-	auth("GET /api/v1/routing/templates", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.RoutingTemplatesOverview())
-	})
-	auth("POST /api/v1/routing/templates", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input RoutingTemplate
-		decode(requestBody(w, r, 256*1024), &input)
-		jsonResponse(w, 200, c.SaveRoutingTemplateWithKey(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/routing/templates/{id}/delete", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.DeleteRoutingTemplateWithKey(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("GET /api/v1/routing/templates/{id}/history", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.RoutingTemplateHistory(r.PathValue("id")))
-	})
-	auth("POST /api/v1/routing/templates/{id}/rollback", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			RevisionID string `json:"revision_id"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.RollbackRoutingTemplateWithKey(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input.RevisionID))
-	})
-	auth("POST /api/v1/nodes/{id}/routing-binding", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeRoutingBindingInput
-		decode(requestBody(w, r, 256*1024), &input)
-		jsonResponse(w, 200, c.UpdateNodeRoutingBindingWithKey(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/routing/preview", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input RoutingSyncInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.PreviewRoutingSync(input))
-	})
-	auth("POST /api/v1/routing/sync", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		var input RoutingSyncInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SyncRoutingTemplatesWithKey(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/protocol-templates", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input SaveProtocolTemplateInput
-		decode(requestBody(w, r, 64*1024), &input)
-		jsonResponse(w, 200, c.SaveProtocolTemplate(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("DELETE /api/v1/protocol-templates/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.DeleteProtocolTemplate(str(a["admin_id"]), r.PathValue("id")))
-	})
-	auth("GET /api/v1/external-outbounds", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ListExternalOutbounds())
-	})
-	auth("POST /api/v1/external-outbounds/parse", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			Raw string `json:"raw"`
-		}
-		decodeLimited(requestBody(w, r, 1<<20), &input, 1<<20)
-		jsonResponse(w, 200, c.ParseExternalOutbounds(input.Raw))
-	})
-	auth("POST /api/v1/external-outbounds", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input M
-		decodeLimited(requestBody(w, r, 1<<20), &input, 1<<20)
-		jsonResponse(w, 200, c.CreateExternalOutbounds(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("PATCH /api/v1/external-outbounds/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input M
-		decodeLimited(requestBody(w, r, 128*1024), &input, 128*1024)
-		jsonResponse(w, 200, c.UpdateExternalOutbound(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("DELETE /api/v1/external-outbounds/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.DeleteExternalOutbound(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("POST /api/v1/external-outbounds/probe-all", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(30 * time.Second))
-		jsonResponse(w, 200, c.ProbeAllExternalOutbounds(str(a["admin_id"])))
-	})
-	auth("POST /api/v1/external-outbounds/{id}/probe", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ProbeExternalOutbound(str(a["admin_id"]), r.PathValue("id")))
-	})
-	auth("POST /api/v1/external-outbounds/{id}/push", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			NodeIDs []string `json:"node_ids"`
-			Tag     string   `json:"tag,omitempty"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.PushExternalOutboundToNodes(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input.NodeIDs, input.Tag))
-	})
-	auth("POST /api/v1/settings/ip-geo/config", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input IPGeoUpdaterConfigInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.UpdateIPGeoUpdaterConfig(input, str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("POST /api/v1/settings/ip-geo/update", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
-		jsonResponse(w, 200, c.UpdateIPGeoNow(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("POST /api/v1/settings/ip-geo/reload", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ReloadIPGeo(str(a["admin_id"]), r.Header.Get("Idempotency-Key")))
-	})
-	auth("POST /api/v1/settings/ip-geo/lookup", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			IP string `json:"ip"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.LookupIPGeo(input.IP))
-	})
-	auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
-		g := c.geo()
-		report := v.TrafficConnectionsWithGeo(r.URL.Query(), g)
-		g.annotate(report)
-		jsonResponse(w, 200, report)
-	})
-	auth("GET /api/v1/traffic/connections/export.csv", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		v.WriteTrafficConnectionsCSV(w, r.URL.Query(), c.geo())
-	})
-	auth("GET /api/v1/traffic/interface", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.hostInterface(r.URL.Query(), time.Now()))
-	})
-	auth("GET /api/v1/traffic/live/minutes", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.liveMinutes(r.URL.Query(), time.Now()))
-	})
-	auth("GET /api/v1/traffic/live", func(w http.ResponseWriter, r *http.Request, a M) {
-		filterNodes := parseNodeFilter(r.URL.Query())
-		snap := c.hub().LiveSnapshot(v.liveNodeIDsFor(filterNodes))
-		c.geo().annotateLive(snap)
-		jsonResponse(w, 200, snap)
-	})
-	auth("GET /api/v1/traffic/live/stream", func(w http.ResponseWriter, r *http.Request, a M) {
-		filterNodes := parseNodeFilter(r.URL.Query())
-		flusher, ok := w.(http.Flusher)
-		if !ok {
-			fail("STREAM_UNSUPPORTED", "当前连接不支持流式响应", 503)
-		}
-		subKey := ""
-		if len(filterNodes) == 1 {
-			subKey = filterNodes[0]
-		}
-		ch, unsub := c.hub().SubscribeLive(subKey)
-		defer unsub()
-		nodeIDs := v.liveNodeIDsFor(filterNodes)
 
-		rc := http.NewResponseController(w)
-		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Connection", "keep-alive")
-		w.Header().Set("X-Accel-Buffering", "no")
-		w.WriteHeader(200)
-
-		send := func() bool {
-			var payload []byte
-			if err := Attempt(func() {
-				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				payload = c.hub().LiveFrameWithAnnotator(nodeIDs, func(snap M) {
-					c.geo().annotateLive(snap)
-				})
-			}); err != nil {
-				return false
-			}
-			if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-				return false
-			}
-			flusher.Flush()
-			return true
-		}
-		if !send() {
-			return
-		}
-		// All nodes can report independently; each browser needs at most one frame per second.
-		frames := time.NewTicker(time.Second)
-		defer frames.Stop()
-		nextCheck := time.Now().Add(10 * time.Second)
-		for {
-			select {
-			case <-r.Context().Done():
-				return
-			case at := <-frames.C:
-				changed := false
-				select {
-				case <-ch:
-					changed = true
-				default:
-				}
-				if !at.Before(nextCheck) {
-					if Attempt(func() {
-						Authenticate(s, cookie(r))
-						nodeIDs = v.liveNodeIDsFor(filterNodes)
-					}) != nil {
-						return
-					}
-					nextCheck = at.Add(10 * time.Second)
-					changed = true
-				}
-				if changed && !send() {
-					return
-				}
-			}
-		}
-	})
-	auth("GET /api/v1/node-onboarding", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.Onboarding()) })
-	auth("POST /api/v1/nodes/enroll", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			Draft      NodeDraft    `json:"draft"`
-			Billing    *NodeBilling `json:"billing,omitempty"`
-			ControlURL string       `json:"control_url,omitempty"`
-			NodeBootstrapOptions
-		}
-		decode(requestBody(w, r), &input)
-		baseURL := strings.TrimRight(strings.TrimSpace(input.ControlURL), "/")
-		if baseURL == "" {
-			baseURL = strings.TrimRight(strings.TrimSpace(c.Settings.AgentControlURL), "/")
-		}
-		adminOrigin := r.Header.Get("Origin")
-		// The split admin listener never handles Agent registration. Do not
-		// consume a node ID or issue a registration code for that destination.
-		if !includeAgent && (baseURL == "" || sameHTTPOrigin(baseURL, adminOrigin)) {
-			fail("INVALID_REQUEST", "管理端口不接受 Agent 注册，请填写独立的 Agent 控制地址或设置 agent_control_url", 422)
-		}
-		if baseURL == "" {
-			baseURL = adminOrigin
-		}
-		jsonResponse(w, 201, c.EnrollNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input.Draft, input.Billing, baseURL, input.NodeBootstrapOptions))
-	})
-	auth("POST /api/v1/nodes/{id}/agent-registration", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 201, c.CreateAgentRegistration(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("POST /api/v1/node-jobs", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeJobInput
-		decode(requestBody(w, r, 2*maxConfigSection), &input)
-		input.PendingRoutingApplied = nil
-		input.PendingAuditApplied = nil
-		jsonResponse(w, 202, c.SubmitNodeJob(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("GET /api/v1/node-jobs/{id}", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.NodeJob(r.PathValue("id"))) })
-	auth("POST /api/v1/node-jobs/{id}/retry", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 202, c.RetryNodeJob(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("GET /api/v1/nodes/{id}/jobs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.NodeJobs(r.PathValue("id"))) })
-	auth("GET /api/v1/nodes/{id}/config", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NodeConfig(r.PathValue("id")))
-	})
+	rt.registerSessionRoutes()
+	rt.registerSystemRoutes()
+	rt.registerSettingsAndOpsRoutes()
+	rt.registerTrafficRoutes()
+	rt.registerNodeRoutes()
+	rt.registerRoutingAndOutboundRoutes()
+	rt.registerUserGroupRoutes()
 	if includeAgent {
 		registerAgentRoutes(mux, c, false)
 	}
-	auth("POST /api/v1/nodes/{id}/metadata", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input struct {
-			Draft   NodeDraft    `json:"draft"`
-			Version int64        `json:"version"`
-			Billing *NodeBilling `json:"billing,omitempty"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.UpdateNodeLabels(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input.Version, input.Draft, input.Billing))
-	})
-	for _, route := range []struct {
-		path string
-		get  func() []M
-	}{{"nodes", v.Nodes}, {"operations", v.Operations}, {"alerts", v.Alerts}} {
-		auth("GET /api/v1/"+route.path, func(w http.ResponseWriter, r *http.Request, a M) {
-			f := filters(r)
-			page := Paginate(route.get(), f)
-			if route.path == "nodes" {
-				if items, ok := page["items"].([]M); ok {
-					c.geo().annotateNodes(items)
-				}
-			}
-			jsonResponse(w, 200, page)
-		})
-	}
-	auth("GET /api/v1/users", func(w http.ResponseWriter, r *http.Request, a M) {
-		f := userFilters(r)
-		jsonResponse(w, 200, PaginateUsers(v.Users(), f))
-	})
-	auth("GET /api/v1/nodes/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		node := v.Node(r.PathValue("id"))
-		c.geo().annotateNode(node)
-		jsonResponse(w, 200, node)
-	})
-	auth("GET /api/v1/users/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.User(r.PathValue("id")))
-	})
-	auth("GET /api/v1/operations/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.Operation(r.PathValue("id")))
-	})
-	auth("POST /api/v1/operations/{id}/retry", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.RetryOperation(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("POST /api/v1/nodes/{id}/disable", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeDisableInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.DisableNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/nodes/{id}/enable", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeEnableInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.EnableNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/nodes/{id}/delete", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeDeleteInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.DeleteNode(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/nodes/{id}/reconcile", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input NodeReconcileInput
-		if body := requestBody(w, r); len(body) > 0 {
-			decode(body, &input)
-		}
-		jsonResponse(w, 200, c.ReconcileNodeGrants(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/nodes/{id}/failover/clear", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ClearNodeFailover(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("GET /api/v1/nodes/{id}/billing/history", func(w http.ResponseWriter, r *http.Request, a M) {
-		cycles := 6
-		if raw := strings.TrimSpace(r.URL.Query().Get("cycles")); raw != "" {
-			n, err := strconv.Atoi(raw)
-			if err != nil || n < 1 || n > 12 {
-				fail("INVALID_REQUEST", "账单历史周期数必须在 1 至 12 之间", 422)
-			}
-			cycles = n
-		}
-		jsonResponse(w, 200, v.NodeBillingHistory(r.PathValue("id"), cycles, time.Now()))
-	})
-	auth("GET /api/v1/nodes/{id}/routes", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NodeRoutes(r.PathValue("id")))
-	})
-	auth("POST /api/v1/nodes/{id}/routes", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input SaveNodeRoutesInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveNodeRoutes(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("GET /api/v1/nodes/{id}/ledger", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NodeLedger(r.PathValue("id")))
-	})
-	auth("POST /api/v1/nodes/{id}/ledger/replace", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		var input struct {
-			PreviousLedgerID string `json:"previous_ledger_id"`
-			LedgerID         string `json:"ledger_id"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.ReplaceNodeLedger(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input.PreviousLedgerID, input.LedgerID))
-	})
-	auth("POST /api/v1/nodes/{id}/tls-check", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		jsonResponse(w, 200, c.CheckNodeTLS(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("POST /api/v1/nodes/{id}/probe", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		jsonResponse(w, 200, c.ProbeNodeEndpoints(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("GET /api/v1/nodes/{id}/probe/history", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NodeProbeHistory(r.PathValue("id")))
-	})
-	auth("GET /api/v1/nodes/{id}/config/history", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.NodeConfigHistory(r.PathValue("id")))
-	})
-	auth("POST /api/v1/nodes/{id}/config/history/{historyId}/rollback", func(w http.ResponseWriter, r *http.Request, a M) {
-		hid, err := strconv.ParseInt(strings.TrimSpace(r.PathValue("historyId")), 10, 64)
-		if err != nil || hid <= 0 {
-			fail("INVALID_REQUEST", "历史快照标识无效", 422)
-		}
-		var input struct {
-			Section string `json:"section"`
-		}
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 202, c.RollbackNodeConfigHistory(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), hid, input.Section))
-	})
-	auth("POST /api/v1/nodes/{id}/route/simulate", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input RouteSimulateInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SimulateNodeRoute(r.PathValue("id"), input))
-	})
-	auth("GET /api/v1/nodes/{id}/logs", func(w http.ResponseWriter, r *http.Request, a M) {
-		limit := defaultNodeLogLines
-		if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-			if n, err := strconv.Atoi(raw); err == nil {
-				limit = n
-			}
-		}
-		jsonResponse(w, 200, c.NodeLogs(r.PathValue("id"), limit, r.URL.Query().Get("level"), r.URL.Query().Get("q")))
-	})
-	auth("GET /api/v1/nodes/{id}/metrics", func(w http.ResponseWriter, r *http.Request, a M) {
-		refresh := strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "1") || strings.EqualFold(strings.TrimSpace(r.URL.Query().Get("refresh")), "true")
-		jsonResponse(w, 200, c.NodeHostMetrics(r.PathValue("id"), refresh))
-	})
-	auth("POST /api/v1/nodes/{id}/inbounds/{inboundId}/users", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input UpdateInboundUsersInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.UpdateInboundUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), r.PathValue("inboundId"), input))
-	})
-	auth("GET /api/v1/groups", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Groups()) })
-	auth("POST /api/v1/groups", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input SaveGroupInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.SaveGroup(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("DELETE /api/v1/groups/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.DeleteGroup(str(a["admin_id"]), r.PathValue("id")))
-	})
-	auth("POST /api/v1/users", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input CreateUser
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 202, c.CreateUser(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input, nil))
-	})
-	auth("POST /api/v1/users/batch", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input BatchCreateUsersInput
-		decode(requestBody(w, r, 256*1024), &input)
-		jsonResponse(w, 202, c.BatchCreateUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/users/batch-metadata", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input BatchUserMetadataInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.BatchEditUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/users/batch-grants", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input BatchUserGrantsInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.BatchUpdateGrants(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/users/{id}/metadata", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input UserMetadata
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.EditUser(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/archive", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input ArchiveUsers
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.ArchiveUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/users/delete", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input DeleteUsers
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.DeleteUsers(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	auth("POST /api/v1/users/{id}/subscription-reset", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input ResetSubscription
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.ResetSubscription(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/{id}/quota-reset", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input ResetUserQuota
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.ResetUserQuota(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/{id}/disable", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input DisableUser
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 202, c.DisableUser(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/{id}/enable", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input EnableUser
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 202, c.EnableUser(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/{id}/rotate-credentials", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input RotateCredentials
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 202, c.RotateCredentials(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/{id}/grants/preview", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input GrantSelection
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.PreviewGrants(r.PathValue("id"), input))
-	})
-	auth("POST /api/v1/users/{id}/grants", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input UpdateGrants
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 202, c.UpdateGrants(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id"), input))
-	})
-	auth("GET /api/v1/users/{id}/audit", func(w http.ResponseWriter, r *http.Request, a M) {
-		rows := []M{}
-		transaction(s.ControlDB, false, func(d *DB) {
-			userManagement(d, r.PathValue("id"))
-			rows = d.Rows("SELECT action,summary,created_at FROM audit WHERE target_id=? ORDER BY id DESC LIMIT 30", r.PathValue("id"))
-		})
-		jsonResponse(w, 200, rows)
-	})
-	auth("GET /api/v1/users/{id}/traffic", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.UserTrafficDetail(r.PathValue("id"), r.URL.Query()))
-	})
-	auth("GET /api/v1/users/{id}/connections", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.UserConnectionsAudit(r.PathValue("id"), r.URL.Query(), c.geo()))
-	})
-	auth("GET /api/v1/users/{id}/connections/export", func(w http.ResponseWriter, r *http.Request, a M) {
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		v.ExportUserConnectionsCSV(w, r.PathValue("id"), r.URL.Query(), c.geo())
-	})
-	auth("GET /api/v1/users/{id}/subscription", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.Subscription(r.PathValue("id")))
-	})
-	auth("GET /api/v1/users/{id}/subscription/publications", func(w http.ResponseWriter, r *http.Request, a M) {
-		var revision int64
-		if values, ok := r.URL.Query()["revision"]; ok {
-			var err error
-			revision, err = strconv.ParseInt(values[0], 10, 64)
-			if len(values) != 1 || err != nil || revision < 1 {
-				fail("INVALID_REQUEST", "发布版本必须是正整数", 422)
-			}
-		}
-		jsonResponse(w, 200, c.SubscriptionPublications(r.PathValue("id"), revision))
-	})
-	auth("GET /api/v1/users/{id}/subscription-access", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.SubscriptionAccess(r.PathValue("id")))
-	})
-	auth("POST /api/v1/users/{id}/subscription-link", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.SubscriptionLink(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("POST /api/v1/users/{id}/subscription-preview", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input SubscriptionPreviewInput
-		if r.ContentLength != 0 {
-			decode(requestBody(w, r), &input)
-		}
-		jsonResponse(w, 200, c.PreviewSubscription(r.PathValue("id"), input))
-	})
-	auth("GET /api/v1/requests/{key}", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.FindRequest(str(a["admin_id"]), r.PathValue("key")))
-	})
-	auth("POST /api/v1/alerts/{id}/ack", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.Acknowledge(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
-	})
-	auth("POST /api/v1/alerts/ack-batch", func(w http.ResponseWriter, r *http.Request, a M) {
-		var input AckAlertsBatchInput
-		decode(requestBody(w, r), &input)
-		jsonResponse(w, 200, c.AcknowledgeBatch(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
-	})
-	assetServer := http.StripPrefix("/assets/", http.FileServer(http.Dir(filepath.Join(s.WebDir, "assets"))))
-	mux.Handle("GET /assets/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Add("Vary", "Accept-Encoding")
-		assetServer.ServeHTTP(&immutableAssetWriter{ResponseWriter: w}, r)
-	}))
+
+	assetsDir := filepath.Join(s.WebDir, "assets")
+	mux.Handle("GET /assets/", newCachedAssetHandler(assetsDir))
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/s/") {
 			fail("NOT_FOUND", "页面不存在", 404)
@@ -1478,6 +744,134 @@ func (w *immutableAssetWriter) Write(p []byte) (int, error) {
 		w.WriteHeader(http.StatusOK)
 	}
 	return w.ResponseWriter.Write(p)
+}
+
+type cachedAssetEntry struct {
+	inode       uint64
+	size        int64
+	modNano     int64
+	contentType string
+	etag        string
+	raw         []byte
+	gz          []byte
+}
+
+func isCompressibleAssetExt(ext string) bool {
+	switch strings.ToLower(ext) {
+	case ".js", ".mjs", ".css", ".svg", ".json", ".html", ".txt", ".map":
+		return true
+	default:
+		return false
+	}
+}
+
+func newCachedAssetHandler(assetsDir string) http.Handler {
+	const (
+		maxAssetCacheBytes   = 16 << 20
+		maxAssetCacheEntries = 256
+		maxSingleCachedAsset = 4 << 20
+	)
+	fallback := http.StripPrefix("/assets/", http.FileServer(http.Dir(assetsDir)))
+	var mu sync.RWMutex
+	entries := map[string]*cachedAssetEntry{}
+	var order []string
+	totalBytes := 0
+	absRoot, _ := filepath.Abs(assetsDir)
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rel := strings.TrimPrefix(r.URL.Path, "/assets/")
+		cleanRel := strings.TrimPrefix(path.Clean("/"+rel), "/")
+		if cleanRel == "" || cleanRel == "." || strings.Contains(cleanRel, "..") || strings.ContainsAny(cleanRel, "\\\x00") {
+			w.Header().Add("Vary", "Accept-Encoding")
+			fallback.ServeHTTP(&immutableAssetWriter{ResponseWriter: w}, r)
+			return
+		}
+		diskPath := filepath.Join(absRoot, filepath.FromSlash(cleanRel))
+		if absRoot != "" && !strings.HasPrefix(diskPath, absRoot+string(filepath.Separator)) {
+			http.NotFound(w, r)
+			return
+		}
+		mu.RLock()
+		cached := entries[cleanRel]
+		mu.RUnlock()
+		if cached == nil {
+			info, err := os.Stat(diskPath)
+			if err != nil || info.IsDir() || info.Size() > maxSingleCachedAsset {
+				w.Header().Add("Vary", "Accept-Encoding")
+				fallback.ServeHTTP(&immutableAssetWriter{ResponseWriter: w}, r)
+				return
+			}
+			raw, err := os.ReadFile(diskPath)
+			if err != nil {
+				w.Header().Add("Vary", "Accept-Encoding")
+				fallback.ServeHTTP(&immutableAssetWriter{ResponseWriter: w}, r)
+				return
+			}
+			ext := filepath.Ext(cleanRel)
+			ct := mime.TypeByExtension(ext)
+			if ct == "" {
+				ct = http.DetectContentType(raw)
+			}
+			var gz []byte
+			if isCompressibleAssetExt(ext) && len(raw) >= 256 {
+				var buf bytes.Buffer
+				if gw, gErr := gzip.NewWriterLevel(&buf, gzip.DefaultCompression); gErr == nil {
+					if _, wErr := gw.Write(raw); wErr == nil && gw.Close() == nil && buf.Len() < len(raw) {
+						gz = buf.Bytes()
+					}
+				}
+			}
+			etag := `"` + hash(raw)[:16] + `"`
+			entry := &cachedAssetEntry{
+				inode:       inode(info),
+				size:        info.Size(),
+				modNano:     info.ModTime().UnixNano(),
+				contentType: ct,
+				etag:        etag,
+				raw:         raw,
+				gz:          gz,
+			}
+			entrySize := len(raw) + len(gz)
+			mu.Lock()
+			if existing := entries[cleanRel]; existing != nil {
+				cached = existing
+			} else {
+				for len(order) > 0 && (len(order) >= maxAssetCacheEntries || totalBytes+entrySize > maxAssetCacheBytes) {
+					old := order[0]
+					order = order[1:]
+					if prev := entries[old]; prev != nil {
+						totalBytes -= len(prev.raw) + len(prev.gz)
+						delete(entries, old)
+					}
+				}
+				entries[cleanRel] = entry
+				order = append(order, cleanRel)
+				totalBytes += entrySize
+				cached = entry
+			}
+			mu.Unlock()
+		}
+
+		h := w.Header()
+		h.Set("Content-Type", cached.contentType)
+		h.Set("Cache-Control", "public, max-age=31536000, immutable")
+		h.Set("ETag", cached.etag)
+		h.Add("Vary", "Accept-Encoding")
+		if inm := r.Header.Get("If-None-Match"); inm != "" && (inm == cached.etag || strings.Contains(inm, cached.etag)) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		if len(cached.gz) > 0 && strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+			h.Set("Content-Encoding", "gzip")
+			h.Set("Content-Length", strconv.Itoa(len(cached.gz)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(cached.gz)
+			return
+		}
+		h.Set("Content-Length", strconv.Itoa(len(cached.raw)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(cached.raw)
+	})
 }
 
 type publicTokenBucket struct {

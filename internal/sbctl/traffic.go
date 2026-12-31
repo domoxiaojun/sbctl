@@ -2,8 +2,10 @@ package sbctl
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -235,20 +237,44 @@ func (t Traffic) ingestSampleTx(d *DB, node string, s Snapshot, previousLedger s
 	return changed
 }
 
+func encodeStringSliceJSON(items []string) string {
+	if len(items) == 0 {
+		return "[]"
+	}
+	buf := make([]byte, 0, 2+len(items)*12)
+	buf = append(buf, '[')
+	for i, s := range items {
+		if i > 0 {
+			buf = append(buf, ',')
+		}
+		buf = strconv.AppendQuote(buf, s)
+	}
+	buf = append(buf, ']')
+	return string(buf)
+}
+
 func storeTrafficConnections(d *DB, node string, connections []TrafficConnection) {
 	if len(connections) == 0 {
 		return
 	}
 	days := int(integer(d.Value("SELECT coalesce((SELECT value FROM meta WHERE key='connection-retention-days'),90)")))
 	nowRef := time.Now().UTC()
+	observedAt := nowRef.Format("2006-01-02T15:04:05.000000Z")
 	cutoff := connectionCutoff(days, nowRef)
 	futureLimit := nowRef.Add(5 * time.Minute)
-	seen := map[string]bool{}
+	seen := make(map[string]struct{}, len(connections))
+	stmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO connections(node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,source_ip,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
+VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET user_id=coalesce(nullif(excluded.user_id,''),connections.user_id),inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,destination_ip=excluded.destination_ip,destination_port=excluded.destination_port,requested_destination=coalesce(nullif(excluded.requested_destination,''),connections.requested_destination),domain_source=coalesce(nullif(excluded.domain_source,''),connections.domain_source),source=coalesce(nullif(excluded.source,''),connections.source),source_ip=CASE WHEN excluded.source='' THEN connections.source_ip ELSE excluded.source_ip END,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=max(connections.upload,excluded.upload),download=max(connections.download,excluded.download),started_at=excluded.started_at,closed_at=coalesce(nullif(excluded.closed_at,''),connections.closed_at),observed_at=excluded.observed_at`)
+	check(err)
+	defer stmt.Close()
 	for _, c := range connections {
-		if c.ID == "" || len(c.ID) > 128 || strings.ContainsAny(c.ID, "\x00\r\n") || seen[c.ID] {
+		if c.ID == "" || len(c.ID) > 128 || strings.ContainsAny(c.ID, "\x00\r\n") {
 			fail("CONNECTION_INVALID", "统计快照包含无效或重复连接")
 		}
-		seen[c.ID] = true
+		if _, dup := seen[c.ID]; dup {
+			fail("CONNECTION_INVALID", "统计快照包含无效或重复连接")
+		}
+		seen[c.ID] = struct{}{}
 		up, down := counter(c.Upload), counter(c.Download)
 		c.normalizeDestination()
 		started := stamp(c.StartedAt)
@@ -262,14 +288,9 @@ func storeTrafficConnections(d *DB, node string, connections []TrafficConnection
 		if c.ClosedAt != "" && stamp(c.ClosedAt).Before(started) {
 			fail("CONNECTION_INVALID", "连接关闭时间早于创建时间")
 		}
-		chain := c.Chain
-		if chain == nil {
-			chain = []string{}
-		}
-		d.Exec(`INSERT INTO connections(node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,source_ip,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET user_id=coalesce(nullif(excluded.user_id,''),connections.user_id),inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,destination_ip=excluded.destination_ip,destination_port=excluded.destination_port,requested_destination=coalesce(nullif(excluded.requested_destination,''),connections.requested_destination),domain_source=coalesce(nullif(excluded.domain_source,''),connections.domain_source),source=coalesce(nullif(excluded.source,''),connections.source),source_ip=CASE WHEN excluded.source='' THEN connections.source_ip ELSE excluded.source_ip END,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=max(connections.upload,excluded.upload),download=max(connections.download,excluded.download),started_at=excluded.started_at,closed_at=coalesce(nullif(excluded.closed_at,''),connections.closed_at),observed_at=excluded.observed_at`, node, c.ID, strings.TrimSpace(c.User), c.InboundID, c.Inbound, c.InboundType, c.Network, c.Domain, c.Destination, c.DestinationIP, c.DestinationPort, c.RequestedDestination, c.DomainSource, c.Source, observedSourceIP(c.Source), c.Outbound, c.OutboundType, string(canonical(chain)), c.Rule, up, down, c.StartedAt, c.ClosedAt, now())
+		_, execErr := stmt.ExecContext(context.Background(), node, c.ID, strings.TrimSpace(c.User), c.InboundID, c.Inbound, c.InboundType, c.Network, c.Domain, c.Destination, c.DestinationIP, c.DestinationPort, c.RequestedDestination, c.DomainSource, c.Source, observedSourceIP(c.Source), c.Outbound, c.OutboundType, encodeStringSliceJSON(c.Chain), c.Rule, up, down, c.StartedAt, c.ClosedAt, observedAt)
+		check(execErr)
 	}
-
 }
 
 func (t Traffic) LedgerHistory(node string) []M {
@@ -402,6 +423,14 @@ func (t Traffic) failed(node, code string, exportNow bool) {
 	}
 }
 
+func rawJSONObjectOrDecode(raw string) any {
+	b := []byte(raw)
+	if len(b) >= 2 && b[0] == '{' && b[len(b)-1] == '}' && json.Valid(b) {
+		return json.RawMessage(b)
+	}
+	return object(b)
+}
+
 func (t Traffic) WriteExport() {
 	// Serialize the read and rename across concurrent telemetry and CLI writers.
 	unlock := fileLock(t.Export+".lock", 5*time.Second)
@@ -410,7 +439,7 @@ func (t Traffic) WriteExport() {
 	nodes := M{}
 	transaction(t.Path, false, func(d *DB) {
 		for _, r := range d.Rows("SELECT * FROM snapshots") {
-			nodes[str(r["node_id"])] = M{"snapshot": object([]byte(str(r["document"]))), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
+			nodes[str(r["node_id"])] = M{"snapshot": rawJSONObjectOrDecode(str(r["document"])), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
 		}
 		for _, r := range d.Rows("SELECT * FROM observations") {
 			id := str(r["node_id"])
@@ -425,7 +454,7 @@ func (t Traffic) WriteExport() {
 		for _, r := range d.Rows("SELECT key,value FROM meta WHERE key LIKE ?", ledgerBaselinePrefix+"%") {
 			nid := strings.TrimPrefix(str(r["key"]), ledgerBaselinePrefix)
 			if nid != "" && nodes[nid] != nil {
-				mapping(nodes[nid])["ledger_baseline"] = object([]byte(str(r["value"])))
+				mapping(nodes[nid])["ledger_baseline"] = rawJSONObjectOrDecode(str(r["value"]))
 			}
 		}
 	})

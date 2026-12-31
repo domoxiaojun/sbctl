@@ -24,30 +24,51 @@ const sectionLink = 'atlas-small-link'
 
 function ThroughputSparkline({ samples }: { samples: number[] }) {
   if (samples.length < 2) return null
-  const w = 132
-  const h = 36
+  const w = 148
+  const h = 42
+  const padX = 5
   const max = Math.max(...samples, 1)
   const min = Math.min(...samples, 0)
   const span = Math.max(max - min, max * 0.25, 1)
   const pts = samples.map((v, i) => {
-    const x = (i / (samples.length - 1)) * w
-    const y = h - 4 - ((v - min) / span) * (h - 10)
+    const x = padX + (i / (samples.length - 1)) * (w - padX * 2)
+    const y = h - 6 - ((v - min) / span) * (h - 14)
     return [x, y] as const
   })
-  const line = pts.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
-  const area = `${line} L${w},${h} L0,${h} Z`
+  // Smooth quadratic Bezier spline through segment midpoints.
+  let line = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`
+  if (pts.length === 2) {
+    line += ` L${pts[1][0].toFixed(1)},${pts[1][1].toFixed(1)}`
+  } else {
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = ((pts[i][0] + pts[i + 1][0]) / 2).toFixed(1)
+      const my = ((pts[i][1] + pts[i + 1][1]) / 2).toFixed(1)
+      line += ` Q${pts[i][0].toFixed(1)},${pts[i][1].toFixed(1)} ${mx},${my}`
+    }
+    const pen = pts[pts.length - 2]
+    const lastPt = pts[pts.length - 1]
+    line += ` Q${pen[0].toFixed(1)},${pen[1].toFixed(1)} ${lastPt[0].toFixed(1)},${lastPt[1].toFixed(1)}`
+  }
   const last = pts[pts.length - 1]
+  const area = `${line} L${last[0].toFixed(1)},${h} L${pts[0][0].toFixed(1)},${h} Z`
   return (
     <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="atlas-sparkline" aria-hidden="true">
       <defs>
         <linearGradient id="atlas-spark-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--atlas-link)" stopOpacity="0.32" />
-          <stop offset="100%" stopColor="var(--atlas-link)" stopOpacity="0" />
+          <stop offset="0%" stopColor="var(--atlas-up)" stopOpacity="0.30" />
+          <stop offset="65%" stopColor="var(--atlas-blue)" stopOpacity="0.08" />
+          <stop offset="100%" stopColor="var(--atlas-blue)" stopOpacity="0" />
+        </linearGradient>
+        <linearGradient id="atlas-spark-stroke" x1="0" y1="0" x2="1" y2="0">
+          <stop offset="0%" stopColor="var(--atlas-blue)" />
+          <stop offset="100%" stopColor="var(--atlas-up)" />
         </linearGradient>
       </defs>
       <path d={area} fill="url(#atlas-spark-fill)" />
-      <path d={line} fill="none" stroke="var(--atlas-link)" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={last[0]} cy={last[1]} r="2.6" fill="var(--atlas-up)" />
+      <path d={line} fill="none" stroke="url(#atlas-spark-stroke)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="atlas-sparkline-path" />
+      <circle cx={last[0]} cy={last[1]} r="6" fill="var(--atlas-up)" className="atlas-spark-ping" />
+      <circle cx={last[0]} cy={last[1]} r="2.8" fill="var(--atlas-up)" />
+      <circle cx={last[0]} cy={last[1]} r="1.2" fill="#ffffff" />
     </svg>
   )
 }

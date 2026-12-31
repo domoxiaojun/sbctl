@@ -149,10 +149,6 @@ func (c *Control) loadIPGeoUpdaterConfig() storedIPGeoUpdaterConfig {
 	return cfg
 }
 
-func (c *Control) ipGeoUpdaterView() M {
-	return formatIPGeoUpdaterView(c.loadIPGeoUpdaterConfig())
-}
-
 func validateIPGeoSourceURL(raw, label string, allowPrivate bool) string {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -262,19 +258,13 @@ func (c *Control) UpdateIPGeoUpdaterConfig(in IPGeoUpdaterConfigInput, actor, ke
 var ipGeoUpdateMu sync.Mutex
 
 func (c *Control) ipGeoHTTPClient() http.Client {
-	transport := c.alertWebhookTransport
-	if transport == nil {
-		dialer := newPublicOnlyDialer(20*time.Second, "禁止从本机或内网保留地址下载离线 IP 库")
-		transport = &http.Transport{
-			DialContext:           dialer.DialContext,
-			TLSHandshakeTimeout:   15 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-		}
-	}
 	allowPrivate := c.alertWebhookTransport != nil
-	return http.Client{
-		Timeout:   4 * time.Minute,
-		Transport: transport,
+	return newSafeOutboundHTTPClient(c.alertWebhookTransport, safeOutboundClientConfig{
+		DialTimeout:           20 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		Timeout:               4 * time.Minute,
+		BlockMessage:          "禁止从本机或内网保留地址下载离线 IP 库",
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 6 {
 				return fmt.Errorf("重定向次数过多")
@@ -293,7 +283,7 @@ func (c *Control) ipGeoHTTPClient() http.Client {
 			}
 			return nil
 		},
-	}
+	})
 }
 
 type geoDownloadTarget struct {

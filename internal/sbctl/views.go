@@ -31,46 +31,91 @@ func clean(m M) M {
 	}
 	return r
 }
-func totalOf(r M) *big.Int {
-	if r["quota_used_bytes"] != nil {
-		if v, ok := new(big.Int).SetString(str(r["quota_used_bytes"]), 10); ok {
-			return v
-		}
-		return new(big.Int)
+type fastByteSortKey struct {
+	u64 uint64
+	big *big.Int
+}
+
+func (a fastByteSortKey) greater(b fastByteSortKey) bool {
+	if a.big == nil && b.big == nil {
+		return a.u64 > b.u64
+	}
+	ab := a.big
+	if ab == nil {
+		ab = new(big.Int).SetUint64(a.u64)
+	}
+	bb := b.big
+	if bb == nil {
+		bb = new(big.Int).SetUint64(b.u64)
+	}
+	return ab.Cmp(bb) > 0
+}
+
+func parseFastByteKey(s string) fastByteSortKey {
+	if s == "" {
+		return fastByteSortKey{}
+	}
+	if u, err := strconv.ParseUint(s, 10, 64); err == nil {
+		return fastByteSortKey{u64: u}
+	}
+	if v, ok := new(big.Int).SetString(s, 10); ok {
+		return fastByteSortKey{big: v}
+	}
+	return fastByteSortKey{}
+}
+
+func addFastByteKeys(a, b fastByteSortKey) fastByteSortKey {
+	if a.big == nil && b.big == nil && ^uint64(0)-a.u64 >= b.u64 {
+		return fastByteSortKey{u64: a.u64 + b.u64}
+	}
+	ab := a.big
+	if ab == nil {
+		ab = new(big.Int).SetUint64(a.u64)
+	} else {
+		ab = new(big.Int).Set(ab)
+	}
+	bb := b.big
+	if bb == nil {
+		bb = new(big.Int).SetUint64(b.u64)
+	}
+	return fastByteSortKey{big: ab.Add(ab, bb)}
+}
+
+func totalKeyOf(r M) fastByteSortKey {
+	if v := r["quota_used_bytes"]; v != nil {
+		return parseFastByteKey(str(v))
 	}
 	if r["inbound_upload_bytes"] != nil || r["inbound_download_bytes"] != nil {
-		n := new(big.Int)
-		for _, k := range []string{"inbound_upload_bytes", "inbound_download_bytes"} {
-			if v, ok := new(big.Int).SetString(str(r[k]), 10); ok {
-				n.Add(n, v)
-			}
-		}
-		return n
+		return addFastByteKeys(parseFastByteKey(str(r["inbound_upload_bytes"])), parseFastByteKey(str(r["inbound_download_bytes"])))
 	}
-	n := new(big.Int)
-	for _, k := range []string{"upload_bytes", "download_bytes"} {
-		v, ok := new(big.Int).SetString(str(r[k]), 10)
-		if ok {
-			n.Add(n, v)
-		}
-	}
-	return n
+	return addFastByteKeys(parseFastByteKey(str(r["upload_bytes"])), parseFastByteKey(str(r["download_bytes"])))
 }
+
 func Paginate(rows []M, f Filters) M {
-	filtered := []M{}
+	qLower := ""
+	if f.Q != "" {
+		qLower = strings.ToLower(f.Q)
+	}
+	filtered := make([]M, 0, len(rows))
 	for _, r := range rows {
 		if _, isUser := r["archived"]; isUser {
 			if f.Archived != "all" && boolean(r["archived"]) != (f.Archived == "true") {
 				continue
 			}
 		}
-		if f.Q != "" {
-			texts := []string{}
+		if qLower != "" {
+			matched := false
 			for _, k := range []string{"id", "name", "display_name", "subject", "title", "note"} {
-				texts = append(texts, str(r[k]))
+				if v := str(r[k]); v != "" && strings.Contains(strings.ToLower(v), qLower) {
+					matched = true
+					break
+				}
 			}
-			if !strings.Contains(strings.ToLower(strings.Join(texts, " ")), strings.ToLower(f.Q)) {
-				continue
+			if !matched {
+				// Preserve cross-field match when q spans spaces between adjacent fields.
+				if strings.IndexByte(qLower, ' ') < 0 || !strings.Contains(strings.ToLower(strings.Join([]string{str(r["id"]), str(r["name"]), str(r["display_name"]), str(r["subject"]), str(r["title"]), str(r["note"])}, " ")), qLower) {
+					continue
+				}
 			}
 		}
 		status := str(r["status"])
@@ -89,13 +134,13 @@ func Paginate(rows []M, f Filters) M {
 	case "bytes":
 		type keyed struct {
 			row M
-			val *big.Int
+			val fastByteSortKey
 		}
 		ks := make([]keyed, len(filtered))
 		for i, r := range filtered {
-			ks[i] = keyed{row: r, val: totalOf(r)}
+			ks[i] = keyed{row: r, val: totalKeyOf(r)}
 		}
-		sort.SliceStable(ks, func(i, j int) bool { return ks[i].val.Cmp(ks[j].val) > 0 })
+		sort.SliceStable(ks, func(i, j int) bool { return ks[i].val.greater(ks[j].val) })
 		for i, k := range ks {
 			filtered[i] = k.row
 		}
@@ -127,75 +172,46 @@ func Paginate(rows []M, f Filters) M {
 	total := len(filtered)
 	start := min((f.Page-1)*f.PageSize, total)
 	end := min(start+f.PageSize, total)
-	items := []M{}
+	items := make([]M, 0, end-start)
 	for _, r := range filtered[start:end] {
 		items = append(items, clean(r))
 	}
 	return M{"items": items, "total": total, "page": f.Page, "page_size": f.PageSize}
 }
 
-func userMatchesAttention(u M, attention string, nowUTC time.Time) bool {
-	expStr := str(u["expires_at"])
-	var expTime time.Time
-	hasExp := false
-	if expStr != "" {
-		if parsed, err := time.Parse(time.RFC3339, expStr); err == nil {
-			expTime = parsed.UTC()
-			hasExp = true
-		}
-	}
-	qState := str(u["quota_state"])
-	qLimit := str(u["quota_limit_bytes"])
-	maxIPs := integer(u["max_online_ips"])
-	onlineIPs := integer(u["online_ip_count"])
-	switch attention {
-	case "expiring_7d":
-		return hasExp && expTime.After(nowUTC) && !expTime.After(nowUTC.Add(7*24*time.Hour))
-	case "expired":
-		return hasExp && !expTime.After(nowUTC)
-	case "quota_warning":
-		return qState == "warning"
-	case "quota_exceeded":
-		return qState == "exceeded"
-	case "ip_exceeded":
-		return maxIPs > 0 && onlineIPs > maxIPs
-	case "unlimited":
-		return qLimit == "" || qLimit == "0"
-	case "limited":
-		return qLimit != "" && qLimit != "0"
-	default:
-		return true
-	}
-}
-
 func PaginateUsers(rows []M, f Filters) M {
 	nowUTC := time.Now().UTC()
-	counts := M{
-		"expiring_7d":    0,
-		"expired":        0,
-		"quota_warning":  0,
-		"quota_exceeded": 0,
-		"ip_exceeded":    0,
-	}
+	soonCutoff := nowUTC.Add(7 * 24 * time.Hour)
+	var expiring7d, expired, quotaWarning, quotaExceeded, ipExceeded int
 	scoped := make([]M, 0, len(rows))
 	for _, r := range rows {
 		if f.Archived != "all" && boolean(r["archived"]) != (f.Archived == "true") {
 			continue
 		}
-		if userMatchesAttention(r, "expiring_7d", nowUTC) {
-			counts["expiring_7d"] = integer(counts["expiring_7d"]) + 1
+		var isExpiring7d, isExpired bool
+		if expStr := str(r["expires_at"]); expStr != "" {
+			if parsed, err := time.Parse(time.RFC3339, expStr); err == nil {
+				expTime := parsed.UTC()
+				if !expTime.After(nowUTC) {
+					isExpired = true
+					expired++
+				} else if !expTime.After(soonCutoff) {
+					isExpiring7d = true
+					expiring7d++
+				}
+			}
 		}
-		if userMatchesAttention(r, "expired", nowUTC) {
-			counts["expired"] = integer(counts["expired"]) + 1
+		qState := str(r["quota_state"])
+		if qState == "warning" {
+			quotaWarning++
+		} else if qState == "exceeded" {
+			quotaExceeded++
 		}
-		if userMatchesAttention(r, "quota_warning", nowUTC) {
-			counts["quota_warning"] = integer(counts["quota_warning"]) + 1
-		}
-		if userMatchesAttention(r, "quota_exceeded", nowUTC) {
-			counts["quota_exceeded"] = integer(counts["quota_exceeded"]) + 1
-		}
-		if userMatchesAttention(r, "ip_exceeded", nowUTC) {
-			counts["ip_exceeded"] = integer(counts["ip_exceeded"]) + 1
+		maxIPs := integer(r["max_online_ips"])
+		onlineIPs := integer(r["online_ip_count"])
+		isIPExceeded := maxIPs > 0 && onlineIPs > maxIPs
+		if isIPExceeded {
+			ipExceeded++
 		}
 		if f.GroupID != "" && !contains(stringsOf(r["group_ids"]), f.GroupID) {
 			continue
@@ -203,13 +219,42 @@ func PaginateUsers(rows []M, f Filters) M {
 		if f.SubscriptionState != "" && str(r["subscription_state"]) != f.SubscriptionState {
 			continue
 		}
-		if f.Attention != "" && !userMatchesAttention(r, f.Attention, nowUTC) {
-			continue
+		if f.Attention != "" {
+			var ok bool
+			switch f.Attention {
+			case "expiring_7d":
+				ok = isExpiring7d
+			case "expired":
+				ok = isExpired
+			case "quota_warning":
+				ok = qState == "warning"
+			case "quota_exceeded":
+				ok = qState == "exceeded"
+			case "ip_exceeded":
+				ok = isIPExceeded
+			case "unlimited":
+				qLimit := str(r["quota_limit_bytes"])
+				ok = qLimit == "" || qLimit == "0"
+			case "limited":
+				qLimit := str(r["quota_limit_bytes"])
+				ok = qLimit != "" && qLimit != "0"
+			default:
+				ok = true
+			}
+			if !ok {
+				continue
+			}
 		}
 		scoped = append(scoped, r)
 	}
 	page := Paginate(scoped, f)
-	page["attention_counts"] = counts
+	page["attention_counts"] = M{
+		"expiring_7d":    expiring7d,
+		"expired":        expired,
+		"quota_warning":  quotaWarning,
+		"quota_exceeded": quotaExceeded,
+		"ip_exceeded":    ipExceeded,
+	}
 	return page
 }
 
@@ -895,17 +940,93 @@ func summarizeOverviewNodes(nodes []M) (overviewCounters, []M) {
 }
 
 func (v Views) Overview() M {
-	nodes := v.Nodes()
+	t := v.Telemetry()
+	var nodeRows []M
 	var userCount, pendingCount int64
 	var openAlerts []M
+	recentOps := []M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		nodeRows = d.Rows("SELECT n.id,n.region,n.location,n.revision,n.applied_revision,n.created_at,COALESCE(cs.state,'unknown') AS config_sync_state,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id LIMIT 1001")
 		userCount = integer(d.Value("SELECT count(*) FROM users WHERE status='active'"))
 		pendingCount = integer(d.Value("SELECT count(*) FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') AND state NOT IN ('completed','failed','superseded')"))
 		openAlerts = d.Rows("SELECT " + alertViewColumns + " FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 5")
+		opRows := d.Rows("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT 5")
+		if len(opRows) > 0 {
+			targets := map[string][]M{}
+			for _, r := range d.Rows("SELECT t.operation_id,t.node_id,n.name,t.state,t.message FROM operation_targets t JOIN nodes n ON n.id=t.node_id WHERE t.operation_id IN (SELECT id FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT 5)") {
+				id := str(r["operation_id"])
+				targets[id] = append(targets[id], pick(r, "node_id", "name", "state", "message"))
+			}
+			recentOps = make([]M, 0, len(opRows))
+			for _, r := range opRows {
+				recentOps = append(recentOps, formatOperationRow(r, targets[str(r["id"])]))
+			}
+		}
 	})
-	recentOps := v.operationsLimit(5)
 
-	fleet, regions := summarizeOverviewNodes(nodes)
+	nowTime := time.Now()
+	heartbeatCutoff := nowTime.Add(-agentHeartbeatTimeoutSecs * time.Second)
+	hub := hubFor(v.Settings.ControlDB)
+	liveByNode := map[string]M{}
+	if hub != nil {
+		liveByNode = hub.nodeRates(nodeRows, nowTime.UTC())
+	}
+
+	summaryNodes := make([]M, 0, len(nodeRows))
+	staleSec := float64(v.Settings.StaleSeconds)
+	for _, r := range nodeRows {
+		id := str(r["id"])
+		entry := mapping(t[id])
+		snap := mapping(entry["snapshot"])
+		quality := mapping(snap["data_quality"])
+		sampled, synced := str(snap["sampled_at"]), str(entry["synced_at"])
+		errCode := str(entry["error_code"])
+		statsCurrent := false
+		if sampled != "" && synced != "" && errCode == "" {
+			if st, err := time.Parse(time.RFC3339Nano, sampled); err == nil && nowTime.Sub(st).Seconds() <= staleSec {
+				if sy, err := time.Parse(time.RFC3339Nano, synced); err == nil && nowTime.Sub(sy).Seconds() <= staleSec {
+					statsCurrent = true
+				}
+			}
+		}
+		integrity := str(quality["integrity_state"])
+		if integrity == "" {
+			integrity = "ok"
+		}
+		if errCode == "LEDGER_CHANGED" || errCode == "SNAPSHOT_OLD" || errCode == "TOTAL_REGRESSION" || errCode == "HISTORY_REGRESSION" {
+			integrity = "state_lost"
+		}
+		agentState := "unregistered"
+		if rawState := str(r["agent_raw_state"]); rawState != "" {
+			agentState = "offline"
+			if rawState == "online" {
+				if ls, err := time.Parse(time.RFC3339Nano, str(r["agent_last_seen"])); err == nil && ls.After(heartbeatCutoff) {
+					agentState = "online"
+				}
+			}
+		}
+		status := "offline"
+		if agentState == "online" || (agentState == "unregistered" && statsCurrent) {
+			status = "online"
+			configState := str(r["config_sync_state"])
+			if !statsCurrent || integrity != "ok" || integer(r["revision"]) != integer(r["applied_revision"]) || str(r["config_sync_error"]) != "" || (configState != "" && configState != "synced" && configState != "unknown") {
+				status = "degraded"
+			}
+		}
+		live := liveByNode[id]
+		summaryNodes = append(summaryNodes, M{
+			"region":             r["region"],
+			"location":           r["location"],
+			"status":             status,
+			"live_fresh":         boolean(live["fresh"]),
+			"live_rate_valid":    boolean(live["rate_valid"]),
+			"upload_bps":         integer(live["upload_bps"]),
+			"download_bps":       integer(live["download_bps"]),
+			"active_connections": integer(live["active_connections"]),
+		})
+	}
+
+	fleet, regions := summarizeOverviewNodes(summaryNodes)
 	r := merge(fleet.snapshot(), M{
 		"node_count": fleet.nodeCount, "online_count": fleet.online,
 		"user_count": userCount, "pending_count": pendingCount, "as_of": now(),

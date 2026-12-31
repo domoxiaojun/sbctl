@@ -60,7 +60,7 @@ func historyDocument(path string) M {
 	if ok && entry.size == info.Size() && entry.inode == inode(info) && entry.modified.Equal(info.ModTime()) {
 		return entry.document
 	}
-	document := object(read(path))
+	document := objectTrusted(read(path))
 	historyCache.Lock()
 	defer historyCache.Unlock()
 	if prev, exists := historyCache.entries[path]; exists {

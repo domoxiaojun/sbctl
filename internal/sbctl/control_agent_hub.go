@@ -431,10 +431,6 @@ func (h *AgentHub) resetNode(nodeID string, registered bool) {
 	h.liveSeq++
 }
 
-func (h *AgentHub) LiveFrame(nodeIDs []string) []byte {
-	return h.LiveFrameWithAnnotator(nodeIDs, nil)
-}
-
 func (h *AgentHub) LiveFrameWithAnnotator(nodeIDs []string, annotate func(M)) []byte {
 	key := strings.Join(nodeIDs, ",")
 	nowTime := time.Now()

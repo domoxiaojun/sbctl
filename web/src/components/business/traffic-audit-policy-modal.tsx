@@ -1,12 +1,13 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Checkbox, Dropdown, Input, InputNumber, Modal, Space, Switch, Tag, Tooltip, type MenuProps } from 'antd'
-import { CheckSquare, ChevronDown, ChevronUp, Plus, Save, Search, Send, ShieldAlert, ShieldBan, Trash2 } from 'lucide-react'
+import { Alert, Button, Checkbox, Input, InputNumber, Modal, Space, Switch, Tag, Tooltip } from 'antd'
+import { CheckSquare, ChevronDown, ChevronUp, Save, Search, Send, ShieldAlert, ShieldBan } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from '@/components/business/common'
 import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
+import { EditableRuleList } from './traffic-audit-rule-list'
 
 const syncTag: Record<Schema['TrafficAuditNodeStatus']['sync_state'], { color: string; label: string }> = {
   synced: { color: 'success', label: '已同步' },
@@ -37,124 +38,6 @@ function parseTokens(raw: string): string[] {
 
 function parsePortTokens(raw: string): number[] {
   return [...new Set(parseTokens(raw).map(Number).filter(n => Number.isInteger(n) && n >= 1 && n <= 65535))].sort((a, b) => a - b)
-}
-
-function EditableRuleList({
-  title,
-  placeholder,
-  items,
-  onChange,
-  validate,
-}: {
-  title: string
-  placeholder: string
-  items: string[]
-  onChange: (next: string[]) => void
-  validate?: (token: string) => boolean
-}) {
-  const [inputVal, setInputVal] = useState('')
-  const [selected, setSelected] = useState<string[]>([])
-  const validSelected = selected.filter(item => items.includes(item))
-  const allChecked = items.length > 0 && validSelected.length === items.length
-  const indeterminate = validSelected.length > 0 && validSelected.length < items.length
-
-  const addItems = () => {
-    const tokens = parseTokens(inputVal).filter(t => !validate || validate(t))
-    if (!tokens.length) return
-    const next = [...new Set([...items, ...tokens])]
-    onChange(next)
-    setInputVal('')
-  }
-
-  const removeSelected = () => {
-    if (!validSelected.length) return
-    const drop = new Set(validSelected)
-    onChange(items.filter(item => !drop.has(item)))
-    setSelected([])
-  }
-
-  return (
-    <div className="space-y-2 rounded-lg border bg-card p-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <span className="font-medium text-foreground">{title}</span>
-          <Tag className="!m-0 !text-[10px]">{items.length}</Tag>
-        </div>
-        {items.length > 0 && (
-          <div className="flex items-center gap-2 text-[11px]">
-            <Checkbox
-              checked={allChecked}
-              indeterminate={indeterminate}
-              onChange={e => setSelected(e.target.checked ? [...items] : [])}
-            >
-              <span className="text-[11px]">全选</span>
-            </Checkbox>
-            <button
-              type="button"
-              disabled={!validSelected.length}
-              onClick={removeSelected}
-              className="inline-flex items-center gap-0.5 text-destructive disabled:opacity-40 hover:underline"
-            >
-              <Trash2 size={11} />
-              删除所选 ({validSelected.length})
-            </button>
-          </div>
-        )}
-      </div>
-
-      <div className="flex gap-1.5">
-        <Input
-          size="small"
-          placeholder={placeholder}
-          value={inputVal}
-          onChange={e => setInputVal(e.target.value)}
-          onPressEnter={e => {
-            e.preventDefault()
-            addItems()
-          }}
-        />
-        <Button size="small" icon={<Plus size={12} />} disabled={!inputVal.trim()} onClick={addItems}>
-          添加
-        </Button>
-      </div>
-
-      {items.length > 0 ? (
-        <div className="flex max-h-24 flex-wrap gap-1.5 overflow-auto pt-0.5">
-          {items.map(item => {
-            const checked = validSelected.includes(item)
-            return (
-              <label
-                key={item}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
-                  checked ? 'border-primary/50 bg-primary/10 text-primary' : 'bg-muted/25 text-foreground hover:bg-muted/45'
-                }`}
-              >
-                <Checkbox
-                  checked={checked}
-                  onChange={e => setSelected(prev => e.target.checked ? [...new Set([...prev, item])] : prev.filter(x => x !== item))}
-                />
-                <span className="max-w-44 truncate" title={item}>{item}</span>
-                <button
-                  type="button"
-                  aria-label={`移除 ${item}`}
-                  onClick={e => {
-                    e.preventDefault()
-                    onChange(items.filter(x => x !== item))
-                    setSelected(prev => prev.filter(x => x !== item))
-                  }}
-                  className="ml-0.5 text-muted-foreground hover:text-destructive"
-                >
-                  ×
-                </button>
-              </label>
-            )
-          })}
-        </div>
-      ) : (
-        <div className="text-[11px] text-muted-foreground">暂无自定义条目，支持逗号/空格/换行批量粘贴添加。</div>
-      )}
-    </div>
-  )
 }
 
 function AuditPolicyEditor({
@@ -605,104 +488,5 @@ export function TrafficAuditPolicyModal({
         <AuditPolicyEditor key={data.policy_hash + ':' + data.nodes.length} data={data} onClose={onClose} />
       )}
     </Modal>
-  )
-}
-
-function parentDomainSuffix(domain: string): string {
-  const parts = domain.toLowerCase().trim().replace(/\.$/, '').split('.').filter(Boolean)
-  if (parts.length <= 2) return parts.join('.')
-  return parts.slice(-2).join('.')
-}
-
-export function QuickBlockTrigger({
-  domain,
-  destinationIp,
-  destinationPort,
-  nodeId,
-}: {
-  domain?: string
-  destinationIp?: string
-  destinationPort?: number
-  nodeId?: string
-}) {
-  const client = useQueryClient()
-  const blockMutation = useMutation({
-    mutationFn: (input: Schema['TrafficQuickBlockInput']) => api.quickBlockTraffic(input, generateIdempotencyKey()),
-    onSuccess: res => {
-      client.setQueryData(['audit-policy'], res)
-      const queued = (res.submitted_jobs ?? []).filter(j => j.status === 'queued').length
-      toast.success(`已将 ${res.blocked_value} 加入审计封禁并热同步至 ${queued} 台节点`)
-    },
-    onError: err => toast.error(err.message),
-  })
-
-  const confirmAndBlock = (label: string, input: Schema['TrafficQuickBlockInput']) => {
-    Modal.confirm({
-      title: `确认执行「${label}」？`,
-      content: input.scope === 'all'
-        ? '该规则将写入全局流量审计策略，并向所有已启用服务端节点推送路由热更新。'
-        : `该规则将仅对节点 ${input.node_id} 生效并触发路由热更新。`,
-      okText: '确认封禁',
-      okType: 'danger',
-      cancelText: '取消',
-      onOk: () => blockMutation.mutateAsync(input),
-    })
-  }
-
-  const items: NonNullable<MenuProps['items']> = []
-  const cleanDom = (domain || '').trim()
-  const cleanIp = (destinationIp || '').trim()
-  if (cleanDom) {
-    items.push({
-      key: 'dom-all',
-      label: `全网屏蔽域名 ${cleanDom}`,
-      onClick: () => confirmAndBlock(`全网屏蔽域名 ${cleanDom}`, { kind: 'domain', value: cleanDom, scope: 'all' }),
-    })
-    const suffix = parentDomainSuffix(cleanDom)
-    if (suffix && suffix !== cleanDom) {
-      items.push({
-        key: 'suf-all',
-        label: `全网屏蔽主域后缀 *.${suffix}`,
-        onClick: () => confirmAndBlock(`全网屏蔽主域后缀 *.${suffix}`, { kind: 'domain_suffix', value: suffix, scope: 'all' }),
-      })
-    }
-    if (nodeId) {
-      items.push({
-        key: 'dom-node',
-        label: `仅本节点屏蔽域名 ${cleanDom}`,
-        onClick: () => confirmAndBlock(`仅本节点屏蔽域名 ${cleanDom}`, { kind: 'domain', value: cleanDom, scope: 'node', node_id: nodeId }),
-      })
-    }
-  }
-  if (cleanIp) {
-    items.push({
-      key: 'ip-all',
-      label: `全网屏蔽目标 IP ${cleanIp}`,
-      onClick: () => confirmAndBlock(`全网屏蔽目标 IP ${cleanIp}`, { kind: 'ip_cidr', value: cleanIp, scope: 'all' }),
-    })
-  }
-  if (destinationPort && destinationPort > 0) {
-    items.push({
-      key: 'port-all',
-      label: `全网屏蔽目标端口 :${destinationPort}`,
-      onClick: () => confirmAndBlock(`全网屏蔽目标端口 :${destinationPort}`, { kind: 'port', value: String(destinationPort), scope: 'all' }),
-    })
-  }
-  if (!items.length) return null
-
-  return (
-    <Dropdown menu={{ items }} trigger={['click']}>
-      <Button
-        size="small"
-        type="text"
-        danger
-        loading={blockMutation.isPending}
-        icon={<ShieldBan size={12} />}
-        className="!h-6 !px-1.5 text-[11px]"
-        aria-label={`一键屏蔽 ${cleanDom || cleanIp}`}
-      >
-        屏蔽
-      </Button>
-    </Dropdown>
   )
 }

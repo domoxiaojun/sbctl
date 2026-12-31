@@ -3,8 +3,6 @@ export const zhTW = {
     title: '維運控制台',
     footer: '維運控制台',
     backHome: '返回總覽',
-    demo: '展示',
-    demoTip: '展示環境，資料不連線至真實伺服器',
     search: '搜尋',
     searchTitle: '快速搜尋 (⌘K / Ctrl+K)',
     logout: '登出',
@@ -45,7 +43,6 @@ export const zhTW = {
     totpHint: '裝置遺失時可輸入啟用兩步驟驗證時保存的復原碼，或在主控執行 sbctl reset-totp。',
     submit: '登入',
     submitting: '正在登入…',
-    demoNote: '展示環境：任意填寫即可登入，請勿輸入真實密碼。',
     expired: '登入狀態已過期，請重新登入。',
   },
   common: {

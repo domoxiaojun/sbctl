@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Progress } from 'antd'
 import { ArrowRight, CheckCircle2, Copy, Download, Globe, LoaderCircle, SlidersHorizontal, Users as UsersIcon } from 'lucide-react'
-import { api, isDemo } from '@/api/client'
+import { api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
@@ -335,7 +335,7 @@ export function BatchCreateUsersButton() {
         </> : <>
           <DialogHeader>
             <DialogTitle>批量添加用户（单次最多 50 位）</DialogTitle>
-            <DialogDescription>同一节点合并下发，完成后直接在弹窗内汇总所有订阅与自助门户链接。{isDemo ? '当前操作仅作用于演示数据。' : ''}</DialogDescription>
+            <DialogDescription>同一节点合并下发，完成后直接在弹窗内汇总所有订阅与自助门户链接。</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSubmit} className="space-y-4">
             <UserPlanPresetBar

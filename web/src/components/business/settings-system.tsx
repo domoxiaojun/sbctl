@@ -10,7 +10,7 @@ import { IpGeoSettingsCard } from '@/components/business/ip-geo-settings-card'
 import { NodeFailoverCard } from '@/components/business/node-failover-card'
 import { RemoteBackupCard } from '@/components/business/remote-backup-card'
 import { SystemUpgradePanel } from '@/components/business/system-upgrade-panel'
-import { formatBytes, formatTime, generateIdempotencyKey } from '@/lib/format'
+import { formatBytes, formatTime, formatUptime, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { canRetryBackup, clearPendingBackup, submitBackup, usePendingBackup } from '@/lib/backup-request'
 import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-attention'
@@ -26,22 +26,12 @@ export function SettingsHeader({ title, description, action }: { title: string; 
   </header>
 }
 
-function formatUptime(seconds: number): string {
-  if (!Number.isFinite(seconds) || seconds < 0) return '未知'
-  const days = Math.floor(seconds / 86400)
-  const hours = Math.floor((seconds % 86400) / 3600)
-  const mins = Math.floor((seconds % 3600) / 60)
-  if (days > 0) return `${days} 天 ${hours} 小时`
-  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
-  return mins > 0 ? `${mins} 分钟` : `${Math.floor(seconds)} 秒`
-}
-
 function QueueMetric({ queue }: { queue: Schema['SystemQueueHealth'] | null }) {
   if (!queue || !knownCount(queue.pending)) return <>读取不可用</>
   if (queue.pending === 0) return <>无待处理</>
   return <><span className="tabular-nums">{queue.pending} 项</span>
     <span className="block text-xs text-muted-foreground">{knownCount(queue.oldest_seconds)
-      ? `最久等待 ${formatUptime(queue.oldest_seconds)}` : '最久等待时间未知'}</span></>
+      ? `最久等待 ${formatUptime(queue.oldest_seconds, '未知')}` : '最久等待时间未知'}</span></>
 }
 
 const subscriptionStorageLabel = {
@@ -163,7 +153,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
             <div className="text-[11px] font-medium text-muted-foreground">主控版本与运行时长</div>
             <div className="flex items-baseline gap-2 tabular-nums">
               <strong className="text-base font-semibold text-foreground">v{h.version}</strong>
-              <span className="text-muted-foreground">{formatUptime(h.uptime_seconds)}</span>
+              <span className="text-muted-foreground">{formatUptime(h.uptime_seconds, '未知')}</span>
             </div>
             <div className="text-[11px] text-muted-foreground tabular-nums">SQLite {h.sqlite} ({h.journal.toUpperCase()}) · {h.counts.nodes} 节点 / {h.counts.users} 用户</div>
           </div>

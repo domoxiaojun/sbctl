@@ -36,7 +36,7 @@ if (typeof window !== 'undefined') {
   })
 }
 
-export function isValidTimeZone(tz: string): boolean {
+function isValidTimeZone(tz: string): boolean {
   if (!tz) return false
   if (tz === 'local' || validValues.has(tz)) return true
   const cached = tzValidCache.get(tz)
@@ -65,7 +65,7 @@ export function getTimeZonePreference(): string {
   return DEFAULT_TIMEZONE
 }
 
-export function resolveTimeZone(pref?: string): string {
+function resolveTimeZone(pref?: string): string {
   const candidate = pref && pref !== 'local' ? pref : undefined
   if (candidate && isValidTimeZone(candidate)) return candidate
   if (pref === 'local') {
@@ -90,7 +90,7 @@ export function getActiveTimeZone(): string {
   return resolved
 }
 
-export function getTimeZoneLabel(pref?: string): string {
+function getTimeZoneLabel(pref?: string): string {
   const chosen = pref ?? getTimeZonePreference()
   if (chosen === 'local') {
     const resolved = resolveTimeZone('local')

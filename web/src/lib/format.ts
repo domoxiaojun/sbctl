@@ -60,19 +60,21 @@ export function generateIdempotencyKey(): string {
 
 export function csvSafeCell(v: unknown): string {
   let s = v === null || v === undefined ? '' : String(v)
-  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`
-  if (/[",\r\n]/.test(s)) s = `"${s.replace(/"/g, '""')}"`
+  if (/^(?:[\t\r\n]|\s*[=+\-@])/.test(s)) s = `'${s}`
+  if (/[",\r\n]/.test(s)) s = `"${s.replaceAll('"', '""')}"`
   return s
 }
 
-export function formatUptime(sec: number): string {
-  if (!Number.isFinite(sec) || sec <= 0) return '0s'
-  const d = Math.floor(sec / 86400)
-  const h = Math.floor((sec % 86400) / 3600)
-  const m = Math.floor((sec % 3600) / 60)
-  if (d > 0) return `${d}d ${h}h ${m}m`
-  if (h > 0) return `${h}h ${m}m`
-  return `${m}m`
+export function formatUptime(seconds: number, unknownLabel?: string): string {
+  if (!Number.isFinite(seconds) || seconds < 0) {
+    return unknownLabel ?? '0 秒'
+  }
+  const days = Math.floor(seconds / 86400)
+  const hours = Math.floor((seconds % 86400) / 3600)
+  const mins = Math.floor((seconds % 3600) / 60)
+  if (days > 0) return `${days} 天 ${hours} 小时`
+  if (hours > 0) return `${hours} 小时 ${mins} 分钟`
+  return mins > 0 ? `${mins} 分钟` : `${Math.max(0, Math.floor(seconds))} 秒`
 }
 
 export function exactBytes(input: string | null | undefined) {

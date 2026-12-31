@@ -41,17 +41,7 @@ check_versions() {
 
   check_match contracts/openapi.json "\"version\": \"$expected\""
   check_match ops/controller/Dockerfile "ARG BUILD_VERSION=$expected"
-  check_match web/src/demo/transport.ts "version: '$expected'"
-  check_match web/tests/contracts.test.ts "expect(health.version).toBe('$expected')"
   check_match docs/management.md "当前（v${expected}）"
-
-  # Ensure every version occurrence in web/src/demo/transport.ts matches.
-  local demo_count
-  demo_count="$(grep -Fc -- "version: '$expected'" web/src/demo/transport.ts || true)"
-  if [[ "$demo_count" -lt 3 ]]; then
-    printf 'expected at least 3 version occurrences in web/src/demo/transport.ts, found %s\n' "$demo_count" >&2
-    failed=1
-  fi
 
   if [[ "$failed" -ne 0 ]]; then
     return 1
@@ -107,8 +97,6 @@ fi
 replace_literal internal/sbctl/common.go "const Version = \"$current\"" "const Version = \"$next\""
 replace_literal contracts/openapi.json "\"version\": \"$current\"" "\"version\": \"$next\""
 replace_literal ops/controller/Dockerfile "ARG BUILD_VERSION=$current" "ARG BUILD_VERSION=$next"
-replace_literal web/src/demo/transport.ts "version: '$current'" "version: '$next'"
-replace_literal web/tests/contracts.test.ts "expect(health.version).toBe('$current')" "expect(health.version).toBe('$next')"
 replace_literal docs/management.md "当前（v${current}）" "当前（v${next}）"
 
 check_versions

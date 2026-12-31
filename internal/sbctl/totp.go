@@ -318,6 +318,7 @@ func (c *Control) ChangeAdminPassword(adminID, currentToken, key, currentPasswor
 		audit(d, adminID, "change_password", adminID, fmt.Sprintf("管理员在控制台修改密码并注销 %d 个其他会话", revoked))
 	})
 	c.clearEphemeralForActor(adminID)
+	invalidateSessionCacheForDB(c.Settings.ControlDB)
 	return out
 }
 
@@ -335,6 +336,7 @@ func (c *Control) RevokeOtherSessions(adminID, currentToken, key string) M {
 		c.remember(d, adminID, key, path, reqBody, out, 200, false)
 		audit(d, adminID, "revoke_other_sessions", adminID, fmt.Sprintf("强制注销 %d 个其他活动会话", revoked))
 	})
+	invalidateSessionCacheForDB(c.Settings.ControlDB)
 	return out
 }
 

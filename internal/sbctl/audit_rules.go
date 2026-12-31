@@ -195,10 +195,6 @@ func compileTrafficAuditRules(p TrafficAuditPolicy) []M {
 	return rules
 }
 
-func auditPolicyHash(p TrafficAuditPolicy) string {
-	return digest(compileTrafficAuditRules(p))
-}
-
 func isLeadingInfraRouteRule(rule M) bool {
 	if rule == nil {
 		return false

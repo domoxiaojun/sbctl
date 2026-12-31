@@ -4,7 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { Alert, Button as AntButton, Collapse, Popover, Space, Tag } from 'antd'
 import { ArrowRight, Check, Copy, ExternalLink, EyeOff, FileCode2, Globe, Link2, LoaderCircle, QrCode } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
-import { api, ApiError, isDemo } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { Filters, Schema, User } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -137,7 +137,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>「{user.display_name}」的节点列表订阅</DialogTitle>
-          <DialogDescription>仅提供纯净节点列表（Nodelist：自适应、Mihomo / Clash proxies、Surge、sing-box Outbounds 与 V2Ray URI），支持复制、一键导入或扫码。{isDemo ? '演示链接不可连接。' : ''}</DialogDescription>
+          <DialogDescription>仅提供纯净节点列表（Nodelist：自适应、Mihomo / Clash proxies、Surge、sing-box Outbounds 与 V2Ray URI），支持复制、一键导入或扫码。</DialogDescription>
         </DialogHeader>
         {reveal.isPending && <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
         {reveal.error && <p role="alert" className="field-error">{reveal.error.message}</p>}
@@ -240,7 +240,6 @@ export function SubscriptionDelivery({ user, userStale = false }: { user: User; 
       {overview.state === 'published' && overview.published_nodes_known !== undefined &&
         (overview.published_nodes_known === false || overview.published_nodes === 0) &&
         <Alert type="warning" role="status" showIcon title="订阅状态为已发布，但暂无可用节点，请查看下方发布明细。" />}
-      {isDemo && <p className="text-xs text-muted-foreground">演示链接不能用于连接代理。</p>}
       {canReveal ? (
         <RevealLinks user={user} />
       ) : (

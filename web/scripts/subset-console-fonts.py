@@ -27,7 +27,7 @@ def ui_glyphs():
     # Calendar labels can also come from the locale, not from a TSX string.
     points = set(map(ord, "年月日时分秒周星期一二三四五六上午下午"))
     for p in [ROOT / "index.html", *(ROOT / "src").rglob("*")]:
-        if p.suffix not in {".ts", ".tsx", ".css", ".html", ".json"} or "demo" in p.relative_to(ROOT).parts:
+        if p.suffix not in {".ts", ".tsx", ".css", ".html", ".json"}:
             continue
         points.update(ord(c) for c in p.read_text(encoding="utf-8") if "\u3400" <= c <= "\u9fff")
     return points

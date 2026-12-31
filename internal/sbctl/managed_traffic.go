@@ -1,9 +1,11 @@
 package sbctl
 
 import (
+	"context"
 	"math/big"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -94,47 +96,60 @@ func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snap
     ON CONFLICT(day,node_id) DO UPDATE SET covered_from=min(covered_from,excluded.covered_from),covered_to=max(covered_to,excluded.covered_to),
     incomplete=max(incomplete,excluded.incomplete,covered_to<excluded.covered_from)`, key, node, connectionTime(left), connectionTime(right), incomplete)
 	}
-	if !canCompare || dayFrom < cutoff {
+	if !canCompare || dayFrom < cutoff || len(delta) == 0 {
 		return
 	}
-	for uid, value := range delta {
-		dayByNode := []any{dayFrom, node, uid}
-		isSpan := dayFrom != dayTo
-		if isSpan {
-			dayByNode = []any{dayFrom, dayTo, node, uid}
+	addBytesStr := func(existing string, inc uint64) string {
+		if existing == "" || existing == "0" {
+			return strconv.FormatUint(inc, 10)
 		}
-		var row M
-		if isSpan {
-			row = d.One("SELECT upload,download FROM managed_usage_spans WHERE day_from=? AND day_to=? AND node_id=? AND user_id=?", dayByNode...)
-		} else {
-			row = d.One("SELECT upload,download FROM managed_usage_days WHERE day=? AND node_id=? AND user_id=?", dayByNode...)
+		if cur, err := strconv.ParseUint(existing, 10, 64); err == nil && ^uint64(0)-cur >= inc {
+			return strconv.FormatUint(cur+inc, 10)
 		}
-		up := new(big.Int).SetUint64(value[0])
-		down := new(big.Int).SetUint64(value[1])
-		if row != nil {
-			up.Add(up, bytesInt(row["upload"]))
-			down.Add(down, bytesInt(row["download"]))
+		n := new(big.Int).SetUint64(inc)
+		n.Add(n, bytesInt(existing))
+		return n.String()
+	}
+	isSpan := dayFrom != dayTo
+	if isSpan {
+		existing := map[string][2]string{}
+		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_spans WHERE day_from=? AND day_to=? AND node_id=?", dayFrom, dayTo, node) {
+			existing[str(row["user_id"])] = [2]string{str(row["upload"]), str(row["download"])}
 		}
-		args := append(dayByNode, up.String(), down.String())
-		if isSpan {
-			// Keep exactly known cross-boundary bytes private. A filter covering the
-			// entire interval can use them once, but no individual day may claim them.
-			d.Exec(`INSERT INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES (?,?,?,?,?,?)
-      ON CONFLICT(day_from,day_to,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, args...)
-		} else {
-			d.Exec(`INSERT INTO managed_usage_days(day,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
-      ON CONFLICT(day,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, args...)
-			// Also accumulate per-hour usage for hourly user curves (kept for 14 days).
-			hourKey := last.Format("2006-01-02T15")
-			hRow := d.One("SELECT upload,download FROM managed_usage_hours WHERE hour=? AND node_id=? AND user_id=?", hourKey, node, uid)
-			hUp := new(big.Int).SetUint64(value[0])
-			hDown := new(big.Int).SetUint64(value[1])
-			if hRow != nil {
-				hUp.Add(hUp, bytesInt(hRow["upload"]))
-				hDown.Add(hDown, bytesInt(hRow["download"]))
-			}
-			d.Exec(`INSERT INTO managed_usage_hours(hour,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
-      ON CONFLICT(hour,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`, hourKey, node, uid, hUp.String(), hDown.String())
+		stmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES (?,?,?,?,?,?)
+      ON CONFLICT(day_from,day_to,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`)
+		check(err)
+		defer stmt.Close()
+		for uid, value := range delta {
+			cur := existing[uid]
+			_, err := stmt.ExecContext(context.Background(), dayFrom, dayTo, node, uid, addBytesStr(cur[0], value[0]), addBytesStr(cur[1], value[1]))
+			check(err)
+		}
+	} else {
+		hourKey := last.Format("2006-01-02T15")
+		dayExisting := map[string][2]string{}
+		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_days WHERE day=? AND node_id=?", dayFrom, node) {
+			dayExisting[str(row["user_id"])] = [2]string{str(row["upload"]), str(row["download"])}
+		}
+		hourExisting := map[string][2]string{}
+		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_hours WHERE hour=? AND node_id=?", hourKey, node) {
+			hourExisting[str(row["user_id"])] = [2]string{str(row["upload"]), str(row["download"])}
+		}
+		dayStmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO managed_usage_days(day,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
+      ON CONFLICT(day,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`)
+		check(err)
+		defer dayStmt.Close()
+		hourStmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO managed_usage_hours(hour,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
+      ON CONFLICT(hour,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`)
+		check(err)
+		defer hourStmt.Close()
+		for uid, value := range delta {
+			curDay := dayExisting[uid]
+			_, err := dayStmt.ExecContext(context.Background(), dayFrom, node, uid, addBytesStr(curDay[0], value[0]), addBytesStr(curDay[1], value[1]))
+			check(err)
+			curHour := hourExisting[uid]
+			_, err = hourStmt.ExecContext(context.Background(), hourKey, node, uid, addBytesStr(curHour[0], value[0]), addBytesStr(curHour[1], value[1]))
+			check(err)
 		}
 	}
 	hourCutoff := time.Now().In(trafficZone).AddDate(0, 0, -14).Format("2006-01-02T15")

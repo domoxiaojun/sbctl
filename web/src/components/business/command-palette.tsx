@@ -220,7 +220,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
                 data-selected={index === safeIndex ? 'true' : undefined}
                 onMouseEnter={() => setActiveIndex(index)}
                 onClick={item.onSelect}
-                className="flex cursor-pointer items-center justify-between gap-3 rounded-md px-3 py-2 text-sm text-foreground outline-none transition-colors data-[selected=true]:bg-accent data-[selected=true]:text-primary"
+                className="flex cursor-pointer items-center justify-between gap-3 rounded-lg border border-transparent px-3 py-2 text-sm text-foreground outline-none transition-all data-[selected=true]:border-primary/25 data-[selected=true]:bg-accent data-[selected=true]:text-primary data-[selected=true]:shadow-xs"
               >
                 {item.label}
                 {item.meta}

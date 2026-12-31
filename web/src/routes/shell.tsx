@@ -2,16 +2,16 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useRouterState } from '@tanstack/react-router'
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Drawer, Dropdown, Input, Tooltip } from 'antd'
-import { motion } from 'motion/react'
 import {
   IconAlerts, IconBrandMark, IconChevronRight, IconDesktop, IconGlobe, IconLogout,
   IconMenu, IconMoon, IconNodes, IconOperations, IconOverview, IconSearch,
   IconSettings, IconSun, IconTraffic, IconUsers,
 } from '@/components/ui/icons'
-import { api, ApiError, isDemo } from '@/api/client'
+import { api, ApiError } from '@/api/client'
 import type { Node, Operation, User } from '@/api/types'
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
+import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
 import { LOCALE_OPTIONS, useI18n } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { clearPendingBackup } from '@/lib/backup-request'
@@ -48,7 +48,7 @@ function activeRoute(path: string) {
   return navDefs.find(({ to }) => path === to || (to !== '/' && path.startsWith(to + '/')))
 }
 
-export function Brand() {
+function Brand() {
   const { m } = useI18n()
   return <Link to="/" search={{}} className="brand" aria-label={m.app.backHome} title={m.app.backHome}>
     <span className="brand-mark" aria-hidden="true">
@@ -91,7 +91,6 @@ function Login({ notice, onClearNotice }: { notice?: string; onClearNotice?: () 
         {login.error && <p role="alert" className="field-error">{login.error.message}</p>}
         <Button type="primary" htmlType="submit" size="large" block loading={login.isPending}>{login.isPending ? m.login.submitting : m.login.submit}</Button>
       </form>
-      {isDemo && <p className="login-note">{m.login.demoNote}</p>}
     </main>
   </div>
 }
@@ -221,7 +220,12 @@ function ConsoleLayout(account: AccountProps) {
         </div>
 
         {!isMobile && (
-          <nav className="dock-nav" aria-label="主导航">
+          <SlidingPillTrack
+            activeKey={`${active?.to ?? ''}:${locale}`}
+            ariaLabel="主导航"
+            className="dock-nav"
+            pillClassName="dock-nav-pill"
+          >
             {navDefs.map(item => {
               const selected = active?.to === item.to
               return (
@@ -233,21 +237,14 @@ function ConsoleLayout(account: AccountProps) {
                   aria-current={pathname === item.to ? 'page' : selected ? 'location' : undefined}
                   className="dock-nav-link"
                   data-selected={selected || undefined}
+                  data-pill-active={selected ? 'true' : undefined}
                 >
-                  {selected && (
-                    <motion.span
-                      layoutId="dock-active-glow"
-                      className="dock-nav-pill"
-                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
-                      aria-hidden="true"
-                    />
-                  )}
                   <item.icon size={15} weight={selected ? 'duotone' : 'regular'} />
                   <span>{m.nav[item.key]}</span>
                 </Link>
               )
             })}
-          </nav>
+          </SlidingPillTrack>
         )}
 
         <div className="dock-right">
@@ -262,11 +259,6 @@ function ConsoleLayout(account: AccountProps) {
             <span className="hide-small">{m.app.search}</span>
             <kbd className="hide-small rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
           </button>
-          {isDemo && (
-            <span className="console-preview-badge hide-small" title={m.app.demoTip}>
-              <span className="status-dot" data-tone="warn" />{m.app.demo}
-            </span>
-          )}
           <Dropdown
             trigger={['click']}
             placement="bottomRight"
@@ -370,18 +362,15 @@ function ConsoleLayout(account: AccountProps) {
       {paletteOpen && <Suspense fallback={null}><CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} /></Suspense>}
       {offline && <Alert type="warning" title={m.app.offlineBanner} showIcon className="mx-5 mt-4" />}
 
-      <motion.main
+      <main
         key={active?.to ?? pathname}
         id="main-content"
         tabIndex={-1}
-        className="main-content"
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+        className="main-content console-page-enter"
       >
         <PendingRequestNotice />
         <Outlet />
-      </motion.main>
+      </main>
       <footer className="app-footer"><span>{m.app.footer}</span><span>{tzLabel}</span></footer>
     </div>
   </div>

@@ -65,8 +65,7 @@ internal/sbctl/            # 主控核心领域逻辑、API、Worker、AgentHub�
 contracts/                 # OpenAPI 3 契约及 Go embed 包装
 web/                       # React 19 + Vite + TanStack + Tailwind 4 前端控制台
   ├── src/api/             # 唯一 API 客户端与生成类型
-  ├── src/demo/            # 仅开发态加载的内存演示后端（构建门禁确保不进入 dist）
-  ├── tests/               # Vitest 单元测试与契约回归
+  ├── tests/               # Vitest 单元测试
   └── e2e/                 # Playwright 浏览器端到端测试
 ops/controller/            # 主控 Compose、Dockerfile、冷启动/备份脚本与稳定版审批模板
 scripts/                   # 离线门禁、冒烟测试、版本同步与发布校验脚本

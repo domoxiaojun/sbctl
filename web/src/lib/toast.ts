@@ -1,6 +1,5 @@
 import type { MessageInstance } from 'antd/es/message/interface'
-import { getActiveLocale } from '@/lib/i18n'
-import { translateRuntimeText } from '@/locales/runtime-i18n'
+import { translateActiveText } from '@/lib/i18n'
 
 let messageApi: MessageInstance | null = null
 
@@ -9,7 +8,7 @@ export function bindAntdMessage(api: MessageInstance) {
 }
 
 function localize(content: string): string {
-  return translateRuntimeText(content, getActiveLocale())
+  return translateActiveText(content)
 }
 
 export const toast = {

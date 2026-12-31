@@ -11,6 +11,17 @@ import (
 	"time"
 )
 
+type Transport interface {
+	Call(NodeConnection, M, bool) M
+}
+
+func actionTimeout(body M) time.Duration {
+	if contains([]string{"configure", "protocol_change", "config_change", "outbound_change", "restart", "adopt_config"}, str(body["action"])) {
+		return 300 * time.Second
+	}
+	return 20 * time.Second
+}
+
 func (c *Control) CreateAgentRegistration(actor, key, nodeID string) M {
 	validIdentity(nodeID)
 	code := token(32)

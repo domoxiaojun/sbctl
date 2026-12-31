@@ -339,20 +339,13 @@ func (c *Control) buildBackupArchiveBuffer(name string) ([]byte, string, string)
 }
 
 func (c *Control) remoteHTTPClient() http.Client {
-	transport := c.alertWebhookTransport
-	if transport == nil {
-		dialer := newPublicOnlyDialer(15*time.Second, "禁止向本机或内网保留地址推送异地备份")
-		transport = &http.Transport{
-			DialContext:           dialer.DialContext,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ResponseHeaderTimeout: 30 * time.Second,
-		}
-	}
-	return http.Client{
-		Timeout:       90 * time.Second,
-		Transport:     transport,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
+	return newSafeOutboundHTTPClient(c.alertWebhookTransport, safeOutboundClientConfig{
+		DialTimeout:           15 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 30 * time.Second,
+		Timeout:               90 * time.Second,
+		BlockMessage:          "禁止向本机或内网保留地址推送异地备份",
+	})
 }
 
 func (c *Control) pushArchiveToTelegram(ctx context.Context, docURL, chatID, snapshot, version, sumHex string, archive []byte) error {

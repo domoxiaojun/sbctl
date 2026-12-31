@@ -1,5 +1,5 @@
 import type { Schema } from '@/api/types'
-import { totalBytes } from './format'
+import { csvSafeCell, totalBytes } from './format'
 import { analysisSearch, dimensions, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
 
 export type TrafficFilters = AnalysisSearch & {
@@ -161,11 +161,6 @@ export function trafficRankings(report: Schema['TrafficReport'], scope: TrafficF
  return { nodes: sortTraffic([...byNode.values()], 'bytes', r => r.name), identities: sortTraffic([...byIdentity.values()], 'bytes', r => r.name) }
 }
 
-// 以 = + - @ 开头的文本会被表格软件当作公式，导出时加前缀使其保持为文本。
-function csvCell(value: string | number) {
- const text = /^(?:[\t\r\n]|\s*[=+\-@])/.test(String(value)) ? `'${value}` : String(value)
- return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-}
 export function trafficCsv(report: Schema['TrafficReport'], scope: TrafficFilters['scope'] = 'inbounds') {
  const range = report.from && report.to ? `${report.from} 至 ${report.to}` : '全部累计'
  const state = (active: boolean) => active ? '当前' : '已移除'
@@ -178,7 +173,7 @@ export function trafficCsv(report: Schema['TrafficReport'], scope: TrafficFilter
  return csvDocument(table)
 }
 function csvDocument(rows: (string | number)[][]) {
- return '\uFEFF' + rows.map(row => row.map(csvCell).join(',')).join('\r\n') + '\r\n'
+ return '\uFEFF' + rows.map(row => row.map(csvSafeCell).join(',')).join('\r\n') + '\r\n'
 }
 export function connectionRankingCsv(report: Schema['TrafficConnectionReport'], dimension: Dimension, metric: Metric) {
  const rows = report.summary[dimension] ?? []

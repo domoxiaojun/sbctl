@@ -1,28 +1,34 @@
-import { useEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { App, ConfigProvider, theme, type ThemeConfig } from 'antd'
+import type { Locale as AntdLocale } from 'antd/es/locale'
 import zhCN from 'antd/locale/zh_CN'
-import zhTW from 'antd/locale/zh_TW'
-import enUS from 'antd/locale/en_US'
 import dayjs from 'dayjs'
 import 'dayjs/locale/zh-cn'
-import 'dayjs/locale/zh-tw'
-import 'dayjs/locale/en'
-import { useI18n } from '@/lib/i18n'
+import { useI18n, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { bindAntdMessage } from '@/lib/toast'
 import palette from '@/styles/palette.json'
 
-const antdLocales = {
+const antdLocaleCache: Partial<Record<Locale, AntdLocale>> = {
   'zh-CN': zhCN,
-  'zh-TW': zhTW,
-  'en-US': enUS,
-} as const
+}
 
-const dayjsLocales = {
-  'zh-CN': 'zh-cn',
-  'zh-TW': 'zh-tw',
-  'en-US': 'en',
-} as const
+async function loadVendorLocale(locale: Locale): Promise<AntdLocale> {
+  if (antdLocaleCache[locale]) {
+    dayjs.locale(locale === 'zh-CN' ? 'zh-cn' : locale === 'zh-TW' ? 'zh-tw' : 'en')
+    return antdLocaleCache[locale]!
+  }
+  if (locale === 'zh-TW') {
+    const [antdMod] = await Promise.all([import('antd/locale/zh_TW'), import('dayjs/locale/zh-tw')])
+    antdLocaleCache['zh-TW'] = antdMod.default
+    dayjs.locale('zh-tw')
+    return antdMod.default
+  }
+  const [antdMod] = await Promise.all([import('antd/locale/en_US'), import('dayjs/locale/en')])
+  antdLocaleCache['en-US'] = antdMod.default
+  dayjs.locale('en')
+  return antdMod.default
+}
 
 function subscribeReducedMotion(onChange: () => void) {
   if (typeof window === 'undefined' || !window.matchMedia) return () => {}
@@ -45,8 +51,18 @@ function ToastRegistrar() {
 export function ConsoleTheme({ children }: { children: ReactNode }) {
   const mode = useTheme().resolvedTheme
   const { locale } = useI18n()
+  const [loadedLocales, setLoadedLocales] = useState<Partial<Record<Locale, AntdLocale>>>(() => ({ ...antdLocaleCache }))
+  const antdLocale = loadedLocales[locale] ?? zhCN
   useEffect(() => {
-    dayjs.locale(dayjsLocales[locale])
+    if (locale === 'zh-CN') {
+      dayjs.locale('zh-cn')
+      return
+    }
+    let cancelled = false
+    void loadVendorLocale(locale).then(loaded => {
+      if (!cancelled) setLoadedLocales(prev => (prev[locale] === loaded ? prev : { ...prev, [locale]: loaded }))
+    })
+    return () => { cancelled = true }
   }, [locale])
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, getReducedMotion, () => false)
   const config = useMemo<ThemeConfig>(() => {
@@ -106,16 +122,20 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
       },
       components: {
         Table: {
-          headerBg: mode === 'dark' ? '#131b29' : '#f8fafc',
+          headerBg: mode === 'dark' ? 'rgba(19, 30, 51, 0.72)' : 'rgba(248, 250, 252, 0.78)',
           headerColor: p.mutedForeground,
-          rowHoverBg: mode === 'dark' ? '#152033' : '#f1f5fb',
+          rowHoverBg: mode === 'dark' ? 'rgba(56, 189, 248, 0.08)' : 'rgba(0, 102, 255, 0.045)',
           headerBorderRadius: 0,
           cellPaddingBlockMD: 11,
           cellPaddingInlineMD: 10,
-          borderColor: mode === 'dark' ? 'rgba(255,255,255,0.05)' : 'rgba(15,23,42,0.055)',
+          borderColor: mode === 'dark' ? 'rgba(148, 197, 255, 0.07)' : 'rgba(15, 23, 42, 0.055)',
         },
         Button: {
-          defaultShadow: 'none', primaryShadow: 'none', primaryColor: p.primaryForeground,
+          defaultShadow: 'none',
+          primaryShadow: mode === 'dark'
+            ? '0 4px 16px -4px rgba(56, 189, 248, 0.48)'
+            : '0 4px 14px -4px rgba(0, 102, 255, 0.42)',
+          primaryColor: p.primaryForeground,
           defaultBorderColor: p.input, defaultHoverBg: p.muted, defaultHoverColor: p.foreground,
           fontWeight: 500,
         },
@@ -125,6 +145,7 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
         },
         Modal: {
           contentBg: p.popover, headerBg: p.popover, footerBg: p.popover,
+          borderRadiusLG: 16,
         },
         Collapse: {
           headerBg: p.muted, contentBg: p.card, borderRadiusLG: 8,
@@ -142,7 +163,7 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
     }
   }, [mode, reducedMotion])
 
-  return <ConfigProvider locale={antdLocales[locale]} button={{ autoInsertSpace: false }} theme={config}>
+  return <ConfigProvider locale={antdLocale} button={{ autoInsertSpace: false }} theme={config}>
     <App component={false} message={{ top: 72 }}>
       <ToastRegistrar />
       {children}

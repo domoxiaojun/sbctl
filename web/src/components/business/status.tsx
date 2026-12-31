@@ -13,14 +13,14 @@ export function StatusBadge({ status }: { status: string }) {
   return (
     <span
       className={cn(
-        'status-badge inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap',
+        'status-badge inline-flex h-6 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset',
         good
-          ? 'bg-success/10 text-success'
+          ? 'bg-success/12 text-success ring-success/25'
           : bad
-            ? 'bg-destructive/10 text-destructive'
+            ? 'bg-destructive/12 text-destructive ring-destructive/25'
             : quiet
-              ? 'bg-muted text-muted-foreground'
-              : 'bg-warning/10 text-warning',
+              ? 'bg-muted/80 text-muted-foreground ring-border/70'
+              : 'bg-warning/12 text-warning ring-warning/25',
       )}
     >
       <span className="status-dot" data-tone={tone} />
