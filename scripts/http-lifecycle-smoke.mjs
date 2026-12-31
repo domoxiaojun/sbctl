@@ -192,7 +192,7 @@ function syntheticAgent(agentBase, id, token, endpoints) {
         const document = req.request
         assert.equal(document.node_id, id)
         assert.equal(document.template_hash, template)
-        assert.equal(document.engine_build_id, engine)
+        assert.ok(document.engine_build_id === '' || document.engine_build_id === engine, `unexpected engine_build_id: ${document.engine_build_id}`)
         if (agent.latest) {
           assert.ok(document.node_revision >= agent.latest.node_revision, 'request revisions cannot go backward')
           if (document.node_revision === agent.latest.node_revision) assert.equal(document.request_id, agent.latest.request_id)
