@@ -199,14 +199,15 @@ func TestV22DynamicAgentAllowlist(t *testing.T) {
 	agentHandler := AgentAPI(c)
 	callAPI, validateOpenAPI := newV22APITestHelper(t, c, adminHandler)
 
-	// Initial GET settings.
+	// Initial GET settings: allow_any_ip defaults to true when no static allowlist is configured.
 	initial := validateOpenAPI("/api/v1/settings/agent-access", "get", callAPI("GET", "/api/v1/settings/agent-access", nil, ""))
-	if boolean(initial["auto_allow_registered_nodes"]) {
-		t.Fatalf("expected auto_allow_registered_nodes default false")
+	if !boolean(initial["allow_any_ip"]) || boolean(initial["auto_allow_registered_nodes"]) {
+		t.Fatalf("expected allow_any_ip default true and auto_allow_registered_nodes default false, got %#v", initial)
 	}
 
 	// Reject 0.0.0.0/0 and ::/0.
 	badRec := callAPI("POST", "/api/v1/settings/agent-access", M{
+		"allow_any_ip":                false,
 		"auto_allow_registered_nodes": false,
 		"extra_cidrs":                 []string{"0.0.0.0/0"},
 	}, "v22-allowlist-bad-00001")
@@ -223,7 +224,14 @@ func TestV22DynamicAgentAllowlist(t *testing.T) {
 		t.Fatalf("expected a registered test node with management_address")
 	}
 
-	// Before enabling dynamic allowlist, AgentAPI rejects both nodeIP and extra CIDR peer.
+	// Switch to strict allowlist mode first (allow_any_ip=false) to verify peer blocking.
+	validateOpenAPI("/api/v1/settings/agent-access", "post", callAPI("POST", "/api/v1/settings/agent-access", M{
+		"allow_any_ip":                false,
+		"auto_allow_registered_nodes": false,
+		"extra_cidrs":                 []string{},
+	}, "v22-allowlist-strict-01"))
+
+	// Before enabling dynamic allowlist entries in strict mode, AgentAPI rejects unknown peer.
 	probePeer := func(ip string) int {
 		req := httptest.NewRequest(http.MethodGet, "/api/v1/agent/poll?wait=0", nil)
 		req.RemoteAddr = ip + ":54321"
@@ -233,15 +241,16 @@ func TestV22DynamicAgentAllowlist(t *testing.T) {
 		return rec.Code
 	}
 	if code := probePeer("198.51.100.42"); code != 403 {
-		t.Fatalf("expected 403 for unknown peer before allowlist update, got %d", code)
+		t.Fatalf("expected 403 for unknown peer in strict mode before allowlist update, got %d", code)
 	}
 
-	// Enable auto_allow_registered_nodes + extra CIDR 198.51.100.0/24.
+	// Enable auto_allow_registered_nodes + extra CIDR 198.51.100.0/24 in strict mode.
 	saved := validateOpenAPI("/api/v1/settings/agent-access", "post", callAPI("POST", "/api/v1/settings/agent-access", M{
+		"allow_any_ip":                false,
 		"auto_allow_registered_nodes": true,
 		"extra_cidrs":                 []string{"198.51.100.0/24"},
 	}, "v22-allowlist-save-0001"))
-	if !boolean(saved["auto_allow_registered_nodes"]) || len(array(saved["extra_cidrs"])) != 1 {
+	if boolean(saved["allow_any_ip"]) || !boolean(saved["auto_allow_registered_nodes"]) || len(array(saved["extra_cidrs"])) != 1 {
 		t.Fatalf("unexpected saved agent-access: %#v", saved)
 	}
 

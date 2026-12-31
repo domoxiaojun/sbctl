@@ -14,7 +14,7 @@ func callNewerAction(t Transport, link NodeConnection, body M) (result M) {
 	return result
 }
 func mutatingNodeJob(kind string) bool {
-	return contains([]string{"configure", "protocol_change", "config_change", "outbound_change", "restart"}, kind)
+	return contains([]string{"configure", "auto_adopt", "protocol_change", "config_change", "outbound_change", "restart"}, kind)
 }
 func (c *Control) NodeJobs(id string) []M {
 	result := []M{}

@@ -834,6 +834,48 @@ func (w *Worker) RunNodeJob(job M) {
 			)
 			result["template_hash"] = node["template_hash"]
 			result["checks"] = checks
+		case "auto_adopt":
+			observation := w.Transport.Call(draft.Connection, M{"action": "inspect", "container": draft.Container, "config_dir": draft.ConfigDir, "public_host": draft.PublicHost, "server_name": draft.ServerName}, false)
+			if !boolean(observation["can_adopt"]) {
+				transaction(c.Settings.ControlDB, true, func(d *DB) {
+					d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at,check_json) VALUES (?,0,'{}',?,?) ON CONFLICT(node_id) DO UPDATE SET checked_at=excluded.checked_at,check_json=excluded.check_json", draft.ID, now(), string(canonical(observation)))
+				})
+				fail("NODE_NOT_READY", "自动接入检查未通过，请在节点详情查看配置检查结果", 409)
+			}
+			result = w.Transport.Call(draft.Connection, M{"action": "configure", "node_id": draft.ID, "inspection": observation, "request_id": str(job["id"])}, false)
+			if str(result["node_id"]) != draft.ID {
+				fail("NODE_IDENTITY", "节点响应身份不匹配")
+			}
+			eps := decodeEndpoints(result["endpoints"])
+			if !hashRE.MatchString(str(result["template_hash"])) || !hashRE.MatchString(str(result["engine_build_id"])) || !boolean(result["ready"]) {
+				fail("NODE_RESPONSE", "节点接管回执无效")
+			}
+			result["management_job_id"] = job["id"]
+			if version := strings.TrimPrefix(str(result["version"]), "sing-box version "); version != "" {
+				draft.Connection.Version = version
+			}
+			transaction(c.Settings.ControlDB, true, func(d *DB) {
+				if d.Value("SELECT lease_owner FROM node_jobs WHERE id=?", job["id"]) != w.Owner {
+					fail("LEASE_LOST", "节点任务由另一个执行器恢复", 409)
+				}
+				n := d.One("SELECT id,name,region,location,management_address,public_host,public_ipv4,public_ipv6,subscription_address_mode FROM nodes WHERE id=?", draft.ID)
+				if n == nil {
+					fail("NOT_FOUND", "节点不存在", 404)
+				}
+				publicHost := str(n["public_host"])
+				if publicHost == "" && len(eps) > 0 {
+					publicHost = eps[0].Server
+				}
+				d.Exec("UPDATE nodes SET public_host=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?",
+					publicHost, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
+				d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at,check_json) VALUES (?,1,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=max(version,1),binding_json=excluded.binding_json,checked_at=excluded.checked_at,check_json=excluded.check_json",
+					draft.ID, string(canonical(result)), now(), string(canonical(result)))
+				saveProbeVerification(d, draft.ID, result)
+				audit(d, "worker", "auto_adopt_node", draft.ID, fmt.Sprintf("集群快速接入自动纳管完成（发现 %d 个受管入口）", len(eps)))
+			})
+			c.hub().invalidateAgentAuth(draft.ID)
+			w.ExportInventory()
+			w.refreshNodeCatalog(draft.ID, draft.Connection)
 		case "configure":
 			var observation M
 			recovered := false

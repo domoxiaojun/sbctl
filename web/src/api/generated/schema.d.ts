@@ -2406,6 +2406,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/cluster/join-token": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Cluster Join Token Settings */
+        get: operations["get__cluster__join_token"];
+        put?: never;
+        /** Update or Rotate Cluster Join Token Settings */
+        post: operations["post__cluster__join_token"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agent/join": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Join Cluster with Shared Join Token */
+        post: operations["post__agent_join"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4334,10 +4369,12 @@ export interface components {
             static_cidrs: string[];
             registered_node_ips: string[];
             updated_at: string | null;
+            allow_any_ip: boolean;
         };
         AgentAccessSettingsInput: {
             auto_allow_registered_nodes: boolean;
             extra_cidrs: string[];
+            allow_any_ip?: boolean;
         };
         DeleteBackupResult: {
             deleted: boolean;
@@ -5251,6 +5288,40 @@ export interface components {
             unchanged: number;
             skipped: components["schemas"]["BatchUserGrantsSkippedItem"][];
             operation_ids: string[];
+        };
+        ClusterJoinSettings: {
+            enabled: boolean;
+            join_token: string;
+            control_url: string;
+            default_group_id: string;
+            default_group_name: string;
+            default_region: string;
+            agent_image: string;
+            compose_env_snippet: string;
+            compose_yaml: string;
+            updated_at: string | null;
+        };
+        ClusterJoinSettingsInput: {
+            enabled: boolean;
+            rotate?: boolean;
+            default_group_id?: string;
+            default_group_name?: string;
+            default_region?: string;
+            control_url?: string;
+        };
+        AgentJoinRequest: {
+            join_token: string;
+            node_id?: string;
+            name?: string;
+            hostname?: string;
+            region?: string;
+            public_host?: string;
+            public_key: string;
+            version?: string;
+            engine_build_id?: string;
+            capabilities?: {
+                [key: string]: unknown;
+            };
         };
     };
     responses: {
@@ -10375,6 +10446,101 @@ export interface operations {
             404: components["responses"]["NotFoundError"];
             409: components["responses"]["ConflictError"];
             422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    get__cluster__join_token: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterJoinSettings"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+        };
+    };
+    post__cluster__join_token: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClusterJoinSettingsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClusterJoinSettings"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            422: components["responses"]["UnprocessableContentError"];
+        };
+    };
+    post__agent_join: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AgentJoinRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentRegistered"];
+                };
+            };
+            /** @description Origin rejected */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Join token disabled or invalid */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
 }

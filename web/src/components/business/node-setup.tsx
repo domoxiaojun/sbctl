@@ -2,9 +2,10 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
 import { Collapse, Segmented, Select } from 'antd'
-import { ArrowLeft, Check, ChevronRight, LoaderCircle, Search, Sparkles } from 'lucide-react'
+import { ArrowLeft, Check, ChevronRight, LoaderCircle, Search, Sparkles, Zap } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
+import { ClusterJoinPanel } from './cluster-join-panel'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
@@ -85,14 +86,14 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const [rawRecovered] = useState(() => {
     try {
       const raw = sessionStorage.getItem(recoveryKey)
-      return raw ? JSON.parse(raw) as { mode?: 'enroll' | 'adopt'; controlUrl?: string; firstTLS?: BootstrapTLS | null; presets?: BootstrapPreset[]; trafficInterface?: string; draft?: Draft; billing?: Billing; step?: number; jobId?: string; inspectionId?: string; submitKey?: string; version?: number } : null
+      return raw ? JSON.parse(raw) as { mode?: 'cluster' | 'enroll' | 'adopt'; controlUrl?: string; firstTLS?: BootstrapTLS | null; presets?: BootstrapPreset[]; trafficInterface?: string; draft?: Draft; billing?: Billing; step?: number; jobId?: string; inspectionId?: string; submitKey?: string; version?: number } : null
     } catch {
       return null
     }
   })
   const recovered = edit && rawRecovered && rawRecovered.version !== initial?.version ? null : rawRecovered
 
-  const [mode, setMode] = useState<'enroll' | 'adopt'>(edit ? 'adopt' : (recovered?.mode ?? 'enroll'))
+  const [mode, setMode] = useState<'cluster' | 'enroll' | 'adopt'>(edit ? 'adopt' : (recovered?.mode ?? 'cluster'))
   const [draft, setDraft] = useState<Draft>(() => {
     const saved = recovered?.draft ?? initial?.draft ?? emptyDraft()
     return { ...saved, connection: { address: saved.connection.address, version: saved.connection.version } }
@@ -232,22 +233,25 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
     {initial ? <Link to="/nodes/$nodeId" params={{ nodeId: initial.draft.id }} search={currentNodeSearch} className="back-link"><ArrowLeft size={16} />返回节点管理</Link> : <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>}
     <PageHeader
       title={edit ? '更新节点绑定' : '添加节点'}
-      description="直接生成一次性接入命令在 VPS 执行，节点会自动回连主控并识别 IP 上线。"
+      description="支持集群通用接入码批量秒连（推荐），也支持单机一键部署或手动接管已有容器。"
       action={!edit ? (
         <Segmented
           size="middle"
           aria-label="接入方式"
           value={mode}
-          onChange={v => { setMode(v as 'enroll' | 'adopt'); setError('') }}
+          onChange={v => { setMode(v as 'cluster' | 'enroll' | 'adopt'); setError('') }}
           options={[
-            { label: <span className="inline-flex items-center gap-1.5"><Sparkles size={14} />新 VPS 一键部署</span>, value: 'enroll' },
+            { label: <span className="inline-flex items-center gap-1.5"><Zap size={14} />集群快速接入</span>, value: 'cluster' },
+            { label: <span className="inline-flex items-center gap-1.5"><Sparkles size={14} />单机一键部署</span>, value: 'enroll' },
             { label: <span className="inline-flex items-center gap-1.5"><Search size={14} />接管已有容器</span>, value: 'adopt' },
           ]}
         />
       ) : undefined}
     />
 
-    {mode === 'enroll' && !edit ? (
+    {mode === 'cluster' && !edit ? (
+      <ClusterJoinPanel />
+    ) : mode === 'enroll' && !edit ? (
       <div className="space-y-5">
         {!enrolled && <form className="panel p-6 flex flex-col gap-5" onSubmit={handleEnroll}>
           <div>

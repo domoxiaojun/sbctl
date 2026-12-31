@@ -155,7 +155,7 @@ func adoptConfig(s NodeSettings, settingsPath string, engine Engine, adoption Co
 	templateBytes := append(canonical(template), '\n')
 	next.TemplateHash = hash(templateBytes)
 	r := adoption.Request
-	if r.NodeID != s.NodeID || r.TemplateHash != next.TemplateHash || r.EngineBuildID != s.EngineBuildID {
+	if r.NodeID != s.NodeID || r.TemplateHash != next.TemplateHash || (r.EngineBuildID != "" && r.EngineBuildID != s.EngineBuildID) {
 		fail("NODE_BINDING", "配置接管目标不一致", 409)
 	}
 	observed := map[string]string{}

@@ -105,7 +105,7 @@ func (r *NodeRequest) Validate() {
 	} else if r.RetirementJob != "" {
 		fail("REQUEST_INVALID", "退役请求缺少入口")
 	}
-	if r.SchemaVersion != 1 || r.NodeRevision < 1 || !hashRE.MatchString(r.TemplateHash) || !hashRE.MatchString(r.EngineBuildID) || len(r.Users) > maxNodeCredentials || len(r.Revoked) > 50000 || r.Users == nil || r.Revoked == nil {
+	if r.SchemaVersion != 1 || r.NodeRevision < 1 || !hashRE.MatchString(r.TemplateHash) || (r.EngineBuildID != "" && !hashRE.MatchString(r.EngineBuildID)) || len(r.Users) > maxNodeCredentials || len(r.Revoked) > 50000 || r.Users == nil || r.Revoked == nil {
 		fail("REQUEST_INVALID", "节点请求字段无效")
 	}
 	revoked := map[string]bool{}

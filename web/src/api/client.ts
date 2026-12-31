@@ -253,6 +253,8 @@ export const api = {
   sendNotificationDigest: (key: string) => request<Schema['NotificationTestResult']>('/settings/notifications/digest', 'POST', {}, key),
   agentAccessSettings: (signal?: AbortSignal) => request<Schema['AgentAccessSettings']>('/settings/agent-access', 'GET', undefined, undefined, signal),
   saveAgentAccessSettings: (body: Schema['AgentAccessSettingsInput'], key: string) => request<Schema['AgentAccessSettings']>('/settings/agent-access', 'POST', body, key),
+  clusterJoinSettings: (signal?: AbortSignal) => request<Schema['ClusterJoinSettings']>('/cluster/join-token', 'GET', undefined, undefined, signal),
+  saveClusterJoinSettings: (body: Schema['ClusterJoinSettingsInput'], key: string) => request<Schema['ClusterJoinSettings']>('/cluster/join-token', 'POST', body, key),
   auditLog: (f: { q?: string; action?: string; actor?: string; page?: number; page_size?: number } = {}, signal?: AbortSignal) => request<Schema['AuditPage']>(`/audit${query(f)}`, 'GET', undefined, undefined, signal),
   userPlans: (signal?: AbortSignal) => request<Schema['UserPlan'][]>('/user-plans', 'GET', undefined, undefined, signal),
   saveUserPlan: (body: Schema['UserPlanInput'], key: string) => request<Schema['UserPlan']>('/user-plans', 'POST', body, key),

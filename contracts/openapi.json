@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.31.0",
+    "version": "0.32.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -8066,6 +8066,111 @@
           }
         }
       }
+    },
+    "/api/v1/cluster/join-token": {
+      "get": {
+        "summary": "Get Cluster Join Token Settings",
+        "operationId": "get__cluster__join_token",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterJoinSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          }
+        }
+      },
+      "post": {
+        "summary": "Update or Rotate Cluster Join Token Settings",
+        "operationId": "post__cluster__join_token",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClusterJoinSettingsInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClusterJoinSettings"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
+    "/api/v1/agent/join": {
+      "post": {
+        "summary": "Join Cluster with Shared Join Token",
+        "operationId": "post__agent_join",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentJoinRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRegistered"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Origin rejected"
+          },
+          "409": {
+            "description": "Join token disabled or invalid"
+          },
+          "422": {
+            "description": "Invalid request"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -16052,9 +16157,13 @@
                 "type": "null"
               }
             ]
+          },
+          "allow_any_ip": {
+            "type": "boolean"
           }
         },
         "required": [
+          "allow_any_ip",
           "auto_allow_registered_nodes",
           "extra_cidrs",
           "static_cidrs",
@@ -16075,6 +16184,9 @@
             "items": {
               "type": "string"
             }
+          },
+          "allow_any_ip": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -19973,6 +20085,133 @@
             }
           }
         }
+      },
+      "ClusterJoinSettings": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "join_token": {
+            "type": "string"
+          },
+          "control_url": {
+            "type": "string"
+          },
+          "default_group_id": {
+            "type": "string"
+          },
+          "default_group_name": {
+            "type": "string"
+          },
+          "default_region": {
+            "type": "string"
+          },
+          "agent_image": {
+            "type": "string"
+          },
+          "compose_env_snippet": {
+            "type": "string"
+          },
+          "compose_yaml": {
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "join_token",
+          "control_url",
+          "default_group_id",
+          "default_group_name",
+          "default_region",
+          "agent_image",
+          "compose_env_snippet",
+          "compose_yaml",
+          "updated_at"
+        ],
+        "additionalProperties": false
+      },
+      "ClusterJoinSettingsInput": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "rotate": {
+            "type": "boolean"
+          },
+          "default_group_id": {
+            "type": "string"
+          },
+          "default_group_name": {
+            "type": "string"
+          },
+          "default_region": {
+            "type": "string"
+          },
+          "control_url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "AgentJoinRequest": {
+        "type": "object",
+        "properties": {
+          "join_token": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 128
+          },
+          "node_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hostname": {
+            "type": "string"
+          },
+          "region": {
+            "type": "string"
+          },
+          "public_host": {
+            "type": "string"
+          },
+          "public_key": {
+            "type": "string",
+            "minLength": 32,
+            "maxLength": 512
+          },
+          "version": {
+            "type": "string"
+          },
+          "engine_build_id": {
+            "type": "string"
+          },
+          "capabilities": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "join_token",
+          "public_key"
+        ],
+        "additionalProperties": false
       }
     },
     "responses": {

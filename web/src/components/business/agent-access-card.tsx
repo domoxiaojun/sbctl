@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button, Input, Switch, Tag } from 'antd'
-import { Network, Save } from 'lucide-react'
+import { Network, Save, ShieldCheck } from 'lucide-react'
 import { api } from '@/api/client'
 import { SettingsHeader } from '@/components/business/settings-system'
 import { formatTime } from '@/lib/format'
@@ -13,13 +13,16 @@ export function AgentAccessCard() {
     queryKey: ['agent-access-settings'],
     queryFn: ({ signal }) => api.agentAccessSettings(signal),
   })
+  const [allowAnyDraft, setAllowAnyDraft] = useState<boolean | null>(null)
   const [autoDraft, setAutoDraft] = useState<boolean | null>(null)
   const [cidrsDraft, setCidrsDraft] = useState<string | null>(null)
 
   const data = query.data
+  const effectiveAllowAny = allowAnyDraft ?? (data?.allow_any_ip ?? true)
   const effectiveAuto = autoDraft ?? (data?.auto_allow_registered_nodes ?? false)
   const effectiveCidrsText = cidrsDraft ?? (data?.extra_cidrs.join('\n') ?? '')
   const dirty = !!data && (
+    effectiveAllowAny !== data.allow_any_ip ||
     effectiveAuto !== data.auto_allow_registered_nodes ||
     effectiveCidrsText.trim() !== data.extra_cidrs.join('\n').trim()
   )
@@ -31,12 +34,14 @@ export function AgentAccessCard() {
         .map(s => s.trim())
         .filter(Boolean)
       return api.saveAgentAccessSettings({
+        allow_any_ip: effectiveAllowAny,
         auto_allow_registered_nodes: effectiveAuto,
         extra_cidrs,
       }, crypto.randomUUID())
     },
     onSuccess: async res => {
-      toast.success('Agent 来源白名单已热更新生效，无需重启主控')
+      toast.success('Agent 访问控制已热更新生效，无需重启主控')
+      setAllowAnyDraft(null)
       setAutoDraft(null)
       setCidrsDraft(null)
       client.setQueryData(['agent-access-settings'], res)
@@ -45,10 +50,10 @@ export function AgentAccessCard() {
   })
 
   return (
-    <section className="panel mt-4" aria-label="Agent 来源白名单">
+    <section className="panel mt-4" aria-label="Agent 访问控制">
       <SettingsHeader
-        title="Agent 来源动态白名单"
-        description="管理允许接入的节点 IP 或网段，保存后立即生效。"
+        title="Agent 访问控制与来源白名单"
+        description="默认凭节点高熵 Token 鉴权直连，免维护 IP 白名单；如需额外按来源 IP 限制可在此随时切换。"
         action={
           <Button
             size="small"
@@ -66,43 +71,60 @@ export function AgentAccessCard() {
         {query.error && <Alert type="error" showIcon title={query.error.message} />}
         {data && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/15 px-3.5 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-3">
               <div className="space-y-1">
                 <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-                  <Network size={14} className="text-primary" />
-                  <span>自动放行所有已登记启用节点的管理 IP</span>
+                  <ShieldCheck size={15} className="text-primary" />
+                  <span>允许任意来源 IP 凭 Token 直连（推荐）</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  开启后，通过控制台「接入新节点」或修改节点管理 IP 时会自动放行该节点访问 Agent API，无需重复手动加白。
+                  开启后，节点凭专属 384 位通信 Token 或集群接入码即可直接接入，更换 IP、IPv4/IPv6 双栈切换或批量新增节点均无需手动加白名单。
                 </p>
               </div>
-              <Switch checked={effectiveAuto} onChange={setAutoDraft} aria-label="自动放行已登记节点管理 IP" />
+              <Switch checked={effectiveAllowAny} onChange={setAllowAnyDraft} aria-label="允许任意来源 IP 凭 Token 直连" />
             </div>
 
-            {data.registered_node_ips.length > 0 && (
-              <div className="space-y-1.5">
-                <span className="text-muted-foreground">当前已登记节点管理 IP（{data.registered_node_ips.length}）：</span>
-                <div className="flex flex-wrap gap-1.5">
-                  {data.registered_node_ips.map(ip => (
-                    <Tag key={ip} color={effectiveAuto ? 'success' : 'default'} className="!m-0 font-mono">{ip}</Tag>
-                  ))}
+            {!effectiveAllowAny && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/15 px-3.5 py-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 text-sm font-medium text-foreground">
+                      <Network size={14} className="text-primary" />
+                      <span>自动放行所有已登记启用节点的管理 IP</span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      严格白名单模式下，开启后通过控制台接入或修改节点管理 IP 时会自动放行该节点访问 Agent API。
+                    </p>
+                  </div>
+                  <Switch checked={effectiveAuto} onChange={setAutoDraft} aria-label="自动放行已登记节点管理 IP" />
                 </div>
-              </div>
-            )}
 
-            <div className="space-y-1.5">
-              <label className="font-medium text-foreground block" htmlFor="agent-extra-cidrs">
-                动态附加白名单 IP / CIDR（每行或逗号分隔一条，禁止 0.0.0.0/0 或 ::/0）
-              </label>
-              <Input.TextArea
-                id="agent-extra-cidrs"
-                rows={4}
-                placeholder={'例如：\n100.64.0.0/10\n203.0.113.10/32'}
-                value={effectiveCidrsText}
-                onChange={e => setCidrsDraft(e.target.value)}
-                className="font-mono text-xs"
-              />
-            </div>
+                {data.registered_node_ips.length > 0 && (
+                  <div className="space-y-1.5">
+                    <span className="text-muted-foreground">当前已登记节点管理 IP（{data.registered_node_ips.length}）：</span>
+                    <div className="flex flex-wrap gap-1.5">
+                      {data.registered_node_ips.map(ip => (
+                        <Tag key={ip} color={effectiveAuto ? 'success' : 'default'} className="!m-0 font-mono">{ip}</Tag>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <label className="font-medium text-foreground block" htmlFor="agent-extra-cidrs">
+                    动态附加白名单 IP / CIDR（每行或逗号分隔一条，禁止 0.0.0.0/0 或 ::/0）
+                  </label>
+                  <Input.TextArea
+                    id="agent-extra-cidrs"
+                    rows={4}
+                    placeholder={'例如：\n100.64.0.0/10\n203.0.113.10/32'}
+                    value={effectiveCidrsText}
+                    onChange={e => setCidrsDraft(e.target.value)}
+                    className="font-mono text-xs"
+                  />
+                </div>
+              </>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
               <div className="flex flex-wrap items-center gap-1.5">

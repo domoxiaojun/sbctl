@@ -10,6 +10,14 @@ import (
 func (rt *apiRouter) registerNodeRoutes() {
 	c, v := rt.c, rt.v
 	rt.auth("GET /api/v1/node-onboarding", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.Onboarding()) })
+	rt.auth("GET /api/v1/cluster/join-token", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, c.ClusterJoinSettings(r.Header.Get("Origin")))
+	})
+	rt.auth("POST /api/v1/cluster/join-token", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input ClusterJoinSettingsInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.SaveClusterJoinSettings(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input, r.Header.Get("Origin")))
+	})
 	rt.auth("POST /api/v1/nodes/enroll", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input struct {
 			Draft      NodeDraft    `json:"draft"`

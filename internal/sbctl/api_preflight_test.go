@@ -15,8 +15,11 @@ import (
 // All requests go through local handlers with a disposable control database.
 func TestContractListenerAndSessionBoundaries(t *testing.T) {
 	c := testControl(t)
+	strictC := testControl(t)
+	strictC.Settings.AgentAllowedCIDRs = []string{"127.0.0.1/32"}
 	CreateAdmin(c.Settings, "admin", "管理员", "local-regression-only")
 	admin, combined, agent, public := AdminOnlyAPI(c), API(c), AgentAPI(c), PublicAPIWithOptions(c.Public, nil)
+	strictAgent, strictCombined := AgentAPI(strictC), API(strictC)
 	ck, token, login := loginSessionHTTP(t, admin, "admin", "local-regression-only", "")
 	if login.Code != 200 || ck == nil || token == "" {
 		t.Fatal("could not establish test session")
@@ -35,6 +38,8 @@ func TestContractListenerAndSessionBoundaries(t *testing.T) {
 					var body any
 					if method == "POST" && path == "/api/v1/session" {
 						body = M{"login_name": "admin", "password": "local-regression-only"}
+					} else if method == "POST" && strings.HasPrefix(path, "/api/v1/agent/") {
+						body = M{}
 					}
 					resp := httpCall(handler, method, path, body, "192.0.2.1:1234", "", origin, csrf, "", cookie)
 					if resp.Code != status || (code != "" && object(resp.Body.Bytes())["code"] != code) {
@@ -44,8 +49,17 @@ func TestContractListenerAndSessionBoundaries(t *testing.T) {
 				checkGate("public", public, nil, "", "", 404, "")
 				if strings.HasPrefix(path, "/api/v1/agent/") {
 					checkGate("admin", admin, nil, "", "", 404, "")
-					checkGate("agent", agent, nil, "", "", 403, "AGENT_ORIGIN_REJECTED")
-					checkGate("combined", combined, nil, "", "", 403, "AGENT_ORIGIN_REJECTED")
+					// Default mode relies on strong token / registration code authentication.
+					if path == "/api/v1/agent/register" || path == "/api/v1/agent/join" {
+						checkGate("agent", agent, nil, "", "", 422, "INVALID_REQUEST")
+						checkGate("combined", combined, nil, "", "", 422, "INVALID_REQUEST")
+					} else {
+						checkGate("agent", agent, nil, "", "", 401, "AGENT_UNAUTHORIZED")
+						checkGate("combined", combined, nil, "", "", 401, "AGENT_UNAUTHORIZED")
+					}
+					// Strict IP allowlist mode still blocks unlisted origins at the network gate.
+					checkGate("strict-agent", strictAgent, nil, "", "", 403, "AGENT_ORIGIN_REJECTED")
+					checkGate("strict-combined", strictCombined, nil, "", "", 403, "AGENT_ORIGIN_REJECTED")
 					return
 				}
 				checkGate("agent", agent, nil, "", "", 404, "")

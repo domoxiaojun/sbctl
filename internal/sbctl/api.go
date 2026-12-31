@@ -496,6 +496,12 @@ func registerAgentRoutes(mux *http.ServeMux, c *Control, directOnly bool) {
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 201, c.AgentRegister(input, client))
 	})
+	mux.HandleFunc("POST /api/v1/agent/join", func(w http.ResponseWriter, r *http.Request) {
+		client := agentPeer(r)
+		var input M
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 201, c.AgentJoin(input, client))
+	})
 	mux.HandleFunc("GET /api/v1/agent/poll", func(w http.ResponseWriter, r *http.Request) {
 		peer := agentPeer(r)
 		wait := 20

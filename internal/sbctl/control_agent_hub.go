@@ -79,6 +79,7 @@ type cachedAgentAuth struct {
 	managementAddress string
 	lastSeen          string
 	version           string
+	imageDigest       string
 	expires           time.Time
 }
 
@@ -94,6 +95,7 @@ type pollSession struct {
 }
 
 type agentAllowlistSnapshot struct {
+	allowAnyIP     bool
 	autoAllowNodes bool
 	extraPrefixes  []netip.Prefix
 	nodeIPs        map[netip.Addr]bool

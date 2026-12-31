@@ -497,7 +497,7 @@ func prepareConfigSync(d *DB, c *Control, snap NodeConfigSnapshot, base string) 
 		}
 	}
 	revision := max(integer(d.Value("SELECT revision FROM nodes WHERE id=?", snap.NodeID)), snap.NodeRevision) + 1
-	r := NodeRequest{SchemaVersion: 1, NodeID: snap.NodeID, RequestID: identifier("sync"), NodeRevision: revision, TemplateHash: hash(append(canonical(template), '\n')), EngineBuildID: strings.TrimPrefix(str(d.Value("SELECT image_digest FROM nodes WHERE id=?", snap.NodeID)), "sha256:"), Users: users, Revoked: unique(revoked)}
+	r := NodeRequest{SchemaVersion: 1, NodeID: snap.NodeID, RequestID: identifier("sync"), NodeRevision: revision, TemplateHash: hash(append(canonical(template), '\n')), EngineBuildID: "", Users: users, Revoked: unique(revoked)}
 	r.Seal()
 	return configSyncPlan{ConfigAdoption{snap.EventSeq, snap.SemanticHash, snap.RuntimeEpoch, r}, nextEndpoints, base, removed}
 }

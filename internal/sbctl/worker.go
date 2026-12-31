@@ -81,7 +81,9 @@ func (w *Worker) requestWithReceipt(task M) (NodeRequest, NodeConnection, M) {
 			revoked = append(revoked, str(r["fingerprint"]))
 		}
 		last := d.One("SELECT * FROM node_requests WHERE node_id=? ORDER BY revision DESC LIMIT 1", n["id"])
-		req = NodeRequest{SchemaVersion: 1, NodeID: str(n["id"]), RequestID: identifier("req"), NodeRevision: integer(n["revision"]) + 1, TemplateHash: str(n["template_hash"]), EngineBuildID: strings.TrimPrefix(str(n["image_digest"]), "sha256:"), Users: users, Revoked: revoked}
+		// Do not pin EngineBuildID in grant requests so rolling node image upgrades
+		// seamlessly continue syncing without forcing manual rebind.
+		req = NodeRequest{SchemaVersion: 1, NodeID: str(n["id"]), RequestID: identifier("req"), NodeRevision: integer(n["revision"]) + 1, TemplateHash: str(n["template_hash"]), EngineBuildID: "", Users: users, Revoked: revoked}
 		if retiring := d.One("SELECT inbound_id,job_id FROM inbound_retirements WHERE operation_id=?", task["operation_id"]); retiring != nil {
 			req.Retirement, req.RetirementJob = str(retiring["inbound_id"]), str(retiring["job_id"])
 		}

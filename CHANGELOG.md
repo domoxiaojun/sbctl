@@ -6,6 +6,21 @@
 
 ## [Unreleased]
 
+## [0.32.0] - 2027-01-01
+
+### Added
+- **集群通用接入码（`SBCTL_JOIN_TOKEN`）与 3 秒自动发现纳管**：
+  - 新增 `GET/POST /api/v1/cluster/join-token` 与 `POST /api/v1/agent/join` 及自动纳管任务 `auto_adopt`；集群接入码经 `Vault` AES-GCM 加密存库并支持随时开关与一键轮换（轮换不影响已接入节点）；
+  - 配套节点镜像 `v1.14.4-sbctl.12` 支持仅凭 `SBCTL_CONTROL_URL` + `SBCTL_JOIN_TOKEN`（无需手写 `SBCTL_NODE_ID` 或逐台预建注册码）启动自动注册、按主机名分配唯一节点 ID 并自动发现接管容器内现有 `sing-box` 协议入口；
+  - 前端「节点与协议 → 添加节点」新增「集群快速接入」首选面板，一键复制 3 行存量容器接入片段与完整 `compose.yaml` 模板。
+
+### Changed
+- **节点镜像滚动升级免手动更新绑定**：
+  - 主控下发授权不再强锁 `EngineBuildID`，节点端 `rpcSubmit` 同步解除二进制构建哈希拦截；Agent 心跳/遥测上报新 `engine_build_id` 时自动刷新 `nodes.image_digest` 并唤醒队列，兼容旧版节点自动自愈。
+- **默认凭强 Token 鉴权直连，IP 白名单改为可选加固**：
+  - `GET/POST /api/v1/settings/agent-access` 新增 `allow_any_ip` 主开关（未在 `server.toml` 显式配置自定义白名单时默认开启，已配置静态白名单的老主控也可在页面热开启免重启）；开启后节点凭高熵通信 Token / 接入码即可从任意合法 IP 接入，支持换 IP 与 IPv4/IPv6 双栈切换；关闭即切回严格白名单与固定来源 IP 校验模式。
+- **配套节点镜像升级至 `v1.14.4-sbctl.12`**：默认一键部署镜像摘要更新至 `ghcr.io/domoxiaojun/sing-box@sha256:47b08e79cc45de8205c8eea678011c895366659fe5c1c20b937b6e6f6a5fad0a`。
+
 ## [0.31.0] - 2026-12-31
 
 ### Added

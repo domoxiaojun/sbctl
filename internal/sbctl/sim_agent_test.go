@@ -326,7 +326,7 @@ func current(d *DB, r NodeRequest) bool {
 }
 func (a *Agent) Accept(r NodeRequest) M {
 	r.Verify()
-	if r.NodeID != a.Settings.NodeID || r.TemplateHash != a.Settings.TemplateHash || r.EngineBuildID != a.Settings.EngineBuildID {
+	if r.NodeID != a.Settings.NodeID || r.TemplateHash != a.Settings.TemplateHash || (r.EngineBuildID != "" && r.EngineBuildID != a.Settings.EngineBuildID) {
 		fail("NODE_BINDING", "节点、模板或内核构建不匹配")
 	}
 	for _, c := range r.Users {

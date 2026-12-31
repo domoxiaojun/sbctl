@@ -56,7 +56,7 @@ type agentRegisterInput struct {
 	Capabilities     M      `json:"capabilities,omitempty"`
 }
 
-func verifyAgentPeerAddress(peer, expectedAddr string) {
+func (c *Control) verifyAgentPeerForNode(peer, expectedAddr string) {
 	if peer == "" {
 		return
 	}
@@ -67,6 +67,9 @@ func verifyAgentPeerAddress(peer, expectedAddr string) {
 	addr, err := netip.ParseAddr(strings.TrimSpace(host))
 	if err != nil {
 		fail("AGENT_ORIGIN_REJECTED", "Agent 来源地址无效", 403)
+	}
+	if c.agentAllowsAnyIP() {
+		return
 	}
 	unmapped := addr.Unmap()
 	if !unmapped.IsLoopback() && expectedAddr != "" && unmapped.String() != expectedAddr {
@@ -102,7 +105,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 		if node == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
-		verifyAgentPeerAddress(source, str(node["management_address"]))
+		c.verifyAgentPeerForNode(source, str(node["management_address"]))
 		row := d.One("SELECT id,expires_at,used_at FROM agent_registrations WHERE node_id=? AND code_hash=?", req.NodeID, hashToken(req.RegistrationCode))
 		expires := 0.0
 		var err error
@@ -160,13 +163,13 @@ func (c *Control) authenticateAgentPeer(tok, peer string) cachedAgentAuth {
 	tokHash := hashToken(tok)
 	nowTime := time.Now()
 	if cached, ok := c.hub().lookupAgentAuth(tokHash, nowTime); ok {
-		verifyAgentPeerAddress(peer, cached.managementAddress)
+		c.verifyAgentPeerForNode(peer, cached.managementAddress)
 		return cached
 	}
 	gen := c.hub().currentAuthGen()
 	var row M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		row = d.One("SELECT a.node_id,a.last_seen,a.version,n.management_address FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
+		row = d.One("SELECT a.node_id,a.last_seen,a.version,n.management_address,n.image_digest FROM agents a JOIN nodes n ON n.id=a.node_id WHERE a.token_hash=?", tokHash)
 	})
 	if row == nil || str(row["node_id"]) == "" {
 		fail("AGENT_UNAUTHORIZED", "Agent 凭据无效", 401)
@@ -176,10 +179,11 @@ func (c *Control) authenticateAgentPeer(tok, peer string) cachedAgentAuth {
 		managementAddress: str(row["management_address"]),
 		lastSeen:          str(row["last_seen"]),
 		version:           str(row["version"]),
+		imageDigest:       str(row["image_digest"]),
 		expires:           nowTime.Add(10 * time.Second),
 	}
 	c.hub().storeAgentAuth(tokHash, entry, gen)
-	verifyAgentPeerAddress(peer, entry.managementAddress)
+	c.verifyAgentPeerForNode(peer, entry.managementAddress)
 	return entry
 }
 
@@ -376,10 +380,16 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		fail("NODE_IDENTITY", "遥测节点身份不匹配", 409)
 	}
 	ver := strings.TrimSpace(str(input["version"]))
+	buildID := strings.TrimSpace(str(input["engine_build_id"]))
+	newDigest := ""
+	if hashRE.MatchString(buildID) {
+		newDigest = "sha256:" + buildID
+	}
 	tokenHash := hashToken(tok)
 	versionChanged := ver != "" && ver != auth.version && len(ver) <= 80 && !strings.ContainsAny(ver, "\r\n\x00")
+	digestChanged := newDigest != "" && newDigest != auth.imageDigest
 	cutoff := nowMinus(agentHeartbeatIntervalSecs)
-	if versionChanged || auth.lastSeen <= cutoff {
+	if versionChanged || digestChanged || auth.lastSeen <= cutoff {
 		var stamped string
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			requireCurrentAgent(d, nodeID, tokenHash)
@@ -391,10 +401,16 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 			} else {
 				d.Exec("UPDATE agents SET last_seen=?,state='online' WHERE node_id=? AND token_hash=? AND last_seen<=?", stamped, nodeID, tokenHash, cutoff)
 			}
+			if digestChanged {
+				d.Exec("UPDATE nodes SET image_digest=? WHERE id=? AND image_digest<>?", newDigest, nodeID, newDigest)
+			}
 		})
-		if versionChanged {
-			// Fence in-flight cache fills rather than caching a possibly stale version.
+		if versionChanged || digestChanged {
+			// Fence in-flight cache fills rather than caching a possibly stale version/digest.
 			c.hub().invalidateAgentAuth(nodeID)
+			if digestChanged {
+				c.hub().NotifyWork()
+			}
 		} else {
 			c.hub().touchAgentAuthLastSeen(tokenHash, stamped)
 		}
