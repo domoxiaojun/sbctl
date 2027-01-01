@@ -334,3 +334,116 @@ func TestV24ManagedUserTrafficBreakdownAndQuota(t *testing.T) {
 		t.Fatalf("expected only Bob for q=Bob, got %v", filtered["rows"])
 	}
 }
+
+func TestSourceIPRegionAggregationMultiCityDualStackAndOpenAPI(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	c.Settings.IPGeoWorldMMDB = testCityMMDB
+	c.Settings.IPGeoChinaIPv4 = writeTestCityIPDB(t, 1, "广州")
+	c.Settings.IPGeoChinaIPv6 = writeTestCityIPDB(t, 2, "深圳")
+	c.connectionGeo = loadConnectionGeo(c.Settings)
+	defer func() {
+		if g := c.geo(); g != nil {
+			g.close()
+		}
+	}()
+
+	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	tr.Initialize()
+	baseTime := time.Now().UTC().Add(-1 * time.Hour)
+	s := historySnapshot(1, "2026-01-01T00:00:00Z", "100", "200")
+	s.Connections = []TrafficConnection{
+		{
+			// CN Guangdong IPv4 #1 (Guangzhou) — 2 separate connections from SAME IP must count as 1 unique IP!
+			ID: "r-cn4-a1", InboundID: "inb_a", Inbound: "anytls-in", InboundType: "anytls",
+			Network: "tcp", Domain: "a.example", Destination: "81.2.69.142:443",
+			DestinationIP: "81.2.69.142", DestinationPort: 443, Source: "11.0.0.3:50001",
+			Outbound: "direct", OutboundType: "direct", Rule: "final",
+			Upload: "1000", Download: "2000",
+			StartedAt: baseTime.Format(time.RFC3339Nano),
+			ClosedAt:  baseTime.Add(time.Minute).Format(time.RFC3339Nano),
+		},
+		{
+			ID: "r-cn4-a2", InboundID: "inb_a", Inbound: "anytls-in", InboundType: "anytls",
+			Network: "tcp", Domain: "a2.example", Destination: "81.2.69.142:443",
+			DestinationIP: "81.2.69.142", DestinationPort: 443, Source: "11.0.0.3:50002",
+			Outbound: "direct", OutboundType: "direct", Rule: "final",
+			Upload: "500", Download: "500",
+			StartedAt: baseTime.Add(2 * time.Minute).Format(time.RFC3339Nano),
+			ClosedAt:  baseTime.Add(3 * time.Minute).Format(time.RFC3339Nano),
+		},
+		{
+			// CN Guangdong IPv4 #2 (Guangzhou)
+			ID: "r-cn4-b", InboundID: "inb_a", Inbound: "anytls-in", InboundType: "anytls",
+			Network: "tcp", Domain: "b.example", Destination: "81.2.69.142:443",
+			DestinationIP: "81.2.69.142", DestinationPort: 443, Source: "11.0.0.4:50003",
+			Outbound: "direct", OutboundType: "direct", Rule: "final",
+			Upload: "100", Download: "200",
+			StartedAt: baseTime.Add(4 * time.Minute).Format(time.RFC3339Nano),
+			ClosedAt:  baseTime.Add(5 * time.Minute).Format(time.RFC3339Nano),
+		},
+		{
+			// CN Guangdong IPv6 #1 (Shenzhen)
+			ID: "r-cn6-c", InboundID: "inb_a", Inbound: "anytls-in", InboundType: "anytls",
+			Network: "tcp", Domain: "c.example", Destination: "81.2.69.142:443",
+			DestinationIP: "81.2.69.142", DestinationPort: 443, Source: "[2600:1234::3]:50004",
+			Outbound: "direct", OutboundType: "direct", Rule: "final",
+			Upload: "400", Download: "600",
+			StartedAt: baseTime.Add(6 * time.Minute).Format(time.RFC3339Nano),
+			ClosedAt:  baseTime.Add(7 * time.Minute).Format(time.RFC3339Nano),
+		},
+		{
+			// GB IPv4 #1
+			ID: "r-gb-1", InboundID: "inb_a", Inbound: "anytls-in", InboundType: "anytls",
+			Network: "tcp", Domain: "d.example", Destination: "11.0.0.3:443",
+			DestinationIP: "11.0.0.3", DestinationPort: 443, Source: "81.2.69.142:50005",
+			Outbound: "direct", OutboundType: "direct", Rule: "final",
+			Upload: "300", Download: "700",
+			StartedAt: baseTime.Add(8 * time.Minute).Format(time.RFC3339Nano),
+			ClosedAt:  baseTime.Add(9 * time.Minute).Format(time.RFC3339Nano),
+		},
+		{
+			// Private CGNAT IPv4 #1
+			ID: "r-priv-1", InboundID: "inb_a", Inbound: "anytls-in", InboundType: "anytls",
+			Network: "tcp", Domain: "e.example", Destination: "11.0.0.3:443",
+			DestinationIP: "11.0.0.3", DestinationPort: 443, Source: "100.64.2.9:50006",
+			Outbound: "direct", OutboundType: "direct", Rule: "final",
+			Upload: "50", Download: "50",
+			StartedAt: baseTime.Add(10 * time.Minute).Format(time.RFC3339Nano),
+			ClosedAt:  baseTime.Add(11 * time.Minute).Format(time.RFC3339Nano),
+		},
+	}
+	s.Seal()
+	tr.Ingest("node_hk", s)
+
+	handler := AdminOnlyAPI(c)
+	callAPI, validateOpenAPI := newV22APITestHelper(t, c, handler)
+
+	// 1. Default unfiltered path
+	report := validateOpenAPI("/api/v1/traffic/connections", "get", callAPI("GET", "/api/v1/traffic/connections?summary_by=source_ips", nil, ""))
+	regions := array(report["source_ip_regions"])
+	if len(regions) != 3 {
+		t.Fatalf("expected 3 source regions (CN:广东省, GB, PRIVATE), got %d: %v", len(regions), regions)
+	}
+	gd := mapping(regions[0])
+	if str(gd["key"]) != "CN:广东省" || str(gd["label"]) != "中国 · 广东省" ||
+		integer(gd["unique_ips"]) != 3 || integer(gd["ipv4_ips"]) != 2 || integer(gd["ipv6_ips"]) != 1 ||
+		integer(gd["connections"]) != 4 {
+		t.Fatalf("unexpected Guangdong region rollup: %v", gd)
+	}
+	cities := array(gd["cities"])
+	if len(cities) != 2 {
+		t.Fatalf("expected 2 cities under Guangdong (广州=2 IP, 深圳=1 IP), got %v", cities)
+	}
+	if str(mapping(cities[0])["label"]) != "广州" || integer(mapping(cities[0])["unique_ips"]) != 2 ||
+		str(mapping(cities[1])["label"]) != "深圳" || integer(mapping(cities[1])["unique_ips"]) != 1 {
+		t.Fatalf("unexpected city breakdown under Guangdong: %v", cities)
+	}
+
+	// 2. Country-filtered path must also populate source_ip_regions accurately
+	cnOnly := validateOpenAPI("/api/v1/traffic/connections", "get", callAPI("GET", "/api/v1/traffic/connections?source_country=CN&summary_by=source_ips", nil, ""))
+	cnRegions := array(cnOnly["source_ip_regions"])
+	if len(cnRegions) != 1 || str(mapping(cnRegions[0])["key"]) != "CN:广东省" || integer(mapping(cnRegions[0])["unique_ips"]) != 3 {
+		t.Fatalf("unexpected country-filtered source_ip_regions: %v", cnRegions)
+	}
+}

@@ -26,6 +26,7 @@ import { downloadTrafficCsv, liveRankingCsv, type TrafficFilters } from '@/lib/t
 import type { LiveRankDimension } from '@/lib/connection-analysis'
 import { formatBytes, formatClockTime, formatRate, formatTime } from '@/lib/format'
 import { buildLiveChartSeries, formatCompactAxisRate, type LiveChartPoint, type LiveWindowSeconds } from '@/lib/live-chart'
+import { aggregateLiveSourceIpRegions } from '@/lib/source-ip-regions'
 import { useTimezone } from '@/lib/timezone'
 
 function parseBytesSafe(raw?: string): bigint {
@@ -349,6 +350,17 @@ function LiveRanksPanel({
   onDrill: LiveProps['onDrill']
 }) {
   const rank = live.rankings
+  const [expandedRegionKey, setExpandedRegionKey] = useState<string | null>(null)
+
+  const liveSourceRegions = useMemo(
+    () => aggregateLiveSourceIpRegions(live.active_items ?? []),
+    [live.active_items],
+  )
+  const totalLiveUniqueIps = useMemo(
+    () => liveSourceRegions.reduce((sum, r) => sum + r.uniqueIps, 0),
+    [liveSourceRegions],
+  )
+  const maxRegionIps = liveSourceRegions[0] ? Math.max(1, liveSourceRegions[0].uniqueIps) : 1
 
   // Derive live Top Source IPs directly from active_items (with live bps + GeoCN).
   const liveSourceRows = useMemo(() => {
@@ -406,6 +418,7 @@ function LiveRanksPanel({
           onChange={v => onChangeDimension(v as LiveRankDimension)}
           options={[
             { value: 'source_ips', label: '来源 IP' },
+            { value: 'source_regions', label: '来源地区' },
             { value: 'nodes', label: '节点速率' },
             { value: 'domains', label: '域名' },
             { value: 'destination_ips', label: '目标 IP' },
@@ -471,6 +484,88 @@ function LiveRanksPanel({
           </ol>
         ) : (
           <p className="py-8 text-center text-xs text-muted-foreground">当前没有可统计的活跃来源 IP。</p>
+        )
+      )}
+
+      {dimension === 'source_regions' && (
+        liveSourceRegions.length > 0 ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+              <span>当前在线 {totalLiveUniqueIps.toLocaleString()} 个独立发起 IP · 覆盖 {liveSourceRegions.length} 个地区</span>
+              <span>点击展开地区 IP</span>
+            </div>
+            <ol className="max-h-60 divide-y divide-border/50 overflow-y-auto pr-1">
+              {liveSourceRegions.map((reg, idx) => {
+                const pct = Math.max(4, Math.min(100, Math.round((reg.uniqueIps / maxRegionIps) * 100)))
+                const share = totalLiveUniqueIps > 0 ? ((reg.uniqueIps / totalLiveUniqueIps) * 100).toFixed(1) : '0.0'
+                const rate = reg.uploadBps + reg.downloadBps
+                const expanded = expandedRegionKey === reg.key
+                return (
+                  <li key={reg.key} className="py-1.5">
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedRegionKey(prev => prev === reg.key ? null : reg.key)}
+                      className="group w-full py-0.5 text-left text-xs hover:text-primary"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-1.5">
+                          <span className="text-muted-foreground">{expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
+                          <span className={`w-4 shrink-0 text-[11px] tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                            {String(idx + 1).padStart(2, '0')}
+                          </span>
+                          <span className="truncate font-medium text-foreground group-hover:text-primary">{reg.label}</span>
+                        </div>
+                        <span className="shrink-0 rounded-full bg-primary/12 px-2 py-0 text-[11px] font-semibold text-primary tabular-nums">
+                          {reg.uniqueIps} IP · {share}%
+                        </span>
+                      </div>
+                      <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
+                        <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
+                      </div>
+                      <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                        <span className="truncate">
+                          {reg.cities.length > 0
+                            ? reg.cities.slice(0, 3).map(c => `${c.label}(${c.uniqueIps})`).join(' · ')
+                            : `v4 ${reg.ipv4Ips} · v6 ${reg.ipv6Ips}`}
+                        </span>
+                        <span className="shrink-0">{`${reg.activeConnections} 活跃${rate > 0 ? ` · ${formatRate(rate)}` : ''}`}</span>
+                      </div>
+                    </button>
+                    {expanded && (
+                      <div className="ml-6 mt-1.5 space-y-1 rounded-lg border border-border/60 bg-muted/20 p-2">
+                        {reg.ips.slice(0, 8).map(item => (
+                          <div key={item.ip} className="flex items-center justify-between gap-1.5 text-[11px]">
+                            <button
+                              type="button"
+                              onClick={() => onSelectSourceIp(item.ip)}
+                              className="min-w-0 flex-1 truncate text-left font-mono text-foreground hover:text-primary"
+                              title={item.location ? `${item.ip} (${item.location})` : item.ip}
+                            >
+                              {item.ip}
+                              {item.location && <span className="ml-1.5 font-sans text-muted-foreground">{item.location}</span>}
+                            </button>
+                            <span className="shrink-0 tabular-nums text-muted-foreground">{item.activeConnections} 条</span>
+                            <button
+                              type="button"
+                              title={`查看 ${item.ip} 360° 行为档案`}
+                              aria-label={`查看 ${item.ip} 360° 行为档案`}
+                              onClick={() => onInspectSourceIp(item.ip)}
+                              className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-primary/12 hover:text-primary"
+                            >
+                              <Radar size={11} />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
+        ) : (
+          <p className="py-8 text-center text-xs text-muted-foreground">当前没有可统计的在线来源地区。</p>
         )
       )}
 

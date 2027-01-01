@@ -24,7 +24,7 @@ type protocolDiscovery struct {
 }
 
 func (c *Control) protocolRequest(id string) (M, protocolDiscovery) {
-	body := M{"action": "protocols", "include_features": true}
+	body := M{"action": "protocols"}
 	var plan protocolDiscovery
 	var row M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {

@@ -3423,6 +3423,42 @@ export interface components {
             flow_links?: components["schemas"]["TrafficFlowLink"][];
             activity_heatmap?: components["schemas"]["TrafficHeatmapCell"][];
             node_hourly?: components["schemas"]["TrafficNodeHourlyCell"][];
+            source_ip_regions?: components["schemas"]["TrafficSourceRegionStat"][];
+        };
+        TrafficSourceRegionIP: {
+            ip: string;
+            /** @enum {string} */
+            family: "ipv4" | "ipv6";
+            location?: string;
+            network?: string;
+            connections: number;
+            upload_bytes: string;
+            download_bytes: string;
+        };
+        TrafficSourceRegionCity: {
+            label: string;
+            city?: string;
+            district?: string;
+            unique_ips: number;
+            connections: number;
+            upload_bytes: string;
+            download_bytes: string;
+            sample_ips: string[];
+        };
+        TrafficSourceRegionStat: {
+            key: string;
+            country_code: string;
+            country: string;
+            subdivision?: string;
+            label: string;
+            unique_ips: number;
+            ipv4_ips: number;
+            ipv6_ips: number;
+            connections: number;
+            upload_bytes: string;
+            download_bytes: string;
+            cities: components["schemas"]["TrafficSourceRegionCity"][];
+            top_ips: components["schemas"]["TrafficSourceRegionIP"][];
         };
         TrafficHeatmapCell: {
             /** Format: date */

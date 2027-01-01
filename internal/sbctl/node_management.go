@@ -223,8 +223,10 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 	if !contains([]string{"inspect", "configure", "check", "verify_inbounds", "protocols", "protocol_change", "config", "config_change", "outbound_change", "restart"}, input.Kind) {
 		fail("INVALID_REQUEST", "未知节点操作", 422)
 	}
-	if input.Kind != "inspect" {
+	if input.Kind == "configure" {
 		validateNodeLabels(input.Draft)
+	} else if input.Kind != "inspect" {
+		validIdentity(input.Draft.ID)
 	}
 	if input.Kind == "protocol_change" {
 		if input.Change == nil {
@@ -1026,6 +1028,9 @@ func extractInboundLocalUsers(in M) []string {
 	for _, rawUser := range array(in["users"]) {
 		u := mapping(rawUser)
 		name := strings.TrimSpace(str(u["name"]))
+		if name == "" {
+			name = strings.TrimSpace(str(u["username"]))
+		}
 		if strings.HasPrefix(name, "usr_") || name == "sys_probe" {
 			continue
 		}

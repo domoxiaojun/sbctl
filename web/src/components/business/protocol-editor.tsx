@@ -449,7 +449,7 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
   const [listen, setListen] = useState(item?.listen || '::')
   const [port, setPort] = useState(item?.port ?? 0)
   const [targetHost, setTargetHost] = useState(item?.target_host ?? '')
-  const [targetPort, setTargetPort] = useState(item?.target_port ?? 443)
+  const [targetPort, setTargetPort] = useState(item?.target_port ?? 0)
   const [subscriptionHost, setSubscriptionHost] = useState('')
   const [serverName, setServerName] = useState('')
   const editKeyRef = useRef<{ sig: string; key: string }>({ sig: '', key: '' })
@@ -459,26 +459,31 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
   const labels: Record<Schema['ProtocolChange']['action'], string> = { create: '新增协议入口', create_raw: '新增协议入口', edit: '编辑协议入口', enable: '启用协议入口', disable: '停用协议入口', delete: '删除协议入口' }
   const editing = action === 'edit'
   const needsTarget = editing && protocol === 'direct'
+  const hasTargetHost = targetHost.trim().length > 0
   const supportsSubscription = editing && (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(protocol ?? '') ? !!item?.tls : ['vmess', 'shadowsocks'].includes(protocol ?? ''))
+  const defaultNodeHost = config.draft.public_host || config.draft.public_ipv4 || config.draft.public_ipv6 || ''
   const validationReason = !editing ? '' :
     !tag.trim() ? '请填写入口标签。' :
-    !(port > 0 && port <= 65535) ? '请填写有效的监听端口（1–65535）。' :
+    !(Number.isInteger(port) && port > 0 && port <= 65535) ? '请填写有效的监听端口（1–65535）。' :
     !listen.trim() ? '请填写监听地址（如 :: 或 0.0.0.0）。' :
-    needsTarget && (!targetHost.trim() || !(targetPort > 0 && targetPort <= 65535)) ? '请填写有效的转发目标地址与端口。' : ''
+    needsTarget && hasTargetHost && !(Number.isInteger(targetPort) && targetPort > 0 && targetPort <= 65535) ? '填写了转发目标地址时，请填写有效的转发目标端口（1–65535）。' : ''
   const valid = !validationReason
   const blocked = !valid || busy || stale
   const confirm = () => {
     if (blocked || !item) return
     const subHost = supportsSubscription ? subscriptionHost.trim() : ''
     const subSni = supportsSubscription ? serverName.trim() : ''
+    const cleanTag = tag.trim()
+    const cleanListen = listen.trim()
+    const cleanTargetHost = targetHost.trim()
     const change: Schema['ProtocolChange'] = {
       action,
       tag: item.tag,
       base_hash: catalog.hash,
-      ...(action === 'edit' && item.tag !== tag.trim() ? { new_tag: tag.trim() } : {}),
+      ...(action === 'edit' && item.tag !== cleanTag ? { new_tag: cleanTag } : {}),
       ...(subHost ? { subscription_host: subHost } : {}),
       ...(subSni ? { server_name: subSni } : {}),
-      ...(editing ? { listen, port, ...(needsTarget ? { target_host: targetHost, target_port: targetPort } : {}) } : {}),
+      ...(editing ? { listen: cleanListen, port, ...(needsTarget && cleanTargetHost ? { target_host: cleanTargetHost, target_port: targetPort } : {}) } : {}),
     }
     if (editKeyRef.current.sig !== editPayloadSig) {
       editKeyRef.current = { sig: editPayloadSig, key: generateIdempotencyKey() }
@@ -501,17 +506,28 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
           <div className="field"><Label htmlFor={`${id}-port`}>监听端口</Label><Input id={`${id}-port`} required type="number" min={1} max={65535} value={port || ''} readOnly={submit.isPending} onChange={e => setPort(Number(e.target.value))} /></div>
           <div className="field sm:col-span-2"><Label htmlFor={`${id}-listen`}>监听地址</Label><Input id={`${id}-listen`} required value={listen} readOnly={submit.isPending} onChange={e => setListen(e.target.value)} /><p className="text-xs text-muted-foreground">:: 同时监听 IPv6/IPv4；0.0.0.0 仅监听 IPv4。</p></div>
           {needsTarget && <>
-            <div className="field"><Label htmlFor={`${id}-target`}>转发目标地址</Label><Input id={`${id}-target`} required value={targetHost} readOnly={submit.isPending} onChange={e => setTargetHost(e.target.value)} /></div>
-            <div className="field"><Label htmlFor={`${id}-target-port`}>转发目标端口</Label><Input id={`${id}-target-port`} required type="number" min={1} max={65535} value={targetPort} readOnly={submit.isPending} onChange={e => setTargetPort(Number(e.target.value))} /></div>
+            <div className="field"><Label htmlFor={`${id}-target`}>转发目标地址（可选）</Label><Input id={`${id}-target`} placeholder="留空保持原转发配置" value={targetHost} readOnly={submit.isPending} onChange={e => setTargetHost(e.target.value)} /></div>
+            <div className="field"><Label htmlFor={`${id}-target-port`}>转发目标端口（可选）</Label><Input id={`${id}-target-port`} type="number" min={1} max={65535} placeholder="如 443" value={targetPort || ''} readOnly={submit.isPending} onChange={e => setTargetPort(Number(e.target.value))} /></div>
           </>}
         </div>}
         {editing && (supportsSubscription ? <div className="space-y-2.5 rounded-lg border p-3.5">
-          <p className="text-xs text-muted-foreground">生效后自动进入节点可用订阅列表，可随时按用户独立授权。</p>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-muted-foreground">
+              {item?.managed
+                ? '该入口已纳入节点可用订阅列表，留空连接地址保持现有配置。'
+                : '该原版入口尚未纳入订阅托管；填写连接地址并保存后，即可启用面板多用户授权与订阅分发（留空则仅修改监听/标签）。'}
+            </p>
+            {!item?.managed && defaultNodeHost && subscriptionHost !== defaultNodeHost && (
+              <AntButton size="small" type="link" className="!h-5 !px-1 text-xs" onClick={() => setSubscriptionHost(defaultNodeHost)}>
+                填入节点地址 ({defaultNodeHost})
+              </AntButton>
+            )}
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
-            <div className="field"><Label htmlFor={`${id}-subscription-host`}>连接地址{item?.managed ? '（留空保持原配置）' : ''}</Label><Input id={`${id}-subscription-host`} placeholder={config.draft.public_host || 'hk.example.com'} value={subscriptionHost} readOnly={submit.isPending} onChange={e => setSubscriptionHost(e.target.value)} /></div>
+            <div className="field"><Label htmlFor={`${id}-subscription-host`}>连接地址{item?.managed ? '（留空保持原配置）' : '（可选，填入即纳入用户授权）'}</Label><Input id={`${id}-subscription-host`} placeholder={defaultNodeHost || 'hk.example.com'} value={subscriptionHost} readOnly={submit.isPending} onChange={e => setSubscriptionHost(e.target.value)} /></div>
             <div className="field"><Label htmlFor={`${id}-server-name`}>TLS 域名 SNI（可选）</Label><Input id={`${id}-server-name`} placeholder="留空默认跟随连接域名" value={serverName} readOnly={submit.isPending} onChange={e => setServerName(e.target.value)} /></div>
           </div>
-        </div> : <p className="text-xs text-muted-foreground">{protocol === 'direct' ? '转发入口不参与用户订阅分发。' : '当前入口未启用 TLS，请先开启 TLS 后再用于用户订阅。'}</p>)}
+        </div> : <p className="text-xs text-muted-foreground">{protocol === 'direct' ? '转发入口不参与用户订阅分发，可直接编辑标签、监听地址/端口与可选目标转发。' : ['socks', 'http', 'mixed', 'shadowtls', 'naive', 'hysteria'].includes(protocol ?? '') ? '该协议入口可正常编辑标签与监听地址/端口，暂不参与面板订阅自动分发。' : '当前入口未启用 TLS，可直接编辑标签与监听地址/端口；如需用于用户订阅请先启用 TLS。'}</p>)}
         {validationReason && !stale && <p className="text-xs text-muted-foreground">{validationReason}</p>}
         {stale && !submit.isPending ? <p role="alert" className="field-error">协议配置已变化或读取失败，请关闭后重新核对入口。</p> : submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
         <DialogFooter><Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>取消</Button><Button type="submit" variant={action === 'delete' ? 'destructive' : 'default'} disabled={blocked}>{submit.isPending ? '正在提交…' : `确认${labels[action].slice(0, 2)}`}</Button></DialogFooter>

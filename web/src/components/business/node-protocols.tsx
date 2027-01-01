@@ -113,9 +113,9 @@ export function NodeProtocols({ node }: { node: Node }) {
       </Button>
     )}
     <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
-    <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
-    <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
-    <Button variant="ghost" size="sm" className="text-destructive" disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin('delete', i)}>删除</Button>
+    <Button variant="outline" size="sm" title={!catalog ? '请先点击「读取协议配置」同步后即可编辑' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
+    <Button variant="outline" size="sm" title={!catalog ? '请先点击「读取协议配置」同步后即可操作' : i.referenced ? '路由规则正在引用此入口' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
+    <Button variant="ghost" size="sm" className="text-destructive" title={!catalog ? '请先点击「读取协议配置」同步后即可删除' : i.referenced ? '路由规则正在引用此入口' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin('delete', i)}>删除</Button>
   </div>
   const columns: DisplayColumn<Item>[] = [
     { id: 'tag', label: '入口标签', defaultSortDir: 'asc', sortValue: i => i.tag, render: i => <span className="inline-flex items-center gap-1.5">{selectedId === itemKey(i) ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}<code className="break-all">{i.tag}</code></span> },
@@ -143,7 +143,8 @@ export function NodeProtocols({ node }: { node: Node }) {
         </div>
       </div>
       {!catalog && <div className="notice flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm">在线节点会自动同步协议清单；如当前尚未同步，可点击「读取协议配置」立即拉取。</p>
+        <p className="text-sm">当前仅展示基础运行入口；读取完整协议清单后即可编辑、停用、删除原版配置入口或分配用户。</p>
+        <Button size="sm" disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />立即读取协议配置</Button>
       </div>}
       {catalog && <p className="text-xs text-muted-foreground tabular-nums">同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 巡检于 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 代理入口默认进入可用订阅列表，点「管理用户」即可分配。</p>}
       {(submit.error || config.error) && <p role="alert" className="field-error">{submit.error?.message ?? config.error?.message}</p>}

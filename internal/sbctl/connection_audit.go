@@ -964,6 +964,400 @@ func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank stri
 	return out
 }
 
+var cnProvinceCanonical = map[string]string{
+	"北京": "北京市", "北京市": "北京市", "beijing": "北京市",
+	"天津": "天津市", "天津市": "天津市", "tianjin": "天津市",
+	"上海": "上海市", "上海市": "上海市", "shanghai": "上海市",
+	"重庆": "重庆市", "重庆市": "重庆市", "chongqing": "重庆市",
+	"河北": "河北省", "河北省": "河北省", "hebei": "河北省",
+	"山西": "山西省", "山西省": "山西省", "shanxi": "山西省",
+	"辽宁": "辽宁省", "辽宁省": "辽宁省", "liaoning": "辽宁省",
+	"吉林": "吉林省", "吉林省": "吉林省", "jilin": "吉林省",
+	"黑龙江": "黑龙江省", "黑龙江省": "黑龙江省", "heilongjiang": "黑龙江省",
+	"江苏": "江苏省", "江苏省": "江苏省", "jiangsu": "江苏省",
+	"浙江": "浙江省", "浙江省": "浙江省", "zhejiang": "浙江省",
+	"安徽": "安徽省", "安徽省": "安徽省", "anhui": "安徽省",
+	"福建": "福建省", "福建省": "福建省", "fujian": "福建省",
+	"江西": "江西省", "江西省": "江西省", "jiangxi": "江西省",
+	"山东": "山东省", "山东省": "山东省", "shandong": "山东省",
+	"河南": "河南省", "河南省": "河南省", "henan": "河南省",
+	"湖北": "湖北省", "湖北省": "湖北省", "hubei": "湖北省",
+	"湖南": "湖南省", "湖南省": "湖南省", "hunan": "湖南省",
+	"广东": "广东省", "广东省": "广东省", "guangdong": "广东省",
+	"海南": "海南省", "海南省": "海南省", "hainan": "海南省",
+	"四川": "四川省", "四川省": "四川省", "sichuan": "四川省",
+	"贵州": "贵州省", "贵州省": "贵州省", "guizhou": "贵州省",
+	"云南": "云南省", "云南省": "云南省", "yunnan": "云南省",
+	"陕西": "陕西省", "陕西省": "陕西省", "shaanxi": "陕西省",
+	"甘肃": "甘肃省", "甘肃省": "甘肃省", "gansu": "甘肃省",
+	"青海": "青海省", "青海省": "青海省", "qinghai": "青海省",
+	"内蒙古": "内蒙古自治区", "内蒙古自治区": "内蒙古自治区", "inner mongolia": "内蒙古自治区",
+	"广西": "广西壮族自治区", "广西壮族自治区": "广西壮族自治区", "guangxi": "广西壮族自治区",
+	"西藏": "西藏自治区", "西藏自治区": "西藏自治区", "tibet": "西藏自治区", "xizang": "西藏自治区",
+	"宁夏": "宁夏回族自治区", "宁夏回族自治区": "宁夏回族自治区", "ningxia": "宁夏回族自治区",
+	"新疆": "新疆维吾尔自治区", "新疆维吾尔自治区": "新疆维吾尔自治区", "xinjiang": "新疆维吾尔自治区",
+}
+
+func canonicalCNProvince(raw string) string {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return ""
+	}
+	if canon, ok := cnProvinceCanonical[s]; ok {
+		return canon
+	}
+	if canon, ok := cnProvinceCanonical[strings.ToLower(s)]; ok {
+		return canon
+	}
+	return s
+}
+
+func isCNMunicipality(prov string) bool {
+	switch prov {
+	case "北京市", "天津市", "上海市", "重庆市":
+		return true
+	}
+	return false
+}
+
+func canonicalCityBucketKey(countryCode, name string) (key, display string) {
+	s := strings.TrimSpace(name)
+	if s == "" {
+		return "", ""
+	}
+	if countryCode == "CN" {
+		base, lvl := adminDivisionType(s)
+		if lvl == 2 || lvl == 0 {
+			// Group "深圳" and "深圳市" into the same bucket while preserving suffixed display when seen.
+			return strings.ToLower(base), s
+		}
+	}
+	return strings.ToLower(s), s
+}
+
+func foldSourceIPsByRegion(geo *connectionGeo, ipGroups []connectionGroup) []M {
+	if len(ipGroups) == 0 {
+		return []M{}
+	}
+	type ipEntry struct {
+		ip       string
+		family   string
+		location string
+		network  string
+		count    int64
+		up       *big.Int
+		down     *big.Int
+		total    *big.Int
+	}
+	type cityAgg struct {
+		key      string
+		label    string
+		city     string
+		district string
+		ips      []ipEntry
+		count    int64
+		up       *big.Int
+		down     *big.Int
+		total    *big.Int
+	}
+	type regionAgg struct {
+		key         string
+		countryCode string
+		country     string
+		subdivision string
+		label       string
+		uniqueIPs   int
+		ipv4IPs     int
+		ipv6IPs     int
+		count       int64
+		up          *big.Int
+		down        *big.Int
+		total       *big.Int
+		cities      map[string]*cityAgg
+		ips         []ipEntry
+	}
+
+	byRegion := map[string]*regionAgg{}
+	for _, g := range ipGroups {
+		addr := connectionIP(g.name)
+		if !addr.IsValid() {
+			continue
+		}
+		addr = addr.Unmap()
+		ipStr := addr.String()
+		family := "ipv4"
+		if addr.Is6() {
+			family = "ipv6"
+		}
+
+		var key, countryCode, country, subdivision, label string
+		var cityKey, cityLabel, cityName, districtName string
+		var fullLoc, netLbl string
+
+		cls := classifyIPAddress(addr)
+		if cls != "public" {
+			key = "PRIVATE"
+			countryCode = "PRIVATE"
+			country = "内网 / 保留地址"
+			label = country
+			switch cls {
+			case "cgnat":
+				fullLoc = "CGNAT / 内网"
+			case "loopback":
+				fullLoc = "本机回环"
+			case "private":
+				fullLoc = "私有内网"
+			default:
+				fullLoc = "保留地址"
+			}
+		} else {
+			var loc ipLocation
+			if geo != nil {
+				loc = geo.lookupLocation(ipStr)
+			}
+			if loc.countryCode == "" {
+				key = "UNKNOWN"
+				countryCode = "UNKNOWN"
+				country = "未识别地区"
+				label = country
+			} else if loc.countryCode == "CN" {
+				countryCode = "CN"
+				country = "中国"
+				prov := canonicalCNProvince(loc.subdivision)
+				if prov != "" {
+					key = "CN:" + prov
+					subdivision = prov
+					label = "中国 · " + prov
+				} else {
+					key = "CN:UNKNOWN"
+					label = "中国 · 未知省份"
+				}
+				if isCNMunicipality(prov) {
+					if loc.district != "" {
+						cityKey, cityLabel = canonicalCityBucketKey("CN", loc.district)
+						districtName = loc.district
+					}
+				} else if loc.city != "" && !sameAdminDivision(loc.city, prov) {
+					cityKey, cityLabel = canonicalCityBucketKey("CN", loc.city)
+					cityName = loc.city
+				} else if loc.district != "" && !sameAdminDivision(loc.district, prov) {
+					cityKey, cityLabel = canonicalCityBucketKey("CN", loc.district)
+					districtName = loc.district
+				}
+				fullLoc = loc.label()
+				netLbl = loc.networkLabel()
+			} else {
+				countryCode = loc.countryCode
+				country = loc.country
+				if country == "" {
+					country = countryCode
+				}
+				key = countryCode
+				label = country
+				if loc.city != "" && !sameAdminDivision(loc.city, country) {
+					cityKey, cityLabel = canonicalCityBucketKey(countryCode, loc.city)
+					cityName = loc.city
+				} else if loc.subdivision != "" && !sameAdminDivision(loc.subdivision, country) {
+					cityKey, cityLabel = canonicalCityBucketKey(countryCode, loc.subdivision)
+					cityName = loc.subdivision
+				}
+				fullLoc = loc.label()
+				netLbl = loc.networkLabel()
+			}
+		}
+
+		reg := byRegion[key]
+		if reg == nil {
+			reg = &regionAgg{
+				key:         key,
+				countryCode: countryCode,
+				country:     country,
+				subdivision: subdivision,
+				label:       label,
+				up:          new(big.Int),
+				down:        new(big.Int),
+				total:       new(big.Int),
+				cities:      map[string]*cityAgg{},
+			}
+			byRegion[key] = reg
+		}
+		reg.uniqueIPs++
+		if family == "ipv6" {
+			reg.ipv6IPs++
+		} else {
+			reg.ipv4IPs++
+		}
+		reg.count += g.count
+		reg.up.Add(reg.up, g.up)
+		reg.down.Add(reg.down, g.down)
+		reg.total.Add(reg.total, g.total)
+
+		entry := ipEntry{
+			ip:       ipStr,
+			family:   family,
+			location: fullLoc,
+			network:  netLbl,
+			count:    g.count,
+			up:       new(big.Int).Set(g.up),
+			down:     new(big.Int).Set(g.down),
+			total:    new(big.Int).Set(g.total),
+		}
+		reg.ips = append(reg.ips, entry)
+
+		if cityKey != "" {
+			ca := reg.cities[cityKey]
+			if ca == nil {
+				ca = &cityAgg{
+					key:      cityKey,
+					label:    cityLabel,
+					city:     cityName,
+					district: districtName,
+					up:       new(big.Int),
+					down:     new(big.Int),
+					total:    new(big.Int),
+				}
+				reg.cities[cityKey] = ca
+			} else {
+				// Prefer the canonical suffixed Chinese city name (e.g. "深圳市" over "深圳").
+				if len(cityLabel) > len(ca.label) && countryCode == "CN" {
+					ca.label = cityLabel
+					if cityName != "" {
+						ca.city = cityName
+					}
+					if districtName != "" {
+						ca.district = districtName
+					}
+				}
+			}
+			ca.count += g.count
+			ca.up.Add(ca.up, g.up)
+			ca.down.Add(ca.down, g.down)
+			ca.total.Add(ca.total, g.total)
+			ca.ips = append(ca.ips, entry)
+		}
+	}
+
+	sortIPs := func(list []ipEntry) {
+		sort.Slice(list, func(i, j int) bool {
+			if c := list[i].total.Cmp(list[j].total); c != 0 {
+				return c > 0
+			}
+			if list[i].count != list[j].count {
+				return list[i].count > list[j].count
+			}
+			return list[i].ip < list[j].ip
+		})
+	}
+
+	regions := make([]*regionAgg, 0, len(byRegion))
+	for _, r := range byRegion {
+		regions = append(regions, r)
+	}
+	sort.Slice(regions, func(i, j int) bool {
+		if regions[i].uniqueIPs != regions[j].uniqueIPs {
+			return regions[i].uniqueIPs > regions[j].uniqueIPs
+		}
+		if c := regions[i].total.Cmp(regions[j].total); c != 0 {
+			return c > 0
+		}
+		if regions[i].count != regions[j].count {
+			return regions[i].count > regions[j].count
+		}
+		return regions[i].key < regions[j].key
+	})
+	if len(regions) > 100 {
+		regions = regions[:100]
+	}
+
+	out := make([]M, 0, len(regions))
+	for _, reg := range regions {
+		cityList := make([]*cityAgg, 0, len(reg.cities))
+		for _, ca := range reg.cities {
+			cityList = append(cityList, ca)
+		}
+		sort.Slice(cityList, func(i, j int) bool {
+			if len(cityList[i].ips) != len(cityList[j].ips) {
+				return len(cityList[i].ips) > len(cityList[j].ips)
+			}
+			if c := cityList[i].total.Cmp(cityList[j].total); c != 0 {
+				return c > 0
+			}
+			if cityList[i].count != cityList[j].count {
+				return cityList[i].count > cityList[j].count
+			}
+			return cityList[i].label < cityList[j].label
+		})
+		if len(cityList) > 24 {
+			cityList = cityList[:24]
+		}
+		citiesOut := make([]M, 0, len(cityList))
+		for _, ca := range cityList {
+			sortIPs(ca.ips)
+			sampleCount := min(5, len(ca.ips))
+			samples := make([]string, 0, sampleCount)
+			for i := 0; i < sampleCount; i++ {
+				samples = append(samples, ca.ips[i].ip)
+			}
+			cObj := M{
+				"label":          ca.label,
+				"unique_ips":     len(ca.ips),
+				"connections":    ca.count,
+				"upload_bytes":   ca.up.String(),
+				"download_bytes": ca.down.String(),
+				"sample_ips":     samples,
+			}
+			if ca.city != "" {
+				cObj["city"] = ca.city
+			}
+			if ca.district != "" {
+				cObj["district"] = ca.district
+			}
+			citiesOut = append(citiesOut, cObj)
+		}
+
+		sortIPs(reg.ips)
+		topCount := min(12, len(reg.ips))
+		topIPsOut := make([]M, 0, topCount)
+		for i := 0; i < topCount; i++ {
+			e := reg.ips[i]
+			ipObj := M{
+				"ip":             e.ip,
+				"family":         e.family,
+				"connections":    e.count,
+				"upload_bytes":   e.up.String(),
+				"download_bytes": e.down.String(),
+			}
+			if e.location != "" {
+				ipObj["location"] = e.location
+			}
+			if e.network != "" {
+				ipObj["network"] = e.network
+			}
+			topIPsOut = append(topIPsOut, ipObj)
+		}
+
+		item := M{
+			"key":            reg.key,
+			"country_code":   reg.countryCode,
+			"country":        reg.country,
+			"label":          reg.label,
+			"unique_ips":     reg.uniqueIPs,
+			"ipv4_ips":       reg.ipv4IPs,
+			"ipv6_ips":       reg.ipv6IPs,
+			"connections":    reg.count,
+			"upload_bytes":   reg.up.String(),
+			"download_bytes": reg.down.String(),
+			"cities":         citiesOut,
+			"top_ips":        topIPsOut,
+		}
+		if reg.subdivision != "" {
+			item["subdivision"] = reg.subdivision
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
 const connectionSelectCols = "node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,source,outbound,source_ip,destination_ip,destination_port,requested_destination,domain_source,outbound_type,chain_json,rule,upload,download,started_at,closed_at"
 
 type scannedConnectionRow struct {
@@ -1309,6 +1703,11 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		result["flow_links"] = flows.result()
 		result["activity_heatmap"] = matrix.heatmapResult()
 		result["node_hourly"] = matrix.nodeHourlyResult()
+		srcGroups := make([]connectionGroup, 0, len(dimAcc["source_ips"]))
+		for _, g := range dimAcc["source_ips"] {
+			srcGroups = append(srcGroups, g.toConnectionGroup())
+		}
+		result["source_ip_regions"] = foldSourceIPsByRegion(geo, srcGroups)
 	}
 
 	if f.trend != "" {

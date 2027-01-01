@@ -259,8 +259,10 @@ func mmdbCityToLocationWithOptions(row *geoip2.City, provider string, isDBIP boo
 			loc.subdivision = geoNames(row.Subdivisions[0].Names)
 		}
 		// DB-IP City MMDBs always report AccuracyRadius=0, so honor populated cities directly.
-		// MaxMind City MMDBs provide AccuracyRadius; suppress cities with coarse >100 km radius.
-		if isDBIP || (loc.radius > 0 && loc.radius <= 100) {
+		// MaxMind City MMDBs provide AccuracyRadius; allow up to 250 km so accurate metro
+		// regions (e.g. Tokyo / US West / EU ~200 km) retain cities while suppressing 500-1000 km
+		// country-centroid fallbacks and radius=0 records.
+		if isDBIP || (loc.radius > 0 && loc.radius <= 250) {
 			loc.city = geoNames(row.City.Names)
 		}
 	}
@@ -307,7 +309,7 @@ func mmdbEnterpriseToLocation(row *geoip2.Enterprise, provider string, isDBIP bo
 		if len(row.Subdivisions) > 0 {
 			loc.subdivision = geoNames(row.Subdivisions[0].Names)
 		}
-		if isDBIP || (loc.radius > 0 && loc.radius <= 100) {
+		if isDBIP || (loc.radius > 0 && loc.radius <= 250) {
 			loc.city = geoNames(row.City.Names)
 		}
 	}
@@ -453,9 +455,12 @@ func readIPDB(db *ipdb.City, addr netip.Addr) (loc ipLocation) {
 	}
 	country, subdivision, city := geoText(raw["country_name"]), geoText(raw["region_name"]), geoText(raw["city_name"])
 	district := geoText(raw["district_name"])
-	isp := geoShortText(raw["isp_domain"], 48)
+	isp := geoShortText(raw["isp_domain"], 36)
+	owner := geoShortText(raw["owner_domain"], 44)
 	if isp == "" {
-		isp = geoShortText(raw["owner_domain"], 48)
+		isp = owner
+	} else if owner != "" && !redundantDomesticToken(isp, owner) {
+		isp = geoShortText(isp+" · "+owner, 64)
 	}
 	code := strings.ToUpper(geoText(raw["country_code"]))
 	if code == "" {
@@ -529,6 +534,22 @@ func chooseIPLocationWithASN(addr netip.Addr, world, mainland ipLookup, asnFn as
 	return chosen
 }
 
+func adminDivisionType(s string) (base string, level int) {
+	// level: 1 = province/autonomous region, 2 = city/municipality, 3 = SAR, 0 = bare
+	for _, suf := range []string{"壮族自治区", "回族自治区", "维吾尔自治区", "自治区", "省"} {
+		if trimmed := strings.TrimSuffix(s, suf); trimmed != s && trimmed != "" {
+			return trimmed, 1
+		}
+	}
+	if trimmed := strings.TrimSuffix(s, "特别行政区"); trimmed != s && trimmed != "" {
+		return trimmed, 3
+	}
+	if trimmed := strings.TrimSuffix(s, "市"); trimmed != s && trimmed != "" {
+		return trimmed, 2
+	}
+	return s, 0
+}
+
 func sameAdminDivision(a, b string) bool {
 	a, b = strings.TrimSpace(a), strings.TrimSpace(b)
 	if a == "" || b == "" {
@@ -537,16 +558,151 @@ func sameAdminDivision(a, b string) bool {
 	if strings.EqualFold(a, b) {
 		return true
 	}
-	strip := func(s string) string {
-		if trimmed := strings.TrimSuffix(s, "市"); trimmed != s && trimmed != "" {
-			return trimmed
-		}
-		if trimmed := strings.TrimSuffix(s, "特别行政区"); trimmed != s && trimmed != "" {
-			return trimmed
-		}
-		return s
+	baseA, lvlA := adminDivisionType(a)
+	baseB, lvlB := adminDivisionType(b)
+	// Never collapse distinct administrative levels such as 吉林省 vs 吉林市.
+	if (lvlA == 1 && lvlB == 2) || (lvlA == 2 && lvlB == 1) {
+		return false
 	}
-	return strings.EqualFold(strip(a), strip(b))
+	return strings.EqualFold(baseA, baseB)
+}
+
+func normalizeCarrierToken(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "中国")
+	return s
+}
+
+func redundantDomesticToken(existing, candidate string) bool {
+	e := normalizeCarrierToken(existing)
+	c := normalizeCarrierToken(candidate)
+	if e == "" || c == "" {
+		return true
+	}
+	if e == c {
+		return true
+	}
+	// If existing already carries a more specific phrase containing candidate (e.g. "腾讯云" vs "腾讯")
+	if strings.Contains(e, c) {
+		return true
+	}
+	return false
+}
+
+func mergeDomesticISP(primary, secondary string) string {
+	primary = strings.TrimSpace(primary)
+	secondary = strings.TrimSpace(secondary)
+	if primary == "" {
+		return geoShortText(secondary, 64)
+	}
+	if secondary == "" {
+		return geoShortText(primary, 64)
+	}
+	splitTokens := func(s string) []string {
+		raw := strings.Split(s, "·")
+		out := make([]string, 0, len(raw))
+		for _, part := range raw {
+			if t := strings.TrimSpace(part); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out
+	}
+	tokens := splitTokens(primary)
+	for _, cand := range splitTokens(secondary) {
+		dup := false
+		for _, cur := range tokens {
+			if redundantDomesticToken(cur, cand) {
+				dup = true
+				break
+			}
+			// Avoid duplicating a carrier name with "中国" prefix (e.g. "电信" + "中国电信").
+			if strings.TrimPrefix(strings.ToLower(cand), "中国") == strings.ToLower(cur) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			tokens = append(tokens, cand)
+		}
+	}
+	return geoShortText(strings.Join(tokens, " · "), 64)
+}
+
+func cnPrecisionScore(l ipLocation) int {
+	score := 0
+	if l.district != "" {
+		score += 4
+	}
+	if l.city != "" && !sameAdminDivision(l.city, l.subdivision) {
+		score += 2
+	}
+	if l.subdivision != "" {
+		score += 1
+	}
+	return score
+}
+
+func sameCNLocality(a, b ipLocation) bool {
+	if a.subdivision != "" && b.subdivision != "" && !sameAdminDivision(a.subdivision, b.subdivision) {
+		return false
+	}
+	cityA := a.city
+	if sameAdminDivision(cityA, a.subdivision) {
+		cityA = ""
+	}
+	cityB := b.city
+	if sameAdminDivision(cityB, b.subdivision) {
+		cityB = ""
+	}
+	if cityA != "" && cityB != "" {
+		return sameAdminDivision(cityA, cityB)
+	}
+	if cityA == "" && cityB == "" {
+		return a.subdivision != "" && b.subdivision != ""
+	}
+	// One side is a municipality or province-only record while the other agrees on province.
+	return a.subdivision != "" && b.subdivision != ""
+}
+
+// mergeChinaLocations fuses two domestic China IP databases (typically GeoCN.mmdb + QQWry.ipdb)
+// at the field level: picks the finer administrative hierarchy (district > city > province,
+// preferring GB/T 2260 GeoCN names on tie), safely supplements missing district/city only when
+// both databases agree on locality, adopts canonical GeoCN division names when matching, and
+// enriches carrier/access-type/cloud-owner metadata.
+func mergeChinaLocations(a, b ipLocation) ipLocation {
+	if a.countryCode != "CN" {
+		return b
+	}
+	if b.countryCode != "CN" {
+		return a
+	}
+	scoreA, scoreB := cnPrecisionScore(a), cnPrecisionScore(b)
+	primary, secondary := a, b
+	if scoreB > scoreA || (scoreB == scoreA && b.provider == "geocn" && a.provider != "geocn") {
+		primary, secondary = b, a
+	}
+	if sameCNLocality(primary, secondary) {
+		if primary.subdivision == "" && secondary.subdivision != "" {
+			primary.subdivision = secondary.subdivision
+		} else if secondary.provider == "geocn" && secondary.subdivision != "" && sameAdminDivision(primary.subdivision, secondary.subdivision) {
+			primary.subdivision = secondary.subdivision
+		}
+		if primary.city == "" && primary.district == "" && secondary.city != "" && !sameAdminDivision(secondary.city, primary.subdivision) {
+			primary.city = secondary.city
+		} else if secondary.provider == "geocn" && secondary.city != "" && sameAdminDivision(primary.city, secondary.city) {
+			primary.city = secondary.city
+		}
+		if primary.district == "" && secondary.district != "" &&
+			!sameAdminDivision(secondary.district, primary.city) &&
+			!sameAdminDivision(secondary.district, primary.subdivision) {
+			primary.district = secondary.district
+		}
+	}
+	if primary.subdivision == "" || secondary.subdivision == "" || sameAdminDivision(primary.subdivision, secondary.subdivision) {
+		primary.isp = mergeDomesticISP(primary.isp, secondary.isp)
+	}
+	return primary
 }
 
 func (l ipLocation) label() string {
@@ -974,15 +1130,12 @@ func (g *connectionGeo) lookupLocked(addr netip.Addr) ipLocation {
 		return readWorldMMDB(g.world, a)
 	}, func(a netip.Addr) ipLocation {
 		if a.Is4() {
-			loc := readChinaLocation(g.china4, a)
+			loc4 := readChinaLocation(g.china4, a)
 			if g.china6 != nil && g.china6 != g.china4 && g.china6.isIPv4() {
-				if loc.countryCode == "" || (loc.city == "" && loc.district == "") {
-					if alt := readChinaLocation(g.china6, a); alt.countryCode == "CN" && (alt.city != "" || alt.district != "") {
-						return alt
-					}
-				}
+				loc6 := readChinaLocation(g.china6, a)
+				return mergeChinaLocations(loc4, loc6)
 			}
-			return loc
+			return loc4
 		}
 		return readChinaLocation(g.china6, a)
 	}, func(a netip.Addr) (uint, string, string) {

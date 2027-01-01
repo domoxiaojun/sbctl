@@ -121,8 +121,7 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 	if input.Kind == "protocols" {
 		catalog = result
 	}
-	var typed ProtocolCatalog
-	decode(canonical(catalog), &typed)
+	typed := decodeProtocolCatalog(catalog)
 	if typed.NodeID != id || !hashRE.MatchString(typed.Hash) {
 		fail("NODE_RESPONSE", "协议清单回执无效", 409)
 	}

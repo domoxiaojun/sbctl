@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button as AntButton, Popover, Segmented, Tag } from 'antd'
 import {
   AlertTriangle, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, Radar, Server, ShieldAlert, ShieldBan,
+  Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, MapPin, Radar, Server, ShieldAlert, ShieldBan,
 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -33,6 +33,7 @@ import { TrafficFlowSankey } from './traffic-flow-sankey'
 import { TrafficAppTreemap } from './traffic-app-treemap'
 import { TrafficActivityHeatmap } from './traffic-activity-heatmap'
 import { TrafficNodeHealthMatrix } from './traffic-node-matrix'
+import { TrafficSourceRegionsPanel } from './traffic-source-regions'
 import {
   loadConnColumnPrefs,
   orderedVisibleColumns,
@@ -45,7 +46,7 @@ const pageSize = 20
 
 type NodeRef = { id: string; name: string }
 type Props = { search: TrafficFilters; update: (next: TrafficFilters) => void; nodes?: NodeRef[]; users?: UserRef[] }
-type InsightTab = 'trend' | 'treemap' | 'flow' | 'heatmap' | 'nodes' | 'matrix'
+type InsightTab = 'trend' | 'regions' | 'treemap' | 'flow' | 'heatmap' | 'nodes' | 'matrix'
 
 function ConnectionTrend({
   trendRows,
@@ -675,7 +676,21 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             <div className="rounded-xl border border-border/75 bg-card/85 px-3.5 py-3">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>发起来源 IP</span>
-                <span className="tabular-nums text-[11px]">IPv6 {ipv6Pct}%</span>
+                {(report.source_ip_regions?.length ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAnalysisCollapsed(false)
+                      setInsightTab('regions')
+                    }}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline tabular-nums"
+                  >
+                    <MapPin size={10} />
+                    <span>{report.source_ip_regions!.length} 个地区</span>
+                  </button>
+                ) : (
+                  <span className="tabular-nums text-[11px]">IPv6 {ipv6Pct}%</span>
+                )}
               </div>
               <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-foreground">
                 {(insights?.unique_source_ips ?? sourceIpOptions.length).toLocaleString()}
@@ -749,6 +764,20 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                         <span className="inline-flex items-center gap-1 px-0.5">
                           <BarChart3 size={12} />
                           <span>趋势与排行</span>
+                        </span>
+                      ),
+                    },
+                    {
+                      value: 'regions',
+                      label: (
+                        <span className="inline-flex items-center gap-1 px-0.5">
+                          <MapPin size={12} />
+                          <span>发起 IP 地区</span>
+                          {(report.source_ip_regions?.length ?? 0) > 0 && (
+                            <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
+                              {report.source_ip_regions!.length}
+                            </span>
+                          )}
                         </span>
                       ),
                     },
@@ -960,6 +989,17 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                       )}
                     </div>
                   </div>
+                )}
+
+                {insightTab === 'regions' && (
+                  <TrafficSourceRegionsPanel
+                    regions={report.source_ip_regions}
+                    rangeFrom={report.from}
+                    rangeTo={report.to}
+                    activeSourceCountry={search.conn_source_country}
+                    onFilter={change}
+                    onInspectSourceIp={ip => setInspectedSourceIp(ip)}
+                  />
                 )}
 
                 {insightTab === 'treemap' && (

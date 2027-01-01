@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Input, InputNumber, Select, Space, Switch } from 'antd'
+import { Alert, Button, Input, InputNumber, Select, Space, Switch, Tag } from 'antd'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from '@/components/business/common'
@@ -22,33 +22,76 @@ const statusTone: Record<Schema['IPGeolocationStatus']['world'], 'ok' | 'idle' |
 type PresetKey = Schema['IPGeoUpdaterConfig']['preset']
 type MaxMindEdition = Schema['IPGeoUpdaterConfig']['maxmind_edition']
 
-const PRESET_OPTIONS: Array<{ value: PresetKey; label: string; hint: string }> = [
+interface PresetMeta {
+  value: PresetKey
+  title: string
+  badges: Array<{ label: string; color?: string }>
+  stack: string
+  features: string
+  diff: string
+  bestFor: string
+  cadence: string
+}
+
+const PRESET_OPTIONS: PresetMeta[] = [
   {
     value: 'high_precision_bundle',
-    label: '默认推荐（GeoLite2-City + ASN + 国内 IPv4 + GeoCN 高精度 IPv6 区县库）',
-    hint: '免 Key：全球城市（~48 MB）+ ASN（~9 MB）+ 国内 IPv4（~42 MB）+ GeoCN 国内 IPv6 省市区县/宽带基站库（~9 MB，备选 ip2region v6）。',
+    title: '四库融合（默认推荐）',
+    badges: [
+      { label: '推荐', color: 'cyan' },
+      { label: '免 Key' },
+    ],
+    stack: 'GeoLite2-City + GeoLite2-ASN + QQWry + GeoCN',
+    features: '国内 IPv4/IPv6 自动字段级融合 GeoCN（省市区县 / 宽带基站）与 QQWry（日更 / 云厂商与机房）；海外采用 GeoLite2 中文城市 + ASN。',
+    diff: '与 DB-IP 相比，海外更新更频繁（每周多次）、中文地名更完整、总下载更轻（约 108 MB），综合准确率与零配置体验最均衡。',
+    bestFor: '绝大多数自建集群默认首选，开箱即获国内区县级 + 全球主流城市高精度。',
+    cadence: '高频更新 · ~108 MB',
   },
   {
     value: 'dbip_high_precision',
-    label: 'DB-IP City + ASN + 国内 IPv4 + GeoCN 高精度 IPv6 区县库',
-    hint: '使用 DB-IP 当月城市库（~119 MB）强化海外城市细分，并搭配 GeoCN 国内 IPv6 省市区县库。',
+    title: 'DB-IP 海外增强 + 国内双库融合',
+    badges: [
+      { label: '海外细分', color: 'geekblue' },
+      { label: '免 Key' },
+    ],
+    stack: 'DB-IP City Lite + GeoLite2-ASN + QQWry + GeoCN',
+    features: '国内段同样启用 GeoCN + QQWry 字段级融合；海外城市库替换为 DB-IP City Lite（约 119 MB）。',
+    diff: '与默认方案的差异仅在海外库：DB-IP 对欧美/东南亚部分长尾小城市划分有时更细，但按月更新、体积更大，部分海外城市无中文译名。',
+    bestFor: '需要重点细分海外二三线小城市来源，或希望与 GeoLite2 交叉对比海外归属时使用。',
+    cadence: '按月更新 · ~179 MB',
   },
   {
     value: 'maxmind_official',
-    label: 'MaxMind 官方源（GeoIP2 / GeoLite2 + GeoCN 国内 IPv6）',
-    hint: '使用自有 Account ID 与 License Key 拉取官方 .tar.gz 归档，国内 IPv6 自动搭配 GeoCN 区县库。',
+    title: 'MaxMind 官方直连源',
+    badges: [
+      { label: '商业最高精度', color: 'blue' },
+      { label: '需凭据' },
+    ],
+    stack: 'MaxMind 官方 GeoIP2 / GeoLite2 + QQWry + GeoCN',
+    features: '凭自有 Account ID 与 License Key 直连 download.maxmind.com 下载官方归档，国内段自动继续搭配 GeoCN + QQWry 融合。',
+    diff: '与免 Key 方案不同：可接入付费 GeoIP2-City / Enterprise 商业库，海外城市与 ISP 准确度显著高于全部免费库，且不依赖第三方镜像。',
+    bestFor: '已购买 MaxMind GeoIP2 商业授权追求全球极限精度，或需官方直连合规源的场景。',
+    cadence: '官方周更 · 需账号 Key',
   },
   {
     value: 'custom_urls',
-    label: '自定义 HTTPS 源（GeoCN / ip2region / IPinfo / DB-IP / IPIP）',
-    hint: '指定自有直链（支持 .mmdb / .xdb / .ipdb / .gz / .tar.gz 与可选 Authorization 鉴权头）。',
+    title: '自定义 HTTPS 直链',
+    badges: [
+      { label: '完全自控', color: 'purple' },
+      { label: '支持鉴权头' },
+    ],
+    stack: '4 槽位独立配置（.mmdb / .xdb / .ipdb / .gz / .tar.gz）',
+    features: '每个槽位按需填写自有 HTTPS 链接并支持统一 Authorization 鉴权头；国内双槽位加载后同样自动启用字段级融合。',
+    diff: '完全脱离内置公共源，可接入 IPIP.net / IPinfo / 商业纯真 / 埃文等付费库，或指向内网同步镜像站，填哪个槽位更新哪个槽位。',
+    bestFor: '已有第三方商业 IP 库订阅，或主控服务器不便直连 GitHub / jsDelivr 需走私有镜像时使用。',
+    cadence: '随自定义源 · 自主可控',
   },
 ]
 
 const EDITION_OPTIONS: Array<{ value: MaxMindEdition; label: string }> = [
-  { value: 'geoip2_enterprise', label: 'GeoIP2-Enterprise（单库含城市与 ASN/ISP）' },
-  { value: 'geoip2_city', label: 'GeoIP2-City + GeoIP2-ISP' },
-  { value: 'geolite2', label: 'GeoLite2-City + GeoLite2-ASN' },
+  { value: 'geoip2_enterprise', label: 'GeoIP2-Enterprise（商业旗舰单库：最高海外城市精度 + ISP/ASN/连接类型）' },
+  { value: 'geoip2_city', label: 'GeoIP2-City + GeoIP2-ISP（商业双库：付费高精度海外城市 + 运营商）' },
+  { value: 'geolite2', label: 'GeoLite2-City + GeoLite2-ASN（官方免费直连：无第三方镜像依赖）' },
 ]
 
 export function IpGeoSettingsCard() {
@@ -161,6 +204,7 @@ export function IpGeoSettingsCard() {
   const china6Url = draft.china_ipv6_url ?? u.china_ipv6_url
   const autoUpdate = draft.auto_update ?? u.auto_update
   const intervalDays = draft.update_interval_days ?? u.update_interval_days
+  const hasUnsavedChanges = Object.keys(draft).length > 0
 
   const buildPayload = (base: Schema['IPGeoUpdaterConfig']): Schema['IPGeoUpdaterConfigInput'] => {
     const payload: Schema['IPGeoUpdaterConfigInput'] = {
@@ -188,13 +232,12 @@ export function IpGeoSettingsCard() {
     lookupMutation.mutate(val)
   }
 
-  const dbs: Array<{ key: string; label: string; info: Schema['IPGeoDatabaseInfo'] }> = [
-    { key: 'world', label: '全球城市库', info: data.world },
-    { key: 'asn', label: '全球 ASN 库', info: data.asn },
-    { key: 'cn4', label: '国内 IPv4 库', info: data.china_ipv4 },
-    { key: 'cn6', label: '国内 IPv6 库', info: data.china_ipv6 },
+  const dbs: Array<{ key: string; label: string; role: string; info: Schema['IPGeoDatabaseInfo'] }> = [
+    { key: 'world', label: '全球城市库', role: '海外国家 / 省州 / 城市', info: data.world },
+    { key: 'asn', label: '全球 ASN 库', role: '运营商与自治系统编号', info: data.asn },
+    { key: 'cn4', label: '国内日更补全库', role: 'IPv4 日更与云机房归属', info: data.china_ipv4 },
+    { key: 'cn6', label: '国内双栈区县库', role: 'IPv4/IPv6 省市区县与宽带基站', info: data.china_ipv6 },
   ]
-  const activePresetMeta = PRESET_OPTIONS.find(p => p.value === preset) ?? PRESET_OPTIONS[0]
 
   return (
     <section className="panel mt-6" aria-label={m.settings.ipGeoTitle}>
@@ -218,7 +261,7 @@ export function IpGeoSettingsCard() {
               loading={updateNowMutation.isPending}
               onClick={() => updateNowMutation.mutate()}
             >
-              更新离线库
+              一键更新离线库
             </Button>
           </Space>
         }
@@ -241,11 +284,9 @@ export function IpGeoSettingsCard() {
                   <span>{geoLoadLabel[db.info.status]}</span>
                 </span>
               </div>
-              {metaParts.length > 0 && (
-                <div className="text-[11px] text-muted-foreground truncate">
-                  {metaParts.join(' · ')}
-                </div>
-              )}
+              <div className="text-[11px] text-muted-foreground truncate">
+                {metaParts.length > 0 ? metaParts.join(' · ') : db.role}
+              </div>
               <div className="text-[11px] text-muted-foreground tabular-nums">
                 {db.info.database_date
                   ? `${db.info.database_date}${db.info.file_size_bytes > 0 ? ` · ${formatBytes(String(db.info.file_size_bytes))}` : ''}`
@@ -265,17 +306,20 @@ export function IpGeoSettingsCard() {
               type="warning"
               showIcon
               title="当前全球库仅包含国家级别信息"
-              description="可在下方选择城市级预设后点击「更新离线库」，以补充城市与 ASN 信息。"
+              description="可在下方选择任一城市级方案后点击「一键更新离线库」，以补充海外城市与 ASN 信息。"
             />
           </div>
         )}
 
-        <div className="px-6 py-5 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="min-w-0">
-              <div className="font-medium text-foreground">数据库源与自动更新</div>
-              <div className="text-[11px] text-muted-foreground mt-0.5">{activePresetMeta.hint}</div>
+        <div className="px-6 py-5 space-y-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 space-y-1">
+              <div className="font-medium text-foreground">数据源方案与自动更新</div>
+              <div className="text-[11px] text-muted-foreground leading-relaxed">
+                内置方案国内段均自动启用 <strong>GeoCN + QQWry 字段级双向融合</strong>（直达省·市·区县与宽带/基站/云机房），主要区别在于海外城市库来源、更新频率与授权模式。
+              </div>
             </div>
+
             <Space size={12} wrap align="center">
               <label className="inline-flex items-center gap-1.5 text-muted-foreground cursor-pointer">
                 <Switch
@@ -303,32 +347,93 @@ export function IpGeoSettingsCard() {
               )}
               <Button
                 size="small"
+                type={hasUnsavedChanges ? 'primary' : 'default'}
                 icon={<IconSave size={12} />}
                 loading={saveConfigMutation.isPending}
                 onClick={() => saveConfigMutation.mutate(buildPayload(u))}
               >
-                保存配置
+                {hasUnsavedChanges ? '保存变更' : '保存配置'}
               </Button>
             </Space>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <div className="mb-1.5 text-[11px] text-muted-foreground">数据源方案</div>
-              <Select
-                size="small"
-                style={{ width: '100%' }}
-                value={preset}
-                options={PRESET_OPTIONS.map(o => ({ value: o.value, label: o.label }))}
-                onChange={val => setDraft(d => ({ ...d, preset: val }))}
-                aria-label="选择离线 IP 数据库方案"
-              />
-            </div>
+          <div
+            role="radiogroup"
+            aria-label="选择离线 IP 数据库方案"
+            className="grid gap-3 md:grid-cols-2"
+          >
+            {PRESET_OPTIONS.map(option => {
+              const selected = preset === option.value
+              const isSavedCurrent = u.preset === option.value
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  onClick={() => setDraft(d => ({ ...d, preset: option.value }))}
+                  className={`group text-left rounded-xl border p-3.5 transition-all flex flex-col gap-2 cursor-pointer ${
+                    selected
+                      ? 'border-primary/70 bg-primary/[0.06] shadow-[0_0_0_1px_color-mix(in_srgb,var(--primary)_22%,transparent)]'
+                      : 'border-border/70 bg-muted/15 hover:border-border hover:bg-muted/30'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        aria-hidden="true"
+                        className={`mt-0.5 inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition-colors ${
+                          selected ? 'border-primary bg-primary' : 'border-muted-foreground/45 bg-transparent'
+                        }`}
+                      >
+                        {selected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                      </span>
+                      <span className="font-medium text-foreground truncate">{option.title}</span>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
+                      {option.badges.map(b => (
+                        <Tag key={b.label} color={b.color} className="!m-0 !text-[10px] !leading-[16px] !px-1.5">
+                          {b.label}
+                        </Tag>
+                      ))}
+                      {isSavedCurrent && (
+                        <Tag color="success" className="!m-0 !text-[10px] !leading-[16px] !px-1.5">
+                          当前生效
+                        </Tag>
+                      )}
+                    </div>
+                  </div>
 
-            {preset === 'maxmind_official' && (
-              <>
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-background/60 border border-border/50 px-2 py-1 text-[11px]">
+                    <span className="font-mono text-foreground/85 truncate">{option.stack}</span>
+                    <span className="text-muted-foreground shrink-0 tabular-nums">{option.cadence}</span>
+                  </div>
+
+                  <div className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">
+                    <div>
+                      <span className="font-medium text-foreground/85">特征：</span>
+                      {option.features}
+                    </div>
+                    <div>
+                      <span className="font-medium text-foreground/85">不同：</span>
+                      {option.diff}
+                    </div>
+                    <div>
+                      <span className="font-medium text-foreground/85">适用：</span>
+                      {option.bestFor}
+                    </div>
+                  </div>
+                </button>
+              )
+            })}
+          </div>
+
+          {preset === 'maxmind_official' && (
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
+              <div className="text-[11px] font-medium text-foreground">MaxMind 官方授权参数</div>
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">MaxMind 版本</div>
+                  <div className="mb-1.5 text-[11px] text-muted-foreground">MaxMind 版本（国内段自动继续融合 GeoCN + QQWry）</div>
                   <Select
                     size="small"
                     style={{ width: '100%' }}
@@ -371,11 +476,17 @@ export function IpGeoSettingsCard() {
                     onChange={e => setDraft(d => ({ ...d, maxmind_license_key: e.target.value, clear_maxmind_key: false }))}
                   />
                 </div>
-              </>
-            )}
+              </div>
+            </div>
+          )}
 
-            {preset === 'custom_urls' && (
-              <>
+          {preset === 'custom_urls' && (
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-foreground">自定义 HTTPS 下载地址（至少填写一项）</span>
+                <span className="text-[11px] text-muted-foreground">留空槽位不下载，已填国内双槽位自动字段融合</span>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
                 <div>
                   <div className="mb-1.5 text-[11px] text-muted-foreground">全球城市 MMDB（HTTPS）</div>
                   <Input
@@ -389,13 +500,13 @@ export function IpGeoSettingsCard() {
                   <div className="mb-1.5 text-[11px] text-muted-foreground">全球 ASN MMDB（可选）</div>
                   <Input
                     size="small"
-                    placeholder="GeoLite2-ASN / DB-IP ASN .mmdb"
+                    placeholder="GeoLite2-ASN / GeoIP2-ISP .mmdb"
                     value={asnUrl}
                     onChange={e => setDraft(d => ({ ...d, asn_url: e.target.value }))}
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内 IPv4 / 双栈库（HTTPS）</div>
+                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内 IPv4 / 机房库（HTTPS）</div>
                   <Input
                     size="small"
                     placeholder="支持 GeoCN .mmdb / ip2region .xdb / .ipdb(.gz)"
@@ -404,7 +515,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内高精度 IPv6 库（推荐 GeoCN.mmdb）</div>
+                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内双栈区县库（推荐 GeoCN.mmdb）</div>
                   <Input
                     size="small"
                     placeholder="支持 GeoCN .mmdb / ip2region_v6.xdb / .ipdb"
@@ -436,9 +547,9 @@ export function IpGeoSettingsCard() {
                     onChange={e => setDraft(d => ({ ...d, auth_header: e.target.value, clear_auth_header: false }))}
                   />
                 </div>
-              </>
-            )}
-          </div>
+              </div>
+            </div>
+          )}
 
           {(u.last_update_at || lastUpdateResults) && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-[11px] text-muted-foreground tabular-nums">
@@ -467,13 +578,13 @@ export function IpGeoSettingsCard() {
           <form onSubmit={onLookup} className="flex flex-wrap items-center gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
               <IconGlobe size={14} className="text-primary shrink-0" />
-              <span>归属地测试</span>
+              <span>归属地精度实测</span>
             </span>
             <Input
               size="small"
-              style={{ width: 240 }}
+              style={{ width: 280 }}
               aria-label="验证 IP 归属地输入框"
-              placeholder="输入 IPv4 / IPv6，例如 1.1.1.1"
+              placeholder="输入 IPv4 / IPv6，例如 222.172.244.80"
               value={ipInput}
               onChange={e => setIpInput(e.target.value)}
             />
@@ -504,7 +615,7 @@ export function IpGeoSettingsCard() {
               role="status"
               showIcon
               title="尚未加载离线 IP 库"
-              description="点击右上角「更新离线库」即可拉取全球城市、ASN 与国内双栈库并立即生效，也可在 server.toml 中指定本地库路径。"
+              description="选择上方任一方案后点击右上角「一键更新离线库」即可拉取并热重载生效，也可在 server.toml 中指定本地库路径。"
             />
           )}
         </div>

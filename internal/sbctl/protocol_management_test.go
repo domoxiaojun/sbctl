@@ -233,3 +233,79 @@ func TestMaintenanceReceiptClearsOnlyCompletedBarrier(t *testing.T) {
 		t.Fatal("receipt query removed another request's barrier")
 	}
 }
+
+type supportsPresetsCatalogTransport struct {
+	catalog M
+}
+
+func (f supportsPresetsCatalogTransport) Call(_ NodeConnection, body M, _ bool) M {
+	if str(body["action"]) == "protocols" {
+		out := object(canonical(f.catalog))
+		out["supports_presets"] = true
+		out["future_agent_feature"] = "ignored_safely"
+		return out
+	}
+	return M{}
+}
+
+func TestProtocolCatalogDecodeToleratesAgentFeatureFlagsAndOriginalNoUserInboundEdit(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	h := stringsRepeatHash()
+	tr := supportsPresetsCatalogTransport{
+		catalog: M{
+			"node_id":    "node_hk",
+			"hash":       h,
+			"checked_at": now(),
+			"items": []M{
+				{
+					"inbound_id":  "inb_legacy_orig",
+					"tag":         "orig-direct-in",
+					"protocol":    "direct",
+					"listen":      "::",
+					"port":        15353,
+					"enabled":     true,
+					"managed":     false,
+					"user_count":  0,
+					"tls":         false,
+					"method":      "",
+					"target_host": "",
+					"target_port": 0,
+				},
+			},
+		},
+	}
+
+	// 1. Manual "protocols" node job must succeed even when Agent returns supports_presets / extra flags.
+	w := NewWorker(c, tr)
+	job := c.SubmitNodeJob("admin", "proto-read-compat-01", NodeJobInput{Kind: "protocols", Draft: draftFor(c)})
+	if !w.NodeStep() {
+		t.Fatal("expected protocols node job to execute")
+	}
+	done := c.NodeJob(str(job["job_id"]))
+	if str(done["state"]) != "completed" {
+		t.Fatalf("protocols job failed when Agent returned supports_presets: %v", done)
+	}
+
+	// 2. Persisted NodeConfig response must strictly satisfy OpenAPI without leaking supports_presets.
+	handler := AdminOnlyAPI(c)
+	callAPI, validateOpenAPI := newV22APITestHelper(t, c, handler)
+	cfgView := validateOpenAPI("/api/v1/nodes/{id}/config", "get", callAPI("GET", "/api/v1/nodes/node_hk/config", nil, ""))
+	cat := mapping(cfgView["protocol_catalog"])
+	if cat["hash"] != h || cat["supports_presets"] != nil || len(array(cat["items"])) != 1 {
+		t.Fatalf("unexpected persisted catalog: %v", cat)
+	}
+
+	// 3. Editing an original userless direct inbound without target_host/target_port must pass validation.
+	editChange := ProtocolChange{
+		Action:   "edit",
+		BaseHash: h,
+		Tag:      "orig-direct-in",
+		Listen:   " :: ",
+		Port:     15354,
+	}
+	editChange.Validate()
+	if editChange.Listen != "::" {
+		t.Fatalf("expected trimmed listen address, got %q", editChange.Listen)
+	}
+}

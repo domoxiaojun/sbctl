@@ -675,3 +675,113 @@ func TestGeoCNMunicipalityDistrictChongqingAndRegionInference(t *testing.T) {
 		t.Fatalf("expected jp for tokyo-jp-01, got %q", code)
 	}
 }
+
+func TestHighPrecisionMultiSourceChinaFusionAndRadius(t *testing.T) {
+	t.Parallel()
+
+	// 1. sameAdminDivision supports provinces and autonomous regions without collapsing 吉林省 vs 吉林市.
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"云南", "云南省", true},
+		{"广东", "广东省", true},
+		{"广西", "广西壮族自治区", true},
+		{"宁夏", "宁夏回族自治区", true},
+		{"新疆", "新疆维吾尔自治区", true},
+		{"内蒙古", "内蒙古自治区", true},
+		{"昆明", "昆明市", true},
+		{"上海", "上海市", true},
+		{"香港", "香港特别行政区", true},
+		{"吉林省", "吉林市", false},
+		{"广东", "广西", false},
+	} {
+		if got := sameAdminDivision(tc.a, tc.b); got != tc.want {
+			t.Errorf("sameAdminDivision(%q, %q) = %v, want %v", tc.a, tc.b, got, tc.want)
+		}
+	}
+
+	// 2. GeoCN district + QQWry cloud owner fusion (e.g. 上海杨浦 + 腾讯云)
+	fusedCloud := mergeChinaLocations(
+		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "上海", city: "上海", isp: "联通 · 腾讯云"},
+		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "上海市", district: "杨浦区", isp: "联通 · 数据中心"},
+	)
+	if fusedCloud.subdivision != "上海市" || fusedCloud.district != "杨浦区" || fusedCloud.isp != "联通 · 数据中心 · 腾讯云" {
+		t.Fatalf("GeoCN + QQWry cloud fusion failed: %+v", fusedCloud)
+	}
+
+	// 3. QQWry district supplements GeoCN municipality-only record while adopting canonical GeoCN province name
+	fusedDist := mergeChinaLocations(
+		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "北京", city: "北京", district: "海淀区", isp: "联通"},
+		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "北京市", isp: "联通 · 宽带"},
+	)
+	if fusedDist.subdivision != "北京市" || fusedDist.district != "海淀区" || fusedDist.isp != "联通 · 宽带" {
+		t.Fatalf("QQWry district + GeoCN canonical name fusion failed: %+v", fusedDist)
+	}
+
+	// 4. Tie in city precision prefers GeoCN canonical GB/T 2260 names + enriches owner from QQWry
+	fusedTie := mergeChinaLocations(
+		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "广东", city: "深圳", isp: "电信 · 腾讯云"},
+		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "广东省", city: "深圳市", isp: "电信"},
+	)
+	if fusedTie.subdivision != "广东省" || fusedTie.city != "深圳市" || fusedTie.isp != "电信 · 腾讯云" {
+		t.Fatalf("tie fusion failed: %+v", fusedTie)
+	}
+
+	// 5. Conflicting cities across DBs must NOT stitch district from a different city
+	conflict := mergeChinaLocations(
+		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "广东", city: "广州", district: "天河区", isp: "电信"},
+		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "广东省", city: "深圳市", isp: "电信"},
+	)
+	if conflict.city != "广州" || conflict.district != "天河区" {
+		t.Fatalf("expected finer record intact on conflict: %+v", conflict)
+	}
+	conflict2 := mergeChinaLocations(
+		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "广东", city: "深圳", district: "南山区", isp: "电信"},
+		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "广东省", city: "广州市", district: "越秀区", isp: "电信"},
+	)
+	if conflict2.city != "广州市" || conflict2.district != "越秀区" {
+		t.Fatalf("expected GeoCN intact on equal-score city conflict: %+v", conflict2)
+	}
+
+	// 6. MaxMind AccuracyRadius <= 250 km preserves city (e.g. Tokyo / US West metro), >250 km suppresses
+	metro := &geoip2.City{}
+	metro.Country.ISOCode = "JP"
+	metro.Country.Names.SimplifiedChinese = "日本"
+	metro.City.Names.SimplifiedChinese = "东京"
+	metro.Location.AccuracyRadius = 200
+	if got := mmdbCityToLocation(metro, "2026-12-31"); got.city != "东京" {
+		t.Fatalf("radius=200 must keep city: %+v", got)
+	}
+	metro.Location.AccuracyRadius = 500
+	if got := mmdbCityToLocation(metro, "2026-12-31"); got.city != "" {
+		t.Fatalf("radius=500 must suppress country-centroid city: %+v", got)
+	}
+
+	// 7. Optional real GeoCN + QQWry end-to-end fusion probe when local test fixtures are provided via env
+	if qqwryPath, geocnPath := os.Getenv("SBCTL_REAL_QQWRY_PATH"), os.Getenv("SBCTL_REAL_GEOCN_PATH"); qqwryPath != "" && geocnPath != "" {
+		rg := loadConnectionGeo(Settings{IPGeoChinaIPv4: qqwryPath, IPGeoChinaIPv6: geocnPath})
+		defer rg.close()
+		for _, tc := range []struct {
+			ip       string
+			wantPart string
+		}{
+			{"222.172.244.80", "盘龙区"},
+			{"112.92.74.12", "斗门区"},
+			{"183.195.95.245", "青浦区"},
+			{"114.242.248.10", "海淀区"},
+			{"113.108.81.189", "腾讯云"},
+			{"58.247.214.47", "杨浦区"},
+			{"2409:8a55:40a0:b760:188a:82a9:b2be:6265", "金平区"},
+			{"240e:476::1", "锦江区"},
+		} {
+			got := rg.lookupLocation(tc.ip)
+			full := got.label() + " | " + got.networkLabel()
+			if !strings.Contains(full, tc.wantPart) {
+				t.Errorf("real fusion %s => %s, missing %q", tc.ip, full, tc.wantPart)
+			} else {
+				t.Logf("REAL FUSION %s => %s", tc.ip, full)
+			}
+		}
+	}
+}

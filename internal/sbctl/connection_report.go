@@ -733,7 +733,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	for _, key := range f.dimensions {
 		summary[key] = []M{}
 	}
-	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}}
+	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}, "source_ip_regions": []M{}}
 	if f.trend != "" {
 		result["trend"] = []M{}
 	}
@@ -879,6 +879,9 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		}
 		if wantDstASNs {
 			summary["destination_asns"] = foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank)
+		}
+		if len(f.dimensions) > 0 {
+			result["source_ip_regions"] = foldSourceIPsByRegion(geo, grouped["source_ips"])
 		}
 		if hasUnattributed {
 			for _, g := range grouped["source_ips_unattributed"] {

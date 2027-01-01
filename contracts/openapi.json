@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.32.1",
+    "version": "0.32.2",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -11833,6 +11833,12 @@
             "items": {
               "$ref": "#/components/schemas/TrafficNodeHourlyCell"
             }
+          },
+          "source_ip_regions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficSourceRegionStat"
+            }
           }
         },
         "required": [
@@ -11846,6 +11852,163 @@
           "as_of",
           "summary",
           "history_gap"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficSourceRegionIP": {
+        "type": "object",
+        "properties": {
+          "ip": {
+            "type": "string"
+          },
+          "family": {
+            "type": "string",
+            "enum": [
+              "ipv4",
+              "ipv6"
+            ]
+          },
+          "location": {
+            "type": "string"
+          },
+          "network": {
+            "type": "string"
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "download_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          }
+        },
+        "required": [
+          "ip",
+          "family",
+          "connections",
+          "upload_bytes",
+          "download_bytes"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficSourceRegionCity": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "city": {
+            "type": "string"
+          },
+          "district": {
+            "type": "string"
+          },
+          "unique_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "download_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "sample_ips": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "label",
+          "unique_ips",
+          "connections",
+          "upload_bytes",
+          "download_bytes",
+          "sample_ips"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficSourceRegionStat": {
+        "type": "object",
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "country_code": {
+            "type": "string"
+          },
+          "country": {
+            "type": "string"
+          },
+          "subdivision": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "unique_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ipv4_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "ipv6_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "upload_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "download_bytes": {
+            "type": "string",
+            "pattern": "^[0-9]+$"
+          },
+          "cities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficSourceRegionCity"
+            }
+          },
+          "top_ips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficSourceRegionIP"
+            }
+          }
+        },
+        "required": [
+          "key",
+          "country_code",
+          "country",
+          "label",
+          "unique_ips",
+          "ipv4_ips",
+          "ipv6_ips",
+          "connections",
+          "upload_bytes",
+          "download_bytes",
+          "cities",
+          "top_ips"
         ],
         "additionalProperties": false
       },

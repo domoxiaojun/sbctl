@@ -30,7 +30,7 @@ export type Metric = keyof typeof metrics
 export type FilterDimension = keyof typeof filterDimensions
 export type PortGroup = 'web' | 'dns' | 'ssh_rdp' | 'mail' | 'sensitive' | 'high_ports'
 export type TrafficDirection = 'upload_heavy' | 'download_heavy'
-export type LiveRankDimension = 'source_ips' | 'nodes' | 'domains' | 'destination_ips'
+export type LiveRankDimension = 'source_ips' | 'source_regions' | 'nodes' | 'domains' | 'destination_ips'
 export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDimension]['key'], string>> & {
   conn_q?: string
   conn_from_ts?: string
@@ -85,7 +85,7 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   const range = Number(raw.minute_range)
   if (range === 60 || range === 360 || range === 1440) search.minute_range = range
   if (typeof raw.minute_to === 'string' && /T.*(?:Z|[+-]\d{2}:\d{2})$/.test(raw.minute_to) && Number.isFinite(Date.parse(raw.minute_to))) search.minute_to = raw.minute_to
-  if (raw.live_dimension === 'destination_ips' || raw.live_dimension === 'source_ips' || raw.live_dimension === 'nodes' || raw.live_dimension === 'domains') {
+  if (raw.live_dimension === 'destination_ips' || raw.live_dimension === 'source_ips' || raw.live_dimension === 'source_regions' || raw.live_dimension === 'nodes' || raw.live_dimension === 'domains') {
     search.live_dimension = raw.live_dimension
   }
   return search

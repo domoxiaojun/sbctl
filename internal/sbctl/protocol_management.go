@@ -37,6 +37,16 @@ var allowedRawInboundTypes = []string{
 }
 
 func (p *ProtocolChange) Validate() {
+	p.Action = strings.TrimSpace(p.Action)
+	p.BaseHash = strings.TrimSpace(p.BaseHash)
+	p.Tag = strings.TrimSpace(p.Tag)
+	p.SourceTag = strings.TrimSpace(p.SourceTag)
+	p.NewTag = strings.TrimSpace(p.NewTag)
+	p.PublicHost = strings.TrimSpace(p.PublicHost)
+	p.ServerName = strings.TrimSpace(p.ServerName)
+	p.Listen = strings.TrimSpace(p.Listen)
+	p.TargetHost = strings.TrimSpace(p.TargetHost)
+	p.Username = strings.TrimSpace(p.Username)
 	if !contains([]string{"create", "create_raw", "edit", "enable", "disable", "delete"}, p.Action) || !hashRE.MatchString(p.BaseHash) || !validStatName(p.Tag) || len(p.Tag) > 80 {
 		fail("INVALID_REQUEST", "协议操作、配置版本或入口标签无效", 422)
 	}
@@ -152,4 +162,27 @@ type ProtocolCatalog struct {
 	Hash      string         `json:"hash"`
 	CheckedAt string         `json:"checked_at"`
 	Items     []ProtocolItem `json:"items"`
+}
+
+// decodeProtocolCatalog decodes an Agent "protocols" or maintenance catalog payload while
+// tolerating forward/backward feature-flag fields (such as supports_presets) returned by
+// sing-box agents, producing a strict OpenAPI-compliant ProtocolCatalog for persistence.
+func decodeProtocolCatalog(raw any) ProtocolCatalog {
+	var wire struct {
+		NodeID          string         `json:"node_id"`
+		Hash            string         `json:"hash"`
+		CheckedAt       string         `json:"checked_at"`
+		Items           []ProtocolItem `json:"items"`
+		SupportsPresets bool           `json:"supports_presets,omitempty"`
+	}
+	decodeTrusted(canonical(raw), &wire)
+	if wire.Items == nil {
+		wire.Items = []ProtocolItem{}
+	}
+	return ProtocolCatalog{
+		NodeID:    wire.NodeID,
+		Hash:      wire.Hash,
+		CheckedAt: wire.CheckedAt,
+		Items:     wire.Items,
+	}
 }

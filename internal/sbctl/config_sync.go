@@ -131,8 +131,7 @@ func (w *Worker) refreshNodeCatalog(id string, link NodeConnection) {
 		if str(raw["node_id"]) != id {
 			return
 		}
-		var typed ProtocolCatalog
-		decode(canonical(raw), &typed)
+		typed := decodeProtocolCatalog(raw)
 		if typed.NodeID != id || !hashRE.MatchString(typed.Hash) {
 			return
 		}
