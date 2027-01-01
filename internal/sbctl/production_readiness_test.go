@@ -216,7 +216,7 @@ func TestProdReadyDeleteNodeCleansAlertsMetaAndTrafficRuntime(t *testing.T) {
 		d.Exec("INSERT INTO connections(node_id,connection_id,started_at,observed_at) VALUES ('node_hk','conn_rt_1',?,?)", ts, ts)
 		d.Exec("INSERT OR REPLACE INTO connection_cursors VALUES ('node_hk','ledger_del_runtime',1,0)")
 		d.Exec("INSERT OR REPLACE INTO host_interfaces VALUES ('node_hk','eth0','boot1',1,1,2,3,'10','20','10','20',1,1,0,0,'',1.0,2.0)")
-		d.Exec("INSERT OR REPLACE INTO history_hours VALUES ('node_hk','2026-12-01T00','{}',0)")
+		d.Exec("INSERT OR REPLACE INTO history_hours(node_id,hour,document,dirty) VALUES ('node_hk','2026-12-01T00','{}',0)")
 		putMeta(d, "pending-ledger:node_hk", `{"pending":true}`)
 	})
 

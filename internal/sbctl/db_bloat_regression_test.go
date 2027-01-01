@@ -123,22 +123,33 @@ func TestDatabaseCompactIncrementalVacuumAndPruneLimits(t *testing.T) {
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
 
-	// Verify redundant indexes are not present in fresh traffic.db and dropped on legacy migration.
+	// Verify redundant & high write-amplification indexes are not present in fresh traffic.db and dropped on legacy migration.
 	transaction(c.Settings.TrafficDB, true, func(d *DB) {
 		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_domain ON connections(started_at,domain)")
 		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_outbound ON connections(started_at,outbound)")
 		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_rule ON connections(started_at,rule)")
-		d.Exec("DELETE FROM meta WHERE key='migration:drop-redundant-connection-indexes'")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_started ON connections(started_at)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_node_started ON connections(node_id,started_at DESC)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_upload_sort ON connections(upload,started_at,connection_id,node_id)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_download_sort ON connections(download,started_at,connection_id,node_id)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_bytes_sort ON connections(((upload>>1)+(download>>1)+(upload&download&1)),((upload&1)<>(download&1)),started_at,connection_id,node_id)")
+		d.Exec("DELETE FROM meta WHERE key IN ('migration:drop-redundant-connection-indexes','migration:drop-redundant-and-sort-connection-indexes-v35')")
 	})
 	tr.initialize(false)
 	transaction(c.Settings.TrafficDB, false, func(d *DB) {
-		for _, idx := range []string{"traffic_connections_domain", "traffic_connections_outbound", "traffic_connections_rule"} {
+		for _, idx := range []string{
+			"traffic_connections_domain", "traffic_connections_outbound", "traffic_connections_rule",
+			"traffic_connections_started", "traffic_connections_node_started",
+			"traffic_connections_upload_sort", "traffic_connections_download_sort", "traffic_connections_bytes_sort",
+		} {
 			if d.Value("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", idx) != nil {
-				t.Fatalf("expected redundant index %s to be dropped by migration", idx)
+				t.Fatalf("expected redundant/sort index %s to be dropped by migration", idx)
 			}
 		}
-		if d.Value("SELECT 1 FROM sqlite_master WHERE type='index' AND name='traffic_connections_bytes_sort'") == nil {
-			t.Fatal("expected required sort index to remain")
+		for _, keep := range []string{"traffic_connections_started_order", "traffic_connections_node_started_order", "traffic_connections_user_time"} {
+			if d.Value("SELECT 1 FROM sqlite_master WHERE type='index' AND name=?", keep) == nil {
+				t.Fatalf("expected required index %s to remain", keep)
+			}
 		}
 	})
 

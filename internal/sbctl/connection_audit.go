@@ -404,6 +404,100 @@ func (a *auditInsightAccumulator) observe(inboundType, network, sourceIP, domain
 	}
 }
 
+func (a *auditInsightAccumulator) observeCore(inboundType, network, destIP string, destPort int64, outboundType, outbound string, up, down int64, startedAt, closedAt string) {
+	if strings.EqualFold(strings.TrimSpace(inboundType), "direct") {
+		a.directCnt++
+	}
+	rowU, rowBig := sumRowBytes(up, down)
+	switch {
+	case strings.EqualFold(network, "tcp"):
+		a.tcpCount++
+		addRowBytesTo(&a.tcpBytes, rowU, rowBig)
+	case strings.EqualFold(network, "udp"):
+		a.udpCount++
+		addRowBytesTo(&a.udpBytes, rowU, rowBig)
+	}
+	if destIP != "" {
+		if strings.IndexByte(destIP, ':') >= 0 {
+			a.ipv6Count++
+			addRowBytesTo(&a.ipv6Bytes, rowU, rowBig)
+		} else {
+			a.ipv4Count++
+			addRowBytesTo(&a.ipv4Bytes, rowU, rowBig)
+		}
+	}
+	isUpHeavy := up > down && rowBytesAtLeast(rowU, rowBig, auditUploadHeavyMinBytes)
+	if isUpHeavy {
+		a.upHeavyCnt++
+		addRowBytesTo(&a.upHeavyByte, rowU, rowBig)
+	}
+	isSens := sensitivePorts[destPort]
+	if isSens {
+		a.sensCnt++
+		addRowBytesTo(&a.sensBytes, rowU, rowBig)
+	}
+	isBlocked := isBlockedOutbound(outboundType, outbound)
+	if isBlocked {
+		a.blockCnt++
+		addRowBytesTo(&a.blockBytes, rowU, rowBig)
+	}
+	if isUpHeavy || isSens || isBlocked {
+		a.anomalyCnt++
+	}
+	if rowBytesAtLeast(rowU, rowBig, auditLargeConnBytes) {
+		a.largeCnt++
+		addRowBytesTo(&a.largeBytes, rowU, rowBig)
+	}
+	if connectionDurationSeconds(startedAt, closedAt) >= auditLongConnSeconds {
+		a.longCnt++
+	}
+}
+
+func (a *auditInsightAccumulator) mergeCoreFrom(src *auditInsightAccumulator) {
+	if src == nil {
+		return
+	}
+	a.tcpCount += src.tcpCount
+	a.tcpBytes.addCounter(src.tcpBytes)
+	a.udpCount += src.udpCount
+	a.udpBytes.addCounter(src.udpBytes)
+	a.ipv4Count += src.ipv4Count
+	a.ipv4Bytes.addCounter(src.ipv4Bytes)
+	a.ipv6Count += src.ipv6Count
+	a.ipv6Bytes.addCounter(src.ipv6Bytes)
+	a.upHeavyCnt += src.upHeavyCnt
+	a.upHeavyByte.addCounter(src.upHeavyByte)
+	a.sensCnt += src.sensCnt
+	a.sensBytes.addCounter(src.sensBytes)
+	a.blockCnt += src.blockCnt
+	a.blockBytes.addCounter(src.blockBytes)
+	a.anomalyCnt += src.anomalyCnt
+	a.largeCnt += src.largeCnt
+	a.largeBytes.addCounter(src.largeBytes)
+	a.longCnt += src.longCnt
+	a.directCnt += src.directCnt
+}
+
+func (a *auditInsightAccumulator) resultWithDims(grouped map[string][]connectionGroup, relayNodes map[string]relayNodeMeta) M {
+	out := a.result()
+	if grouped != nil {
+		srcGroups := grouped["source_ips"]
+		out["unique_source_ips"] = len(srcGroups)
+		out["unique_domains"] = len(grouped["domains"])
+		out["unique_destination_ips"] = len(grouped["destination_ips"])
+		var relayCnt int64
+		if len(relayNodes) > 0 {
+			for _, g := range srcGroups {
+				if _, ok := relayNodes[g.name]; ok {
+					relayCnt += g.count
+				}
+			}
+		}
+		out["relay_connections"] = relayCnt
+	}
+	return out
+}
+
 func (a *auditInsightAccumulator) result() M {
 	return M{
 		"unique_source_ips":          len(a.sourceIPs),
@@ -612,6 +706,76 @@ func foldStageEdges(stage string, edges map[flowPairKey]*flowEdgeAgg, keepSrc, k
 	return out
 }
 
+func mergeFlowTotals(dst, src map[string]*flowEdgeAgg) {
+	for k, agg := range src {
+		targetKey := k
+		cur := dst[targetKey]
+		if cur == nil {
+			if len(dst) >= maxFlowStageDistinctKeys {
+				targetKey = "__other__"
+				cur = dst[targetKey]
+			}
+			if cur == nil {
+				cur = &flowEdgeAgg{}
+				dst[targetKey] = cur
+			}
+		}
+		cur.connections += agg.connections
+		cur.bytes.addCounter(agg.bytes)
+	}
+}
+
+func mergeFlowEdges(dst, src map[flowPairKey]*flowEdgeAgg) {
+	for k, agg := range src {
+		cur := dst[k]
+		if cur == nil {
+			cur = &flowEdgeAgg{}
+			dst[k] = cur
+		}
+		cur.connections += agg.connections
+		cur.bytes.addCounter(agg.bytes)
+	}
+}
+
+func (f *flowLinkAccumulator) mergeFrom(src *flowLinkAccumulator) {
+	if src == nil {
+		return
+	}
+	mergeFlowTotals(f.sourceTotals, src.sourceTotals)
+	mergeFlowTotals(f.nodeTotals, src.nodeTotals)
+	mergeFlowTotals(f.outboundTotals, src.outboundTotals)
+	mergeFlowTotals(f.targetTotals, src.targetTotals)
+	mergeFlowEdges(f.sourceNode, src.sourceNode)
+	mergeFlowEdges(f.nodeOutbound, src.nodeOutbound)
+	mergeFlowEdges(f.outboundTarget, src.outboundTarget)
+}
+
+func (f *flowLinkAccumulator) approxBytes() int {
+	size := 512
+	for k := range f.sourceTotals {
+		size += len(k) + 80
+	}
+	for k := range f.nodeTotals {
+		size += len(k) + 80
+	}
+	for k := range f.outboundTotals {
+		size += len(k) + 80
+	}
+	for k := range f.targetTotals {
+		size += len(k) + 80
+	}
+	for k := range f.sourceNode {
+		size += len(k.source) + len(k.target) + 96
+	}
+	for k := range f.nodeOutbound {
+		size += len(k.source) + len(k.target) + 96
+	}
+	for k := range f.outboundTarget {
+		size += len(k.source) + len(k.target) + 96
+	}
+	return size
+}
+
 func (f *flowLinkAccumulator) result() []M {
 	if len(f.sourceNode) == 0 {
 		return []M{}
@@ -818,6 +982,142 @@ func (m *temporalMatrixAccumulator) nodeHourlyResult() []M {
 		})
 	}
 	return out
+}
+
+func (m *temporalMatrixAccumulator) observeHeatmapOnly(startedAt string, up, down int64) {
+	entry, ok := m.resolveHour(startedAt)
+	if !ok {
+		return
+	}
+	rowU, rowBig := sumNonNegativeBytes(up, down)
+	hk := heatmapCellKey{day: entry.day, hour: entry.hour}
+	hc := m.heatmap[hk]
+	if hc == nil {
+		hc = &flowEdgeAgg{}
+		m.heatmap[hk] = hc
+	}
+	hc.connections++
+	addRowBytesTo(&hc.bytes, rowU, rowBig)
+}
+
+func (m *temporalMatrixAccumulator) observeNodeHourlyOnly(nodeID, startedAt string, up, down int64) {
+	if nodeID == "" {
+		return
+	}
+	entry, ok := m.resolveHour(startedAt)
+	if !ok {
+		return
+	}
+	in24h := entry.hourStartUTC.After(m.cutoffHourUTC)
+	if !in24h && entry.hourStartUTC.Equal(m.cutoffHourUTC) {
+		sec := int(startedAt[14]-'0')*600 + int(startedAt[15]-'0')*60 + int(startedAt[17]-'0')*10 + int(startedAt[18]-'0')
+		in24h = sec >= m.cutoffSecHour
+	}
+	if !in24h {
+		return
+	}
+	rowU, rowBig := sumNonNegativeBytes(up, down)
+	nk := nodeHourKey{nodeID: nodeID, hourISO: entry.hourISO}
+	nc := m.nodeHours[nk]
+	if nc == nil {
+		nc = &flowEdgeAgg{}
+		m.nodeHours[nk] = nc
+	}
+	nc.connections++
+	addRowBytesTo(&nc.bytes, rowU, rowBig)
+	addFlowNodeTotal(m.nodeSum, nodeID, rowU, rowBig)
+}
+
+func (m *temporalMatrixAccumulator) mergeFrom(src *temporalMatrixAccumulator) {
+	if src == nil {
+		return
+	}
+	for k, agg := range src.heatmap {
+		cur := m.heatmap[k]
+		if cur == nil {
+			cur = &flowEdgeAgg{}
+			m.heatmap[k] = cur
+		}
+		cur.connections += agg.connections
+		cur.bytes.addCounter(agg.bytes)
+	}
+	for k, agg := range src.nodeHours {
+		cur := m.nodeHours[k]
+		if cur == nil {
+			cur = &flowEdgeAgg{}
+			m.nodeHours[k] = cur
+		}
+		cur.connections += agg.connections
+		cur.bytes.addCounter(agg.bytes)
+	}
+	mergeFlowTotals(m.nodeSum, src.nodeSum)
+}
+
+func (m *temporalMatrixAccumulator) heatmapApproxBytes() int {
+	return 256 + len(m.heatmap)*96
+}
+
+type connectionAuditBundle struct {
+	audit  *auditInsightAccumulator
+	flows  *flowLinkAccumulator
+	matrix *temporalMatrixAccumulator
+}
+
+func newConnectionAuditBundle(end time.Time) *connectionAuditBundle {
+	return &connectionAuditBundle{
+		audit:  newAuditInsightAccumulator(),
+		flows:  newFlowLinkAccumulator(),
+		matrix: newTemporalMatrixAccumulator(end),
+	}
+}
+
+func (b *connectionAuditBundle) mergeFrom(src *connectionAuditBundle) {
+	if src == nil {
+		return
+	}
+	b.audit.mergeCoreFrom(src.audit)
+	b.flows.mergeFrom(src.flows)
+	b.matrix.mergeFrom(src.matrix)
+}
+
+func (b *connectionAuditBundle) approxBytes() int {
+	if b == nil {
+		return 0
+	}
+	return 512 + b.flows.approxBytes() + b.matrix.heatmapApproxBytes()
+}
+
+func (b *connectionAuditBundle) sealedCopyWithoutNodeHours() *connectionAuditBundle {
+	if b == nil {
+		return nil
+	}
+	cp := newConnectionAuditBundle(time.Time{})
+	cp.audit.mergeCoreFrom(b.audit)
+	cp.flows.mergeFrom(b.flows)
+	for k, agg := range b.matrix.heatmap {
+		c := &flowEdgeAgg{connections: agg.connections}
+		c.bytes.addCounter(agg.bytes)
+		cp.matrix.heatmap[k] = c
+	}
+	return cp
+}
+
+func scanNodeHourlyWindow(d *DB, f connectionQuery, start, end time.Time, target *temporalMatrixAccumulator) {
+	if !start.Before(end) || target == nil {
+		return
+	}
+	rows, err := d.conn.QueryContext(context.Background(),
+		"SELECT node_id,started_at,upload,download"+connectionRange+f.conditions,
+		f.bounds(start, end)...)
+	check(err)
+	defer rows.Close()
+	var nodeID, startedAt string
+	var up, down int64
+	for rows.Next() {
+		check(rows.Scan(&nodeID, &startedAt, &up, &down))
+		target.observeNodeHourlyOnly(nodeID, startedAt, up, down)
+	}
+	check(rows.Err())
 }
 
 func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery, relayNodes map[string]relayNodeMeta) (M, []M, []M, []M) {

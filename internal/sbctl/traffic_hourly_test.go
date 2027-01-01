@@ -117,7 +117,7 @@ func TestTrafficHourlyRetentionFollowsTheData(t *testing.T) {
 		atomicWrite(path, []byte(`{"hours":{}}`), 0644)
 	}
 	transaction(tr.Path, true, func(d *DB) {
-		d.Exec("INSERT INTO history_hours VALUES ('node_hk','2026-01-01T00','{}',0),('node_hk','2026-02-20T00','{}',0),('node_sg','2026-01-01T00','{}',0)")
+		d.Exec("INSERT INTO history_hours(node_id,hour,document,dirty) VALUES ('node_hk','2026-01-01T00','{}',0),('node_hk','2026-02-20T00','{}',0),('node_sg','2026-01-01T00','{}',0)")
 	})
 	// The next sample opens a new hour and a new day in UTC+8.
 	next := time.Date(2026, 3, 10, 16, 0, 30, 0, time.UTC)

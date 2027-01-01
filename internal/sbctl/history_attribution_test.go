@@ -81,9 +81,9 @@ func TestLegacyBillingBoundaryEvidence(t *testing.T) {
 	}
 	// The first new update of an older day must persist this separation even after its hours expire.
 	transaction(tr.Path, true, func(d *DB) {
-		d.Exec("INSERT INTO history_days VALUES(?,?,?,1)", "node_hk", day, string(canonical(doc)))
+		d.Exec("INSERT INTO history_days(node_id,day,document,dirty) VALUES(?,?,?,1)", "node_hk", day, string(canonical(doc)))
 		for hour, h := range hours {
-			d.Exec("INSERT INTO history_hours VALUES(?,?,?,1)", "node_hk", day+"T"+hour, string(canonical(h)))
+			d.Exec("INSERT INTO history_hours(node_id,hour,document,dirty) VALUES(?,?,?,1)", "node_hk", day+"T"+hour, string(canonical(h)))
 		}
 		delta := newHistorySeries()
 		mapping(delta["inbounds"])["vmess"] = M{"upload_bytes": fmt.Sprint(mib), "download_bytes": "0"}

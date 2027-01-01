@@ -156,9 +156,15 @@ func openRawDB(path, mode string, maxConns int) *sql.DB {
 }
 
 func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
+	h, conn, release, err := pooledDBContext(context.Background(), path, write)
+	check(err)
+	return h, conn, release
+}
+
+func pooledDBContext(ctx context.Context, path string, write bool) (*pooledHandle, *sql.Conn, func(), error) {
 	info, err := os.Stat(path)
 	if err != nil {
-		check(err)
+		return nil, nil, nil, err
 	}
 	ino := inode(info)
 	nowTime := time.Now()
@@ -253,12 +259,12 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
 		})
 	}
 
-	conn, e := db.Conn(context.Background())
+	conn, e := db.Conn(ctx)
 	if e != nil {
 		release()
-		check(e)
+		return nil, nil, nil, e
 	}
-	return h, conn, release
+	return h, conn, release, nil
 }
 
 func invalidatePooledDB(path string) {
@@ -289,6 +295,22 @@ func connectMode(path, mode string) (*sql.DB, *sql.Conn) {
 }
 
 const walTruncateThresholdBytes = 16 << 20
+const dbOptimizeInterval = 6 * time.Hour
+
+var dbOptimizeState = struct {
+	sync.Mutex
+	last map[string]time.Time
+}{last: map[string]time.Time{}}
+
+func shouldRunPeriodicOptimize(path string, nowTime time.Time) bool {
+	dbOptimizeState.Lock()
+	defer dbOptimizeState.Unlock()
+	if prev, ok := dbOptimizeState.last[path]; ok && nowTime.Sub(prev) < dbOptimizeInterval {
+		return false
+	}
+	dbOptimizeState.last[path] = nowTime
+	return true
+}
 
 func incrementalVacuum(path string, pages int) {
 	if pages <= 0 || strings.TrimSpace(path) == "" || !exists(path) {
@@ -305,7 +327,8 @@ func incrementalVacuum(path string, pages int) {
 		if st, err := os.Stat(path + "-wal"); err == nil && st.Size() >= walTruncateThresholdBytes {
 			needCheckpoint = true
 		}
-		if !needVacuum && !needCheckpoint {
+		needOptimize := shouldRunPeriodicOptimize(path, time.Now())
+		if !needVacuum && !needCheckpoint && !needOptimize {
 			return
 		}
 		_, conn, release := pooledDB(path, true)
@@ -316,10 +339,73 @@ func incrementalVacuum(path string, pages int) {
 		if needVacuum {
 			_, _ = conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages))
 		}
+		if needOptimize {
+			_, _ = conn.ExecContext(context.Background(), "PRAGMA optimize")
+		}
 		if needCheckpoint {
-			_, _ = conn.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)")
+			var busy, logFrames, checkpointed int64
+			if err := conn.QueryRowContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed); err == nil && logFrames >= 0 {
+				globalMetrics.observeWALCheckpoint(path, busy, logFrames, checkpointed)
+			}
 		}
 	})
+}
+
+type dbTxTiming struct {
+	Total    time.Duration
+	ConnWait time.Duration
+	LockWait time.Duration
+	Exec     time.Duration
+	Commit   time.Duration
+}
+
+type dbWALStatus struct {
+	WALBytes          int64
+	CheckpointBusy    int64
+	CheckpointLog     int64
+	CheckpointFlushed int64
+	CheckpointValid   bool
+}
+
+func walFileSizeBytes(path string) int64 {
+	if strings.TrimSpace(path) == "" {
+		return 0
+	}
+	if st, err := os.Stat(path + "-wal"); err == nil && st.Mode().IsRegular() {
+		return st.Size()
+	}
+	return 0
+}
+
+// probeWALCheckpointPassive samples the WAL byte size and issues a non-blocking
+// PRAGMA wal_checkpoint(PASSIVE) with a tight 50ms pool acquisition timeout so
+// scraping /metrics never queues behind active writers.
+func probeWALCheckpointPassive(path string) dbWALStatus {
+	out := dbWALStatus{WALBytes: walFileSizeBytes(path)}
+	st, err := os.Stat(path)
+	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+		return out
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, conn, release, err := pooledDBContext(ctx, path, true)
+	if err != nil {
+		return out
+	}
+	defer func() {
+		_ = conn.Close()
+		release()
+	}()
+	var busy, logFrames, checkpointed int64
+	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logFrames, &checkpointed); err == nil && logFrames >= 0 {
+		out.CheckpointBusy = busy
+		out.CheckpointLog = logFrames
+		out.CheckpointFlushed = checkpointed
+		out.CheckpointValid = true
+		out.WALBytes = walFileSizeBytes(path)
+		globalMetrics.observeWALCheckpoint(path, busy, logFrames, checkpointed)
+	}
+	return out
 }
 
 func compactDB(path, kind string) M {
@@ -342,6 +428,7 @@ func compactDB(path, kind string) M {
 	freeBefore := integer(d.Value("PRAGMA freelist_count"))
 	d.Exec("PRAGMA auto_vacuum=INCREMENTAL")
 	d.Exec("VACUUM")
+	_, _ = conn.ExecContext(context.Background(), "PRAGMA optimize=0x10002")
 	_, _ = conn.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)")
 	autoAfter := integer(d.Value("PRAGMA auto_vacuum"))
 	freeAfter := integer(d.Value("PRAGMA freelist_count"))
@@ -366,10 +453,17 @@ func compactDB(path, kind string) M {
 func transaction(path string, write bool, fn func(*DB)) {
 	txStart := time.Now()
 	committed := false
+	var timing dbTxTiming
+	var execStart time.Time
 	defer func() {
-		globalMetrics.observeDB(path, write, committed, time.Since(txStart))
+		if !execStart.IsZero() && timing.Exec == 0 {
+			timing.Exec = time.Since(execStart)
+		}
+		timing.Total = time.Since(txStart)
+		globalMetrics.observeDBPhases(path, write, committed, timing)
 	}()
 	h, conn, release := pooledDB(path, write)
+	timing.ConnWait = time.Since(txStart)
 	defer func() {
 		_ = conn.Close()
 		release()
@@ -384,18 +478,24 @@ func transaction(path string, write bool, fn func(*DB)) {
 		h.verified.Store(true)
 	}
 
+	beginStart := time.Now()
 	if write {
 		d.Exec("BEGIN IMMEDIATE")
 	} else {
 		d.Exec("BEGIN")
 	}
+	timing.LockWait = time.Since(beginStart)
 	defer func() {
 		if !committed {
 			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
 		}
 	}()
+	execStart = time.Now()
 	fn(d)
+	timing.Exec = time.Since(execStart)
+	commitStart := time.Now()
 	d.Exec("COMMIT")
+	timing.Commit = time.Since(commitStart)
 	committed = true
 }
 
@@ -660,6 +760,27 @@ var schemaMigrations = map[string][]schemaMigration{
 END`)
 			},
 		},
+		{
+			metaKey: "migration:drop-redundant-and-sort-connection-indexes-v35",
+			apply: func(d *DB) {
+				d.Exec("DROP INDEX IF EXISTS traffic_connections_started")
+				d.Exec("DROP INDEX IF EXISTS traffic_connections_node_started")
+				d.Exec("DROP INDEX IF EXISTS traffic_connections_upload_sort")
+				d.Exec("DROP INDEX IF EXISTS traffic_connections_download_sort")
+				d.Exec("DROP INDEX IF EXISTS traffic_connections_bytes_sort")
+			},
+		},
+		{
+			metaKey: "migration:history-version-column-v35",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('history_days') WHERE name='version'") == nil {
+					d.Exec("ALTER TABLE history_days ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('history_hours') WHERE name='version'") == nil {
+					d.Exec("ALTER TABLE history_hours ADD COLUMN version INTEGER NOT NULL DEFAULT 1")
+				}
+			},
+		},
 	},
 }
 
@@ -809,6 +930,7 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 		d.Exec("UPDATE meta SET value=? WHERE key='schema_version'", schemaVersion)
 	}
 	d.Exec("COMMIT")
+	_, _ = conn.ExecContext(context.Background(), "PRAGMA optimize=0x10002")
 	_, _ = conn.ExecContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)")
 	mode := os.FileMode(0600)
 	if kind == "traffic" {

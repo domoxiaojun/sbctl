@@ -255,7 +255,7 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 	}
 	if uid := strings.TrimSpace(q.Get("user_id")); uid != "" {
 		validIdentity(uid)
-		f.conditions += " AND user_id=?"
+		f.conditions += " AND user_id<>'' AND user_id=?"
 		f.args = append(f.args, uid)
 	}
 	exact := connectionChoice(q, "match", "contains", "contains", "exact") == "exact"
@@ -490,10 +490,23 @@ var historicalConnectionGroups = struct {
 	bytes   int
 }{entries: map[string]connectionCacheEntry{}}
 
+type connectionAuditCacheEntry struct {
+	start  time.Time
+	dbPath string
+	bytes  int
+	bundle *connectionAuditBundle
+}
+
+var historicalConnectionAudits = struct {
+	sync.Mutex
+	entries map[string]connectionAuditCacheEntry
+	order   []string
+	bytes   int
+}{entries: map[string]connectionAuditCacheEntry{}}
+
 func purgeCachedConnectionGroups(path string, cutoff time.Time) {
 	cache := &historicalConnectionGroups
 	cache.Lock()
-	defer cache.Unlock()
 	cache.order = slices.DeleteFunc(cache.order, func(key string) bool {
 		entry := cache.entries[key]
 		if entry.dbPath != path || !entry.start.Before(cutoff) {
@@ -503,6 +516,56 @@ func purgeCachedConnectionGroups(path string, cutoff time.Time) {
 		delete(cache.entries, key)
 		return true
 	})
+	cache.Unlock()
+
+	ac := &historicalConnectionAudits
+	ac.Lock()
+	ac.order = slices.DeleteFunc(ac.order, func(key string) bool {
+		entry := ac.entries[key]
+		if entry.dbPath != path || !entry.start.Before(cutoff) {
+			return false
+		}
+		ac.bytes -= entry.bytes
+		delete(ac.entries, key)
+		return true
+	})
+	ac.Unlock()
+}
+
+func lookupCachedConnectionAudit(key string) (*connectionAuditBundle, bool) {
+	ac := &historicalConnectionAudits
+	ac.Lock()
+	defer ac.Unlock()
+	entry, found := ac.entries[key]
+	if !found {
+		return nil, false
+	}
+	return entry.bundle, true
+}
+
+func storeCachedConnectionAudit(key, dbPath string, start time.Time, bundle *connectionAuditBundle) {
+	if bundle == nil {
+		return
+	}
+	size := bundle.approxBytes()
+	if size > 2<<20 {
+		return
+	}
+	ac := &historicalConnectionAudits
+	ac.Lock()
+	defer ac.Unlock()
+	if _, ok := ac.entries[key]; ok {
+		return
+	}
+	for len(ac.order) >= 64 || ac.bytes+size > 16<<20 {
+		old := ac.order[0]
+		ac.order = ac.order[1:]
+		ac.bytes -= ac.entries[old].bytes
+		delete(ac.entries, old)
+	}
+	ac.entries[key] = connectionAuditCacheEntry{start: start, dbPath: dbPath, bytes: size, bundle: bundle}
+	ac.order = append(ac.order, key)
+	ac.bytes += size
 }
 
 func lookupCachedConnectionGroups(key string) ([]connectionGroup, bool) {
@@ -619,13 +682,22 @@ func validMinSecSuffix(raw string) bool {
 	return true
 }
 
-// Single-pass streaming aggregator: scans matching connections once and accumulates
-// totals, trend buckets, and all requested dimensions simultaneously using fast uint64
-// accumulators with automatic big.Int overflow promotion.
 func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time.Time) map[string][]connectionGroup {
+	out, _ := f.scanRangeMultiDimWithAudit(d, dims, start, end, false, f.end)
+	return out
+}
+
+// Single-pass streaming aggregator: scans matching connections once and accumulates
+// totals, trend buckets, all requested dimensions, and (optionally) audit insights,
+// flow links and temporal matrices simultaneously using fast uint64 accumulators.
+func (f connectionQuery) scanRangeMultiDimWithAudit(d *DB, dims []string, start, end time.Time, withAudit bool, auditEnd time.Time) (map[string][]connectionGroup, *connectionAuditBundle) {
 	out := make(map[string][]connectionGroup, len(dims))
-	if !start.Before(end) || len(dims) == 0 {
-		return out
+	var bundle *connectionAuditBundle
+	if withAudit {
+		bundle = newConnectionAuditBundle(auditEnd)
+	}
+	if !start.Before(end) || (len(dims) == 0 && !withAudit) {
+		return out, bundle
 	}
 	// Map each unique SQL column we need to scan.
 	colIdx := map[string]int{}
@@ -671,6 +743,20 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 			spec.colPos = addCol(connectionDimensions[dim])
 		}
 		specs[i] = spec
+	}
+	var aNode, aInbType, aNet, aSrcIP, aDom, aDstIP, aDstPort, aOutType, aOut, aStarted, aClosed int
+	if withAudit {
+		aNode = addCol("node_id")
+		aInbType = addCol("inbound_type")
+		aNet = addCol("network")
+		aSrcIP = addCol("source_ip")
+		aDom = addCol("domain")
+		aDstIP = addCol("destination_ip")
+		aDstPort = addCol("destination_port")
+		aOutType = addCol("outbound_type")
+		aOut = addCol("outbound")
+		aStarted = addCol("started_at")
+		aClosed = addCol("closed_at")
 	}
 	rows, err := d.conn.QueryContext(context.Background(), "SELECT "+strings.Join(cols, ",")+connectionRange+f.conditions, f.bounds(start, end)...)
 	check(err)
@@ -732,6 +818,11 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 
 	for rows.Next() {
 		check(rows.Scan(ptrs...))
+		if withAudit {
+			bundle.audit.observeCore(strVals[aInbType], strVals[aNet], strVals[aDstIP], intVals[aDstPort], strVals[aOutType], strVals[aOut], upVal, downVal, strVals[aStarted], strVals[aClosed])
+			bundle.flows.observe(strVals[aSrcIP], strVals[aNode], strVals[aOut], strVals[aOutType], strVals[aDom], strVals[aDstIP], upVal, downVal)
+			bundle.matrix.observe(strVals[aNode], strVals[aStarted], upVal, downVal)
+		}
 		for i := range specs {
 			sp := &specs[i]
 			switch sp.kind {
@@ -785,7 +876,7 @@ func (f connectionQuery) scanRangeMultiDim(d *DB, dims []string, start, end time
 		slices.SortFunc(slice, func(a, b connectionGroup) int { return strings.Compare(a.name, b.name) })
 		out[sp.dim] = slice
 	}
-	return out
+	return out, bundle
 }
 
 func mergeGroupSlices(parts ...[]connectionGroup) []connectionGroup {
@@ -812,8 +903,13 @@ func mergeGroupSlices(parts ...[]connectionGroup) []connectionGroup {
 }
 
 func (f connectionQuery) reportAllGroups(d *DB, dims []string, cut time.Time, baseKey string) map[string][]connectionGroup {
+	grouped, _ := f.reportAllGroupsWithAudit(d, dims, cut, baseKey, false)
+	return grouped
+}
+
+func (f connectionQuery) reportAllGroupsWithAudit(d *DB, dims []string, cut time.Time, baseKey string, wantAudit bool) (map[string][]connectionGroup, *connectionAuditBundle) {
 	if baseKey == "" {
-		return f.scanRangeMultiDim(d, dims, f.start, f.end)
+		return f.scanRangeMultiDimWithAudit(d, dims, f.start, f.end, wantAudit, f.end)
 	}
 	sealed := make(map[string][]connectionGroup, len(dims))
 	var missed []string
@@ -824,26 +920,61 @@ func (f connectionQuery) reportAllGroups(d *DB, dims []string, cut time.Time, ba
 			missed = append(missed, dim)
 		}
 	}
-	if len(missed) > 0 {
-		scanned := f.scanRangeMultiDim(d, missed, f.sealedStart, cut)
+	var sealedAudit *connectionAuditBundle
+	auditCacheHit := false
+	if wantAudit {
+		if cachedAudit, ok := lookupCachedConnectionAudit(baseKey + "/__audit__"); ok {
+			sealedAudit = cachedAudit
+			auditCacheHit = true
+		}
+	}
+	needAuditScan := wantAudit && !auditCacheHit
+	var scannedAudit *connectionAuditBundle
+	if len(missed) > 0 || needAuditScan {
+		var scanned map[string][]connectionGroup
+		scanned, scannedAudit = f.scanRangeMultiDimWithAudit(d, missed, f.sealedStart, cut, needAuditScan, f.end)
 		for _, dim := range missed {
 			groups := scanned[dim]
 			sealed[dim] = groups
 			storeCachedConnectionGroups(baseKey+"/"+dim, f.dbPath, f.sealedStart, groups)
 		}
+		if needAuditScan && scannedAudit != nil {
+			storeCachedConnectionAudit(baseKey+"/__audit__", f.dbPath, f.sealedStart, scannedAudit.sealedCopyWithoutNodeHours())
+		}
 	}
 	var lead, tail map[string][]connectionGroup
+	var leadAudit, tailAudit *connectionAuditBundle
 	if f.start.Before(f.sealedStart) {
-		lead = f.scanRangeMultiDim(d, dims, f.start, f.sealedStart)
+		lead, leadAudit = f.scanRangeMultiDimWithAudit(d, dims, f.start, f.sealedStart, wantAudit, f.end)
 	}
 	if cut.Before(f.end) {
-		tail = f.scanRangeMultiDim(d, dims, cut, f.end)
+		tail, tailAudit = f.scanRangeMultiDimWithAudit(d, dims, cut, f.end, wantAudit, f.end)
 	}
 	out := make(map[string][]connectionGroup, len(dims))
 	for _, dim := range dims {
 		out[dim] = mergeGroupSlices(lead[dim], sealed[dim], tail[dim])
 	}
-	return out
+	if !wantAudit {
+		return out, nil
+	}
+	mergedAudit := newConnectionAuditBundle(f.end)
+	mergedAudit.mergeFrom(leadAudit)
+	if auditCacheHit {
+		mergedAudit.mergeFrom(sealedAudit)
+		// Fill the exact 24h node_hourly slice that overlaps the sealed prefix (at most 24h).
+		cutoff24h := f.end.UTC().Add(-24 * time.Hour).Truncate(time.Second)
+		winStart := cutoff24h
+		if winStart.Before(f.sealedStart) {
+			winStart = f.sealedStart
+		}
+		if winStart.Before(cut) {
+			scanNodeHourlyWindow(d, f, winStart, cut, mergedAudit.matrix)
+		}
+	} else {
+		mergedAudit.mergeFrom(scannedAudit)
+	}
+	mergedAudit.mergeFrom(tailAudit)
+	return out, mergedAudit
 }
 
 func mergeConnectionGroups(earlier, later iter.Seq[connectionGroup]) iter.Seq[connectionGroup] {
@@ -920,6 +1051,21 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	if !exists(v.Settings.TrafficDB) {
 		return result
 	}
+	// Keep the SQLite read transaction strictly bounded to SQL queries so
+	// post-processing (Top-N sorting, GeoIP folding, relay annotation) does not
+	// hold WAL read marks and starve checkpoints.
+	var (
+		countryHandled   bool
+		effectiveDims    []string
+		wantSrcCountries bool
+		wantDstCountries bool
+		wantSrcASNs      bool
+		wantDstASNs      bool
+		hasUnattributed  bool
+		grouped          map[string][]connectionGroup
+		auditBundle      *connectionAuditBundle
+		pageRows         []M
+	)
 	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
 		gapSQL := "SELECT node_id FROM connection_cursors WHERE history_gap<>0"
 		gapArgs := []any{}
@@ -940,7 +1086,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 
 		if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
 			v.trafficConnectionsCountryFiltered(d, f, geo, relayNodes, result, summary)
-			annotateRelayMeta(result, relayNodes)
+			countryHandled = true
 			return
 		}
 
@@ -955,7 +1101,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		}
 		allDims := make([]string, 0, len(f.dimensions)+10)
 		allDims = append(allDims, f.trend)
-		effectiveDims := append([]string(nil), f.dimensions...)
+		effectiveDims = append([]string(nil), f.dimensions...)
 		if len(effectiveDims) > 0 {
 			for _, extraDim := range alwaysExtraConnectionDims {
 				if !slices.Contains(effectiveDims, extraDim) {
@@ -964,10 +1110,6 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 				}
 			}
 		}
-		wantSrcCountries := false
-		wantDstCountries := false
-		wantSrcASNs := false
-		wantDstASNs := false
 		for _, dim := range effectiveDims {
 			switch dim {
 			case "source_countries":
@@ -996,107 +1138,107 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 				}
 			}
 		}
-		hasUnattributed := slices.Contains(effectiveDims, "source_ips")
+		hasUnattributed = slices.Contains(effectiveDims, "source_ips")
 		if hasUnattributed {
 			allDims = append(allDims, "source_ips_unattributed")
 		}
-		grouped := f.reportAllGroups(d, allDims, cut, baseKey)
+		wantAudit := len(f.dimensions) > 0
+		grouped, auditBundle = f.reportAllGroupsWithAudit(d, allDims, cut, baseKey, wantAudit)
 
-		var total int64
-		up, down := new(big.Int), new(big.Int)
-		trend := []M{}
-		for _, g := range grouped[f.trend] {
-			total += g.count
-			up.Add(up, g.up)
-			down.Add(down, g.down)
-			if f.trend != "" {
-				p := g.item()
-				delete(p, "name")
-				p["timestamp"] = g.name
-				trend = append(trend, p)
-			}
-		}
-		result["total"] = total
-		result["upload_bytes"] = up.String()
-		result["download_bytes"] = down.String()
-		if f.trend != "" {
-			result["trend"] = trend
-		}
-		primaryDims := make(map[string]bool, len(f.dimensions))
-		for _, dim := range f.dimensions {
-			primaryDims[dim] = true
-		}
-		dimLimit := func(dim string) int {
-			if primaryDims[dim] {
-				return f.rankLimit
-			}
-			return defaultConnectionRankLimit
-		}
-		summaryTotals := M{}
-		for _, dim := range effectiveDims {
-			if dim == "source_countries" || dim == "destination_countries" || dim == "source_asns" || dim == "destination_asns" {
-				continue
-			}
-			groups := grouped[dim]
-			summaryTotals[dim] = len(groups)
-			top := topConnectionGroups(groups, f.rank, dimLimit(dim))
-			items := make([]M, 0, len(top))
-			for _, g := range top {
-				items = append(items, g.item())
-			}
-			summary[dim] = items
-		}
-		if wantSrcCountries {
-			items, totalCount := foldIPGroupsByCountry(geo, grouped["source_ips"], f.rank, dimLimit("source_countries"))
-			summary["source_countries"] = items
-			summaryTotals["source_countries"] = totalCount
-		}
-		if wantDstCountries {
-			items, totalCount := foldIPGroupsByCountry(geo, grouped["destination_ips"], f.rank, dimLimit("destination_countries"))
-			summary["destination_countries"] = items
-			summaryTotals["destination_countries"] = totalCount
-		}
-		if wantSrcASNs {
-			items, totalCount := foldIPGroupsByASN(geo, grouped["source_ips"], f.rank, dimLimit("source_asns"))
-			summary["source_asns"] = items
-			summaryTotals["source_asns"] = totalCount
-		}
-		if wantDstASNs {
-			items, totalCount := foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank, dimLimit("destination_asns"))
-			summary["destination_asns"] = items
-			summaryTotals["destination_asns"] = totalCount
-		}
-		result["summary_totals"] = summaryTotals
-		if len(f.dimensions) > 0 {
-			result["source_ip_regions"] = foldSourceIPsByRegion(geo, grouped["source_ips"])
-		}
-		if hasUnattributed {
-			for _, g := range grouped["source_ips_unattributed"] {
-				item := g.item()
-				delete(item, "name")
-				result["source_ip_unattributed"] = item
-			}
-		}
-		if len(f.dimensions) > 0 {
-			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f, relayNodes)
-			result["audit_insights"] = insights
-			result["flow_links"] = flowLinks
-			result["activity_heatmap"] = heatmap
-			result["node_hourly"] = nodeHourly
-		}
 		args := append(f.bounds(f.start, f.end), f.size, (f.page-1)*f.size)
-		pageRange := connectionRange
-		if f.sortMetric != "started_at" && f.conditions == "" && f.end.Sub(f.start) >= 30*24*time.Hour && (f.page-1)*f.size < 4096 {
-			// A month's unfiltered leaderboard can stream its first pages from the byte index without sorting all matching connections.
-			pageRange = " FROM connections INDEXED BY traffic_connections_" + f.sortMetric + "_sort WHERE started_at>=? AND started_at<?"
-		}
-		rows := d.Rows("SELECT *"+pageRange+f.conditions+" ORDER BY "+f.orderBy+" LIMIT ? OFFSET ?", args...)
-		items := make([]M, 0, len(rows))
-		for _, r := range rows {
-			items = append(items, connectionRowToItem(r))
-		}
-		result["items"] = items
-		annotateRelayMeta(result, relayNodes)
+		pageRows = d.Rows("SELECT *"+connectionRange+f.conditions+" ORDER BY "+f.orderBy+" LIMIT ? OFFSET ?", args...)
 	})
+	if countryHandled {
+		annotateRelayMeta(result, relayNodes)
+		return result
+	}
+
+	var total int64
+	up, down := new(big.Int), new(big.Int)
+	trend := []M{}
+	for _, g := range grouped[f.trend] {
+		total += g.count
+		up.Add(up, g.up)
+		down.Add(down, g.down)
+		if f.trend != "" {
+			p := g.item()
+			delete(p, "name")
+			p["timestamp"] = g.name
+			trend = append(trend, p)
+		}
+	}
+	result["total"] = total
+	result["upload_bytes"] = up.String()
+	result["download_bytes"] = down.String()
+	if f.trend != "" {
+		result["trend"] = trend
+	}
+	primaryDims := make(map[string]bool, len(f.dimensions))
+	for _, dim := range f.dimensions {
+		primaryDims[dim] = true
+	}
+	dimLimit := func(dim string) int {
+		if primaryDims[dim] {
+			return f.rankLimit
+		}
+		return defaultConnectionRankLimit
+	}
+	summaryTotals := M{}
+	for _, dim := range effectiveDims {
+		if dim == "source_countries" || dim == "destination_countries" || dim == "source_asns" || dim == "destination_asns" {
+			continue
+		}
+		groups := grouped[dim]
+		summaryTotals[dim] = len(groups)
+		top := topConnectionGroups(groups, f.rank, dimLimit(dim))
+		items := make([]M, 0, len(top))
+		for _, g := range top {
+			items = append(items, g.item())
+		}
+		summary[dim] = items
+	}
+	if wantSrcCountries {
+		items, totalCount := foldIPGroupsByCountry(geo, grouped["source_ips"], f.rank, dimLimit("source_countries"))
+		summary["source_countries"] = items
+		summaryTotals["source_countries"] = totalCount
+	}
+	if wantDstCountries {
+		items, totalCount := foldIPGroupsByCountry(geo, grouped["destination_ips"], f.rank, dimLimit("destination_countries"))
+		summary["destination_countries"] = items
+		summaryTotals["destination_countries"] = totalCount
+	}
+	if wantSrcASNs {
+		items, totalCount := foldIPGroupsByASN(geo, grouped["source_ips"], f.rank, dimLimit("source_asns"))
+		summary["source_asns"] = items
+		summaryTotals["source_asns"] = totalCount
+	}
+	if wantDstASNs {
+		items, totalCount := foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank, dimLimit("destination_asns"))
+		summary["destination_asns"] = items
+		summaryTotals["destination_asns"] = totalCount
+	}
+	result["summary_totals"] = summaryTotals
+	if len(f.dimensions) > 0 {
+		result["source_ip_regions"] = foldSourceIPsByRegion(geo, grouped["source_ips"])
+	}
+	if hasUnattributed {
+		for _, g := range grouped["source_ips_unattributed"] {
+			item := g.item()
+			delete(item, "name")
+			result["source_ip_unattributed"] = item
+		}
+	}
+	if auditBundle != nil {
+		result["audit_insights"] = auditBundle.audit.resultWithDims(grouped, relayNodes)
+		result["flow_links"] = auditBundle.flows.result()
+		result["activity_heatmap"] = auditBundle.matrix.heatmapResult()
+		result["node_hourly"] = auditBundle.matrix.nodeHourlyResult()
+	}
+	items := make([]M, 0, len(pageRows))
+	for _, r := range pageRows {
+		items = append(items, connectionRowToItem(r))
+	}
+	result["items"] = items
+	annotateRelayMeta(result, relayNodes)
 	return result
 }

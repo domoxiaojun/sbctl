@@ -586,8 +586,8 @@ func restoreControllerFromManifest(src, dest, keyPath string, v *Vault, manifest
 		audit(d, "maintenance", "restore", "controller", "从隔离备份恢复，恢复点 "+manifest.CreatedAt)
 	})
 	transaction(s.TrafficDB, true, func(d *DB) {
-		d.Exec("UPDATE history_days SET dirty=1")
-		d.Exec("UPDATE history_hours SET dirty=1")
+		d.Exec("UPDATE history_days SET dirty=1,version=version+1")
+		d.Exec("UPDATE history_hours SET dirty=1,version=version+1")
 	})
 	traffic.WriteExport()
 	NewWorker(c, nil).ExportInventory()
