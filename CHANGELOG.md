@@ -6,10 +6,25 @@
 
 ## [Unreleased]
 
+## [0.35.0] - 2027-01-02
+
 ### Added
 - **全局总览新增全集群每日总流量统计**：
   - 新增轻量只读接口 `GET /api/v1/overview/daily-traffic`（支持 `days=1..90`，默认 7 天，UTC+8 自然日口径，与流量总览保持字节级一致，并区分无明细与不完整状态）；
   - 总览左侧主面板新增「每日总流量」模块，展示当前选中日期（默认今日）的总使用量、下载量与上传量，支持 `7天 / 14天 / 30天` 窗口切换、每日堆叠柱状图悬停/点选查看、原地切换每日明细列表以及一键下钻至对应日期的流量统计页，同时优化左侧面板垂直排布以消除顶部留白。
+- **实时状态推送（SSE）、条件 GET（ETag/304）与轻量摘要列表接口**：
+  - 新增 `GET /api/v1/events/stream`（SSE 推送状态变更范围并做 150ms 突发合并）与全局 JSON 弱 ETag / `If-None-Match` 304 响应，大幅降低前台多标签页轮询流量与主控序列化开销；
+  - `/api/v1/nodes` 与 `/api/v1/users` 新增 `view=summary` 轻量模式（支持 `page_size<=500`，纯读 `control.db` 零 `traffic.db` 依赖），供授权选择器、路由编辑器与总览快速拉取；
+  - 新增节点信息快速编辑抽屉（`node-edit-drawer`）与协议端口防火墙放行提示组件（`firewall-hint`），同时为地球视图增加可持久化的「收起/展开地球」开关。
+- **双 SQLite 存储层精细可观测性指标**：
+  - `/metrics` 新增 `control.db` 与 `traffic.db` 读写事务分阶段耗时观测（`conn_wait` / `lock_wait` / `exec` / `commit` 与滑动窗口 P50/P95/P99）、`-wal` 体积及非阻塞 `PRAGMA wal_checkpoint(PASSIVE)` 探针指标。
+
+### Changed
+- **双 SQLite（`control.db` + `traffic.db`）实证深度性能调优（严守 `WAL + synchronous=FULL` 持久性契约）**：
+  - 裁撤 `connections` 表 5 个低效/冗余写入放大索引（`traffic_connections_started`、`traffic_connections_node_started`、`traffic_connections_upload_sort`、`traffic_connections_download_sort`、`traffic_connections_bytes_sort`），补充活跃在线用户及用户×节点查询部分索引（`traffic_connections_active_user`、`traffic_connections_user_node_time`、`managed_usage_spans_user`）并修复部分索引谓词激活问题，大幅降低写入放大与 `-wal` 体积；
+  - 将 `TrafficConnectionsWithGeo` 的多维聚合、审计洞察、桑基图、热力图与节点分时矩阵融合为单趟流式扫描并引入封存日审计缓存（`historicalConnectionAudits`），把 Top-N 排序、带批内去重缓存的 GeoIP 聚合与中转标注全部移出 SQLite 读事务，消除长查询引发的 WAL Checkpoint 饥饿，同时新增 `include_insights` 开关支持前端按需延后拉取重型图表；
+  - 补齐建库/压缩期 `PRAGMA optimize=0x10002` 与 6 小时节流周期 `PRAGMA optimize`；为 `history_days` / `history_hours` 引入整数 `version` 乐观锁替代大 JSON 文本比对清理 `dirty`，并引入内存遥测快照缓存（`trafficTelemetryMem`）、账期流量缓存（`inboundCycleCache`）与 30s 合并落盘及批量目录 `fsync`；
+  - 收缩写锁临界区（将 `managed_usage` 清理、`live_minutes` 裁剪与连接上限分批裁剪中的只读计算移出写事务），并将默认连接明细留存收紧为 `14` 天 / `200,000` 行上限（完整保留管理员自定义留存天数）；同步将 worker 默认并发提升至 `12` 并新增执行计划与一致性的防回退守护测试。
 
 ### Fixed
 - **大幅精简节点协议与配置版本校验并消除无效 409 冲突**：
