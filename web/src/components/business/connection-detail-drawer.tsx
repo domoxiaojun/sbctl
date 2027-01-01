@@ -2,12 +2,13 @@ import { useEffect } from 'react'
 import { Button as AntButton, Drawer, Tag } from 'antd'
 import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight,
-  ChevronLeft, ChevronRight, Clock, Copy, Filter, Globe, MapPin, Network, Route, Server,
+  ChevronLeft, ChevronRight, Clock, Copy, Filter, Globe, Info, MapPin, Network, Route, Server, ShieldBan,
 } from 'lucide-react'
 import type { Schema } from '@/api/types'
 import { copyText, exactBytes, formatBytes, formatRate, formatTime } from '@/lib/format'
 import type { TrafficFilters } from '@/lib/traffic'
-import { formatDuration, sharePercent } from '@/lib/connection-analysis'
+import { formatDuration, sharePercent, TRAFFIC_DIRECTION_HINT } from '@/lib/connection-analysis'
+import { explainBlockedConnection } from '@/lib/block-reason'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { identifyService, serviceToneClass } from '@/lib/service-intel'
 import { toast } from '@/lib/toast'
@@ -81,6 +82,7 @@ function GeoDetailBlock({ label, geo, ip }: { label: string; geo?: Schema['IPGeo
 export function ConnectionDetailDrawer({
   row,
   nodeNames,
+  auditPolicy,
   index,
   total,
   onNavigate,
@@ -90,6 +92,7 @@ export function ConnectionDetailDrawer({
 }: {
   row: Schema['TrafficConnection'] | null
   nodeNames: Map<string, string>
+  auditPolicy?: Schema['TrafficAuditPolicy']
   index: number
   total: number
   onNavigate: (nextIndex: number) => void
@@ -125,7 +128,8 @@ export function ConnectionDetailDrawer({
   const appMatch = identifyService({ domain: row.domain, ip: dstIp, geo: row.destination_geo })
   const duration = formatDuration(row.started_at, row.closed_at)
   const durSec = durationSeconds(row.started_at, row.closed_at)
-  const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
+  const blockReason = explainBlockedConnection(row, auditPolicy)
+  const blocked = blockReason.blocked
   const isL4Forward = (row.inbound_type || '').toLowerCase() === 'direct'
 
   const upBig = BigInt(row.upload_bytes || '0')
@@ -197,11 +201,69 @@ export function ConnectionDetailDrawer({
       }
     >
       <div className="space-y-4">
+        {/* Card 0: 拦截原因诊断卡（仅对已拦截连接置顶高亮显示） */}
+        {blocked && (
+          <section
+            className="rounded-2xl border border-destructive/40 bg-destructive/[0.07] p-4 space-y-2.5"
+            aria-label="拦截原因诊断"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-semibold text-destructive">
+                <ShieldBan size={14} className="shrink-0" />
+                <span>拦截原因诊断</span>
+              </h3>
+              <Tag color="error" className="!m-0 text-[11px]">{blockReason.categoryLabel}</Tag>
+            </div>
+            <p className="text-sm font-semibold leading-snug text-foreground">
+              {blockReason.summary}
+            </p>
+            {blockReason.auditPolicyMatched && (
+              <div className="rounded-lg border border-destructive/25 bg-card/75 px-2.5 py-1.5 text-xs text-foreground">
+                <span className="font-medium text-destructive">匹配策略：</span>
+                <span>{blockReason.auditPolicyMatched}</span>
+              </div>
+            )}
+            {blockReason.tags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {blockReason.tags.map((tag, i) => (
+                  <span
+                    key={`${tag}-${i}`}
+                    className="inline-flex items-center rounded-md border border-destructive/25 bg-card/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
+                  >
+                    {tag}
+                  </span>
+                ))}
+              </div>
+            )}
+            {blockReason.rawRule ? (
+              <div className="space-y-1.5 pt-0.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <span>完整命中规则表达式</span>
+                  <div className="flex items-center gap-1.5">
+                    <FilterChipButton label="按此规则筛选" onClick={() => applyFilter({ conn_rule: blockReason.rawRule })} />
+                    <CopyMiniButton value={blockReason.rawRule} label="命中规则" />
+                  </div>
+                </div>
+                <pre className="m-0 max-h-36 overflow-y-auto whitespace-pre-wrap break-all rounded-xl border border-border/70 bg-card/90 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground">
+                  {blockReason.rawRule}
+                </pre>
+              </div>
+            ) : blockReason.hint ? (
+              <p className="text-xs leading-relaxed text-muted-foreground">
+                {blockReason.hint}
+              </p>
+            ) : null}
+          </section>
+        )}
+
         {/* Card 1: 双向流量统计 */}
         <section className="rounded-2xl border border-border/75 bg-muted/25 p-4 space-y-3" aria-label="连接流量统计">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div>
-              <div className="text-xs text-muted-foreground">合计传输流量</div>
+              <div className="inline-flex items-center gap-1 text-xs text-muted-foreground" title={TRAFFIC_DIRECTION_HINT}>
+                <span>合计传输流量</span>
+                <Info size={11} className="opacity-70" aria-hidden />
+              </div>
               <div className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground" title={exactBytes(totalBig.toString())}>
                 {formatBytes(totalBig.toString())}
               </div>
@@ -217,7 +279,7 @@ export function ConnectionDetailDrawer({
             <div style={{ width: `${upPct}%`, background: 'var(--chart-2)' }} />
           </div>
           <div className="grid grid-cols-2 gap-3 pt-0.5 text-xs tabular-nums">
-            <div className="rounded-xl border border-border/60 bg-card/65 px-3 py-2">
+            <div className="rounded-xl border border-border/60 bg-card/65 px-3 py-2" title={TRAFFIC_DIRECTION_HINT}>
               <div className="flex items-center gap-1 text-muted-foreground">
                 <ArrowDownLeft size={13} className="text-[var(--chart-1)]" />
                 下载 ({downPct}%)
@@ -226,7 +288,7 @@ export function ConnectionDetailDrawer({
                 {formatBytes(row.download_bytes)}
               </div>
             </div>
-            <div className="rounded-xl border border-border/60 bg-card/65 px-3 py-2">
+            <div className="rounded-xl border border-border/60 bg-card/65 px-3 py-2" title={TRAFFIC_DIRECTION_HINT}>
               <div className="flex items-center gap-1 text-muted-foreground">
                 <ArrowUpRight size={13} className="text-[var(--chart-2)]" />
                 上传 ({upPct}%)
@@ -236,6 +298,7 @@ export function ConnectionDetailDrawer({
               </div>
             </div>
           </div>
+          <div className="text-[11px] text-muted-foreground/85">{TRAFFIC_DIRECTION_HINT}</div>
         </section>
 
         {/* Card 2: 时间线与标识 */}
@@ -405,14 +468,19 @@ export function ConnectionDetailDrawer({
               </div>
               {row.outbound && <FilterChipButton label="筛选" onClick={() => applyFilter({ outbound: row.outbound })} />}
             </div>
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-2">
-              <div className="min-w-0">
-                <div className="text-[11px] text-muted-foreground">命中规则</div>
-                <div className="mt-0.5 truncate font-mono text-[11px] font-medium text-foreground" title={row.rule || undefined}>
-                  {row.rule || '未记录'}
-                </div>
+            <div className="sm:col-span-2 rounded-xl bg-muted/25 px-3 py-2 space-y-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[11px] text-muted-foreground">命中规则</span>
+                {row.rule && (
+                  <div className="flex items-center gap-1">
+                    <FilterChipButton label="筛选此规则" onClick={() => applyFilter({ conn_rule: row.rule })} />
+                    <CopyMiniButton value={row.rule} label="命中规则" />
+                  </div>
+                )}
               </div>
-              {row.rule && <FilterChipButton label="筛选" onClick={() => applyFilter({ conn_rule: row.rule })} />}
+              <div className="break-all font-mono text-[11px] font-medium leading-relaxed text-foreground">
+                {row.rule || (blocked ? blockReason.summary : '未记录（走默认路由）')}
+              </div>
             </div>
           </div>
 

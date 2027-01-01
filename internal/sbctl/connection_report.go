@@ -153,6 +153,14 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 		if filter.key == "network" && value != "tcp" && value != "udp" {
 			fail("INVALID_REQUEST", "传输网络无效", 422)
 		}
+		if filter.key == "outbound_type" && strings.EqualFold(value, "block") {
+			f.conditions += " AND (LOWER(COALESCE(outbound_type,'')) IN ('block','reject') OR LOWER(COALESCE(outbound,'')) IN ('block','reject'))"
+			continue
+		}
+		if filter.key == "outbound_type" && strings.EqualFold(value, "reject") {
+			f.conditions += " AND (LOWER(COALESCE(outbound_type,''))='reject' OR LOWER(COALESCE(outbound,''))='reject')"
+			continue
+		}
 		if exact || filter.exact {
 			f.conditions += " AND " + filter.col + "=?"
 		} else {

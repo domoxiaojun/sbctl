@@ -20,6 +20,8 @@ import type { UserRef } from './traffic-context'
 import type { Region } from '@/components/atlas/regions'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { identifyService, serviceToneClass, type ServiceMatch } from '@/lib/service-intel'
+import { explainBlockedConnection } from '@/lib/block-reason'
+import { TRAFFIC_DIRECTION_HINT } from '@/lib/connection-analysis'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 import { downloadTrafficCsv, liveRankingCsv, liveSourceIpRankingCsv, type TrafficFilters } from '@/lib/traffic'
@@ -136,7 +138,7 @@ function LiveThroughputPanel({
       {rateNodes > 0 ? (
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-2.5">
-            <div className="kpi-tile px-3.5 py-2.5" data-accent="primary">
+            <div className="kpi-tile px-3.5 py-2.5" data-accent="primary" title={TRAFFIC_DIRECTION_HINT}>
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <ArrowDownLeft size={13} className="text-[var(--chart-1)]" aria-hidden />
@@ -158,7 +160,7 @@ function LiveThroughputPanel({
               )}
             </div>
 
-            <div className="kpi-tile px-3.5 py-2.5" data-accent="cyan">
+            <div className="kpi-tile px-3.5 py-2.5" data-accent="cyan" title={TRAFFIC_DIRECTION_HINT}>
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <ArrowUpRight size={13} className="text-[var(--chart-2)]" aria-hidden />
@@ -1285,6 +1287,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                   const svc = portServiceInfo(item.destination_port)
                   const appMatch = identifyService({ domain: item.domain, ip: dstIp, geo: item.destination_geo })
                   const isL4Forward = (item.inbound_type || '').toLowerCase() === 'direct'
+                  const blockReason = explainBlockedConnection(item)
                   const nodeLabel = nodeNames.get(item.node_id) ?? item.node_id
                   const itemRate = Math.max(0, item.upload_bps ?? 0) + Math.max(0, item.download_bps ?? 0)
                   const totalBytesStr = formatBytes(String(parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes)))
@@ -1330,8 +1333,14 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                         </span>
                         <span className="shrink-0 tabular-nums">
                           {nodeLabel} → {item.outbound || '—'}
+                          {blockReason.blocked && <Tag color="error" className="!ml-1 !mr-0 text-[10px] leading-4">拦截</Tag>}
                         </span>
                       </div>
+                      {blockReason.blocked && (
+                        <div className="truncate text-[11px] font-medium text-destructive/90">
+                          {blockReason.summary}
+                        </div>
+                      )}
                     </div>
                   )
                 })}
@@ -1365,6 +1374,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                     const svc = portServiceInfo(item.destination_port)
                     const appMatch = identifyService({ domain: item.domain, ip: dstIp, geo: item.destination_geo })
                     const isL4Forward = (item.inbound_type || '').toLowerCase() === 'direct'
+                    const blockReason = explainBlockedConnection(item)
                     const nodeLabel = nodeNames.get(item.node_id) ?? item.node_id
                     return (
                       <tr
@@ -1433,9 +1443,23 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                             {item.inbound || '—'}{item.inbound_type ? ` · ${item.inbound_type.toUpperCase()}` : ''}
                           </div>
                         </td>
-                        <td className="max-w-36 px-3 py-2">
-                          <div className="truncate font-medium text-foreground">{item.outbound || '—'}</div>
-                          <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground">{item.rule || '—'}</div>
+                        <td className="max-w-52 px-3 py-2">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate font-medium text-foreground">{item.outbound || '—'}</span>
+                            {blockReason.blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px]">拦截</Tag>}
+                          </div>
+                          {blockReason.blocked ? (
+                            <div
+                              className="mt-0.5 truncate text-[11px] font-medium text-destructive/90"
+                              title={blockReason.rawRule ? `${blockReason.summary}\n原始规则：${blockReason.rawRule}` : blockReason.summary}
+                            >
+                              {blockReason.summary}
+                            </div>
+                          ) : (
+                            <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={item.rule || undefined}>
+                              {item.rule || '—'}
+                            </div>
+                          )}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                           {item.upload_bps !== undefined || item.download_bps !== undefined ? (

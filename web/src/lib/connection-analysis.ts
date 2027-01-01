@@ -25,6 +25,7 @@ export const filterDimensions = {
 } as const
 export const quickDimensions = ['source_ips', 'domains', 'inbounds', 'outbounds'] as const
 export const metrics = { bytes: '总流量', connections: '连接数', upload: '上传', download: '下载' } as const
+export const TRAFFIC_DIRECTION_HINT = '按客户端会话方向统计：↓ 下载 = 目标站→节点→客户端，↑ 上传 = 客户端→节点→目标站'
 export type Dimension = keyof typeof dimensions
 export type Metric = keyof typeof metrics
 export type FilterDimension = keyof typeof filterDimensions

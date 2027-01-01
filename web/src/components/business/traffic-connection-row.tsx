@@ -7,6 +7,7 @@ import type { TrafficFilters } from '@/lib/traffic'
 import { formatDuration } from '@/lib/connection-analysis'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, normalizeIpLiteral, portServiceInfo } from '@/lib/ip-geo'
 import { identifyService, serviceToneClass } from '@/lib/service-intel'
+import { explainBlockedConnection } from '@/lib/block-reason'
 import type { ConnColumnDef, ConnColumnId } from '@/lib/connection-columns'
 import { IPGeoBadge } from './ip-geo-badge'
 import { QuickBlockTrigger } from './traffic-quick-block'
@@ -41,6 +42,7 @@ function DrillButton({ label, value, mono = false, onClick }: { label: string; v
 export function ConnectionRow({
   row,
   nodeNames,
+  auditPolicy,
   columns,
   visibleSet,
   selected = false,
@@ -49,6 +51,7 @@ export function ConnectionRow({
 }: {
   row: Schema['TrafficConnection']
   nodeNames: Map<string, string>
+  auditPolicy?: Schema['TrafficAuditPolicy']
   columns: ConnColumnDef[]
   visibleSet: ReadonlySet<ConnColumnId>
   selected?: boolean
@@ -61,7 +64,8 @@ export function ConnectionRow({
   const dstIp = row.destination_ip || normalizeIpLiteral(row.destination)
   const svc = portServiceInfo(row.destination_port)
   const appMatch = identifyService({ domain: row.domain, ip: dstIp, geo: row.destination_geo })
-  const blocked = row.outbound_type === 'block' || row.outbound_type === 'reject' || row.outbound === 'block' || row.outbound === 'reject'
+  const blockReason = explainBlockedConnection(row, auditPolicy)
+  const blocked = blockReason.blocked
   const isL4Forward = (row.inbound_type || '').toLowerCase() === 'direct'
   const rowTotalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
 
@@ -311,7 +315,7 @@ export function ConnectionRow({
         )
       case 'outbound':
         return (
-          <td key={col.id} className="max-w-36 px-3 py-2.5">
+          <td key={col.id} className="max-w-52 px-3 py-2.5">
             <div className="flex items-center gap-1.5 text-xs">
               {row.outbound ? (
                 <strong className="min-w-0 truncate"><DrillButton label="出站标签" value={row.outbound} onClick={() => onFilter({ outbound: row.outbound })} /></strong>
@@ -320,11 +324,18 @@ export function ConnectionRow({
               )}
               {blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px]">拦截</Tag>}
             </div>
-            {showInlineRule && row.rule && (
+            {blocked ? (
+              <div
+                className="mt-0.5 truncate text-[11px] font-medium text-destructive/90"
+                title={blockReason.rawRule ? `${blockReason.summary}\n原始规则：${blockReason.rawRule}` : blockReason.summary}
+              >
+                {blockReason.summary}
+              </div>
+            ) : showInlineRule && row.rule ? (
               <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={row.rule}>
                 {row.rule}
               </div>
-            )}
+            ) : null}
           </td>
         )
       case 'chain':
@@ -335,9 +346,18 @@ export function ConnectionRow({
         )
       case 'rule':
         return (
-          <td key={col.id} className="max-w-36 truncate px-3 py-2.5 text-xs text-muted-foreground" title={row.rule || undefined}>
+          <td
+            key={col.id}
+            className="max-w-56 truncate px-3 py-2.5 text-xs text-muted-foreground"
+            title={blocked ? (blockReason.rawRule ? `${blockReason.summary}\n原始规则：${blockReason.rawRule}` : blockReason.summary) : (row.rule || undefined)}
+          >
             {row.rule ? (
-              <DrillButton label="命中规则" value={row.rule} onClick={() => onFilter({ conn_rule: row.rule })} />
+              <div className="space-y-0.5">
+                {blocked && <div className="truncate text-[11px] font-medium text-destructive/90">{blockReason.summary}</div>}
+                <DrillButton label="命中规则" value={row.rule} mono onClick={() => onFilter({ conn_rule: row.rule })} />
+              </div>
+            ) : blocked ? (
+              <span className="text-[11px] font-medium text-destructive/85">{blockReason.summary}</span>
             ) : (
               <span>—</span>
             )}

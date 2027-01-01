@@ -13,7 +13,7 @@ import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { calendarDate, connectionRankingCsv, downloadTrafficCsv, type TrafficFilters } from '@/lib/traffic'
 import {
   averageBytes, bucketTime, dimensions, filterDimensions, metrics, metricValue,
-  sharePercent, type Dimension, type Metric,
+  sharePercent, TRAFFIC_DIRECTION_HINT, type Dimension, type Metric,
 } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
@@ -666,9 +666,12 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
 
           {/* 4 High-Signal Hero KPIs */}
           <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" aria-label="已结束连接汇总">
-            <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="primary">
+            <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="primary" title={TRAFFIC_DIRECTION_HINT}>
               <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
-                <span className="truncate">总流量</span>
+                <span className="inline-flex items-center gap-1 truncate">
+                  <span className="truncate">总流量</span>
+                  <Info size={11} className="shrink-0 opacity-65" aria-hidden />
+                </span>
                 <span className="hidden shrink-0 tabular-nums text-[11px] sm:inline">↓ {downloadPct}% / ↑ {uploadPct}%</span>
               </div>
               <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground" title={exactBytes(totalBig.toString())}>
@@ -1292,6 +1295,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                               key={rowKey}
                               row={row}
                               nodeNames={nodeNames}
+                              auditPolicy={auditPolicyQuery.data?.policy}
                               columns={visibleColumns}
                               visibleSet={visibleSet}
                               selected={selectedRowKey === rowKey}
@@ -1355,6 +1359,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
       <ConnectionDetailDrawer
         row={selectedRow}
         nodeNames={nodeNames}
+        auditPolicy={auditPolicyQuery.data?.policy}
         index={selectedIndex >= 0 ? selectedIndex : 0}
         total={selectedIndex >= 0 ? items.length : (externalDetailRow ? 1 : 0)}
         onNavigate={nextIdx => {
