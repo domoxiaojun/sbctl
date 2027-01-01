@@ -264,7 +264,7 @@ export function NodeOutboundBuilder({
                   {parsedImport.items.length > 1 && (
                     <Select
                       size="small"
-                      style={{ minWidth: 240 }}
+                      className="w-full sm:w-64"
                       value={selectedImportIdx}
                       onChange={setSelectedImportIdx}
                       options={parsedImport.items.map((it, idx) => ({

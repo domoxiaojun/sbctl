@@ -10,8 +10,10 @@ import { toast } from '@/lib/toast'
 import { emptyTemplate, type NodeBindingView, type RoutingTemplate } from './routing-template-defaults'
 import { TemplateEditorModal } from './routing-template-editor-modal'
 import { NodeBindingDrawer } from './routing-node-binding-drawer'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 export function RoutingTemplatesView() {
+  const isMobile = useIsMobile()
   const client = useQueryClient()
   const query = useQuery({
     queryKey: ['routing-templates'],
@@ -111,7 +113,7 @@ export function RoutingTemplatesView() {
   return (
     <div className="space-y-6">
       <section className="panel" aria-label="通用分流规则模板">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--soft-border)] px-6 py-4">
+        <header className="panel-header-band flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4">
           <div>
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <Route size={16} className="text-primary" />
@@ -130,13 +132,13 @@ export function RoutingTemplatesView() {
           </AntButton>
         </header>
 
-        <div className="grid gap-4 p-6 md:grid-cols-2 xl:grid-cols-3">
+        <div className="surface-well grid gap-3.5 p-4 sm:gap-4 sm:p-6 md:grid-cols-2 xl:grid-cols-3">
           {data.templates.map(tpl => {
             const boundCount = data.node_bindings.filter(n => n.binding.template_ids.includes(tpl.id)).length
             return (
               <article
                 key={tpl.id}
-                className="flex flex-col justify-between rounded-xl border border-[var(--soft-border)] bg-[var(--muted)]/20 p-4 space-y-3"
+                className="flex flex-col justify-between rounded-xl border border-[var(--tile-border)] bg-[var(--tile-bg)] p-4 shadow-[var(--tile-shadow)] transition-colors hover:border-primary/40 space-y-3"
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
@@ -207,7 +209,7 @@ export function RoutingTemplatesView() {
       </section>
 
       <section className="panel" aria-label="节点规则绑定与同步状态">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--soft-border)] px-6 py-4">
+        <header className="panel-header-band flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6 sm:py-4">
           <div>
             <h2 className="text-base font-semibold">节点分流绑定</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
@@ -335,7 +337,7 @@ export function RoutingTemplatesView() {
 
       <Drawer
         open={!!historyTemplate}
-        size="large"
+        size={isMobile ? '100%' : 'large'}
         title={historyTemplate ? `模板版本历史：${historyTemplate.name}` : ''}
         onClose={() => setHistoryTemplate(null)}
       >

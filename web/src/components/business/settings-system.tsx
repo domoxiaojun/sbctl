@@ -17,12 +17,12 @@ import { knownCount, restorePoint, restorePointHours } from '@/lib/operations-at
 import { toast } from '@/lib/toast'
 
 export function SettingsHeader({ title, description, action }: { title: string; description: string; action?: ReactNode }) {
-  return <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--soft-border)] px-6 py-4 sm:flex-nowrap">
+  return <header className="panel-header-band flex flex-wrap items-center justify-between gap-2.5 px-4 py-3.5 sm:flex-nowrap sm:gap-3 sm:px-6 sm:py-4">
     <div className="min-w-0 flex-1">
       <h2>{title}</h2>
       <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</p>
     </div>
-    {action && <div className="shrink-0 flex items-center">{action}</div>}
+    {action && <div className="shrink-0 flex flex-wrap items-center gap-2">{action}</div>}
   </header>
 }
 
@@ -148,20 +148,20 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
       <SettingsHeader title={m.settings.healthTitle} description={m.settings.healthDesc} action={refreshAction} />
       {startupError}
       {h && <>
-        <div className="grid divide-y sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4 border-b border-[var(--soft-border)] text-xs">
-          <div className="px-6 py-4 space-y-1.5 min-w-0">
+        <div className="grid grid-cols-2 gap-2.5 bg-[var(--surface-well)] p-3 sm:gap-3 sm:p-5 xl:grid-cols-4 border-b border-[var(--soft-border)] text-xs">
+          <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent="primary">
             <div className="text-[11px] font-medium text-muted-foreground">主控版本与运行时长</div>
-            <div className="flex items-baseline gap-2 tabular-nums">
-              <strong className="text-base font-semibold text-foreground">v{h.version}</strong>
+            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+              <strong className="text-base font-bold text-foreground">v{h.version}</strong>
               <span className="text-muted-foreground">{formatUptime(h.uptime_seconds, '未知')}</span>
             </div>
             <div className="text-[11px] text-muted-foreground tabular-nums">SQLite {h.sqlite} ({h.journal.toUpperCase()}) · {h.counts.nodes} 节点 / {h.counts.users} 用户</div>
           </div>
-          <div className="px-6 py-4 space-y-1.5 min-w-0">
+          <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent={h.worker_running && h.worker_alive ? 'emerald' : 'amber'}>
             <div className="text-[11px] font-medium text-muted-foreground">后台 Worker</div>
             <div className="flex items-center gap-2">
               <span className="status-dot" data-tone={h.worker_running && h.worker_alive ? 'ok' : 'warn'} />
-              <strong className={`text-sm font-semibold ${h.worker_running && h.worker_alive ? 'text-success' : 'text-warning'}`}>
+              <strong className={`text-sm font-bold ${h.worker_running && h.worker_alive ? 'text-success' : 'text-warning'}`}>
                 {h.worker_running ? (h.worker_alive ? '运行正常' : '心跳超期') : '未启动'}
               </strong>
             </div>
@@ -169,23 +169,23 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
               {h.worker_last_beat ? `最近心跳 ${formatTime(h.worker_last_beat, true)}` : '暂无心跳记录'}
             </div>
           </div>
-          <div className="px-6 py-4 space-y-1.5 min-w-0">
+          <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent="cyan">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">Agent 通道</span>
               {h.agents.online < h.agents.total && <Link to="/nodes" search={{}} className="text-[11px] text-primary hover:underline">核对</Link>}
             </div>
             <div className="flex items-baseline gap-1.5 tabular-nums">
-              <strong className="text-base font-semibold text-foreground">{h.agents.online}</strong>
+              <strong className="text-base font-bold text-foreground">{h.agents.online}</strong>
               <span className="text-muted-foreground">/ {h.agents.total} 在线</span>
             </div>
             <div className="text-[11px] text-muted-foreground tabular-nums">离线 {h.agents.offline} · 待登记 {h.agents.unregistered}</div>
           </div>
-          <div className="px-6 py-4 space-y-1.5 min-w-0">
+          <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent={h.open_alerts > 0 ? 'amber' : 'slate'}>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-muted-foreground">存储与告警</span>
               <Link to="/alerts" search={{ status: 'open' }} className="text-[11px] text-primary hover:underline">{h.open_alerts} 条告警</Link>
             </div>
-            <div className="text-base font-semibold text-foreground tabular-nums">
+            <div className="text-base font-bold text-foreground tabular-nums">
               {formatBytes(String(h.storage.control_db_bytes + h.storage.traffic_db_bytes))}
             </div>
             <div className="text-[11px] text-muted-foreground tabular-nums truncate" title={`control.db ${formatBytes(String(h.storage.control_db_bytes))} · traffic.db ${formatBytes(String(h.storage.traffic_db_bytes))}`}>
@@ -194,7 +194,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           </div>
         </div>
         {operational && <div className="grid divide-y xl:grid-cols-2 xl:divide-x xl:divide-y-0 border-b border-[var(--soft-border)]">
-          <dl className="min-w-0 px-6 py-3">
+          <dl className="min-w-0 px-4 py-3 sm:px-6">
             <KeyValue label="数据盘剩余">
               <span className="block text-xs leading-5 text-muted-foreground">按各目录所在文件系统显示。</span>
               {([['control', '主控库'], ['traffic', '流量库'], ['backup', '备份']] as const).map(([name, label]) => {
@@ -212,7 +212,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
               </Link>
             </KeyValue>
           </dl>
-          <dl className="min-w-0 px-6 py-3">
+          <dl className="min-w-0 px-4 py-3 sm:px-6">
             <KeyValue label="生命周期任务"><QueueMetric queue={operational.lifecycle} /></KeyValue>
             <KeyValue label="授权撤销任务"><QueueMetric queue={operational.revoke} /></KeyValue>
             <KeyValue label="订阅发布任务"><QueueMetric queue={operational.publication} /></KeyValue>

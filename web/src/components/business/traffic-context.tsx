@@ -23,7 +23,7 @@ export function TrafficNodeSelector({ nodes, node, onChange }: {
   const singleNodeName = singleNodeId ? (known.get(singleNodeId) ?? singleNodeId) : undefined
 
   return (
-    <div className="flex min-w-0 items-center gap-1.5">
+    <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
       <Select
         mode="multiple"
         allowClear
@@ -32,7 +32,7 @@ export function TrafficNodeSelector({ nodes, node, onChange }: {
         maxTagCount="responsive"
         maxTagPlaceholder={omitted => `+${omitted.length} 台`}
         aria-label="筛选流量节点"
-        className="min-w-44 max-w-72 sm:min-w-52"
+        className="w-full min-w-0 sm:min-w-52 sm:max-w-72"
         placeholder={
           <span className="inline-flex items-center gap-1.5 text-xs">
             <Server size={13} className="text-muted-foreground" />
@@ -85,7 +85,7 @@ export function TrafficUserSelector({ users, userId, onChange }: {
       showSearch
       size="middle"
       aria-label="筛选授权用户"
-      className="min-w-40 max-w-56 sm:min-w-44"
+      className="w-full min-w-0 sm:min-w-44 sm:max-w-56"
       placeholder={
         <span className="inline-flex items-center gap-1.5 text-xs">
           <User size={13} className="text-muted-foreground" />

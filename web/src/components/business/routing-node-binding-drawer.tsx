@@ -3,6 +3,7 @@ import { Button as AntButton, Checkbox, Drawer, Input, Select, Space, Tag } from
 import { Plus, Send, Trash2 } from 'lucide-react'
 import type { Schema } from '@/api/types'
 import { ACTION_OPTIONS, emptyRule, MATCH_TYPE_OPTIONS, type NodeBindingView, type RoutingTemplate, type RoutingTemplateRule } from './routing-template-defaults'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 export function NodeBindingDrawer({
   nodeView,
@@ -17,6 +18,7 @@ export function NodeBindingDrawer({
   onClose: () => void
   onSave: (nodeId: string, input: Schema['NodeRoutingBindingInput']) => void
 }) {
+  const isMobile = useIsMobile()
   const [templateIds, setTemplateIds] = useState<string[]>(() => nodeView?.binding.template_ids ?? [])
   const [outboundMap, setOutboundMap] = useState<Record<string, string>>(() => ({ ...(nodeView?.binding.outbound_map ?? {}) }))
   const [disabledRuleIds, setDisabledRuleIds] = useState<string[]>(() => [...(nodeView?.binding.disabled_rule_ids ?? [])])
@@ -55,7 +57,7 @@ export function NodeBindingDrawer({
     <Drawer
       open={!!nodeView}
       onClose={onClose}
-      size="large"
+      size={isMobile ? '100%' : 'large'}
       title={`节点分流配置：${nodeView.node_name} (${nodeView.node_id})`}
       extra={
         <Space>

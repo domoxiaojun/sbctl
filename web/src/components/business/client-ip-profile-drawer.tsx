@@ -14,6 +14,7 @@ import { sharePercent } from '@/lib/connection-analysis'
 import { toast } from '@/lib/toast'
 import type { TrafficFilters } from '@/lib/traffic'
 import { DataState } from './common'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 export function ClientIPProfileDrawer({
   ip,
@@ -32,6 +33,7 @@ export function ClientIPProfileDrawer({
   onFilter: (patch: TrafficFilters) => void
   onInspectConnection?: (row: Schema['TrafficConnection']) => void
 }) {
+  const isMobile = useIsMobile()
   const query = useQuery({
     queryKey: ['client-ip-profile', ip, from ?? '', to ?? ''],
     queryFn: ({ signal }) =>
@@ -113,8 +115,8 @@ export function ClientIPProfileDrawer({
     <Drawer
       open={Boolean(ip)}
       onClose={onClose}
-      size={580}
-      styles={{ body: { padding: '16px 20px 24px' } }}
+      size={isMobile ? '100%' : 580}
+      styles={{ body: { padding: isMobile ? '14px 14px max(24px, env(safe-area-inset-bottom))' : '16px 20px 24px' } }}
       title={
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">

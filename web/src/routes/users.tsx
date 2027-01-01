@@ -45,7 +45,7 @@ function canArchive(user: User) {
 }
 
 function UserIdentity({ user, search }: { user: User; search: Filters }) {
-  return <Link to="/users/$userId" params={{ userId: user.id }} search={search} className="entity-link min-w-0 max-w-64"
+  return <Link to="/users/$userId" params={{ userId: user.id }} search={search} className="entity-link min-w-0 sm:max-w-64"
     aria-label={'管理详情：' + user.display_name}>
     <span className="avatar" aria-hidden="true" data-no-i18n="">{[...user.display_name][0]}</span>
     <span className="min-w-0 break-words" data-no-i18n=""><strong>{user.display_name}</strong>{user.note && <small>{user.note}</small>}</span>
@@ -140,7 +140,7 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
   if (!items.length) return <DataState />
   return <>
     {(selectedUsers.length > 0 || (toArchive.length > 0 && !stale)) && (
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--muted)]/25 px-6 py-2.5" role="group" aria-label="批量选择">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--muted)]/25 px-4 py-2.5 sm:px-6" role="group" aria-label="批量选择">
         {selectedUsers.length > 0 && <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>}
         {!!toArchive.length && !allSelected && <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
           {search.archived === 'true' ? '选择本页已归档用户' : '选择本页可归档用户'}
@@ -161,22 +161,28 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
       <div className="desktop-table"><DataTable data={items} columns={columns} rowId={user => user.id} /></div>
     ) : (
       <div className="mobile-cards" aria-label="用户列表">
-        <div className="flex items-center justify-between border-b border-[var(--soft-border)] px-4 py-2.5 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between px-1 pb-0.5 text-xs text-muted-foreground">
           <div className="flex items-center gap-2">{selectAllHeader}<span>全选本页</span></div>
-          {selectedUsers.length > 0 && <span className="tabular-nums text-foreground">已选 {selectedUsers.length} 位</span>}
+          {selectedUsers.length > 0 && <span className="tabular-nums font-medium text-foreground">已选 {selectedUsers.length} 位</span>}
         </div>
-        {items.map(user => <article className="mobile-record" key={user.id}>
+        {items.map(user => <article className="mobile-record space-y-2.5" key={user.id}>
         <div className="flex min-w-0 items-start justify-between gap-3">
           <UserIdentity user={user} search={search} />
-          {selection(user)}
+          <div className="pt-1">{selection(user)}</div>
         </div>
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <div className="flex flex-wrap items-center gap-1.5"><UserStatus user={user} /><StatusBadge status={user.subscription_state} /></div>
-          <div className="flex flex-wrap items-center gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><Link to="/usage" search={{ traffic_view: 'ledger', user_id: user.id }} className="inline-flex h-8 items-center rounded-md border border-[var(--input)] px-2.5 text-xs font-medium text-foreground hover:bg-muted whitespace-nowrap">流量</Link><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}</div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <UserStatus user={user} />
+          <StatusBadge status={user.subscription_state} />
         </div>
-        <div className="mt-2 flex flex-wrap items-start justify-between gap-3">
+        <div className="surface-well flex flex-wrap items-start justify-between gap-3 rounded-xl px-3 py-2.5">
           <div className="min-w-0 text-xs text-muted-foreground"><strong className="text-foreground tabular-nums">{user.node_count} 个节点</strong><div className="break-words"><UserGroupNames user={user} groupMap={groupMap} /></div></div>
           <UserLimit user={user} evaluatedAt={evaluatedAt} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <UserQuickDrawerButton user={user} search={search} stale={stale} />
+          <Link to="/usage" search={{ traffic_view: 'ledger', user_id: user.id }} className="inline-flex h-8 items-center rounded-md border border-[var(--input)] px-2.5 text-xs font-medium text-foreground hover:bg-muted whitespace-nowrap">流量</Link>
+          <QuickSubscriptionButton user={user} search={search} />
+          {!stale && !user.archived && <EditUserButton user={user} compact />}
         </div>
       </article>)}</div>
     )}
@@ -260,12 +266,12 @@ export function UsersPage() {
           />
         </>}
       />
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--soft-border)] px-4 py-2.5 text-xs sm:px-5" role="group" aria-label="运营关注快捷筛选">
-        <span className="text-muted-foreground mr-0.5">快捷关注：</span>
+      <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 border-b border-[var(--soft-border)] px-3.5 py-2.5 text-xs sm:flex-wrap sm:px-5" role="group" aria-label="运营关注快捷筛选">
+        <span className="shrink-0 text-muted-foreground mr-0.5">快捷关注：</span>
         <button
           type="button"
           onClick={() => { void update({ attention: undefined, page: 1 }) }}
-          className={`rounded-md border px-2.5 py-1 transition-colors ${
+          className={`shrink-0 rounded-md border px-2.5 py-1 transition-colors whitespace-nowrap ${
             !filters.attention
               ? 'border-primary bg-primary/10 font-medium text-primary'
               : 'border-border bg-muted/25 text-muted-foreground hover:text-foreground'
@@ -281,7 +287,7 @@ export function UsersPage() {
               key={chip.value}
               type="button"
               onClick={() => { void update({ attention: active ? undefined : chip.value, page: 1 }) }}
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 transition-colors whitespace-nowrap ${
                 active
                   ? 'border-primary bg-primary/10 font-medium text-primary'
                   : highlight && chip.tone === 'danger'

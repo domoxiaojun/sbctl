@@ -310,7 +310,7 @@ export function ConnectionFilterBar({
           notFoundContent={<div className="py-2 text-center text-xs text-muted-foreground">可直接输入任意 IP 回车筛选</div>}
         />
 
-        <form onSubmit={submitFuzzy} className="flex min-w-52 flex-1 items-center gap-1.5">
+        <form onSubmit={submitFuzzy} className="flex w-full min-w-0 flex-1 items-center gap-1.5 sm:w-auto sm:min-w-52">
           <div className="relative min-w-0 flex-1">
             <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
@@ -353,8 +353,8 @@ export function ConnectionFilterBar({
 
       {/* Row 2: 紧凑快捷场景胶囊（高信噪比，有异常命中或已激活才突出） */}
       {auditPresets.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="流量审查快捷场景">
-          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+        <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 sm:flex-wrap" role="group" aria-label="流量审查快捷场景">
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
             <SlidersHorizontal size={11} aria-hidden />
             快筛
           </span>
@@ -372,7 +372,7 @@ export function ConnectionFilterBar({
                 type="button"
                 aria-pressed={preset.active}
                 onClick={preset.apply}
-                className={`inline-flex h-6 items-center gap-1 rounded-full border px-2.5 text-[11px] font-medium transition-colors ${
+                className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition-colors sm:h-6 ${
                   preset.active ? activeClass : toneClass
                 }`}
               >

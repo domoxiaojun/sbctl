@@ -442,6 +442,7 @@ export function TrafficFlowSankey({
         )}
       </div>
 
+      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整 4 阶流向图，点击节点筛选 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/60 p-2">
         <svg
           viewBox={`0 0 ${layout.W} ${layout.H}`}

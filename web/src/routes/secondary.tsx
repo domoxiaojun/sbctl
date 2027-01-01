@@ -49,7 +49,7 @@ function PreferencesSettings() {
   return <div className="grid items-stretch gap-6 xl:grid-cols-2">
     <section className="panel flex flex-col" aria-label={m.settings.prefAppearanceTitle}>
       <SettingsHeader title={m.settings.prefAppearanceTitle} description={m.settings.prefAppearanceDesc} />
-      <div className="flex-1 p-6">
+      <div className="flex-1 p-4 sm:p-6">
         <div className="theme-options" role="group" aria-label="主题偏好">
           {([
             { id: 'system', name: m.settings.themeSystem, icon: IconDesktop },
@@ -78,7 +78,7 @@ function PreferencesSettings() {
     </section>
     <section className="panel flex flex-col" aria-label={m.settings.prefEnvTitle}>
       <SettingsHeader title={m.settings.prefEnvTitle} description={m.settings.prefEnvDesc} />
-      <div className="flex flex-1 flex-col p-6">
+      <div className="flex flex-1 flex-col p-4 sm:p-6">
         <dl>
           <KeyValue label="数据来源">管理 API</KeyValue>
           <KeyValue label="数据刷新">页面数据自动刷新，无需手动重载</KeyValue>
@@ -102,25 +102,27 @@ export function SettingsPage() {
 
   return <>
     <PageHeader title={m.settings.title} description={m.settings.description} />
-    <SlidingPillTrack
-      activeKey={`${view}:${locale}`}
-      ariaLabel="设置分类"
-      className="subnav-pill-track mb-6 grid grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:inline-grid sm:grid-cols-5"
-      pillClassName="dock-nav-pill !rounded-xl"
-    >
-      {settingsViews.map(({ id, key, icon: Icon }) => {
-        const selected = view === id
-        return (
-          <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
-            aria-current={selected ? 'page' : false}
-            data-pill-active={selected ? 'true' : undefined}
-            className={`relative z-10 flex min-h-9 items-center justify-center gap-2 rounded-xl px-4 py-1 text-[13px] font-medium transition-colors ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
-            <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={selected ? 'text-primary' : ''} />
-            <span>{m.settings[key]}</span>
-          </Link>
-        )
-      })}
-    </SlidingPillTrack>
+    <div className="mobile-scroll-x -mx-1 mb-4 px-1 pb-1 sm:mx-0 sm:mb-6 sm:px-0 sm:pb-0">
+      <SlidingPillTrack
+        activeKey={`${view}:${locale}`}
+        ariaLabel="设置分类"
+        className="subnav-pill-track inline-flex min-w-max items-center gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:inline-grid sm:grid-cols-5"
+        pillClassName="dock-nav-pill !rounded-xl"
+      >
+        {settingsViews.map(({ id, key, icon: Icon }) => {
+          const selected = view === id
+          return (
+            <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
+              aria-current={selected ? 'page' : false}
+              data-pill-active={selected ? 'true' : undefined}
+              className={`relative z-10 flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1 text-[13px] font-medium transition-colors sm:gap-2 sm:px-4 ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
+              <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={selected ? 'text-primary' : ''} />
+              <span>{m.settings[key]}</span>
+            </Link>
+          )
+        })}
+      </SlidingPillTrack>
+    </div>
     {view === 'notifications' ? <NotificationSettingsPanel />
       : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
       : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}

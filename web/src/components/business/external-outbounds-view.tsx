@@ -131,8 +131,8 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
   }, [listQuery.data, search])
 
   return (
-    <section className="panel space-y-4 p-4 sm:p-5" aria-label="外部落地节点池">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <section className="panel" aria-label="外部落地节点池">
+      <header className="panel-header-band flex flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-5 sm:py-4">
         <div>
           <h2 className="flex items-center gap-2 text-base font-semibold">
             <Globe size={17} className="text-primary" />
@@ -147,7 +147,7 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
             allowClear
             size="middle"
             placeholder="搜索名称 / 标签 / 协议 / 地址"
-            style={{ width: 220 }}
+            className="w-full sm:w-56"
             value={search}
             onChange={e => setSearch(e.target.value)}
           />
@@ -170,8 +170,9 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
             导入外部节点
           </AntButton>
         </Space>
-      </div>
+      </header>
 
+      <div className="p-4 sm:p-5">
       {items.length === 0 && !listQuery.isPending ? (
         <div className="rounded-lg border py-10">
           <Empty
@@ -267,6 +268,7 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
           ]}
         />
       )}
+      </div>
 
       <Modal
         open={importOpen}

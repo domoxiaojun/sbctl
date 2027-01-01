@@ -239,7 +239,7 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
                 <AntInput
                   size="small"
                   aria-label="日志关键词搜索"
-                  style={{ width: 220 }}
+                  className="w-full sm:w-56"
                   allowClear
                   placeholder="筛选关键字，如 timeout / reject"
                   value={logQuery}

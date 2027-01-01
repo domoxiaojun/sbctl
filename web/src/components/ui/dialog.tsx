@@ -56,7 +56,7 @@ function DialogContent({
       width={width}
       closable={showCloseButton ? { "aria-label": "关闭" } : false}
       closeIcon={<XIcon className="size-4" />}
-      style={{ maxWidth: "calc(100vw - 2rem)" }}
+      style={{ maxWidth: "calc(100vw - 1.25rem)" }}
       styles={{
         container: { padding: 0, overflow: "hidden" },
         body: { padding: 0 },
@@ -66,7 +66,7 @@ function DialogContent({
       <div
         data-slot="dialog-content"
         className={cn(
-          "grid max-h-[calc(100dvh-2rem)] gap-4 overflow-y-auto p-6 text-sm text-popover-foreground outline-none",
+          "grid max-h-[calc(100dvh-1.5rem)] gap-4 overflow-y-auto p-4 text-sm text-popover-foreground outline-none sm:max-h-[calc(100dvh-2rem)] sm:p-6",
           className,
         )}
         {...props}
@@ -100,7 +100,7 @@ function DialogFooter({
     <div
       data-slot="dialog-footer"
       className={cn(
-        "-mx-6 -mb-6 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 p-4 sm:flex-row sm:justify-end",
+        "-mx-4 -mb-4 flex flex-col-reverse gap-2 rounded-b-xl border-t bg-muted/50 px-4 py-3.5 sm:-mx-6 sm:-mb-6 sm:flex-row sm:justify-end sm:p-4",
         className,
       )}
       {...props}

@@ -127,14 +127,17 @@ type AccountProps = { displayName: string; onLogout: () => void; loggingOut: boo
 function MobileDrawerNav({ pathname, onNavigate, account }: {
   pathname: string; onNavigate?: () => void; account: AccountProps
 }) {
-  const { m } = useI18n()
+  const { locale, m } = useI18n()
   const active = activeRoute(pathname)
+  const rawName = account.displayName.trim()
+  const shownName = rawName === '管理员' ? m.app.admin : rawName
+  const monogram = Array.from(shownName)[0]?.toUpperCase() ?? (locale === 'en-US' ? 'A' : '管')
   const groups = [
     { key: 'workspace', label: m.nav.groupWorkspace },
     { key: 'ops', label: m.nav.groupOps },
     { key: 'system', label: m.nav.groupSystem },
   ] as const
-  return <div className="console-nav-content">
+  return <div className="console-nav-content pb-[max(14px,env(safe-area-inset-bottom))]">
     <nav className="console-nav" aria-label="移动导航">
       {groups.map(group => <div key={group.key} className="console-nav-group" role="group" aria-label={group.label}>
         <p className="console-nav-label" aria-hidden="true">{group.label}</p>
@@ -155,8 +158,8 @@ function MobileDrawerNav({ pathname, onNavigate, account }: {
     </nav>
     <div className="console-account">
       <div className="profile">
-        <span className="console-account-monogram" aria-hidden="true">{Array.from(account.displayName.trim())[0]?.toUpperCase() ?? '管'}</span>
-        <div className="profile-text"><strong title={account.displayName}>{account.displayName}</strong></div>
+        <span className="console-account-monogram" aria-hidden="true" data-no-i18n="">{monogram}</span>
+        <div className="profile-text"><strong title={shownName} data-no-i18n="">{shownName}</strong></div>
         <Button title={m.app.logout} aria-label={m.app.logout} type="text" icon={<IconLogout size={16} />} loading={account.loggingOut} onClick={account.onLogout} />
       </div>
       {account.logoutError && <p role="alert" className="field-error">{account.logoutError.message}</p>}
@@ -211,12 +214,10 @@ function ConsoleLayout(account: AccountProps) {
     <div className="console-dock-wrap">
       <header className="console-dock">
         <div className="dock-left">
-          {isMobile && (
-            <button ref={menuTrigger} type="button" className="dock-icon-btn" aria-label={m.app.openNav} onClick={() => { navigateFromMenu.current = false; setMenuOpen(true) }}>
-              <IconMenu size={18} />
-            </button>
-          )}
           <Brand />
+          {isMobile && active && (
+            <span className="dock-mobile-title">{m.nav[active.key]}</span>
+          )}
         </div>
 
         {!isMobile && (
@@ -373,6 +374,45 @@ function ConsoleLayout(account: AccountProps) {
       </main>
       <footer className="app-footer"><span>{m.app.footer}</span><span>{tzLabel}</span></footer>
     </div>
+
+    {isMobile && (() => {
+      const primaryMobileTabs = navDefs.slice(0, 4)
+      const inMoreSection = !!active && !primaryMobileTabs.some(item => item.to === active.to)
+      const moreLabel = locale === 'en-US' ? 'More' : '更多'
+      return (
+        <nav className="mobile-bottom-nav" aria-label="移动端主导航">
+          {primaryMobileTabs.map(item => {
+            const selected = active?.to === item.to
+            return (
+              <Link
+                key={item.to}
+                to={item.to}
+                search={{}}
+                activeOptions={{ exact: true }}
+                aria-current={pathname === item.to ? 'page' : selected ? 'location' : undefined}
+                className="mobile-tab-item"
+                data-selected={selected || undefined}
+              >
+                <item.icon size={20} weight={selected ? 'duotone' : 'regular'} />
+                <span>{m.nav[item.key]}</span>
+              </Link>
+            )
+          })}
+          <button
+            ref={menuTrigger}
+            type="button"
+            className="mobile-tab-item"
+            data-selected={menuOpen || inMoreSection || undefined}
+            aria-label={m.app.openNav}
+            aria-expanded={menuOpen}
+            onClick={() => { navigateFromMenu.current = false; setMenuOpen(true) }}
+          >
+            <IconMenu size={20} />
+            <span>{moreLabel}</span>
+          </button>
+        </nav>
+      )
+    })()}
   </div>
 }
 

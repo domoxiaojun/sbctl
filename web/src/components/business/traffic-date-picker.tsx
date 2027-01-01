@@ -100,27 +100,29 @@ export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChang
   )
 
   return (
-    <div className="flex flex-wrap items-center gap-1" role="group" aria-label="日期快捷选择">
-      <div className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border bg-muted/35 p-0.5">
-        {quickPresets.map(([key, text]) => {
-          const active = selected?.[0] === key
-          const display = presetLabel(key, text)
-          return (
-            <button
-              key={key}
-              type="button"
-              aria-pressed={active}
-              onClick={() => apply(presetDates(key))}
-              className={`h-7 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-ring ${
-                active
-                  ? 'bg-background text-primary shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              {display}
-            </button>
-          )
-        })}
+    <div className="flex w-full items-center gap-1.5 sm:w-auto sm:flex-wrap sm:gap-1" role="group" aria-label="日期快捷选择">
+      <div className="mobile-scroll-x min-w-0 flex-1 sm:flex-none">
+        <div className="inline-flex flex-nowrap items-center gap-0.5 rounded-lg border bg-muted/35 p-0.5">
+          {quickPresets.map(([key, text]) => {
+            const active = selected?.[0] === key
+            const display = presetLabel(key, text)
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={active}
+                onClick={() => apply(presetDates(key))}
+                className={`h-7 shrink-0 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap focus-visible:outline-2 focus-visible:outline-ring ${
+                  active
+                    ? 'bg-background text-primary shadow-xs'
+                    : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                {display}
+              </button>
+            )
+          })}
+        </div>
       </div>
       <Popover
         trigger="click"
@@ -137,7 +139,7 @@ export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChang
           size="small"
           type={isCustom || isYesterday ? 'primary' : 'default'}
           ghost={isCustom || isYesterday}
-          className="!h-8 !rounded-lg !px-2.5 !text-xs"
+          className="!h-8 shrink-0 !rounded-lg !px-2.5 !text-xs"
           aria-label={`选择统计日期：${label}`}
           icon={<CalendarDays size={14} />}
         >

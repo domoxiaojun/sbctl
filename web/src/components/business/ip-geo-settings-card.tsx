@@ -267,41 +267,50 @@ export function IpGeoSettingsCard() {
         }
       />
 
-      <div className="grid divide-y sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4 border-b border-[var(--soft-border)] text-xs">
-        {dbs.map(db => {
-          const prec = geoPrecisionLabel[db.info.precision] ?? geoPrecisionLabel.none
-          const metaParts = [
-            db.info.database_type || null,
-            db.info.status === 'ready' ? prec.text : null,
-            db.info.managed ? '托管' : null,
-          ].filter(Boolean)
-          return (
-            <div key={db.key} className="px-6 py-4 space-y-1.5 min-w-0">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-medium text-foreground truncate">{db.label}</span>
-                <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-muted-foreground">
-                  <span className="status-dot" data-tone={statusTone[db.info.status]} />
-                  <span>{geoLoadLabel[db.info.status]}</span>
-                </span>
+      <div className="surface-well border-b border-[var(--soft-border)] px-4 py-3.5 sm:px-6 sm:py-4 text-xs">
+        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+          {dbs.map(db => {
+            const prec = geoPrecisionLabel[db.info.precision] ?? geoPrecisionLabel.none
+            const metaParts = [
+              db.info.database_type || null,
+              db.info.status === 'ready' ? prec.text : null,
+              db.info.managed ? '托管' : null,
+            ].filter(Boolean)
+            const accent = db.info.status === 'ready'
+              ? 'emerald'
+              : db.info.status === 'unavailable'
+                ? 'danger'
+                : db.info.status === 'unsupported'
+                  ? 'amber'
+                  : 'slate'
+            return (
+              <div key={db.key} className="kpi-tile px-3.5 py-3 space-y-1.5 min-w-0" data-accent={accent}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium text-foreground truncate">{db.label}</span>
+                  <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-muted-foreground">
+                    <span className="status-dot" data-tone={statusTone[db.info.status]} />
+                    <span>{geoLoadLabel[db.info.status]}</span>
+                  </span>
+                </div>
+                <div className="text-[11px] text-muted-foreground truncate">
+                  {metaParts.length > 0 ? metaParts.join(' · ') : db.role}
+                </div>
+                <div className="text-[11px] text-muted-foreground tabular-nums">
+                  {db.info.database_date
+                    ? `${db.info.database_date}${db.info.file_size_bytes > 0 ? ` · ${formatBytes(String(db.info.file_size_bytes))}` : ''}`
+                    : db.info.configured
+                      ? '等待有效库文件'
+                      : '未加载'}
+                </div>
               </div>
-              <div className="text-[11px] text-muted-foreground truncate">
-                {metaParts.length > 0 ? metaParts.join(' · ') : db.role}
-              </div>
-              <div className="text-[11px] text-muted-foreground tabular-nums">
-                {db.info.database_date
-                  ? `${db.info.database_date}${db.info.file_size_bytes > 0 ? ` · ${formatBytes(String(db.info.file_size_bytes))}` : ''}`
-                  : db.info.configured
-                    ? '等待有效库文件'
-                    : '未加载'}
-              </div>
-            </div>
-          )
-        })}
+            )
+          })}
+        </div>
       </div>
 
       <div className="divide-y text-xs">
         {data.world.status === 'ready' && data.world.precision === 'country_only' && (
-          <div className="px-6 py-4">
+          <div className="px-4 py-3.5 sm:px-6 sm:py-4">
             <Alert
               type="warning"
               showIcon
@@ -311,7 +320,7 @@ export function IpGeoSettingsCard() {
           </div>
         )}
 
-        <div className="px-6 py-5 space-y-4">
+        <div className="px-4 py-4 sm:px-6 sm:py-5 space-y-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <div className="font-medium text-foreground">数据源方案与自动更新</div>
@@ -574,24 +583,26 @@ export function IpGeoSettingsCard() {
           )}
         </div>
 
-        <div className="px-6 py-4 space-y-2.5">
-          <form onSubmit={onLookup} className="flex flex-wrap items-center gap-2.5">
+        <div className="px-4 py-3.5 sm:px-6 sm:py-4 space-y-2.5">
+          <form onSubmit={onLookup} className="flex flex-wrap items-center gap-2 sm:gap-2.5">
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
               <IconGlobe size={14} className="text-primary shrink-0" />
               <span>归属地精度实测</span>
             </span>
-            <Input
-              size="small"
-              style={{ width: 280 }}
-              aria-label="验证 IP 归属地输入框"
-              placeholder="输入 IPv4 / IPv6，例如 222.172.244.80"
-              value={ipInput}
-              onChange={e => setIpInput(e.target.value)}
-            />
-            <Button size="small" htmlType="submit" icon={<IconSearch size={12} />} loading={lookupMutation.isPending} disabled={!ipInput.trim()}>
-              查询
-            </Button>
-            {data.reloaded_at && <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">最近加载：{formatTime(data.reloaded_at, true)}</span>}
+            <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
+              <Input
+                size="small"
+                className="min-w-0 flex-1 sm:w-72 sm:flex-none"
+                aria-label="验证 IP 归属地输入框"
+                placeholder="输入 IPv4 / IPv6，例如 222.172.244.80"
+                value={ipInput}
+                onChange={e => setIpInput(e.target.value)}
+              />
+              <Button size="small" htmlType="submit" icon={<IconSearch size={12} />} loading={lookupMutation.isPending} disabled={!ipInput.trim()}>
+                查询
+              </Button>
+            </div>
+            {data.reloaded_at && <span className="text-[11px] text-muted-foreground tabular-nums sm:ml-auto">最近加载：{formatTime(data.reloaded_at, true)}</span>}
           </form>
 
           {lookupResult && (

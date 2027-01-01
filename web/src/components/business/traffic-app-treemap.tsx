@@ -336,6 +336,7 @@ export function TrafficAppTreemap({
         />
       </div>
 
+      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整矩形树图，点击色块下钻筛选 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-1.5">
         <svg viewBox="0 0 960 290" className="h-[250px] w-full min-w-[540px] select-none sm:h-[290px]" role="img" aria-label="应用与域名流量矩形树图">
           {rects.map(tile => {

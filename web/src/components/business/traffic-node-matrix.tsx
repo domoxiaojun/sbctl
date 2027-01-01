@@ -129,6 +129,7 @@ export function TrafficNodeHealthMatrix({
         )}
       </div>
 
+      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整集群节点健康矩阵 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-3">
         <div className="min-w-[660px] space-y-1.5">
           <div className="grid grid-cols-[132px_repeat(24,minmax(0,1fr))_68px] items-center gap-1 text-[10px] text-muted-foreground tabular-nums">

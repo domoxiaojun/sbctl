@@ -13,6 +13,7 @@ import { identifyService, serviceToneClass } from '@/lib/service-intel'
 import { toast } from '@/lib/toast'
 import { IPGeoBadge } from './ip-geo-badge'
 import { QuickBlockTrigger } from './traffic-quick-block'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 const domainSources: Record<string, string> = {
   requested: '请求域名',
@@ -96,6 +97,7 @@ export function ConnectionDetailDrawer({
   onFilter: (patch: TrafficFilters) => void
   onInspectSourceIp?: (ip: string) => void
 }) {
+  const isMobile = useIsMobile()
   useEffect(() => {
     if (!row) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -144,8 +146,8 @@ export function ConnectionDetailDrawer({
     <Drawer
       open={Boolean(row)}
       onClose={onClose}
-      size={540}
-      styles={{ body: { padding: '18px 20px 24px' } }}
+      size={isMobile ? '100%' : 540}
+      styles={{ body: { padding: isMobile ? '14px 14px max(24px, env(safe-area-inset-bottom))' : '18px 20px 24px' } }}
       title={
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-1.5">

@@ -7,6 +7,7 @@ import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { StatusBadge } from '@/components/business/status'
 import { accountingModeNames, copyText, formatBytes, formatRate, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 const addressModeLabels: Record<string, string> = {
   dual_stack: '双栈主域名',
@@ -17,6 +18,7 @@ const addressModeLabels: Record<string, string> = {
 
 export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSearch: Filters }) {
   const [open, setOpen] = useState(false)
+  const isMobile = useIsMobile()
   const activeInbounds = node.inbounds.filter(i => i.active)
   const billing = node.billing
   const hasBilling = billing.state !== 'unconfigured' && billing.quota_bytes !== '0'
@@ -30,7 +32,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
     <Drawer
       open={open}
       onClose={() => setOpen(false)}
-      size={560}
+      size={isMobile ? '100%' : 560}
       destroyOnHidden
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{node.name}</span>
@@ -41,15 +43,15 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
       </Link>}
     >
       <div className="space-y-5">
-        <div className="grid grid-cols-3 gap-2.5">
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <Statistic title="实时下载" value={node.live_fresh && node.live_rate_valid !== false ? formatRate(node.download_bps) : '—'} styles={{ content: { fontSize: 16, fontWeight: 650 } }} />
+        <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+          <div className="rounded-lg border bg-muted/20 p-2.5 sm:p-3">
+            <Statistic title="实时下载" value={node.live_fresh && node.live_rate_valid !== false ? formatRate(node.download_bps) : '—'} styles={{ content: { fontSize: isMobile ? 13 : 16, fontWeight: 650 } }} />
           </div>
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <Statistic title="实时上传" value={node.live_fresh && node.live_rate_valid !== false ? formatRate(node.upload_bps) : '—'} styles={{ content: { fontSize: 16, fontWeight: 650 } }} />
+          <div className="rounded-lg border bg-muted/20 p-2.5 sm:p-3">
+            <Statistic title="实时上传" value={node.live_fresh && node.live_rate_valid !== false ? formatRate(node.upload_bps) : '—'} styles={{ content: { fontSize: isMobile ? 13 : 16, fontWeight: 650 } }} />
           </div>
-          <div className="rounded-lg border bg-muted/20 p-3">
-            <Statistic title="活跃连接" value={node.live_fresh ? node.active_connections : '—'} styles={{ content: { fontSize: 16, fontWeight: 650 } }} />
+          <div className="rounded-lg border bg-muted/20 p-2.5 sm:p-3">
+            <Statistic title="活跃连接" value={node.live_fresh ? node.active_connections : '—'} styles={{ content: { fontSize: isMobile ? 13 : 16, fontWeight: 650 } }} />
           </div>
         </div>
 

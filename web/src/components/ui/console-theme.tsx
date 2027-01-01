@@ -151,9 +151,9 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
           headerBg: p.muted, contentBg: p.card, borderRadiusLG: 8,
         },
         Segmented: {
-          trackBg: mode === 'dark' ? '#090f1a' : '#e8eef7',
-          itemSelectedBg: mode === 'dark' ? '#1e2e4a' : '#ffffff',
-          itemSelectedColor: mode === 'dark' ? '#f8fafc' : '#0f172a',
+          trackBg: mode === 'dark' ? '#060c18' : '#dde6f3',
+          itemSelectedBg: mode === 'dark' ? '#1b2d4b' : '#ffffff',
+          itemSelectedColor: mode === 'dark' ? '#f8fafc' : '#0b1220',
           itemColor: p.mutedForeground,
           itemHoverColor: p.foreground,
           trackPadding: 3,

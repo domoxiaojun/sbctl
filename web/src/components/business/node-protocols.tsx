@@ -129,7 +129,7 @@ export function NodeProtocols({ node }: { node: Node }) {
   const selectedHasLocal = selected ? localCountOf(selected) > 0 : false
 
   return <section className="panel overflow-hidden" aria-labelledby="node-protocols-heading">
-    <div className="p-5 sm:p-6 space-y-5">
+    <div className="p-4 sm:p-6 space-y-4 sm:space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="node-protocols-heading">协议入口</h2>
@@ -161,7 +161,7 @@ export function NodeProtocols({ node }: { node: Node }) {
     {rows.length ? <>
       <div className="desktop-table"><DataTable data={visible} columns={columns} rowId={itemKey} selectedRowId={selectedId} onRowClick={toggleSelected} /></div>
       <div className="mobile-cards">{visible.map(i => <article className={`mobile-record ${selectedId === itemKey(i) ? 'ring-1 ring-primary' : ''}`} key={itemKey(i)}><div className="flex flex-wrap justify-between gap-2"><code className="break-all font-medium">{i.tag}</code><div className="flex items-center gap-1.5"><EndpointLatencyBadge entry={matchProbe(i)} checkedAt={node.endpoint_probe?.checked_at} /><span className="protocol-tag">{status(i)}</span></div></div><div className="record-metrics"><span className="protocol-tag">{i.protocol.toUpperCase()}</span><span>监听端口 <strong>{i.port || '—'}</strong></span><span>授权用户 {userSummary(i)}</span></div>{actions(i)}</article>)}</div>
-      {selected && <div className="border-t bg-muted/25 p-5 space-y-4" aria-label="选中协议入口详情">
+      {selected && <div className="border-t bg-muted/25 p-4 sm:p-5 space-y-4" aria-label="选中协议入口详情">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <div className="flex flex-wrap items-center gap-2">

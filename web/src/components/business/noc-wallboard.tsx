@@ -202,27 +202,27 @@ export function NocWallboard({
       className="fixed inset-0 z-[1000] flex flex-col overflow-hidden bg-[#050b18] text-slate-100"
     >
       {/* Top Command Masthead */}
-      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-cyan-500/20 bg-[#071124]/90 px-5 py-3 backdrop-blur-xl">
-        <div className="flex items-center gap-3">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/15 text-cyan-300">
+      <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-cyan-500/20 bg-[#071124]/90 px-3.5 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] backdrop-blur-xl sm:gap-3 sm:px-5 sm:py-3">
+        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/15 text-cyan-300">
             <GlobeIcon size={17} />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold tracking-wider text-white">SBCTL · GLOBAL NOC</span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-300">
+              <span className="truncate text-xs font-semibold tracking-wider text-white sm:text-sm">SBCTL · NOC</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 sm:text-[10.5px]">
                 <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                {isStreamLive ? 'LIVE SSE' : 'POLLING'}
+                {isStreamLive ? 'LIVE' : 'POLL'}
               </span>
             </div>
-            <div className="text-[11px] text-slate-400">全网实时流量态势与 3D 地理脉冲大屏</div>
+            <div className="hidden text-[11px] text-slate-400 sm:block">全网实时流量态势与 3D 地理脉冲大屏</div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-5 tabular-nums">
+        <div className="flex shrink-0 items-center gap-3 tabular-nums sm:gap-5">
           <div className="text-right">
-            <div className="text-[10.5px] uppercase tracking-wider text-slate-400">实时总吞吐</div>
-            <div className="font-mono text-xl font-bold text-cyan-300">{formatRate(totalBps)}</div>
+            <div className="text-[10px] uppercase tracking-wider text-slate-400 sm:text-[10.5px]">实时吞吐</div>
+            <div className="font-mono text-base font-bold text-cyan-300 sm:text-xl">{formatRate(totalBps)}</div>
           </div>
           <div className="hidden h-7 w-px bg-slate-800 sm:block" />
           <div className="hidden text-xs sm:block">
@@ -244,19 +244,36 @@ export function NocWallboard({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-3 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-white"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-white sm:px-3"
           >
             <Minimize2 size={13} />
-            退出大屏 (Esc)
+            <span className="sm:hidden">退出</span>
+            <span className="hidden sm:inline">退出大屏 (Esc)</span>
           </button>
         </div>
       </header>
 
       {/* Main 2-Column Command Stage */}
-      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)] lg:overflow-hidden">
+      <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)] lg:overflow-hidden">
+        {/* Mobile compact KPI strip (visible only on phones) */}
+        <div className="grid grid-cols-3 gap-2 sm:hidden tabular-nums">
+          <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
+            <div className="text-[10px] text-slate-400">下载</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-cyan-300">{formatRate(live?.download_bps ?? 0)}</div>
+          </div>
+          <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
+            <div className="text-[10px] text-slate-400">上传</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-emerald-300">{formatRate(live?.upload_bps ?? 0)}</div>
+          </div>
+          <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
+            <div className="text-[10px] text-slate-400">连接 / 节点</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-white">{(live?.active_connections ?? 0).toLocaleString()} / {live?.fresh_node_count ?? 0}</div>
+          </div>
+        </div>
+
         {/* Left: Giant 3D Live Arcs Globe + Live Waveform */}
-        <div className="flex min-h-0 flex-col gap-4">
-          <div className="relative flex min-h-[340px] flex-1 flex-col overflow-hidden rounded-2xl border border-cyan-500/20 bg-[radial-gradient(ellipse_at_center,rgba(14,42,84,0.45),rgba(5,11,24,0.92))]">
+        <div className="flex min-h-0 flex-col gap-3 sm:gap-4">
+          <div className="relative flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl border border-cyan-500/20 bg-[radial-gradient(ellipse_at_center,rgba(14,42,84,0.45),rgba(5,11,24,0.92))] sm:min-h-[340px]">
             <div className="pointer-events-none absolute top-3.5 left-4 z-10 flex flex-wrap items-center gap-2 text-[11px]">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-[#071124]/80 px-2.5 py-1 text-cyan-200 backdrop-blur-md">
                 <Radio size={11} className="text-cyan-400" />
@@ -324,7 +341,7 @@ export function NocWallboard({
         </div>
 
         {/* Right: 3 Live Intelligence Cards */}
-        <div className="flex min-h-0 flex-col gap-3.5 overflow-y-auto pr-0.5">
+        <div className="flex min-h-0 flex-col gap-3 sm:gap-3.5 lg:overflow-y-auto lg:pr-0.5">
           {/* Card 1: Top Live Source Clients */}
           <section className="rounded-2xl border border-cyan-500/20 bg-[#081326]/85 p-3.5">
             <div className="mb-2 flex items-center justify-between text-xs">

@@ -166,9 +166,11 @@ export default function Overview() {
         {(hasPending || alerts.length > 0 || hasDegraded || health.data?.operational) && <a href="#overview-attention"><IconAlerts size={13} />{m.overview.attention}</a>}
       </div>
       {data && <div className="atlas-snapshot">
-        <span>{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time> · {tzLabel}</span>
-        <Button size="small" icon={<Maximize2 size={12} />} onClick={() => setWallboardOpen(true)}>态势大屏</Button>
-        <Button className="atlas-refresh-btn" aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
+        <span className="min-w-0 truncate">{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time><span className="hidden sm:inline"> · {tzLabel}</span></span>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Button size="small" icon={<Maximize2 size={12} />} onClick={() => setWallboardOpen(true)}>态势大屏</Button>
+          <Button className="atlas-refresh-btn" aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
+        </div>
       </div>}
     </div>
     {data && query.error && <StaleErrorBanner error={query.error} onRetry={refresh} />}
@@ -298,7 +300,7 @@ export default function Overview() {
       </div>
 
       {costs.data?.has_configured && (
-        <section className="panel mt-5 p-6 space-y-4" aria-label="节点费用与续费">
+        <section className="panel mt-4 p-4 sm:mt-5 sm:p-6 space-y-4" aria-label="节点费用与续费">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-sm font-semibold">
               <IconCoins size={16} className="text-primary" />

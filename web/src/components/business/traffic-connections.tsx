@@ -638,16 +638,16 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
           <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />
 
           {/* 4 High-Signal Hero KPIs */}
-          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4" aria-label="已结束连接汇总">
-            <div className="rounded-xl border border-border/75 bg-card/85 px-3.5 py-3">
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>总流量</span>
-                <span className="tabular-nums text-[11px]">↓ {downloadPct}% / ↑ {uploadPct}%</span>
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4" aria-label="已结束连接汇总">
+            <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="primary">
+              <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                <span className="truncate">总流量</span>
+                <span className="hidden shrink-0 tabular-nums text-[11px] sm:inline">↓ {downloadPct}% / ↑ {uploadPct}%</span>
               </div>
-              <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-foreground" title={exactBytes(totalBig.toString())}>
+              <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground" title={exactBytes(totalBig.toString())}>
                 {formatBytes(totalBig.toString())}
               </div>
-              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--track-bg)]" aria-hidden>
                 <span style={{ width: `${downloadPct}%`, background: 'var(--chart-1)' }} />
                 <span style={{ width: `${uploadPct}%`, background: 'var(--chart-2)' }} />
               </div>
@@ -657,9 +657,9 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               </div>
             </div>
 
-            <div className="rounded-xl border border-border/75 bg-card/85 px-3.5 py-3">
+            <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="cyan">
               <div className="text-xs text-muted-foreground">连接总数与均值</div>
-              <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-foreground">
+              <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">
                 {report.total.toLocaleString()}
                 <span className="ml-1.5 text-xs font-normal text-muted-foreground">条</span>
               </div>
@@ -673,7 +673,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               )}
             </div>
 
-            <div className="rounded-xl border border-border/75 bg-card/85 px-3.5 py-3">
+            <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="emerald">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
                 <span>发起来源 IP</span>
                 {(report.source_ip_regions?.length ?? 0) > 0 ? (
@@ -692,11 +692,11 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                   <span className="tabular-nums text-[11px]">IPv6 {ipv6Pct}%</span>
                 )}
               </div>
-              <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-foreground">
+              <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">
                 {(insights?.unique_source_ips ?? sourceIpOptions.length).toLocaleString()}
                 <span className="ml-1.5 text-xs font-normal text-muted-foreground">个终端</span>
               </div>
-              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden>
+              <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--track-bg)]" aria-hidden>
                 <span style={{ width: `${100 - ipv6Pct}%`, background: 'var(--primary)' }} />
                 <span style={{ width: `${ipv6Pct}%`, background: 'var(--chart-2)' }} />
               </div>
@@ -706,17 +706,15 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               </div>
             </div>
 
-            <div className={`rounded-xl border px-3.5 py-3 ${
-              anomalyTotal > 0 ? 'border-amber-500/35 bg-amber-500/[0.04]' : 'border-border/75 bg-card/85'
-            }`}>
-              <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1">
-                  <ShieldAlert size={12} className={anomalyTotal > 0 ? 'text-amber-500' : 'text-muted-foreground'} />
-                  <span>风险与拦截态势</span>
+            <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent={anomalyTotal > 0 ? 'amber' : 'slate'}>
+              <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+                <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                  <ShieldAlert size={12} className={`shrink-0 ${anomalyTotal > 0 ? 'text-amber-500' : 'text-muted-foreground'}`} />
+                  <span className="truncate">风险拦截</span>
                 </span>
-                <span className="text-[11px] tabular-nums">留存 {report.retention_days} 天</span>
+                <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums">{report.retention_days}天</span>
               </div>
-              <div className="mt-1 text-xl font-semibold tracking-tight tabular-nums text-foreground">
+              <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">
                 {anomalyTotal.toLocaleString()}
                 <span className="ml-1.5 text-xs font-normal text-muted-foreground">
                   {anomalyTotal > 0 ? '条需关注' : '无异常命中'}
@@ -751,83 +749,85 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
           {/* Unified Collapsible Visual Analysis Panel (3 Modes: Trend+Rank / Sankey Flow / Multi-Dim Matrix) */}
           {!analysisCollapsed && (
             <div className="panel min-w-0 overflow-hidden">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 px-3.5 py-2.5 sm:px-4">
-                <Segmented
-                  size="small"
-                  aria-label="切换分析视图"
-                  value={insightTab}
-                  onChange={v => setInsightTab(v as InsightTab)}
-                  options={[
-                    {
-                      value: 'trend',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <BarChart3 size={12} />
-                          <span>趋势与排行</span>
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'regions',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <MapPin size={12} />
-                          <span>发起 IP 地区</span>
-                          {(report.source_ip_regions?.length ?? 0) > 0 && (
-                            <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
-                              {report.source_ip_regions!.length}
-                            </span>
-                          )}
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'treemap',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <Grid2x2 size={12} />
-                          <span>应用树图</span>
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'flow',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <GitFork size={12} />
-                          <span>流量流向</span>
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'heatmap',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <Flame size={12} />
-                          <span>节律热力</span>
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'nodes',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <Server size={12} />
-                          <span>集群矩阵</span>
-                        </span>
-                      ),
-                    },
-                    {
-                      value: 'matrix',
-                      label: (
-                        <span className="inline-flex items-center gap-1 px-0.5">
-                          <LayoutGrid size={12} />
-                          <span>结构透视</span>
-                        </span>
-                      ),
-                    },
-                  ]}
-                />
+              <div className="panel-header-band flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 sm:px-4">
+                <div className="mobile-scroll-x w-full sm:w-auto">
+                  <Segmented
+                    size="small"
+                    aria-label="切换分析视图"
+                    value={insightTab}
+                    onChange={v => setInsightTab(v as InsightTab)}
+                    options={[
+                      {
+                        value: 'trend',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <BarChart3 size={12} />
+                            <span>趋势与排行</span>
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'regions',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <MapPin size={12} />
+                            <span>发起 IP 地区</span>
+                            {(report.source_ip_regions?.length ?? 0) > 0 && (
+                              <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
+                                {report.source_ip_regions!.length}
+                              </span>
+                            )}
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'treemap',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <Grid2x2 size={12} />
+                            <span>应用树图</span>
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'flow',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <GitFork size={12} />
+                            <span>流量流向</span>
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'heatmap',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <Flame size={12} />
+                            <span>节律热力</span>
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'nodes',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <Server size={12} />
+                            <span>集群矩阵</span>
+                          </span>
+                        ),
+                      },
+                      {
+                        value: 'matrix',
+                        label: (
+                          <span className="inline-flex items-center gap-1 px-0.5">
+                            <LayoutGrid size={12} />
+                            <span>结构透视</span>
+                          </span>
+                        ),
+                      },
+                    ]}
+                  />
+                </div>
 
                 {insightTab === 'trend' && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -1092,7 +1092,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             {viewMode === 'table' ? (
               <>
                 {scrollMeta.hasOverflow && (
-                  <div className="sticky top-16 z-20 flex items-center gap-2 rounded-xl border border-border/80 bg-card/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md" aria-label="表格顶部横向滑动控制">
+                  <div className="sticky top-14 z-20 flex items-center gap-2 rounded-xl border border-border/80 bg-card/92 px-2.5 py-1.5 shadow-sm backdrop-blur-md sm:top-16" aria-label="表格顶部横向滑动控制">
                     <div
                       ref={topScrollRef}
                       onScroll={syncFromTop}

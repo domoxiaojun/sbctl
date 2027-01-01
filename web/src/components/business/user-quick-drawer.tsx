@@ -14,9 +14,11 @@ import { EditUserButton, ResetUserQuotaButton, UserGroupNames } from '@/componen
 import { UserQuickExtendBar } from '@/components/business/user-quick-extend'
 import { copyText, formatBytes, formatTime } from '@/lib/format'
 import { toast } from '@/lib/toast'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 export function UserQuickDrawerButton({ user, search, stale }: { user: User; search: Filters; stale: boolean }) {
   const [open, setOpen] = useState(false)
+  const isMobile = useIsMobile()
   const hasQuota = user.quota_limit_bytes !== '0'
   const usageKnown = user.quota_state !== 'unknown'
   const quotaPct = Math.max(0, Math.min(user.quota_used_percent, 100))
@@ -38,7 +40,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
     <Drawer
       open={open}
       onClose={() => setOpen(false)}
-      size={540}
+      size={isMobile ? '100%' : 540}
       destroyOnHidden
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{user.display_name}</span>

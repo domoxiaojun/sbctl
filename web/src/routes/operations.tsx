@@ -62,7 +62,7 @@ export function OperationsPage() {
     <SlidingPillTrack
       activeKey={`${view}:${locale}`}
       ariaLabel="操作视图切换"
-      className="subnav-pill-track mb-6 inline-grid grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl"
+      className="subnav-pill-track mb-5 grid w-full grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:mb-6 sm:inline-grid sm:w-auto"
       pillClassName="dock-nav-pill !rounded-xl"
     >
       {([

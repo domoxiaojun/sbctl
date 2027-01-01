@@ -119,9 +119,33 @@ export default function UsagePage() {
   return (
     <div className="min-w-0">
       {/* 第 1 层：标题 + 全局多选节点 + 单用户选择器 + 更多运维操作 */}
-      <header className="mb-3 flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{m.usage.title}</h1>
-        <div className="flex flex-wrap items-center gap-2">
+      <header className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{m.usage.title}</h1>
+          <div className="sm:hidden">
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                items: [
+                  {
+                    key: 'purge',
+                    danger: true,
+                    icon: <Trash2 size={14} />,
+                    label: m.usage.purgeHistory,
+                    onClick: () => setPurgeOpen(true),
+                  },
+                ],
+              }}
+            >
+              <AntButton
+                aria-label="更多流量操作"
+                icon={<MoreHorizontal size={16} />}
+              />
+            </Dropdown>
+          </div>
+        </div>
+        <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap">
           <TrafficNodeSelector
             nodes={inventory.data ?? []}
             node={search.node}
@@ -140,31 +164,33 @@ export default function UsagePage() {
               }
             }}
           />
-          <Dropdown
-            trigger={['click']}
-            placement="bottomRight"
-            menu={{
-              items: [
-                {
-                  key: 'purge',
-                  danger: true,
-                  icon: <Trash2 size={14} />,
-                  label: m.usage.purgeHistory,
-                  onClick: () => setPurgeOpen(true),
-                },
-              ],
-            }}
-          >
-            <AntButton
-              aria-label="更多流量操作"
-              icon={<MoreHorizontal size={16} />}
-            />
-          </Dropdown>
+          <div className="hidden sm:block">
+            <Dropdown
+              trigger={['click']}
+              placement="bottomRight"
+              menu={{
+                items: [
+                  {
+                    key: 'purge',
+                    danger: true,
+                    icon: <Trash2 size={14} />,
+                    label: m.usage.purgeHistory,
+                    onClick: () => setPurgeOpen(true),
+                  },
+                ],
+              }}
+            >
+              <AntButton
+                aria-label="更多流量操作"
+                icon={<MoreHorizontal size={16} />}
+              />
+            </Dropdown>
+          </div>
         </div>
       </header>
 
       {/* 第 2 层：3 个场景 Tab + 一键时间范围分段条（同行紧凑，消除多层工具栏） */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--soft-border)] pb-2">
+      <div className="mb-4 flex flex-col gap-2 border-b border-[var(--soft-border)] pb-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:pb-2">
         <WorkspaceTabs
           label="流量视图"
           className="!mb-0 !border-b-0"

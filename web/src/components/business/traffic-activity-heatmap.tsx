@@ -164,6 +164,7 @@ export function TrafficActivityHeatmap({
         />
       </div>
 
+      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整 24 小时热力矩阵 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-3">
         <div className="min-w-[620px] space-y-1.5">
           {/* Hour header row */}

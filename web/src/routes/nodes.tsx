@@ -89,7 +89,7 @@ function NodeStatusBadge({ node }: { node: Node }) {
   return <StatusBadge status={node.status === 'offline' && node.agent_state === 'unregistered' ? 'unregistered' : node.status} />
 }
 
-function BillingBar({ node }: { node: Node }) {
+function BillingBar({ node, fullWidth = false }: { node: Node; fullWidth?: boolean }) {
   const b = node.billing
   if (b.state === 'unconfigured' || b.quota_bytes === '0') {
     return <span className="text-xs text-muted-foreground">未设月配额</span>
@@ -99,7 +99,7 @@ function BillingBar({ node }: { node: Node }) {
   const barWidth = Math.min(100, Math.max(0, b.used_percent))
   const tone = b.state === 'exceeded' ? 'var(--destructive)' : b.state === 'warning' ? 'var(--warning)' : 'var(--primary)'
   const tzNote = b.cycle_timezone && b.cycle_timezone !== 'Asia/Singapore' ? ` · ${b.cycle_timezone}` : ''
-  return <div className="w-40">
+  return <div className={fullWidth ? 'w-full' : 'w-40'}>
     <div className="flex items-center justify-between gap-1 text-[11.5px] leading-4 tabular-nums whitespace-nowrap">
       <span>{partial && '≥'}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
       <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-warning' : ''}>{b.used_percent.toFixed(0)}%</strong>
@@ -188,19 +188,21 @@ export function NodesPage() {
     { id: 'preview', label: m.nodes.colActions, render: n => <NodeQuickDrawerButton node={n} listSearch={listSearch} /> },
   ], [listSearch, m.nodes])
   return <div className="node-workspace">
-    <PageHeader title={m.nodes.title} description={m.nodes.description} action={<div className="flex flex-wrap items-center gap-2">
-      <Segmented
-        size="middle"
-        aria-label="切换视图"
-        value={viewMode}
-        onChange={v => setViewMode(v as 'directory' | 'matrix' | 'routing' | 'outbounds')}
-        options={[
-          { label: <span className="inline-flex items-center gap-1.5"><List size={14} />{m.nodes.viewDirectory}</span>, value: 'directory' },
-          { label: <span className="inline-flex items-center gap-1.5"><LayoutGrid size={14} />{m.nodes.viewMatrix}</span>, value: 'matrix' },
-          { label: <span className="inline-flex items-center gap-1.5"><Route size={14} />{m.nodes.viewRouting}</span>, value: 'routing' },
-          { label: <span className="inline-flex items-center gap-1.5"><Globe size={14} />{m.nodes.viewOutbounds}</span>, value: 'outbounds' },
-        ]}
-      />
+    <PageHeader title={m.nodes.title} description={m.nodes.description} action={<div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+      <div className="mobile-scroll-x w-full sm:w-auto">
+        <Segmented
+          size="middle"
+          aria-label="切换视图"
+          value={viewMode}
+          onChange={v => setViewMode(v as 'directory' | 'matrix' | 'routing' | 'outbounds')}
+          options={[
+            { label: <span className="inline-flex items-center gap-1.5"><List size={14} />{m.nodes.viewDirectory}</span>, value: 'directory' },
+            { label: <span className="inline-flex items-center gap-1.5"><LayoutGrid size={14} />{m.nodes.viewMatrix}</span>, value: 'matrix' },
+            { label: <span className="inline-flex items-center gap-1.5"><Route size={14} />{m.nodes.viewRouting}</span>, value: 'routing' },
+            { label: <span className="inline-flex items-center gap-1.5"><Globe size={14} />{m.nodes.viewOutbounds}</span>, value: 'outbounds' },
+          ]}
+        />
+      </div>
       {nodes.length > 0 && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />{m.nodes.batchConfig}</Button>}
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />{m.nodes.addNode}</Link>
@@ -243,24 +245,33 @@ export function NodesPage() {
           ) : (
             <div className="mobile-cards">
               {nodes.length > 0 && (
-                <div className="flex items-center gap-2 border-b border-[var(--soft-border)] px-4 py-2.5 text-xs text-muted-foreground">
+                <div className="flex items-center gap-2 px-1 pb-0.5 text-xs text-muted-foreground">
                   <NodeSelectAllBox />
                   <span>{m.nodes.selectAllPage}</span>
                 </div>
               )}
-              {nodes.map(n => <article className="mobile-record space-y-3 !p-4" key={n.id}>
-                <div className="flex items-center gap-3">
-                  <NodeSelectBox node={n} /><div className="min-w-0 flex-1"><NodeLink node={n} search={listSearch} /></div>
-                  <NodeQuickDrawerButton node={n} listSearch={listSearch} />
-                  <NodeStatusBadge node={n} />
+              {nodes.map(n => <article className="mobile-record space-y-2.5" key={n.id}>
+                <div className="flex items-start gap-2.5">
+                  <div className="pt-1"><NodeSelectBox node={n} /></div>
+                  <div className="min-w-0 flex-1"><NodeLink node={n} search={listSearch} /></div>
+                  <div className="flex shrink-0 flex-col items-end gap-1.5">
+                    <NodeStatusBadge node={n} />
+                    <NodeQuickDrawerButton node={n} listSearch={listSearch} />
+                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">{n.failover_isolated && <Tag color="warning" className="!m-0">已隔离</Tag>}<NodeLatencySummaryBadge probe={n.endpoint_probe} /></div>
-                <dl className="grid grid-cols-2 gap-3 border-t pt-3">
-                  <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
-                  <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm tabular-nums">{n.users_count} 位</dd></div>
+                {(n.failover_isolated || n.endpoint_probe) && (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    {n.failover_isolated && <Tag color="warning" className="!m-0">已隔离</Tag>}
+                    <NodeLatencySummaryBadge probe={n.endpoint_probe} />
+                  </div>
+                )}
+                <dl className="surface-well grid grid-cols-2 gap-3 rounded-xl px-3 py-2.5">
+                  <div><dt className="mb-1 text-[11px] text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
+                  <div><dt className="mb-1 text-[11px] text-muted-foreground">授权用户</dt><dd className="text-sm font-semibold tabular-nums text-foreground">{n.users_count} 位</dd></div>
                 </dl>
-                <div className="space-y-2">
-                  <div className="text-xs text-muted-foreground">月度配额</div><BillingBar node={n} />
+                <div className="space-y-2 pt-0.5">
+                  <div className="text-[11px] font-medium text-muted-foreground">月度配额</div>
+                  <BillingBar node={n} fullWidth />
                   <ProtocolSummary node={n} />
                 </div>
               </article>)}
@@ -377,26 +388,26 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
     {nodeQuery.error && <StaleErrorBanner error={nodeQuery.error} onRetry={() => { void nodeQuery.refetch() }} />}
 
     {/* 跨页签 4 格紧凑 KPI 摘要条（与新版流量页风格统一） */}
-    <section aria-label="节点核心摘要" className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      <div className="rounded-xl border bg-card px-4 py-3 flex flex-col justify-between gap-1.5">
+    <section aria-label="节点核心摘要" className="mb-4 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+      <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5" data-accent={n.agent_state === 'online' ? 'emerald' : 'amber'}>
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5"><Radio size={13} className="text-primary" aria-hidden />连接状态</span>
           <NodeLatencySummaryBadge probe={n.endpoint_probe} />
         </div>
-        <div className="text-sm font-semibold text-foreground">{controlState(n)}</div>
+        <div className="text-sm font-bold text-foreground">{controlState(n)}</div>
         <div className="text-[11px] text-muted-foreground tabular-nums">
           最近通信：{n.agent_last_seen ? formatTime(n.agent_last_seen, true) : '暂无'}
         </div>
       </div>
 
-      <div className="rounded-xl border bg-card px-4 py-3 flex flex-col justify-between gap-1.5">
+      <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5" data-accent="primary">
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5"><Activity size={13} className="text-primary" aria-hidden />实时速率</span>
           <DataFreshness quality={n.quality} compact />
         </div>
         {n.live_fresh && n.live_rate_valid !== false ? (
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
-            <span className="text-base font-semibold text-foreground"><span className="text-primary">↓</span> {formatRate(n.download_bps)}</span>
+            <span className="text-base font-bold text-foreground"><span className="text-primary">↓</span> {formatRate(n.download_bps)}</span>
             <span className="text-xs text-muted-foreground"><span className="text-chart-2">↑</span> {formatRate(n.upload_bps)}</span>
           </div>
         ) : (
@@ -407,7 +418,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
         </div>
       </div>
 
-      <div className="rounded-xl border bg-card px-4 py-3 flex flex-col justify-between gap-1.5">
+      <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5" data-accent={b.state === 'exceeded' ? 'danger' : b.state === 'warning' ? 'amber' : 'cyan'}>
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{b.source === 'host_interface' ? '网卡月配额' : '月流量配额'}</span>
           {hasQuota && b.completeness !== 'unavailable' ? (
@@ -420,7 +431,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
         </div>
         {hasQuota ? (
           <>
-            <div className="text-sm font-semibold tabular-nums text-foreground">
+            <div className="text-sm font-bold tabular-nums text-foreground">
               {b.completeness === 'unavailable' ? '暂无数据' : `${b.completeness === 'partial' ? '≥' : ''}${formatBytes(b.used_bytes)}`}
               <span className="text-xs font-normal text-muted-foreground"> / {formatBytes(b.quota_bytes)}</span>
             </div>
@@ -433,7 +444,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
           </>
         ) : (
           <>
-            <div className="text-sm font-semibold text-foreground">不限流量</div>
+            <div className="text-sm font-bold text-foreground">不限流量</div>
             <div className="text-[11px] text-muted-foreground">可在「配置与协议」设置配额</div>
           </>
         )}
@@ -442,7 +453,8 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
       <button
         type="button"
         onClick={() => { void select('config') }}
-        className="group rounded-xl border bg-card px-4 py-3 text-left flex flex-col justify-between gap-1.5 transition-colors hover:border-primary/40"
+        className="kpi-tile group px-3 py-2.5 sm:px-4 sm:py-3 text-left flex flex-col justify-between gap-1.5"
+        data-accent="slate"
       >
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5"><Users size={13} className="text-primary" aria-hidden />用户与协议</span>
@@ -573,7 +585,7 @@ function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolea
       <p className="text-sm text-muted-foreground">暂未设置月流量上限，可在「配置与协议 → 编辑信息」中开启。</p>
     ) : (
       <div className="space-y-2">
-        <BillingBar node={node} />
+        <BillingBar node={node} fullWidth />
         <p className="text-xs text-muted-foreground tabular-nums">本周期：{b.cycle_from} ~ {b.cycle_to}（{b.cycle_timezone}）</p>
         {b.completeness !== 'unavailable' && <p className="text-xs text-muted-foreground tabular-nums">
           {b.completeness === 'partial' && '部分统计 · '}{b.source === 'host_interface' ? '入站 RX' : '上传'} {formatBytes(b.upload_bytes)} / {b.source === 'host_interface' ? '出站 TX' : '下载'} {formatBytes(b.download_bytes)}

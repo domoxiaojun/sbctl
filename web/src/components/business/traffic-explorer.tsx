@@ -231,11 +231,12 @@ export function TrafficLedger({ search, update }: {
 
           {/* 4 格核心 KPI：实时脉冲 + 合计 + 上传 + 下载 */}
           <section aria-label="筛选结果汇总" className="space-y-2">
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
               <button
                 type="button"
                 onClick={() => change({ traffic_view: 'live' })}
-                className="group rounded-xl border bg-card px-4 py-3 text-left transition-colors hover:border-primary/40"
+                className="kpi-tile group px-3 py-2.5 text-left sm:px-4 sm:py-3"
+                data-accent="emerald"
               >
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
@@ -262,7 +263,7 @@ export function TrafficLedger({ search, update }: {
                 </div>
               </button>
 
-              <div className="rounded-xl border bg-card px-4 py-3">
+              <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="primary">
                 <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
                     <span>{period ? '区间合计' : '累计合计'}</span>
@@ -299,7 +300,7 @@ export function TrafficLedger({ search, update }: {
                 )}
               </div>
 
-              <div className="rounded-xl border bg-card px-4 py-3">
+              <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="cyan">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <i className="legend-dot upload" />
                   <span>{period ? '区间上传' : '累计上传'}</span>
@@ -315,7 +316,7 @@ export function TrafficLedger({ search, update }: {
                 </div>
               </div>
 
-              <div className="rounded-xl border bg-card px-4 py-3">
+              <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="slate">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <i className="legend-dot download" />
                   <span>{period ? '区间下载' : '累计下载'}</span>
@@ -414,7 +415,7 @@ export function TrafficLedger({ search, update }: {
 
           {/* 底部用量明细：所有细粒度搜索、过滤、状态、导出均优雅下沉到此处 */}
           <section className="panel min-w-0 overflow-hidden" aria-label="用量明细">
-            <div className="space-y-2.5 border-b px-4 py-3">
+            <div className="panel-header-band space-y-2.5 px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -426,7 +427,7 @@ export function TrafficLedger({ search, update }: {
                   </div>
                   <p className="mt-0.5 text-xs text-muted-foreground">{scopeHints[scope]}</p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex flex-wrap items-center gap-1">
                   <Button
                     size="small"
                     type="text"
@@ -477,47 +478,49 @@ export function TrafficLedger({ search, update }: {
                   }}
                   options={[...ledgerScopes]}
                 />
-                <LedgerSearch key={scope} q={search.q} scope={scope} update={update} />
-                {scope === 'inbounds' && (
-                  <div className="w-32 shrink-0">
+                <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
+                  <LedgerSearch key={scope} q={search.q} scope={scope} update={update} />
+                  {scope === 'inbounds' && (
+                    <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
+                      <FilterSelect
+                        label="筛选协议"
+                        triggerClassName="!h-8 !min-h-8 text-xs"
+                        value={search.protocol ?? 'all'}
+                        onChange={value => change({ protocol: value === 'all' ? undefined : value })}
+                        options={[
+                          { value: 'all', label: '全部协议' },
+                          ...protocols.map(p => ({ value: p, label: trafficProtocolLabel(p) })),
+                        ]}
+                      />
+                    </div>
+                  )}
+                  {scope === 'outbounds' && (
+                    <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
+                      <FilterSelect
+                        label="筛选出站"
+                        triggerClassName="!h-8 !min-h-8 text-xs"
+                        value={search.outbound ?? 'all'}
+                        onChange={value => change({ outbound: value === 'all' ? undefined : value })}
+                        options={[
+                          { value: 'all', label: '全部出站' },
+                          ...outbounds.map(tag => ({ value: tag, label: tag })),
+                        ]}
+                      />
+                    </div>
+                  )}
+                  <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                     <FilterSelect
-                      label="筛选协议"
+                      label="筛选记录状态"
                       triggerClassName="!h-8 !min-h-8 text-xs"
-                      value={search.protocol ?? 'all'}
-                      onChange={value => change({ protocol: value === 'all' ? undefined : value })}
+                      value={search.activity ?? 'all'}
+                      onChange={value => change({ activity: value === 'all' ? undefined : value })}
                       options={[
-                        { value: 'all', label: '全部协议' },
-                        ...protocols.map(p => ({ value: p, label: trafficProtocolLabel(p) })),
+                        { value: 'all', label: '当前与历史' },
+                        { value: 'active', label: '仅活跃记录' },
+                        { value: 'removed', label: '仅已移除' },
                       ]}
                     />
                   </div>
-                )}
-                {scope === 'outbounds' && (
-                  <div className="w-32 shrink-0">
-                    <FilterSelect
-                      label="筛选出站"
-                      triggerClassName="!h-8 !min-h-8 text-xs"
-                      value={search.outbound ?? 'all'}
-                      onChange={value => change({ outbound: value === 'all' ? undefined : value })}
-                      options={[
-                        { value: 'all', label: '全部出站' },
-                        ...outbounds.map(tag => ({ value: tag, label: tag })),
-                      ]}
-                    />
-                  </div>
-                )}
-                <div className="w-32 shrink-0">
-                  <FilterSelect
-                    label="筛选记录状态"
-                    triggerClassName="!h-8 !min-h-8 text-xs"
-                    value={search.activity ?? 'all'}
-                    onChange={value => change({ activity: value === 'all' ? undefined : value })}
-                    options={[
-                      { value: 'all', label: '当前与历史' },
-                      { value: 'active', label: '仅活跃记录' },
-                      { value: 'removed', label: '仅已移除' },
-                    ]}
-                  />
                 </div>
               </div>
               {needsCatalog && catalog.isError && (

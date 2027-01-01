@@ -130,47 +130,47 @@ export function TrafficSourceRegionsPanel({
   return (
     <div className="space-y-3.5" aria-label="发起 IP 地区分布统计">
       {/* Compact 4-card regional overview */}
-      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+      <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
+        <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="primary">
           <div className="text-[11px] text-muted-foreground">独立发起 IP 总数</div>
-          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-            <span className="text-lg font-semibold text-foreground">{summary.totalUniqueIps.toLocaleString()}</span>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+            <span className="text-lg font-bold text-foreground">{summary.totalUniqueIps.toLocaleString()}</span>
             <span className="text-[11px] text-muted-foreground">
               IPv4 {summary.totalIpv4.toLocaleString()} · IPv6 {summary.totalIpv6.toLocaleString()}
             </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+        <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="cyan">
           <div className="text-[11px] text-muted-foreground">
             {groupMode === 'province' ? '覆盖地区（省 / 国家）' : '覆盖国家 / 地区'}
           </div>
-          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-            <span className="text-lg font-semibold text-foreground">{grouped.length.toLocaleString()}</span>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+            <span className="text-lg font-bold text-foreground">{grouped.length.toLocaleString()}</span>
             <span className="text-[11px] text-muted-foreground">
               {groupMode === 'province' ? `细分 ${summary.totalCities.toLocaleString()} 个城市/区县` : `细分 ${summary.totalCities.toLocaleString()} 个下级区域`}
             </span>
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+        <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="emerald">
           <div className="text-[11px] text-muted-foreground">独立 IP 最集中地区</div>
-          <div className="mt-1 flex items-baseline justify-between gap-2">
-            <span className="truncate text-sm font-semibold text-foreground" title={summary.topByIps?.label}>
+          <div className="mt-1 space-y-0.5">
+            <div className="truncate text-sm font-bold text-foreground" title={summary.topByIps?.label}>
               {summary.topByIps?.label ?? '—'}
-            </span>
+            </div>
             {summary.topByIps && (
-              <span className="shrink-0 text-xs font-semibold text-primary tabular-nums">
+              <div className="text-xs font-semibold text-primary tabular-nums">
                 {summary.topByIps.unique_ips.toLocaleString()} IP ({topShare}%)
-              </span>
+              </div>
             )}
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
+        <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="slate">
           <div className="text-[11px] text-muted-foreground">已归属总流量 / 连接</div>
-          <div className="mt-1 flex items-baseline gap-2 tabular-nums">
-            <span className="text-base font-semibold text-foreground">{formatBytes(summary.totalBytes.toString())}</span>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
+            <span className="text-base font-bold text-foreground">{formatBytes(summary.totalBytes.toString())}</span>
             <span className="text-[11px] text-muted-foreground">{summary.totalConns.toLocaleString()} 条</span>
           </div>
         </div>
@@ -205,11 +205,11 @@ export function TrafficSourceRegionsPanel({
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="relative">
+        <div className="flex w-full items-center gap-2 sm:w-auto">
+          <div className="relative min-w-0 flex-1 sm:flex-none">
             <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
-              className="h-7 w-44 pl-7 pr-6 text-xs sm:w-52"
+              className="h-9 w-full pl-7 pr-6 text-xs sm:h-7 sm:w-52"
               aria-label="搜索发起 IP 地区或城市"
               placeholder="搜省份 / 城市 / 国家 / IP…"
               value={keyword}
@@ -233,7 +233,7 @@ export function TrafficSourceRegionsPanel({
               sourceIpRegionsCsv(visible, { from: rangeFrom, to: rangeTo, mode: groupMode }),
               `sbctl-source-ip-regions-${groupMode}.csv`,
             )}
-            className="inline-flex h-7 items-center gap-1 rounded-md border border-border/80 bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary"
+            className="inline-flex h-9 shrink-0 items-center gap-1 rounded-md border border-border/80 bg-background px-2.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary sm:h-7"
           >
             <Download size={12} />
             <span>导出 CSV</span>
@@ -288,16 +288,16 @@ export function TrafficSourceRegionsPanel({
                         )}
                       </div>
 
-                      <div className="flex shrink-0 items-center gap-3 tabular-nums">
-                        <span className="inline-flex items-baseline gap-1 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 text-xs font-semibold text-primary">
+                      <div className="flex shrink-0 items-center gap-2 tabular-nums sm:gap-3">
+                        <span className="inline-flex items-baseline gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary sm:px-2.5">
                           <span>{reg.unique_ips.toLocaleString()}</span>
-                          <span className="text-[10px] font-medium">个 IP</span>
+                          <span className="text-[10px] font-medium">IP</span>
                           <span className="ml-0.5 text-[10px] font-normal text-primary/80">{ipShare}%</span>
                         </span>
                         <span className="hidden text-[11px] text-muted-foreground md:inline">
                           {`v4 ${reg.ipv4_ips} / v6 ${reg.ipv6_ips}`}
                         </span>
-                        <span className="w-20 text-right text-xs font-medium text-foreground">
+                        <span className="w-auto text-right text-xs font-medium text-foreground sm:w-20">
                           {formatBytes(regBytes.toString())}
                         </span>
                         <span className="hidden w-16 text-right text-[11px] text-muted-foreground sm:inline">
@@ -306,7 +306,7 @@ export function TrafficSourceRegionsPanel({
                       </div>
                     </div>
 
-                    <div className="ml-11 mt-1.5 flex items-center gap-2">
+                    <div className="ml-6 mt-1.5 flex items-center gap-2 sm:ml-11">
                       <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted/75" aria-hidden>
                         <div
                           className="h-full rounded-full transition-all duration-300"
@@ -339,7 +339,7 @@ export function TrafficSourceRegionsPanel({
                 </div>
 
                 {expanded && (
-                  <div className="space-y-3 border-t border-border/50 bg-muted/20 px-4 py-3 pl-10 text-xs">
+                  <div className="space-y-3 border-t border-border/50 bg-muted/20 px-3 py-3 text-xs sm:px-4 sm:pl-10">
                     {reg.cities.length > 0 && (
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">

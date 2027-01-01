@@ -28,6 +28,7 @@ import { formatBytes, formatClockTime, formatRate, formatTime } from '@/lib/form
 import { buildLiveChartSeries, formatCompactAxisRate, type LiveChartPoint, type LiveWindowSeconds } from '@/lib/live-chart'
 import { aggregateLiveSourceIpRegions } from '@/lib/source-ip-regions'
 import { useTimezone } from '@/lib/timezone'
+import { useIsMobile } from '@/hooks/use-mobile'
 
 function parseBytesSafe(raw?: string): bigint {
   try {
@@ -135,7 +136,7 @@ function LiveThroughputPanel({
       {rateNodes > 0 ? (
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-2.5">
-            <div className="rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5 transition-colors hover:border-[var(--chart-1)]/40">
+            <div className="kpi-tile px-3.5 py-2.5" data-accent="primary">
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <ArrowDownLeft size={13} className="text-[var(--chart-1)]" aria-hidden />
@@ -147,7 +148,7 @@ function LiveThroughputPanel({
                   </span>
                 )}
               </div>
-              <div className="numeric mt-1 break-words text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+              <div className="numeric mt-1 break-words text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                 {formatRate(live.download_bps)}
               </div>
               {series.hasData && (
@@ -157,7 +158,7 @@ function LiveThroughputPanel({
               )}
             </div>
 
-            <div className="rounded-xl border border-border/70 bg-muted/25 px-3.5 py-2.5 transition-colors hover:border-[var(--chart-2)]/40">
+            <div className="kpi-tile px-3.5 py-2.5" data-accent="cyan">
               <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
                 <span className="inline-flex items-center gap-1.5 font-medium">
                   <ArrowUpRight size={13} className="text-[var(--chart-2)]" aria-hidden />
@@ -169,7 +170,7 @@ function LiveThroughputPanel({
                   </span>
                 )}
               </div>
-              <div className="numeric mt-1 break-words text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
+              <div className="numeric mt-1 break-words text-xl font-bold tracking-tight text-foreground sm:text-2xl">
                 {formatRate(live.upload_bps)}
               </div>
               {series.hasData && (
@@ -411,19 +412,21 @@ function LiveRanksPanel({
   return (
     <section className="min-w-0 space-y-3 border-t p-4 sm:p-5 xl:border-l xl:border-t-0" aria-label="实时热点排行">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented
-          size="small"
-          aria-label="实时排行维度"
-          value={dimension}
-          onChange={v => onChangeDimension(v as LiveRankDimension)}
-          options={[
-            { value: 'source_ips', label: '来源 IP' },
-            { value: 'source_regions', label: '来源地区' },
-            { value: 'nodes', label: '节点速率' },
-            { value: 'domains', label: '域名' },
-            { value: 'destination_ips', label: '目标 IP' },
-          ]}
-        />
+        <div className="mobile-scroll-x w-full sm:w-auto">
+          <Segmented
+            size="small"
+            aria-label="实时排行维度"
+            value={dimension}
+            onChange={v => onChangeDimension(v as LiveRankDimension)}
+            options={[
+              { value: 'source_ips', label: '来源 IP' },
+              { value: 'source_regions', label: '来源地区' },
+              { value: 'nodes', label: '节点速率' },
+              { value: 'domains', label: '域名' },
+              { value: 'destination_ips', label: '目标 IP' },
+            ]}
+          />
+        </div>
         {(dimension === 'domains' || dimension === 'destination_ips') && domainRows.length > 0 && (
           <button
             type="button"
@@ -674,6 +677,7 @@ function LiveRanksPanel({
 }
 
 export function TrafficLivePanel({ node, userId, nodes = [], users = [], search, update, onDrill }: LiveProps) {
+  const isMobile = useIsMobile()
   const [stream, setStream] = useState<{ node?: string; data: Schema['LiveTraffic']; connected: boolean } | null>(null)
   const streamData = stream?.node === node ? stream?.data : undefined
   const streamConnected = Boolean(streamData && stream?.connected)
@@ -962,7 +966,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
   return (
     <div className="min-w-0 space-y-4">
       <section className="panel min-w-0 overflow-hidden" aria-label="实时速率与热点排行">
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b px-4 py-3 sm:px-5">
+        <header className="panel-header-band flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <Radio size={15} className={streamConnected && !frozenData ? 'text-primary' : 'text-muted-foreground'} aria-hidden />
             <h2 className="text-sm font-semibold">实时态势</h2>
@@ -1058,13 +1062,13 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               )}
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid w-full grid-cols-2 items-center gap-2 sm:flex sm:w-auto sm:flex-wrap">
               <Select
                 allowClear
                 showSearch
                 size="middle"
                 aria-label="按发起连接 IP 筛选实时连接"
-                className="w-48 sm:w-56"
+                className="col-span-2 w-full sm:col-span-1 sm:w-56"
                 placeholder={
                   <span className="inline-flex items-center gap-1.5 text-xs">
                     <Laptop size={12} className="text-primary" />
@@ -1078,10 +1082,10 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 onChange={val => setActiveSourceIp(val || undefined)}
                 popupMatchSelectWidth={300}
               />
-              <div className="relative">
+              <div className="relative col-span-2 sm:col-span-1">
                 <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
                 <Input
-                  className="h-8 w-44 pl-8 pr-6 text-xs sm:w-52"
+                  className="h-8 w-full pl-8 pr-6 text-xs sm:w-52"
                   aria-label="筛选实时活跃连接"
                   placeholder="搜索域名 / IP / 节点 / 出站…"
                   value={activeFilter}
@@ -1108,7 +1112,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               <AntButton
                 size="middle"
                 type={hideDirect ? 'primary' : 'default'}
-                className="!text-xs"
+                className="w-full !text-xs sm:w-auto"
                 onClick={() => setHideDirect(v => !v)}
               >
                 隐藏 L4
@@ -1200,6 +1204,74 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               </div>
             ) : (
               <p className="py-6 text-center text-xs text-muted-foreground">没有匹配筛选条件的实时连接。</p>
+            )
+          ) : isMobile ? (
+            filteredActive.length > 0 ? (
+              <div className="surface-well space-y-2 rounded-xl p-2">
+                {filteredActive.map(item => {
+                  const rowKey = `${item.node_id}/${item.connection_id}`
+                  const srcIp = item.source_ip || normalizeIpLiteral(item.source)
+                  const dstIp = item.destination_ip || normalizeIpLiteral(item.destination)
+                  const svc = portServiceInfo(item.destination_port)
+                  const appMatch = identifyService({ domain: item.domain, ip: dstIp, geo: item.destination_geo })
+                  const isL4Forward = (item.inbound_type || '').toLowerCase() === 'direct'
+                  const nodeLabel = nodeNames.get(item.node_id) ?? item.node_id
+                  const itemRate = Math.max(0, item.upload_bps ?? 0) + Math.max(0, item.download_bps ?? 0)
+                  const totalBytesStr = formatBytes(String(parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes)))
+                  return (
+                    <div
+                      key={rowKey}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => setSelectedConnKey(rowKey)}
+                      onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setSelectedConnKey(rowKey) } }}
+                      className={`space-y-1.5 rounded-xl border border-[var(--tile-border)] bg-card px-3 py-2.5 text-xs shadow-xs transition-colors active:bg-primary/[0.08] ${
+                        selectedConnKey === rowKey ? 'border-primary/50 bg-primary/[0.06]' : ''
+                      }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-foreground">
+                              {item.domain || dstIp || '目标未知'}
+                            </span>
+                            {appMatch && (
+                              <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                                {appMatch.name}
+                              </span>
+                            )}
+                            {isL4Forward && <Tag color="orange" className="!m-0 shrink-0 text-[10px] leading-4">L4</Tag>}
+                            {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+                          </div>
+                        </div>
+                        <div className="shrink-0 text-right tabular-nums">
+                          <div className="font-semibold text-foreground">
+                            {itemRate > 0 ? formatRate(itemRate) : totalBytesStr}
+                          </div>
+                          <div className="text-[10.5px] text-muted-foreground">
+                            {itemRate > 0 ? totalBytesStr : formatClockTime(item.started_at)}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                        <span className="min-w-0 truncate">
+                          <code className="font-mono text-primary">{srcIp || '未记录'}</code>
+                          {item.source_geo ? ` · ${formatGeoLocation(item.source_geo)}` : ''}
+                        </span>
+                        <span className="shrink-0 tabular-nums">
+                          {nodeLabel} → {item.outbound || '—'}
+                        </span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="py-6 text-center text-xs text-muted-foreground">
+                {activeFilter || activeSourceIp || userId || activeNet !== 'all' || hideDirect
+                  ? '没有匹配筛选条件的实时活跃连接。'
+                  : '当前没有活跃传输连接。'}
+              </p>
             )
           ) : (
             <div className="overflow-x-auto rounded-xl border border-border/75">
