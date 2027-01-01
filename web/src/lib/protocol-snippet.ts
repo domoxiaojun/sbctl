@@ -81,7 +81,8 @@ export const SCRATCH_PROTOCOL_OPTIONS: { value: ScratchProtocolKind; label: stri
 export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; object: Record<string, unknown>; publicKey?: string; notes: string[] } {
   const tag = params.tag.trim() || 'custom-in'
   const listen = params.listen.trim() || '::'
-  const port = Number.isInteger(params.port) && params.port >= 1 && params.port <= 65535 ? params.port : 0
+  const rawPort = Number.isFinite(params.port) ? Math.trunc(params.port) : 0
+  const port = rawPort > 0 ? Math.min(65535, rawPort) : 0
   const notes: string[] = []
   let inbound: Record<string, unknown>
   let publicKey: string | undefined

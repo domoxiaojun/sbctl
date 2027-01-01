@@ -34,8 +34,8 @@ func TestRoutingTemplatesCompileAndMerge(t *testing.T) {
 	if str(plan.Rules[3]["outbound"]) != "warp-out" {
 		t.Fatalf("expected {{unlock}} slot mapped to warp-out, got %#v", plan.Rules[3]["outbound"])
 	}
-	if len(plan.RuleSets) != 4 {
-		t.Fatalf("expected 4 merged rule_sets, got %d", len(plan.RuleSets))
+	if len(plan.RuleSets) != 5 {
+		t.Fatalf("expected 5 merged rule_sets, got %d", len(plan.RuleSets))
 	}
 
 	// Merge into existing route that has leading sniff rule and a manual user rule.
@@ -53,7 +53,7 @@ func TestRoutingTemplatesCompileAndMerge(t *testing.T) {
 	if str(mapping(rulesSlice[0])["action"]) != "sniff" {
 		t.Fatalf("leading sniff rule must remain first, got %#v", rulesSlice[0])
 	}
-	if len(hashes) != 4 || len(rsTags) != 4 {
+	if len(hashes) != 4 || len(rsTags) != 5 {
 		t.Fatalf("unexpected hashes/rsTags counts: %d / %d", len(hashes), len(rsTags))
 	}
 }
