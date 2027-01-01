@@ -100,6 +100,68 @@ func stripIPv6Brackets(s string) string {
 	return s
 }
 
+func isIPLiteral(raw string) bool {
+	s := stripIPv6Brackets(raw)
+	if s == "" {
+		return false
+	}
+	_, err := netip.ParseAddr(s)
+	return err == nil
+}
+
+func normalizeDomainCandidate(raw string) string {
+	return strings.ToLower(strings.TrimSpace(strings.TrimSuffix(raw, ".")))
+}
+
+func isAutoAdoptDomainCandidate(raw string) bool {
+	s := normalizeDomainCandidate(raw)
+	if s == "" || len(s) > 253 || !strings.Contains(s, ".") || isIPLiteral(s) {
+		return false
+	}
+	if !match(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{1,61}[a-z0-9]$`, s) {
+		return false
+	}
+	for _, reserved := range []string{".local", ".localdomain", ".internal", ".lan", ".invalid", ".localhost", ".home.arpa"} {
+		if strings.HasSuffix(s, reserved) {
+			return false
+		}
+	}
+	return true
+}
+
+func endpointHasOwnTLSDomain(ep Endpoint) bool {
+	if ep.RealityPublicKey != "" || !isAutoAdoptDomainCandidate(ep.SNI) {
+		return false
+	}
+	if ep.TLS != nil && !*ep.TLS {
+		return false
+	}
+	return ep.Protocol == "anytls" || ep.Protocol == "tuic" || ep.Protocol == "hysteria2" || ep.Protocol == "trojan" || (ep.TLS != nil && *ep.TLS)
+}
+
+func inferPublicDomainFromEndpoints(eps []Endpoint) string {
+	counts := map[string]int{}
+	order := []string{}
+	for _, ep := range eps {
+		if !endpointHasOwnTLSDomain(ep) {
+			continue
+		}
+		dom := normalizeDomainCandidate(ep.SNI)
+		if counts[dom] == 0 {
+			order = append(order, dom)
+		}
+		counts[dom]++
+	}
+	best, bestCount := "", 0
+	for _, dom := range order {
+		if counts[dom] > bestCount {
+			best = dom
+			bestCount = counts[dom]
+		}
+	}
+	return best
+}
+
 func normalizeAndValidateNodeAddresses(d *NodeDraft) {
 	d.PublicHost = stripIPv6Brackets(d.PublicHost)
 	if d.PublicHost != "" {
@@ -301,9 +363,9 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 			if node == nil {
 				fail("NOT_FOUND", "节点不存在", 404)
 			}
-			if integer(node["version"]) != input.ExpectedVersion {
-				fail("STALE_REVISION", "节点管理版本已变化，请重新读取", 409)
-			}
+			// Always rebase onto the current node management version; serial
+			// safety is enforced by the single-node write lock and queue gate.
+			input.ExpectedVersion = integer(node["version"])
 			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','outbound_change','restart') AND state IN ('queued','running')", input.Draft.ID)) > 0 || integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
 				fail("NODE_BUSY", "节点仍有配置或授权任务，请完成后操作", 409)
 			}
@@ -313,9 +375,9 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 			if node == nil {
 				fail("NOT_FOUND", "节点不存在", 404)
 			}
-			if digest(parseConnection(object([]byte(str(node["connection_json"]))))) != digest(input.Draft.Connection) {
-				fail("STALE_REVISION", "节点连接信息已变化，请刷新", 409)
-			}
+			// Refresh connection details from the database instead of rejecting
+			// requests when background heartbeats update agent version or metadata.
+			input.Draft.Connection = parseConnection(object([]byte(str(node["connection_json"]))))
 		}
 		id := identifier("njob")
 		d.Exec("INSERT INTO node_jobs(id,kind,node_id,state,input_json,created_at,updated_at) VALUES (?,?,?,'queued',?,?,?)", id, input.Kind, input.Draft.ID, encodeNodeInput(c, input), now(), now())
@@ -637,11 +699,12 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 			oldMode = "dual_stack"
 		}
 		endpointsJSON := str(n["endpoints_json"])
+		oldMgmt := str(n["management_address"])
 		if draft.PublicHost != oldPublicHost && draft.PublicHost != "" {
 			eps := decodeEndpoints(endpointsJSON)
 			epChanged := false
 			for i := range eps {
-				if eps[i].Server == "" || eps[i].Server == oldPublicHost {
+				if eps[i].Server == "" || eps[i].Server == oldPublicHost || (oldPublicHost == "" && oldMgmt != "" && eps[i].Server == oldMgmt) {
 					if eps[i].SNI == "" && oldPublicHost != "" {
 						if _, err := netip.ParseAddr(oldPublicHost); err != nil {
 							eps[i].SNI = oldPublicHost
@@ -687,7 +750,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 		if bill != nil {
 			saveNodeBilling(d, id, bill)
 		}
-		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,?, '{}') ON CONFLICT(node_id) DO UPDATE SET version=excluded.version", id, version+1)
+		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,?, '{}') ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=CASE WHEN json_valid(binding_json) THEN json_remove(binding_json,'$.public_host_auto_inferred') ELSE binding_json END", id, version+1)
 		out = M{"saved": true, "version": version + 1}
 		c.remember(d, actor, key, path, body, out, 200, false)
 		summary := "修改节点资料与计费规则"
@@ -772,21 +835,46 @@ func (w *Worker) RunNodeJob(job M) {
 		case "protocols", "protocol_change", "config_change", "outbound_change", "restart":
 			result = w.executeNodeAction(job, input)
 		case "config":
-			result = callNewerAction(w.Transport, draft.Connection, M{"action": "config"})
+			conn := draft.Connection
+			transaction(c.Settings.ControlDB, false, func(d *DB) {
+				if rawConn := str(d.Value("SELECT connection_json FROM nodes WHERE id=?", draft.ID)); rawConn != "" {
+					conn = parseConnection(object([]byte(rawConn)))
+				}
+			})
+			result = callNewerAction(w.Transport, conn, M{"action": "config"})
 			if str(result["node_id"]) != draft.ID || !hashRE.MatchString(str(result["hash"])) {
 				fail("NODE_RESPONSE", "配置读取回执无效", 409)
 			}
 		case "verify_inbounds":
 			unlock := w.nodeLock(draft.ID)
 			defer unlock()
-			result = callNewerAction(w.Transport, draft.Connection, M{"action": "verify_inbounds"})
+			conn := draft.Connection
+			transaction(c.Settings.ControlDB, false, func(d *DB) {
+				if rawConn := str(d.Value("SELECT connection_json FROM nodes WHERE id=?", draft.ID)); rawConn != "" {
+					conn = parseConnection(object([]byte(rawConn)))
+				}
+			})
+			result = callNewerAction(w.Transport, conn, M{"action": "verify_inbounds"})
+			if str(result["node_id"]) != draft.ID {
+				fail("NODE_IDENTITY", "节点拨测回执身份不匹配", 409)
+			}
 			transaction(c.Settings.ControlDB, true, func(d *DB) {
-				n := d.One("SELECT template_hash,endpoints_json FROM nodes WHERE id=?", draft.ID)
-				if d.Value("SELECT lease_owner FROM node_jobs WHERE id=?", job["id"]) != w.Owner ||
-					result["node_id"] != draft.ID || result["template_hash"] != n["template_hash"] ||
-					digest(decodeEndpoints(result["endpoints"])) != digest(decodeEndpoints(n["endpoints_json"])) ||
-					!saveProbeVerification(d, draft.ID, result) {
-					fail("STALE_REVISION", "节点拨测结果与当前配置版本不符", 409)
+				if d.Value("SELECT lease_owner FROM node_jobs WHERE id=?", job["id"]) != w.Owner {
+					fail("LEASE_LOST", "任务已交给另一执行器恢复", 409)
+				}
+				if str(result["protocol_status"]) == "not_applicable" {
+					saveProbeVerification(d, draft.ID, result)
+					return
+				}
+				if !saveProbeVerification(d, draft.ID, result) {
+					reason := str(mapping(result["probe_verification"])["message"])
+					if reason == "" {
+						reason = str(result["message"])
+					}
+					if reason == "" {
+						reason = "节点侧入口连通性检测未通过或未执行"
+					}
+					fail("PROBE_FAILED", reason, 409)
 				}
 			})
 		case "inspect":
@@ -874,31 +962,90 @@ func (w *Worker) RunNodeJob(job M) {
 				if d.Value("SELECT lease_owner FROM node_jobs WHERE id=?", job["id"]) != w.Owner {
 					fail("LEASE_LOST", "节点任务由另一个执行器恢复", 409)
 				}
-				n := d.One("SELECT id,name,region,location,management_address,public_host,public_ipv4,public_ipv6,subscription_address_mode FROM nodes WHERE id=?", draft.ID)
+				n := d.One("SELECT n.id,n.name,n.region,n.location,n.management_address,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,COALESCE(m.binding_json,'{}') AS binding_json FROM nodes n LEFT JOIN node_management m ON m.node_id=n.id WHERE n.id=?", draft.ID)
 				if n == nil {
 					fail("NOT_FOUND", "节点不存在", 404)
 				}
+				prevBinding := object([]byte(str(n["binding_json"])))
+				autoInferred := boolean(prevBinding["public_host_auto_inferred"])
 				publicHost := str(n["public_host"])
-				if publicHost == "" {
-					for _, ep := range eps {
-						if ep.Server != "" {
-							publicHost = ep.Server
-							break
-						}
-						if ep.SNI != "" && ep.RealityPublicKey == "" {
-							publicHost = ep.SNI
-							break
+				publicIPv4 := str(n["public_ipv4"])
+				publicIPv6 := str(n["public_ipv6"])
+				archivePublicIP := func(raw string) {
+					if a, err := netip.ParseAddr(stripIPv6Brackets(raw)); err == nil {
+						a = a.Unmap()
+						if !a.IsLoopback() && !a.IsPrivate() && !a.IsLinkLocalUnicast() && !a.IsUnspecified() {
+							if a.Is4() && publicIPv4 == "" {
+								publicIPv4 = a.String()
+							} else if a.Is6() && publicIPv6 == "" {
+								publicIPv6 = a.String()
+							}
 						}
 					}
 				}
-				d.Exec("UPDATE nodes SET public_host=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?",
-					publicHost, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
+				inferredDomain := inferPublicDomainFromEndpoints(eps)
+				upgradedFromIP := ""
+				if publicHost == "" {
+					if inferredDomain != "" {
+						publicHost = inferredDomain
+					} else {
+						for _, ep := range eps {
+							if ep.Server != "" {
+								publicHost = ep.Server
+								break
+							}
+							if ep.SNI != "" && ep.RealityPublicKey == "" {
+								publicHost = ep.SNI
+								break
+							}
+						}
+					}
+					if publicHost != "" {
+						for i := range eps {
+							if eps[i].Server == "" {
+								if endpointHasOwnTLSDomain(eps[i]) {
+									eps[i].Server = normalizeDomainCandidate(eps[i].SNI)
+								} else {
+									eps[i].Server = publicHost
+								}
+							}
+						}
+					}
+					autoInferred = false
+				} else if autoInferred && isIPLiteral(publicHost) && inferredDomain != "" {
+					oldHost := publicHost
+					archivePublicIP(oldHost)
+					publicHost = inferredDomain
+					upgradedFromIP = oldHost
+					autoInferred = false
+					for i := range eps {
+						if eps[i].Server == "" || eps[i].Server == oldHost {
+							if endpointHasOwnTLSDomain(eps[i]) {
+								eps[i].Server = normalizeDomainCandidate(eps[i].SNI)
+							} else {
+								eps[i].Server = publicHost
+							}
+						}
+					}
+				}
+				if autoInferred {
+					archivePublicIP(publicHost)
+					result["public_host_auto_inferred"] = true
+				} else {
+					delete(result, "public_host_auto_inferred")
+				}
+				result["endpoints"] = eps
+				d.Exec("UPDATE nodes SET public_host=?,public_ipv4=?,public_ipv6=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?",
+					publicHost, publicIPv4, publicIPv6, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
 				d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at,check_json) VALUES (?,1,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=max(version,1),binding_json=excluded.binding_json,checked_at=excluded.checked_at,check_json=excluded.check_json",
 					draft.ID, string(canonical(result)), now(), string(canonical(result)))
 				saveProbeVerification(d, draft.ID, result)
 				summary := fmt.Sprintf("集群快速接入自动纳管完成（发现 %d 个受管入口）", len(eps))
 				if skippedEps > 0 {
 					summary = fmt.Sprintf("集群快速接入自动纳管完成（发现 %d 个受管入口，已忽略 %d 个非受管/无效入口）", len(eps), skippedEps)
+				}
+				if upgradedFromIP != "" {
+					summary += fmt.Sprintf("，已将接入来源 IP %s 自动升级为 TLS 域名 %s", upgradedFromIP, publicHost)
 				}
 				audit(d, "worker", "auto_adopt_node", draft.ID, summary)
 			})

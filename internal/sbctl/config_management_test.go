@@ -161,10 +161,8 @@ func TestConfigJobsReadAndChangeThroughTheController(t *testing.T) {
 	expectFault(t, "INVALID_REQUEST", func() {
 		c.SubmitNodeJob("admin", "config-change-key-bad", NodeJobInput{Kind: "restart", Draft: draftFor(c), ConfigChange: &change})
 	})
-	expectFault(t, "STALE_REVISION", func() {
-		c.SubmitNodeJob("admin", "config-change-key-old", NodeJobInput{Kind: "config_change", Draft: draftFor(c), ExpectedVersion: 7, ConfigChange: &change})
-	})
-	submitted := c.SubmitNodeJob("admin", "config-change-key-01", NodeJobInput{Kind: "config_change", Draft: draftFor(c), ConfigChange: &change})
+	// Stale ExpectedVersion (e.g. after metadata/billing edits) is rebased automatically.
+	submitted := c.SubmitNodeJob("admin", "config-change-key-01", NodeJobInput{Kind: "config_change", Draft: draftFor(c), ExpectedVersion: 7, ConfigChange: &change})
 	// While the change is queued the node accepts no new users or second change.
 	expectFault(t, "NODE_BUSY", func() {
 		c.CreateUser("admin", "config-user-key-00001", CreateUser{DisplayName: "变更期间", GroupIDs: []string{"grp_hk"}}, nil)

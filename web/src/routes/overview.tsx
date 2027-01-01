@@ -14,7 +14,7 @@ import { StatusBadge } from '@/components/business/status'
 import { fetchAllNodes } from '@/lib/grants'
 import {
   IconAlerts, IconArrowDown, IconArrowRight, IconArrowUp, IconArrowUpRight,
-  IconClock, IconCoins, IconRefresh,
+  IconClock, IconCoins, IconGlobe, IconRefresh,
 } from '@/components/ui/icons'
 import '@/styles/atlas.css'
 import { formatRate, formatTime, operationNames } from '@/lib/format'
@@ -26,11 +26,22 @@ const partialSearch = { status: 'partial' } as const
 const partialPage = { ...partialSearch, page: 1, page_size: 8 }
 const attentionLink = 'atlas-attention-link'
 const sectionLink = 'atlas-small-link'
+const GLOBE_COLLAPSED_KEY = 'sbctl-overview-globe-collapsed'
+
+function readGlobeCollapsed(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(GLOBE_COLLAPSED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 function ThroughputSparkline({ samples }: { samples: number[] }) {
-  if (samples.length < 2) return null
   const w = 148
   const h = 42
+  if (samples.length < 2) {
+    return <div className="atlas-spark-slot" aria-hidden="true" />
+  }
   const padX = 5
   const max = Math.max(...samples, 1)
   const min = Math.min(...samples, 0)
@@ -57,24 +68,25 @@ function ThroughputSparkline({ samples }: { samples: number[] }) {
   const last = pts[pts.length - 1]
   const area = `${line} L${last[0].toFixed(1)},${h} L${pts[0][0].toFixed(1)},${h} Z`
   return (
-    <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="atlas-sparkline" aria-hidden="true">
-      <defs>
-        <linearGradient id="atlas-spark-fill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stopColor="var(--atlas-up)" stopOpacity="0.30" />
-          <stop offset="65%" stopColor="var(--atlas-blue)" stopOpacity="0.08" />
-          <stop offset="100%" stopColor="var(--atlas-blue)" stopOpacity="0" />
-        </linearGradient>
-        <linearGradient id="atlas-spark-stroke" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stopColor="var(--atlas-blue)" />
-          <stop offset="100%" stopColor="var(--atlas-up)" />
-        </linearGradient>
-      </defs>
-      <path d={area} fill="url(#atlas-spark-fill)" />
-      <path d={line} fill="none" stroke="url(#atlas-spark-stroke)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="atlas-sparkline-path" />
-      <circle cx={last[0]} cy={last[1]} r="6" fill="var(--atlas-up)" className="atlas-spark-ping" />
-      <circle cx={last[0]} cy={last[1]} r="2.8" fill="var(--atlas-up)" />
-      <circle cx={last[0]} cy={last[1]} r="1.2" fill="#ffffff" />
-    </svg>
+    <div className="atlas-spark-slot" aria-hidden="true">
+      <svg width={w} height={h} viewBox={`0 0 ${w} ${h}`} className="atlas-sparkline">
+        <defs>
+          <linearGradient id="atlas-spark-fill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--atlas-up)" stopOpacity="0.22" />
+            <stop offset="65%" stopColor="var(--atlas-blue)" stopOpacity="0.06" />
+            <stop offset="100%" stopColor="var(--atlas-blue)" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="atlas-spark-stroke" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stopColor="var(--atlas-blue)" />
+            <stop offset="100%" stopColor="var(--atlas-up)" />
+          </linearGradient>
+        </defs>
+        <path d={area} fill="url(#atlas-spark-fill)" />
+        <path d={line} fill="none" stroke="url(#atlas-spark-stroke)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        <circle cx={last[0]} cy={last[1]} r="2.8" fill="var(--atlas-up)" />
+        <circle cx={last[0]} cy={last[1]} r="1.2" fill="var(--card)" />
+      </svg>
+    </div>
   )
 }
 
@@ -82,7 +94,17 @@ export default function Overview() {
   const { m, t } = useI18n()
   const { label: tzLabel } = useTimezone()
   const [wallboardOpen, setWallboardOpen] = useState(false)
-  const [showAllCosts, setShowAllCosts] = useState(false)
+  const [showCostDetails, setShowCostDetails] = useState(false)
+  const [globeCollapsed, setGlobeCollapsed] = useState<boolean>(readGlobeCollapsed)
+  const toggleGlobe = () => {
+    setGlobeCollapsed(prev => {
+      const next = !prev
+      try {
+        localStorage.setItem(GLOBE_COLLAPSED_KEY, next ? '1' : '0')
+      } catch { /* ignore storage restrictions */ }
+      return next
+    })
+  }
   const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: wallboardOpen ? false : 5_000 })
   const liveFeed = useQuery({
     queryKey: ['overview-live-arcs'],
@@ -178,6 +200,9 @@ export default function Overview() {
       {data && <div className="atlas-snapshot">
         <span className="min-w-0 truncate">{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time><span className="hidden sm:inline"> · {tzLabel}</span></span>
         <div className="flex shrink-0 items-center gap-1.5">
+          <Button size="small" icon={<IconGlobe size={13} />} aria-pressed={!globeCollapsed} onClick={toggleGlobe}>
+            {globeCollapsed ? '展开地球' : '收起地球'}
+          </Button>
           <Button size="small" icon={<Maximize2 size={12} />} onClick={() => setWallboardOpen(true)}>监控大屏</Button>
           <Button className="atlas-refresh-btn" aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
         </div>
@@ -185,7 +210,7 @@ export default function Overview() {
     </div>
     {data && query.error && <StaleErrorBanner error={query.error} onRetry={refresh} />}
     {!data ? <DataState loading={query.isPending} error={query.error} retry={refresh} /> : <>
-      <div ref={surfaceRef} className="atlas-surface" onMouseMove={handleSpotlight}>
+      <div ref={surfaceRef} className="atlas-surface" data-globe-collapsed={globeCollapsed ? 'true' : undefined} onMouseMove={handleSpotlight}>
         <div className="atlas-instruments">
           <section className="atlas-telemetry" aria-label="板块入口">
             <div className="metric-card atlas-throughput">
@@ -237,7 +262,7 @@ export default function Overview() {
             </div>
           </section>
         </div>
-        <AtlasView regions={data.regions} arcs={liveArcs} paused={wallboardOpen} />
+        {!globeCollapsed && <AtlasView regions={data.regions} arcs={liveArcs} paused={wallboardOpen} />}
       </div>
 
       <div className="atlas-followup">
@@ -258,7 +283,7 @@ export default function Overview() {
                   const content = <>
                     <span className="min-w-0">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-[11px] font-medium leading-none ${alert.severity === 'high' ? 'bg-destructive/12 atlas-severity-high' : alert.severity === 'medium' ? 'bg-warning/12 atlas-severity-medium' : 'bg-muted atlas-dim'}`}>{alert.severity === 'high' ? m.overview.severityHigh : alert.severity === 'medium' ? m.overview.severityMedium : m.overview.severityLow}</span>
+                        <span className={`inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium leading-none ${alert.severity === 'high' ? 'bg-[var(--destructive-bg)] atlas-severity-high' : alert.severity === 'medium' ? 'bg-[var(--warning-bg)] atlas-severity-medium' : 'bg-muted atlas-dim'}`}>{alert.severity === 'high' ? m.overview.severityHigh : alert.severity === 'medium' ? m.overview.severityMedium : m.overview.severityLow}</span>
                         <span className="min-w-0 break-words font-medium" data-no-i18n="">{alert.title}</span>
                       </span>
                       <span className="mt-0.5 line-clamp-1 text-xs atlas-dim" data-no-i18n="">{alert.description}</span>
@@ -317,71 +342,78 @@ export default function Overview() {
         </section>
       </div>
 
-      {costs.data?.has_configured && (
-        <section className="panel mt-4 p-4 sm:mt-5 sm:p-6 space-y-4" aria-label="节点费用与续费">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <IconCoins size={16} className="text-primary" />
+      {costs.data?.has_configured && (() => {
+        const hasRenewals = costs.data.upcoming_renewals.length > 0
+        const compactCosts = !hasRenewals && !showCostDetails
+        return (
+        <section className={`atlas-costs${compactCosts ? ' atlas-costs-compact' : ''}`} aria-label="节点费用与续费">
+          <header>
+            <h2>
+              <IconCoins size={16} />
               <span>节点费用与续费</span>
             </h2>
-            <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums">
+            <div className="flex flex-wrap items-center gap-3 text-xs tabular-nums text-muted-foreground">
               {costs.data.totals_by_currency.map(t => (
-                <span key={t.currency} className="inline-flex items-center gap-1.5 text-muted-foreground">
-                  <span className="status-dot" data-tone="ok" />
+                <span key={t.currency} className="inline-flex items-center gap-1.5">
                   <span>{`月均 ${t.monthly_total.toFixed(2)} ${t.currency}（${t.node_count} 台）`}</span>
                 </span>
               ))}
+              {costs.data.nodes.length > 0 && (
+                <Button size="small" type="link" style={{ paddingInline: 0 }} onClick={() => setShowCostDetails(v => !v)}>
+                  {showCostDetails ? '收起费用明细' : `查看各节点费用 (${costs.data.nodes.length})`}
+                </Button>
+              )}
             </div>
-          </div>
-          {costs.data.upcoming_renewals.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 rounded-xl bg-muted/45 px-3.5 py-2.5 text-xs">
-              <span className="font-medium text-foreground">30 天内待续费：</span>
-              {costs.data.upcoming_renewals.map(item => {
-                const urgent = typeof item.days_until_renew === 'number' && item.days_until_renew <= 7 && !item.auto_renew
-                const remainLabel = typeof item.days_until_renew === 'number' && item.days_until_renew < 0
-                  ? `已超期 ${-item.days_until_renew} 天`
-                  : `剩 ${item.days_until_renew} 天`
-                return (
-                  <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className={`inline-flex items-center gap-1.5 rounded-full bg-card px-2.5 py-0.5 tabular-nums hover:underline ${urgent ? 'text-destructive' : 'text-warning'}`}>
-                    <span className="status-dot" data-tone={urgent ? 'error' : 'warn'} />
-                    <span data-no-i18n="">{item.name}</span>
-                    <span>{`· ${item.renew_at}`}</span>
-                    <span>{`(${remainLabel})`}</span>
+          </header>
+          {(hasRenewals || showCostDetails) && (
+          <div className="space-y-4">
+            {hasRenewals && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--segmented-track-bg)] px-3 py-2.5 text-xs">
+                <span className="font-medium text-foreground">30 天内待续费：</span>
+                {costs.data.upcoming_renewals.map(item => {
+                  const urgent = typeof item.days_until_renew === 'number' && item.days_until_renew <= 7 && !item.auto_renew
+                  const remainLabel = typeof item.days_until_renew === 'number' && item.days_until_renew < 0
+                    ? `已超期 ${-item.days_until_renew} 天`
+                    : `剩 ${item.days_until_renew} 天`
+                  return (
+                    <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className={`inline-flex max-w-full items-center gap-1.5 rounded-md bg-card px-2.5 py-1 tabular-nums hover:underline ${urgent ? 'text-destructive' : 'text-warning'}`}>
+                      <span className="status-dot" data-tone={urgent ? 'error' : 'warn'} />
+                      <span className="max-w-52 truncate" data-no-i18n="">{item.name}</span>
+                      <span className="shrink-0">{`· ${item.renew_at}`}</span>
+                      <span className="shrink-0">{`(${remainLabel})`}</span>
+                    </Link>
+                  )
+                })}
+              </div>
+            )}
+            {showCostDetails && (
+              <div className="atlas-cost-grid">
+                {costs.data.nodes.map(item => (
+                  <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="atlas-cost-tile">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 font-medium text-foreground">
+                        <span className="truncate" data-no-i18n="">{item.name}</span>
+                        {!item.enabled && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">已暂停</span>}
+                      </div>
+                      <div className="mt-1 text-xs text-muted-foreground tabular-nums">
+                        {item.completeness === 'unavailable'
+                          ? '用量未知（本周期暂无采样）'
+                          : `已用 ${item.used_gib.toFixed(2)} GiB${item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}`}
+                      </div>
+                    </div>
+                    <div className="shrink-0 text-right tabular-nums">
+                      {item.monthly_equivalent_cost > 0 && <div className="font-mono font-semibold text-foreground">{`${item.monthly_equivalent_cost.toFixed(2)} ${item.currency}/月`}</div>}
+                      {item.renew_at && <div className="mt-0.5 font-mono text-xs text-muted-foreground">{item.renew_at}</div>}
+                    </div>
                   </Link>
-                )
-              })}
-            </div>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {(showAllCosts ? costs.data.nodes : costs.data.nodes.slice(0, 6)).map(item => (
-              <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--soft-border)] bg-[var(--surface-well)] px-4 py-3 text-xs transition-colors hover:border-primary/35">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-1.5 font-medium text-foreground">
-                    <span className="truncate" data-no-i18n="">{item.name}</span>
-                    {!item.enabled && <span className="shrink-0 rounded bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">已暂停</span>}
-                  </div>
-                  <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                    {item.completeness === 'unavailable'
-                      ? '用量未知（本周期暂无采样）'
-                      : `已用 ${item.used_gib.toFixed(2)} GiB${item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}`}
-                  </div>
-                </div>
-                <div className="shrink-0 text-right tabular-nums">
-                  {item.monthly_equivalent_cost > 0 && <div className="font-mono font-semibold text-foreground">{`${item.monthly_equivalent_cost.toFixed(2)} ${item.currency}/月`}</div>}
-                  {item.renew_at && <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">{item.renew_at}</div>}
-                </div>
-              </Link>
-            ))}
+                ))}
+              </div>
+            )}
           </div>
-          {costs.data.nodes.length > 6 && (
-            <div className="flex justify-center pt-1">
-              <Button size="small" type="link" onClick={() => setShowAllCosts(v => !v)}>
-                {showAllCosts ? '收起费用明细' : `展开全部 ${costs.data.nodes.length} 台节点费用`}
-              </Button>
-            </div>
           )}
         </section>
-      )}
+        )
+      })()}
 
       <section className="atlas-history" aria-labelledby="atlas-history">
         <header><h2 id="atlas-history"><IconClock size={15} />{m.overview.recentOps}</h2><Link to="/operations" search={{}}>{m.overview.allOps} <IconArrowUpRight size={13} /></Link></header>

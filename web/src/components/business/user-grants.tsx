@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
 import { Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, Space, Tag } from 'antd'
@@ -18,6 +18,108 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DataState } from './common'
+
+const NodeEndpointCard = memo(function NodeEndpointCard({
+  node,
+  coveredByGroup,
+  hasWildcard,
+  checkedIdsKey,
+  disabled,
+  disableGroupDetach,
+  onToggleNode,
+  onToggleInbound,
+  onNavigateAway,
+}: {
+  node: Node
+  coveredByGroup: boolean
+  hasWildcard: boolean
+  checkedIdsKey: string
+  disabled?: boolean
+  disableGroupDetach?: boolean
+  onToggleNode: (node: Node, checked: boolean) => void
+  onToggleInbound: (node: Node, inboundId: string, checked: boolean) => void
+  onNavigateAway?: () => void
+}) {
+  const grantable = useMemo(() => grantableNodeEndpoints(node), [node])
+  const checkedIds = useMemo(() => new Set(checkedIdsKey ? checkedIdsKey.split('\0') : []), [checkedIdsKey])
+  const isPaused = node.enabled === false
+  const allChecked = grantable.length > 0 && checkedIds.size === grantable.length
+  const partialChecked = checkedIds.size > 0 && checkedIds.size < grantable.length
+  const lockedByGroup = Boolean(disableGroupDetach && coveredByGroup)
+
+  return (
+    <div
+      className={`rounded-lg border p-3 transition-colors ${checkedIds.size > 0 ? 'border-primary/50 bg-primary/[0.03]' : 'bg-background'} ${isPaused ? 'opacity-65' : ''}`}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <AntCheckbox
+          checked={allChecked}
+          indeterminate={partialChecked}
+          disabled={disabled || isPaused || grantable.length === 0 || lockedByGroup}
+          onChange={e => onToggleNode(node, e.target.checked)}
+        >
+          <span className="inline-flex flex-wrap items-center gap-1.5 text-sm font-medium">
+            <Server size={13} className="text-muted-foreground" />
+            <span>{node.name}</span>
+            <code className="text-[11px] font-normal text-muted-foreground">{node.id}</code>
+          </span>
+        </AntCheckbox>
+        <Space size={4} wrap>
+          {isPaused && <Tag className="!m-0">已暂停</Tag>}
+          {!isPaused && node.status === 'offline' && <Tag color="warning" className="!m-0">离线</Tag>}
+          {coveredByGroup && grantable.length > 0 && (
+            <Tag color="cyan" className="!m-0">{disableGroupDetach ? '已在待移除节点组中' : '随组授权'}</Tag>
+          )}
+          {!coveredByGroup && hasWildcard && grantable.length > 0 && <Tag color="blue" className="!m-0">整节点直选</Tag>}
+          {!coveredByGroup && !hasWildcard && checkedIds.size > 0 && (
+            <Tag color="geekblue" className="!m-0">已选 {checkedIds.size}/{grantable.length}</Tag>
+          )}
+        </Space>
+      </div>
+
+      {grantable.length > 0 ? (
+        <div className="mt-2.5 flex flex-wrap gap-2 pl-6">
+          {grantable.map(ep => {
+            const isChecked = checkedIds.has(ep.inbound_id)
+            return (
+              <AntCheckbox
+                key={ep.inbound_id}
+                checked={isChecked}
+                disabled={disabled || isPaused || lockedByGroup}
+                onChange={e => onToggleInbound(node, ep.inbound_id, e.target.checked)}
+              >
+                <span className="inline-flex items-center gap-1 text-xs">
+                  <Tag color={isChecked ? 'blue' : 'default'} className="!m-0 !px-1.5 !text-[11px]">{ep.protocol.toUpperCase()}</Tag>
+                  <span className="font-mono">{ep.tag}</span>
+                  {ep.port > 0 && <span className="text-muted-foreground tabular-nums">:{ep.port}</span>}
+                </span>
+              </AntCheckbox>
+            )
+          })}
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-6 text-xs text-muted-foreground">
+          <span>
+            {isPaused
+              ? '节点已暂停，恢复启用后方可授权。'
+              : '该节点暂无可用代理协议入口。'}
+          </span>
+          {!isPaused && (
+            <Link
+              to="/nodes/$nodeId"
+              params={{ nodeId: node.id }}
+              search={{ node_view: 'config' }}
+              onClick={onNavigateAway}
+              className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
+            >
+              查看节点协议 <ArrowUpRight size={12} />
+            </Link>
+          )}
+        </div>
+      )}
+    </div>
+  )
+})
 
 export function NodeEndpointPicker({
   nodes,
@@ -39,6 +141,8 @@ export function NodeEndpointPicker({
   onNavigateAway?: () => void
 }) {
   const [searchText, setSearchText] = useState('')
+
+  const nodeMap = useMemo(() => new Map(nodes.map(n => [n.id, n])), [nodes])
 
   const groupCoveredNodes = useMemo(() => {
     const map = new Map<string, string[]>()
@@ -73,23 +177,47 @@ export function NodeEndpointPicker({
     })
   }, [nodes, searchText])
 
+  // Keep latest selection state in a ref so memoized NodeEndpointCard callbacks remain
+  // referentially stable across sibling node toggles.
+  const latestRef = useRef({
+    groups,
+    nodeMap,
+    groupCoveredNodes,
+    selectedGroups,
+    selectedEndpoints,
+    disableGroupDetach,
+    onChange,
+  })
+  useEffect(() => {
+    latestRef.current = {
+      groups,
+      nodeMap,
+      groupCoveredNodes,
+      selectedGroups,
+      selectedEndpoints,
+      disableGroupDetach,
+      onChange,
+    }
+  })
+
   // Expand groups covering a node into explicit per-endpoint direct grants so
   // the administrator can uncheck a single node or a single protocol seamlessly.
-  const detachCoveringGroups = (targetNodeId: string): { nextGroups: string[]; baseDirect: EndpointGrant[] } => {
-    const covering = new Set(groupCoveredNodes.get(targetNodeId) ?? [])
+  const detachCoveringGroups = useCallback((targetNodeId: string): { nextGroups: string[]; baseDirect: EndpointGrant[] } => {
+    const cur = latestRef.current
+    const covering = new Set(cur.groupCoveredNodes.get(targetNodeId) ?? [])
     if (covering.size === 0) {
-      return { nextGroups: selectedGroups, baseDirect: [...selectedEndpoints] }
+      return { nextGroups: cur.selectedGroups, baseDirect: [...cur.selectedEndpoints] }
     }
-    const nextGroups = selectedGroups.filter(gid => !covering.has(gid))
+    const nextGroups = cur.selectedGroups.filter(gid => !covering.has(gid))
     const stillGroupCovered = new Set(
-      groups.filter(g => nextGroups.includes(g.id)).flatMap(g => g.node_ids),
+      cur.groups.filter(g => nextGroups.includes(g.id)).flatMap(g => g.node_ids),
     )
-    const expanded: EndpointGrant[] = [...selectedEndpoints]
-    for (const g of groups) {
+    const expanded: EndpointGrant[] = [...cur.selectedEndpoints]
+    for (const g of cur.groups) {
       if (!covering.has(g.id)) continue
       for (const nid of g.node_ids) {
         if (stillGroupCovered.has(nid)) continue
-        const node = nodes.find(n => n.id === nid)
+        const node = cur.nodeMap.get(nid)
         if (!node || node.enabled === false) continue
         for (const ep of grantableNodeEndpoints(node)) {
           expanded.push({ node_id: nid, inbound_id: ep.inbound_id })
@@ -97,39 +225,41 @@ export function NodeEndpointPicker({
       }
     }
     return { nextGroups, baseDirect: normalizeEndpointGrants(expanded) }
-  }
+  }, [])
 
-  const toggleNode = (node: Node, check: boolean) => {
+  const toggleNode = useCallback((node: Node, check: boolean) => {
+    const cur = latestRef.current
     const grantable = grantableNodeEndpoints(node)
     if (check) {
       if (grantable.length === 0) return
       const next = normalizeEndpointGrants([
-        ...selectedEndpoints.filter(ep => ep.node_id !== node.id),
+        ...cur.selectedEndpoints.filter(ep => ep.node_id !== node.id),
         { node_id: node.id, inbound_id: '*' },
       ])
-      onChange(selectedGroups, next)
+      cur.onChange(cur.selectedGroups, next)
       return
     }
-    if (disableGroupDetach) {
-      const nextDirect = selectedEndpoints.filter(ep => ep.node_id !== node.id)
-      onChange(selectedGroups, normalizeEndpointGrants(nextDirect))
+    if (cur.disableGroupDetach) {
+      const nextDirect = cur.selectedEndpoints.filter(ep => ep.node_id !== node.id)
+      cur.onChange(cur.selectedGroups, normalizeEndpointGrants(nextDirect))
       return
     }
     const { nextGroups, baseDirect } = detachCoveringGroups(node.id)
     const nextDirect = baseDirect.filter(ep => ep.node_id !== node.id)
-    onChange(nextGroups, normalizeEndpointGrants(nextDirect))
-  }
+    cur.onChange(nextGroups, normalizeEndpointGrants(nextDirect))
+  }, [detachCoveringGroups])
 
-  const toggleInbound = (node: Node, inboundId: string, check: boolean) => {
+  const toggleInbound = useCallback((node: Node, inboundId: string, check: boolean) => {
+    const cur = latestRef.current
     const grantable = grantableNodeEndpoints(node)
     if (check) {
-      const next = normalizeEndpointGrants([...selectedEndpoints, { node_id: node.id, inbound_id: inboundId }])
-      onChange(selectedGroups, next)
+      const next = normalizeEndpointGrants([...cur.selectedEndpoints, { node_id: node.id, inbound_id: inboundId }])
+      cur.onChange(cur.selectedGroups, next)
       return
     }
-    if (disableGroupDetach) {
-      const hadWildcard = selectedEndpoints.some(ep => ep.node_id === node.id && ep.inbound_id === '*')
-      const nextDirect = selectedEndpoints.filter(ep => !(ep.node_id === node.id && (ep.inbound_id === inboundId || ep.inbound_id === '*')))
+    if (cur.disableGroupDetach) {
+      const hadWildcard = cur.selectedEndpoints.some(ep => ep.node_id === node.id && ep.inbound_id === '*')
+      const nextDirect = cur.selectedEndpoints.filter(ep => !(ep.node_id === node.id && (ep.inbound_id === inboundId || ep.inbound_id === '*')))
       if (hadWildcard) {
         for (const ep of grantable) {
           if (ep.inbound_id !== inboundId) {
@@ -137,7 +267,7 @@ export function NodeEndpointPicker({
           }
         }
       }
-      onChange(selectedGroups, normalizeEndpointGrants(nextDirect))
+      cur.onChange(cur.selectedGroups, normalizeEndpointGrants(nextDirect))
       return
     }
     const { nextGroups, baseDirect } = detachCoveringGroups(node.id)
@@ -151,8 +281,8 @@ export function NodeEndpointPicker({
       }
     }
     nextDirect = normalizeEndpointGrants(nextDirect)
-    onChange(nextGroups, nextDirect)
-  }
+    cur.onChange(nextGroups, nextDirect)
+  }, [detachCoveringGroups])
 
   const selectAllGrantable = () => {
     const additions: EndpointGrant[] = []
@@ -168,7 +298,10 @@ export function NodeEndpointPicker({
     onChange(selectedGroups, [])
   }
 
-  const totalGrantableNodes = enabledNodes.filter(n => grantableNodeEndpoints(n).length > 0).length
+  const totalGrantableNodes = useMemo(
+    () => enabledNodes.filter(n => grantableNodeEndpoints(n).length > 0).length,
+    [enabledNodes],
+  )
 
   return (
     <div className="space-y-3" aria-label="按节点与协议直选">
@@ -202,91 +335,29 @@ export function NodeEndpointPicker({
             const grantable = grantableNodeEndpoints(node)
             const isPaused = node.enabled === false
             const coveredByGroup = !isPaused && groupCoveredNodes.has(node.id)
-            const directSet = directByNode.get(node.id) ?? new Set<string>()
-            const hasWildcard = directSet.has('*')
-            const checkedIds = new Set<string>()
+            const directSet = directByNode.get(node.id)
+            const hasWildcard = Boolean(directSet?.has('*'))
+            const checkedList: string[] = []
             if (!isPaused) {
               for (const ep of grantable) {
-                if (coveredByGroup || hasWildcard || directSet.has(ep.inbound_id)) {
-                  checkedIds.add(ep.inbound_id)
+                if (coveredByGroup || hasWildcard || directSet?.has(ep.inbound_id)) {
+                  checkedList.push(ep.inbound_id)
                 }
               }
             }
-            const allChecked = grantable.length > 0 && checkedIds.size === grantable.length
-            const partialChecked = checkedIds.size > 0 && checkedIds.size < grantable.length
-            const lockedByGroup = disableGroupDetach && coveredByGroup
             return (
-              <div
+              <NodeEndpointCard
                 key={node.id}
-                className={`rounded-lg border p-3 transition-colors ${checkedIds.size > 0 ? 'border-primary/50 bg-primary/[0.03]' : 'bg-background'} ${isPaused ? 'opacity-65' : ''}`}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <AntCheckbox
-                    checked={allChecked}
-                    indeterminate={partialChecked}
-                    disabled={disabled || isPaused || grantable.length === 0 || lockedByGroup}
-                    onChange={e => toggleNode(node, e.target.checked)}
-                  >
-                    <span className="inline-flex flex-wrap items-center gap-1.5 text-sm font-medium">
-                      <Server size={13} className="text-muted-foreground" />
-                      <span>{node.name}</span>
-                      <code className="text-[11px] font-normal text-muted-foreground">{node.id}</code>
-                    </span>
-                  </AntCheckbox>
-                  <Space size={4} wrap>
-                    {isPaused && <Tag className="!m-0">已暂停</Tag>}
-                    {!isPaused && node.status === 'offline' && <Tag color="warning" className="!m-0">离线</Tag>}
-                    {coveredByGroup && grantable.length > 0 && (
-                      <Tag color="cyan" className="!m-0">{disableGroupDetach ? '已在待移除节点组中' : '随组授权'}</Tag>
-                    )}
-                    {!coveredByGroup && hasWildcard && grantable.length > 0 && <Tag color="blue" className="!m-0">整节点直选</Tag>}
-                    {!coveredByGroup && !hasWildcard && checkedIds.size > 0 && (
-                      <Tag color="geekblue" className="!m-0">已选 {checkedIds.size}/{grantable.length}</Tag>
-                    )}
-                  </Space>
-                </div>
-
-                {grantable.length > 0 ? (
-                  <div className="mt-2.5 flex flex-wrap gap-2 pl-6">
-                    {grantable.map(ep => {
-                      const isChecked = checkedIds.has(ep.inbound_id)
-                      return (
-                        <AntCheckbox
-                          key={ep.inbound_id}
-                          checked={isChecked}
-                          disabled={disabled || isPaused || lockedByGroup}
-                          onChange={e => toggleInbound(node, ep.inbound_id, e.target.checked)}
-                        >
-                          <span className="inline-flex items-center gap-1 text-xs">
-                            <Tag color={isChecked ? 'blue' : 'default'} className="!m-0 !px-1.5 !text-[11px]">{ep.protocol.toUpperCase()}</Tag>
-                            <span className="font-mono">{ep.tag}</span>
-                            {ep.port > 0 && <span className="text-muted-foreground tabular-nums">:{ep.port}</span>}
-                          </span>
-                        </AntCheckbox>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <div className="mt-2 flex flex-wrap items-center justify-between gap-2 pl-6 text-xs text-muted-foreground">
-                    <span>
-                      {isPaused
-                        ? '节点已暂停，恢复启用后方可授权。'
-                        : '该节点暂无可用代理协议入口。'}
-                    </span>
-                    {!isPaused && (
-                      <Link
-                        to="/nodes/$nodeId"
-                        params={{ nodeId: node.id }}
-                        search={{ node_view: 'config' }}
-                        onClick={onNavigateAway}
-                        className="inline-flex items-center gap-0.5 font-medium text-primary hover:underline"
-                      >
-                        查看节点协议 <ArrowUpRight size={12} />
-                      </Link>
-                    )}
-                  </div>
-                )}
-              </div>
+                node={node}
+                coveredByGroup={coveredByGroup}
+                hasWildcard={hasWildcard}
+                checkedIdsKey={checkedList.join('\0')}
+                disabled={disabled}
+                disableGroupDetach={disableGroupDetach}
+                onToggleNode={toggleNode}
+                onToggleInbound={toggleInbound}
+                onNavigateAway={onNavigateAway}
+              />
             )
           })}
         </div>

@@ -289,8 +289,8 @@ footer{margin-top:24px;text-align:center;font-size:12px;color:var(--muted)}
   </div>
 
   <section class="card sec">
-    <h2 data-i18n="quick_import">快速导入客户端（纯节点列表）</h2>
-    <div class="k" data-i18n="quick_import_desc">本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。</div>
+    <h2 data-i18n="quick_import">快速导入客户端</h2>
+    <div class="k" data-i18n="quick_import_desc">一键导入提供各客户端开箱即用的完整配置；下方亦保留纯节点列表供 Proxy-Provider / Surge Policy-Path / Sub-Store 使用。</div>
     <div class="imports" id="import-btns"></div>
   </section>
 
@@ -326,8 +326,8 @@ const I18N = {
     badge: n => '● 订阅生效中 · ' + n + ' 个节点',
     sync_pending: n => '⏳ 正在向 ' + n + ' 台节点热同步最新凭据，如刚调整授权请稍候 10–30 秒后刷新订阅。',
     quota_label: '已用流量 / 配额', up: '上传', down: '下载', expiry_label: '账号有效期',
-    quick_import: '快速导入客户端（纯节点列表）',
-    quick_import_desc: '本订阅仅提供纯净节点列表（Nodelist），分流规则由客户端自行维护。',
+    quick_import: '快速导入客户端',
+    quick_import_desc: '一键导入提供各客户端开箱即用的完整配置；下方亦保留纯节点列表供 Proxy-Provider / Surge Policy-Path / Sub-Store 使用。',
     sub_links: '订阅链接与子订阅筛选',
     all_regions: '全部地区', all_protos: '全部协议', all_stacks: '全部协议栈',
     ipv4_only: '仅 IPv4', ipv6_only: '仅 IPv6', dual_stack: '双栈主域名',
@@ -335,7 +335,7 @@ const I18N = {
     nodes_heading: n => '当前可用节点（' + n + '）',
     imp_clash: '一键导入 Clash / Mihomo', imp_sb: '一键导入 sing-box',
     imp_sr: '一键导入 Shadowrocket', imp_surge: '一键导入 Surge',
-    fmt_adaptive: '自适应节点列表（自动识别客户端）',
+    fmt_adaptive: '自适应订阅（自动识别客户端）',
     copy_link: '复制链接', copied: '已复制 ', manual_copy: '请手动复制 ',
     show_qr: '扫码二维码', hide_qr: '隐藏二维码', qr_tip: '使用手机代理客户端扫码导入',
     footer: '个人只读状态页 · 页面内不含管理接口'
@@ -345,8 +345,8 @@ const I18N = {
     badge: n => '● 訂閱生效中 · ' + n + ' 個節點',
     sync_pending: n => '⏳ 正在向 ' + n + ' 台節點熱同步最新憑據，如剛調整授權請稍候 10–30 秒後重新整理訂閱。',
     quota_label: '已用流量 / 配額', up: '上傳', down: '下載', expiry_label: '帳號有效期',
-    quick_import: '快速匯入用戶端（純節點列表）',
-    quick_import_desc: '本訂閱僅提供純淨節點列表（Nodelist），分流規則由用戶端自行維護。',
+    quick_import: '快速匯入用戶端',
+    quick_import_desc: '一鍵匯入提供各用戶端開箱即用的完整設定；下方亦保留純節點列表供 Proxy-Provider / Surge Policy-Path / Sub-Store 使用。',
     sub_links: '訂閱連結與子訂閱篩選',
     all_regions: '全部地區', all_protos: '全部協議', all_stacks: '全部協議棧',
     ipv4_only: '僅 IPv4', ipv6_only: '僅 IPv6', dual_stack: '雙棧主網域',
@@ -354,7 +354,7 @@ const I18N = {
     nodes_heading: n => '目前可用節點（' + n + '）',
     imp_clash: '一鍵匯入 Clash / Mihomo', imp_sb: '一鍵匯入 sing-box',
     imp_sr: '一鍵匯入 Shadowrocket', imp_surge: '一鍵匯入 Surge',
-    fmt_adaptive: '自適應節點列表（自動識別用戶端）',
+    fmt_adaptive: '自適應訂閱（自動識別用戶端）',
     copy_link: '複製連結', copied: '已複製 ', manual_copy: '請手動複製 ',
     show_qr: '掃碼二維碼', hide_qr: '隱藏二維碼', qr_tip: '使用手機代理用戶端掃碼匯入',
     footer: '個人唯讀狀態頁 · 頁面內不含管理介面'
@@ -364,8 +364,8 @@ const I18N = {
     badge: n => '● Active · ' + n + ' nodes',
     sync_pending: n => '⏳ Syncing latest credentials to ' + n + ' node(s). If your access was just updated, please refresh your subscription in 10–30 seconds.',
     quota_label: 'Traffic Used / Quota', up: 'Upload', down: 'Download', expiry_label: 'Expiration',
-    quick_import: 'Quick Client Import (Nodelist)',
-    quick_import_desc: 'This subscription delivers clean proxy nodes only; routing rules are managed by your client.',
+    quick_import: 'Quick Client Import',
+    quick_import_desc: 'One-click buttons import full ready-to-run client profiles; pure nodelists are also available below for proxy-providers and Sub-Store.',
     sub_links: 'Subscription URLs & Filters',
     all_regions: 'All Regions', all_protos: 'All Protocols', all_stacks: 'All Stacks',
     ipv4_only: 'IPv4 Only', ipv6_only: 'IPv6 Only', dual_stack: 'Dual-stack Host',
@@ -373,7 +373,7 @@ const I18N = {
     nodes_heading: n => 'Available Nodes (' + n + ')',
     imp_clash: 'Import to Clash / Mihomo', imp_sb: 'Import to sing-box',
     imp_sr: 'Import to Shadowrocket', imp_surge: 'Import to Surge',
-    fmt_adaptive: 'Adaptive Nodelist (Auto-detect Client)',
+    fmt_adaptive: 'Adaptive Subscription (Auto-detect Client)',
     copy_link: 'Copy URL', copied: 'Copied ', manual_copy: 'Copy manually: ',
     show_qr: 'QR Code', hide_qr: 'Hide QR', qr_tip: 'Scan with your mobile proxy client',
     footer: 'Read-only personal status page · No admin APIs exposed'
@@ -435,11 +435,11 @@ const copyStr = async (txt, label) => {
   try { await navigator.clipboard.writeText(txt); toast(L().copied + label); }
   catch { prompt(L().manual_copy + label, txt); }
 };
-const b64 = s => {
+const b64Url = s => {
   const bytes = new TextEncoder().encode(s);
   let bin = '';
   bytes.forEach(b => { bin += String.fromCharCode(b); });
-  return btoa(bin);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 };
 
 const selReg = document.getElementById('f-region');
@@ -472,17 +472,20 @@ function render() {
   const dict = L();
   document.getElementById('match-count').textContent = dict.matched(matched.length, (DATA.nodes || []).length);
 
+  const clashUrl = base + '/clash.yaml' + qs;
   const mihomoUrl = base + '/mihomo.yaml' + qs;
+  const sbProfileUrl = base + '/sing-box-profile.json' + qs;
   const sbUrl = base + '/sing-box.json' + qs;
   const v2Url = base + '/v2ray.txt' + qs;
+  const surgeProfileUrl = base + '/surge-profile.conf' + qs;
   const surgeUrl = base + '/surge.conf' + qs;
   const adaptiveUrl = base + qs;
 
   const imports = [
-    [dict.imp_clash, 'clash://install-config?url=' + encodeURIComponent(mihomoUrl) + '&name=' + encodeURIComponent(DATA.name)],
-    [dict.imp_sb, 'sing-box://import-remote-profile?url=' + encodeURIComponent(sbUrl) + '#' + encodeURIComponent(DATA.name)],
-    [dict.imp_sr, 'shadowrocket://add/sub://' + b64(v2Url) + '?remark=' + encodeURIComponent(DATA.name)],
-    [dict.imp_surge, 'surge:///install-config?url=' + encodeURIComponent(surgeUrl)],
+    [dict.imp_clash, 'clash://install-config?url=' + encodeURIComponent(clashUrl) + '&name=' + encodeURIComponent(DATA.name)],
+    [dict.imp_sb, 'sing-box://import-remote-profile?url=' + encodeURIComponent(sbProfileUrl) + '#' + encodeURIComponent(DATA.name)],
+    [dict.imp_sr, 'shadowrocket://add/sub://' + b64Url(v2Url) + '?remark=' + encodeURIComponent(DATA.name)],
+    [dict.imp_surge, 'surge:///install-config?url=' + encodeURIComponent(surgeProfileUrl)],
   ];
   const impWrap = document.getElementById('import-btns');
   impWrap.innerHTML = '';
@@ -496,10 +499,13 @@ function render() {
 
   const formats = [
     [dict.fmt_adaptive, adaptiveUrl, 'adaptive'],
-    ['Mihomo / Clash Nodelist (proxies)', mihomoUrl, 'mihomo.yaml'],
-    ['Surge Proxy List', surgeUrl, 'surge.conf'],
-    ['sing-box Outbounds JSON', sbUrl, 'sing-box.json'],
+    ['Clash / Mihomo 完整配置 (clash.yaml)', clashUrl, 'clash.yaml'],
+    ['sing-box 完整配置 (sing-box-profile.json)', sbProfileUrl, 'sing-box-profile.json'],
+    ['Surge 完整配置 (surge-profile.conf)', surgeProfileUrl, 'surge-profile.conf'],
     ['V2Ray / Shadowrocket URI (Base64)', v2Url, 'v2ray.txt'],
+    ['Mihomo / Sub-Store 纯节点列表 (mihomo.yaml)', mihomoUrl, 'mihomo.yaml'],
+    ['Surge Policy-Path 纯节点列表 (surge.conf)', surgeUrl, 'surge.conf'],
+    ['sing-box 纯出站片段 (sing-box.json)', sbUrl, 'sing-box.json'],
   ];
   const linkWrap = document.getElementById('sub-links');
   linkWrap.innerHTML = '';
@@ -604,7 +610,7 @@ func renderPortalQRSVG(r *http.Request, tok string, store PublicStore, trustedPr
 	switch fmtParam {
 	case "", "adaptive":
 		pathSuffix = ""
-	case "clash.yaml", "mihomo.yaml", "proxies.yaml", "sing-box.json", "sing-box-profile.json", "surge.conf", "v2ray.txt":
+	case "clash.yaml", "mihomo.yaml", "proxies.yaml", "sing-box.json", "sing-box-profile.json", "surge.conf", "surge-profile.conf", "v2ray.txt":
 		pathSuffix = "/" + fmtParam
 	default:
 		fail("INVALID_REQUEST", "不支持的二维码订阅格式", 422)

@@ -480,8 +480,20 @@ func buildClashTransport(p M) M {
 	netType := strings.ToLower(clashStr(p, "network"))
 	switch netType {
 	case "ws":
-		tr := M{"type": "ws"}
 		opts := yamlMapToM(p["ws-opts"])
+		if clashBool(opts, "v2ray-http-upgrade") {
+			tr := M{"type": "httpupgrade"}
+			if path := clashStr(opts, "path"); path != "" {
+				tr["path"] = path
+			}
+			if hdr := yamlMapToM(opts["headers"]); len(hdr) > 0 {
+				if h := clashStr(hdr, "Host", "host"); h != "" {
+					tr["host"] = h
+				}
+			}
+			return tr
+		}
+		tr := M{"type": "ws"}
 		if path := clashStr(opts, "path"); path != "" {
 			tr["path"] = path
 		}
@@ -504,9 +516,17 @@ func buildClashTransport(p M) M {
 		}
 		if path := clashStr(opts, "path"); path != "" {
 			tr["path"] = path
+		} else if paths := clashStringSlice(opts["path"]); len(paths) > 0 {
+			tr["path"] = paths[0]
 		}
 		if hosts := clashStringSlice(opts["host"]); len(hosts) > 0 {
 			tr["host"] = hosts
+		} else if hdr := yamlMapToM(opts["headers"]); len(hdr) > 0 {
+			if hosts := clashStringSlice(hdr["Host"]); len(hosts) > 0 {
+				tr["host"] = hosts
+			} else if hosts := clashStringSlice(hdr["host"]); len(hosts) > 0 {
+				tr["host"] = hosts
+			}
 		}
 		return tr
 	case "httpupgrade":
@@ -944,6 +964,15 @@ func parseVMessURI(uri string) (ParsedOutboundItem, error) {
 			tr["host"] = []string{h}
 		}
 		ob["transport"] = tr
+	case "httpupgrade":
+		tr := M{"type": "httpupgrade"}
+		if p := str(cfg["path"]); p != "" {
+			tr["path"] = p
+		}
+		if h := strings.TrimSpace(str(cfg["host"])); h != "" {
+			tr["host"] = h
+		}
+		ob["transport"] = tr
 	}
 	return ParsedOutboundItem{Name: name, Tag: tag, Protocol: "vmess", Server: host, Port: port, Outbound: ob}, nil
 }
@@ -984,8 +1013,11 @@ func parseShadowsocksURI(uri string) (ParsedOutboundItem, error) {
 		fragment = raw[idx+1:]
 		raw = raw[:idx]
 	}
-	// Strip query string if present (e.g. plugin)
+	pluginRaw := ""
 	if idx := strings.IndexByte(raw, '?'); idx >= 0 {
+		if qVals, qErr := url.ParseQuery(raw[idx+1:]); qErr == nil {
+			pluginRaw = strings.TrimSpace(qVals.Get("plugin"))
+		}
 		raw = raw[:idx]
 	}
 	var method, password, host string
@@ -993,7 +1025,8 @@ func parseShadowsocksURI(uri string) (ParsedOutboundItem, error) {
 	if atIdx := strings.LastIndexByte(raw, '@'); atIdx >= 0 {
 		userInfo := raw[:atIdx]
 		hostPort := raw[atIdx+1:]
-		if unesc, err := url.QueryUnescape(userInfo); err == nil {
+		// Use PathUnescape so '+' in SIP022 base64 keys is preserved instead of turning into spaces.
+		if unesc, err := url.PathUnescape(userInfo); err == nil {
 			userInfo = unesc
 		}
 		if !strings.Contains(userInfo, ":") {
@@ -1039,7 +1072,7 @@ func parseShadowsocksURI(uri string) (ParsedOutboundItem, error) {
 		}
 	}
 	name := strings.TrimSpace(fragment)
-	if unesc, err := url.QueryUnescape(name); err == nil && strings.TrimSpace(unesc) != "" {
+	if unesc, err := url.PathUnescape(name); err == nil && strings.TrimSpace(unesc) != "" {
 		name = strings.TrimSpace(unesc)
 	}
 	if name == "" {
@@ -1047,6 +1080,15 @@ func parseShadowsocksURI(uri string) (ParsedOutboundItem, error) {
 	}
 	tag := sanitizeOutboundTag(name, "ss", host, port)
 	ob := M{"type": "shadowsocks", "tag": tag, "server": host, "server_port": port, "method": method, "password": password}
+	if pluginRaw != "" {
+		pName, pOpts, _ := strings.Cut(pluginRaw, ";")
+		if pName = strings.TrimSpace(pName); pName != "" {
+			ob["plugin"] = pName
+			if pOpts = strings.TrimSpace(pOpts); pOpts != "" {
+				ob["plugin_opts"] = pOpts
+			}
+		}
+	}
 	return ParsedOutboundItem{Name: name, Tag: tag, Protocol: "shadowsocks", Server: host, Port: port, Outbound: ob}, nil
 }
 

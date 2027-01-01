@@ -208,14 +208,18 @@ func requestBody(w http.ResponseWriter, r *http.Request, limit ...int64) []byte 
 	return b
 }
 func filters(r *http.Request) Filters {
-	return parseListFilters(r, false)
+	return parseListFilters(r, false, false)
+}
+
+func nodeFilters(r *http.Request) Filters {
+	return parseListFilters(r, false, true)
 }
 
 func userFilters(r *http.Request) Filters {
-	return parseListFilters(r, true)
+	return parseListFilters(r, true, true)
 }
 
-func parseListFilters(r *http.Request, allowUserExtra bool) Filters {
+func parseListFilters(r *http.Request, allowUserExtra, allowView bool) Filters {
 	f := defaultsFilters()
 	for k, v := range r.URL.Query() {
 		if len(v) != 1 {
@@ -235,6 +239,14 @@ func parseListFilters(r *http.Request, allowUserExtra bool) Filters {
 			f.Region = v[0]
 		case "sort":
 			f.Sort = v[0]
+		case "view":
+			if !allowView {
+				fail("INVALID_REQUEST", "未知筛选参数", 422)
+			}
+			if !contains([]string{"", "summary"}, v[0]) {
+				fail("INVALID_REQUEST", "视图模式无效", 422)
+			}
+			f.View = v[0]
 		case "group_id":
 			if !allowUserExtra {
 				fail("INVALID_REQUEST", "未知筛选参数", 422)
@@ -273,7 +285,11 @@ func parseListFilters(r *http.Request, allowUserExtra bool) Filters {
 			fail("INVALID_REQUEST", "未知筛选参数", 422)
 		}
 	}
-	if f.Page < 1 || f.Page > 100000 || f.PageSize < 1 || f.PageSize > 50 || utf8.RuneCountInString(f.Q) > 100 || utf8.RuneCountInString(f.Status) > 32 || utf8.RuneCountInString(f.Region) > 80 || !contains([]string{"name", "bytes", "created"}, f.Sort) {
+	maxPageSize := 50
+	if f.View == "summary" {
+		maxPageSize = 500
+	}
+	if f.Page < 1 || f.Page > 100000 || f.PageSize < 1 || f.PageSize > maxPageSize || utf8.RuneCountInString(f.Q) > 100 || utf8.RuneCountInString(f.Status) > 32 || utf8.RuneCountInString(f.Region) > 80 || !contains([]string{"name", "bytes", "created"}, f.Sort) {
 		fail("INVALID_REQUEST", "筛选参数无效", 422)
 	}
 	return f
@@ -566,6 +582,8 @@ func negotiateSubscriptionFile(r *http.Request) string {
 	case "":
 	case "surge", "surge.conf":
 		return "surge.conf"
+	case "surge-profile", "surge-profile.conf":
+		return "surge-profile.conf"
 	case "mihomo", "mihomo.yaml":
 		return "mihomo.yaml"
 	case "clash", "clash.yaml", "full":
@@ -587,16 +605,16 @@ func negotiateSubscriptionFile(r *http.Request) string {
 		return "surge.conf"
 	case strings.Contains(ua, "clash"), strings.Contains(ua, "mihomo"), strings.Contains(ua, "stash"),
 		strings.Contains(ua, "flclash"), strings.Contains(ua, "nyanpasu"), strings.Contains(ua, "verge"):
-		return "mihomo.yaml"
+		return "clash.yaml"
 	case strings.Contains(ua, "sing-box"), strings.Contains(ua, "singbox"), strings.Contains(ua, "sfa"),
 		strings.Contains(ua, "sfi"), strings.Contains(ua, "sfm"), strings.Contains(ua, "hiddify"),
 		strings.Contains(ua, "nekobox"), strings.Contains(ua, "nekoray"):
-		return "sing-box.json"
+		return "sing-box-profile.json"
 	case strings.Contains(ua, "shadowrocket"), strings.Contains(ua, "quantumult"), strings.Contains(ua, "v2ray"),
 		strings.Contains(ua, "loon"), strings.Contains(ua, "karing"), strings.Contains(ua, "streisand"):
 		return "v2ray.txt"
 	default:
-		return "mihomo.yaml"
+		return "clash.yaml"
 	}
 }
 

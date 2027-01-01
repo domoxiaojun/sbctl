@@ -147,15 +147,17 @@ func clashCustomRuleLines(raw string) []string {
 	return out
 }
 
-func singBoxCustomRouteRules(raw string) []M {
+func singBoxCustomRouteRules(raw string) ([]M, []M) {
 	if strings.TrimSpace(raw) == "" {
-		return nil
+		return nil, nil
 	}
 	var parsed []customSubscriptionRule
 	if Attempt(func() { parsed, _ = parseCustomSubscriptionRules(raw) }) != nil {
-		return nil
+		return nil, nil
 	}
 	out := make([]M, 0, len(parsed))
+	ruleSets := []M{}
+	seenRuleSet := map[string]bool{}
 	for _, r := range parsed {
 		rule := M{}
 		switch r.Kind {
@@ -170,11 +172,19 @@ func singBoxCustomRouteRules(raw string) []M {
 		case "IP-CIDR", "IP-CIDR6":
 			rule["ip_cidr"] = []string{r.Value}
 		case "GEOIP":
-			// sing-box 1.12+ deprecated inline geoip; map CN suffix heuristic cleanly or skip unknown geoip cleanly
-			if r.Value == "CN" {
-				rule["domain_suffix"] = []string{".cn"}
-			} else {
-				continue
+			// sing-box 1.12+ uses rule_set instead of legacy inline geoip.
+			cc := strings.ToLower(r.Value)
+			tag := "geoip-" + cc
+			rule["rule_set"] = []string{tag}
+			if !seenRuleSet[tag] {
+				seenRuleSet[tag] = true
+				ruleSets = append(ruleSets, M{
+					"tag":             tag,
+					"type":            "remote",
+					"format":          "binary",
+					"url":             "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-" + cc + ".srs",
+					"download_detour": "🚀 节点选择",
+				})
 			}
 		}
 		switch r.Target {
@@ -187,7 +197,64 @@ func singBoxCustomRouteRules(raw string) []M {
 		}
 		out = append(out, rule)
 	}
-	return out
+	return out, ruleSets
+}
+
+func buildSurgeFullProfile(surgeLines []string, rulePreset string, customRaw ...string) string {
+	var b strings.Builder
+	b.WriteString("[General]\n")
+	b.WriteString("loglevel = notify\n")
+	b.WriteString("ipv6 = true\n")
+	b.WriteString("dns-server = 223.5.5.5, 119.29.29.29, system\n")
+	b.WriteString("skip-proxy = 127.0.0.1, 192.168.0.0/16, 10.0.0.0/8, 172.16.0.0/12, 100.64.0.0/10, localhost, *.local\n\n")
+	b.WriteString("[Proxy]\n")
+	names := make([]string, 0, len(surgeLines))
+	if len(surgeLines) == 0 {
+		b.WriteString("# No Surge-compatible nodes available\n")
+	} else {
+		for _, line := range surgeLines {
+			b.WriteString(line)
+			b.WriteByte('\n')
+			if n, _, ok := strings.Cut(line, " = "); ok && strings.TrimSpace(n) != "" {
+				names = append(names, strings.TrimSpace(n))
+			}
+		}
+	}
+	b.WriteString("\n[Proxy Group]\n")
+	if len(names) == 0 {
+		b.WriteString("🚀 节点选择 = select, DIRECT\n")
+		b.WriteString("🎯 全球直连 = select, DIRECT, 🚀 节点选择\n")
+	} else if rulePreset == "minimal" {
+		b.WriteString("🚀 节点选择 = select, " + strings.Join(names, ", ") + ", DIRECT\n")
+		b.WriteString("🎯 全球直连 = select, DIRECT, 🚀 节点选择\n")
+	} else {
+		b.WriteString("🚀 节点选择 = select, ♻️ 自动选择, 🛡️ 故障转移, " + strings.Join(names, ", ") + ", DIRECT\n")
+		b.WriteString("♻️ 自动选择 = url-test, " + strings.Join(names, ", ") + ", url=https://www.gstatic.com/generate_204, interval=300, tolerance=50\n")
+		b.WriteString("🛡️ 故障转移 = fallback, " + strings.Join(names, ", ") + ", url=https://www.gstatic.com/generate_204, interval=300\n")
+		b.WriteString("🎯 全球直连 = select, DIRECT, 🚀 节点选择\n")
+	}
+	b.WriteString("\n[Rule]\n")
+	b.WriteString("IP-CIDR,127.0.0.0/8,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR,10.0.0.0/8,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR,172.16.0.0/12,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR,192.168.0.0/16,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR,100.64.0.0/10,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR6,::1/128,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR6,fc00::/7,DIRECT,no-resolve\n")
+	b.WriteString("IP-CIDR6,fe80::/10,DIRECT,no-resolve\n")
+	if len(customRaw) > 0 && strings.TrimSpace(customRaw[0]) != "" {
+		for _, rLine := range clashCustomRuleLines(customRaw[0]) {
+			b.WriteString(rLine)
+			b.WriteByte('\n')
+		}
+	}
+	if rulePreset != "global" && rulePreset != "minimal" {
+		b.WriteString("DOMAIN-SUFFIX,cn,🎯 全球直连\n")
+		b.WriteString("DOMAIN-SUFFIX,local,🎯 全球直连\n")
+		b.WriteString("GEOIP,CN,🎯 全球直连,no-resolve\n")
+	}
+	b.WriteString("FINAL,🚀 节点选择\n")
+	return b.String()
 }
 
 func subscriptionRulePreset(d *DB) string {
@@ -261,14 +328,16 @@ func buildClashFullProfile(proxies []M, rulePreset string, customRaw ...string) 
 		"find-process-mode":         "strict",
 		"global-client-fingerprint": "chrome",
 		"dns": M{
-			"enable":             true,
-			"ipv6":               true,
-			"enhanced-mode":      "fake-ip",
-			"fake-ip-range":      "198.18.0.1/16",
-			"default-nameserver": []string{"223.5.5.5", "1.1.1.1"},
-			"nameserver":         []string{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
-			"fallback":           []string{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
-			"fallback-filter":    M{"geoip": true, "geoip-code": "CN"},
+			"enable":                  true,
+			"ipv6":                    true,
+			"enhanced-mode":           "fake-ip",
+			"fake-ip-range":           "198.18.0.1/16",
+			"default-nameserver":      []string{"223.5.5.5", "119.29.29.29"},
+			"proxy-server-nameserver": []string{"223.5.5.5", "119.29.29.29"},
+			"direct-nameserver":       []string{"223.5.5.5", "119.29.29.29"},
+			"nameserver":              []string{"https://dns.alidns.com/dns-query", "https://doh.pub/dns-query"},
+			"fallback":                []string{"https://1.1.1.1/dns-query", "https://dns.google/dns-query"},
+			"fallback-filter":         M{"geoip": true, "geoip-code": "CN"},
 		},
 		"proxies":      proxies,
 		"proxy-groups": groups,
@@ -307,11 +376,24 @@ func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string, customRaw ...st
 		{"protocol": "dns", "action": "hijack-dns"},
 		{"ip_is_private": true, "outbound": "direct"},
 	}
+	var ruleSets []M
 	if len(customRaw) > 0 && strings.TrimSpace(customRaw[0]) != "" {
-		routeRules = append(routeRules, singBoxCustomRouteRules(customRaw[0])...)
+		customRules, customRuleSets := singBoxCustomRouteRules(customRaw[0])
+		routeRules = append(routeRules, customRules...)
+		ruleSets = append(ruleSets, customRuleSets...)
 	}
 	if rulePreset != "global" && rulePreset != "minimal" {
-		routeRules = append(routeRules, M{"domain_suffix": []string{".cn", ".local"}, "outbound": "direct"})
+		routeRules = append(routeRules, M{"domain_suffix": []string{"cn", "local"}, "outbound": "direct"})
+	}
+
+	routeDoc := M{
+		"auto_detect_interface":   true,
+		"default_domain_resolver": "local",
+		"final":                   "🚀 节点选择",
+		"rules":                   routeRules,
+	}
+	if len(ruleSets) > 0 {
+		routeDoc["rule_set"] = ruleSets
 	}
 
 	doc := M{
@@ -322,7 +404,7 @@ func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string, customRaw ...st
 				{"tag": "local", "type": "https", "server": "223.5.5.5"},
 			},
 			"rules": []M{
-				{"domain_suffix": []string{".cn", ".local"}, "server": "local"},
+				{"domain_suffix": []string{"cn", "local"}, "server": "local"},
 			},
 			"final": "remote",
 		},
@@ -330,11 +412,7 @@ func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string, customRaw ...st
 			{"type": "mixed", "tag": "mixed-in", "listen": "127.0.0.1", "listen_port": 7890},
 		},
 		"outbounds": allOutbounds,
-		"route": M{
-			"auto_detect_interface": true,
-			"final":                 "🚀 节点选择",
-			"rules":                 routeRules,
-		},
+		"route":     routeDoc,
 	}
 	raw, err := json.MarshalIndent(doc, "", "  ")
 	check(err)
@@ -665,6 +743,60 @@ func filterSubscriptionContent(format string, raw []byte, metaEntries []M, f Sub
 		}
 		return []byte(strings.Join(lines, "\n") + "\n"), len(lines), total
 
+	case "surge-profile.conf":
+		var outLines []string
+		keptProxyNames := map[string]bool{}
+		section := ""
+		builtinGroup := map[string]bool{"🚀 节点选择": true, "♻️ 自动选择": true, "🛡️ 故障转移": true, "🎯 全球直连": true, "DIRECT": true, "REJECT": true}
+		for _, line := range strings.Split(strings.TrimRight(string(raw), "\r\n"), "\n") {
+			trimmed := strings.TrimSpace(line)
+			if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+				section = trimmed
+				outLines = append(outLines, line)
+				continue
+			}
+			switch section {
+			case "[Proxy]":
+				if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+					continue
+				}
+				namePart, _, ok := strings.Cut(trimmed, " = ")
+				if ok && allowedNames[strings.TrimSpace(namePart)] {
+					keptProxyNames[strings.TrimSpace(namePart)] = true
+					outLines = append(outLines, trimmed)
+				}
+			case "[Proxy Group]":
+				if trimmed == "" {
+					outLines = append(outLines, line)
+					continue
+				}
+				gName, rhs, ok := strings.Cut(trimmed, " = ")
+				if !ok {
+					outLines = append(outLines, line)
+					continue
+				}
+				parts := strings.Split(rhs, ",")
+				if len(parts) < 2 {
+					outLines = append(outLines, line)
+					continue
+				}
+				keptParts := []string{strings.TrimSpace(parts[0])}
+				for _, part := range parts[1:] {
+					p := strings.TrimSpace(part)
+					if strings.Contains(p, "=") || builtinGroup[p] || keptProxyNames[p] {
+						keptParts = append(keptParts, p)
+					}
+				}
+				outLines = append(outLines, strings.TrimSpace(gName)+" = "+strings.Join(keptParts, ", "))
+			default:
+				outLines = append(outLines, line)
+			}
+		}
+		if len(keptProxyNames) == 0 {
+			fail("NO_MATCHING_NODES", "筛选条件未匹配到可用节点", 404)
+		}
+		return []byte(strings.Join(outLines, "\n") + "\n"), len(keptProxyNames), total
+
 	case "v2ray.txt":
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
 		if err != nil {
@@ -720,7 +852,30 @@ func validateSubscriptionSyntax(format string, raw []byte) bool {
 		}
 		return strings.Contains(string(decoded), "://")
 	case "surge.conf":
-		return strings.Contains(string(raw), " = ") || strings.HasPrefix(string(raw), "#")
+		for _, line := range strings.Split(string(raw), "\n") {
+			t := strings.TrimSpace(line)
+			if t != "" && !strings.HasPrefix(t, "#") && strings.Contains(t, " = ") {
+				return true
+			}
+		}
+		return false
+	case "surge-profile.conf":
+		s := string(raw)
+		if !strings.Contains(s, "[Proxy]") || !strings.Contains(s, "[Proxy Group]") {
+			return false
+		}
+		inProxy := false
+		for _, line := range strings.Split(s, "\n") {
+			t := strings.TrimSpace(line)
+			if strings.HasPrefix(t, "[") && strings.HasSuffix(t, "]") {
+				inProxy = t == "[Proxy]"
+				continue
+			}
+			if inProxy && t != "" && !strings.HasPrefix(t, "#") && strings.Contains(t, " = ") {
+				return true
+			}
+		}
+		return false
 	default:
 		return false
 	}
@@ -731,7 +886,7 @@ func bytesTrimSpace(b []byte) []byte {
 }
 
 var (
-	surgeSecretRE = regexp.MustCompile(`(?i)\b(password|uuid|username|obfs-password)=([^,\r\n]+)`)
+	surgeSecretRE = regexp.MustCompile(`(?i)\b(password|uuid|username|obfs-password|salamander-password)=([^,\r\n]+)`)
 	uriSecretRE   = regexp.MustCompile(`^([a-zA-Z0-9+.-]+://)([^@#\r\n]+)(@.+)$`)
 )
 
@@ -753,7 +908,7 @@ func redactSubscriptionContent(format string, raw []byte) string {
 				return string(out) + "\n"
 			}
 		}
-	case "surge.conf":
+	case "surge.conf", "surge-profile.conf":
 		return surgeSecretRE.ReplaceAllString(string(raw), "${1}=••••••")
 	case "v2ray.txt":
 		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))

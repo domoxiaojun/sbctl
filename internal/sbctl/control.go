@@ -713,6 +713,7 @@ func (c *Control) SubscriptionLink(actor, key, user string) M {
 		}
 		result = M{
 			"url":                 base + "surge.conf",
+			"surge_profile_url":   base + "surge-profile.conf",
 			"adaptive_url":        strings.TrimSuffix(base, "/"),
 			"mihomo_url":          base + "mihomo.yaml",
 			"clash_url":           base + "clash.yaml",

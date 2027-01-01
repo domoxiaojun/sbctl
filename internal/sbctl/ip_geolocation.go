@@ -1223,17 +1223,47 @@ func (g *connectionGeo) annotate(report M) {
 	}
 }
 
-func (g *connectionGeo) lookupLocation(raw string) ipLocation {
-	if g == nil {
-		return ipLocation{}
-	}
-	addr := connectionIP(raw)
-	if !publicGeoIP(addr) {
+func (g *connectionGeo) lookupAddr(addr netip.Addr) ipLocation {
+	if g == nil || !publicGeoIP(addr) {
 		return ipLocation{}
 	}
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.lookupLocked(addr)
+}
+
+func (g *connectionGeo) lookupLocation(raw string) ipLocation {
+	if g == nil {
+		return ipLocation{}
+	}
+	addr := connectionIP(raw)
+	return g.lookupAddr(addr)
+}
+
+// geoLookupCache memoizes IP geolocation lookups within a single report/request
+// so folding country, ASN, and regional breakdowns never hits MMDB/IPDB 3-4x per IP.
+type geoLookupCache struct {
+	geo  *connectionGeo
+	locs map[netip.Addr]ipLocation
+}
+
+func newGeoLookupCache(geo *connectionGeo) *geoLookupCache {
+	if geo == nil {
+		return nil
+	}
+	return &geoLookupCache{geo: geo, locs: make(map[netip.Addr]ipLocation, 128)}
+}
+
+func (c *geoLookupCache) lookupAddr(addr netip.Addr) ipLocation {
+	if c == nil || c.geo == nil || !publicGeoIP(addr) {
+		return ipLocation{}
+	}
+	if loc, ok := c.locs[addr]; ok {
+		return loc
+	}
+	loc := c.geo.lookupAddr(addr)
+	c.locs[addr] = loc
+	return loc
 }
 
 func (g *connectionGeo) statusMap() M {

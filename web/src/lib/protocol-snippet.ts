@@ -248,8 +248,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen,
         listen_port: port,
         method: 'aes-256-gcm',
-        password: params.overrideKeys?.password?.trim() || randomPassword(24),
-        users: [],
+        users: [{ name: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
       }
       break
     }

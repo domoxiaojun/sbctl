@@ -55,13 +55,13 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
 
   const nodesQuery = useQuery({
     queryKey: ['command-palette-nodes', debouncedSearch],
-    queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 50, ...(debouncedSearch ? { q: debouncedSearch } : {}) }, signal),
+    queryFn: ({ signal }) => api.nodes({ view: 'summary', page: 1, page_size: 50, ...(debouncedSearch ? { q: debouncedSearch } : {}) }, signal),
     enabled: open,
     staleTime: 30_000,
   })
   const usersQuery = useQuery({
     queryKey: ['command-palette-users', debouncedSearch],
-    queryFn: ({ signal }) => api.users({ page: 1, page_size: 50, archived: 'false', ...(debouncedSearch ? { q: debouncedSearch } : {}) }, signal),
+    queryFn: ({ signal }) => api.users({ view: 'summary', page: 1, page_size: 50, archived: 'false', ...(debouncedSearch ? { q: debouncedSearch } : {}) }, signal),
     enabled: open,
     staleTime: 30_000,
   })

@@ -481,6 +481,15 @@ func populateEndpointFromInbound(ep *Endpoint, in M, preferCurrentSNI bool) {
 		}
 	}
 
+	ep.CongestionControl = ""
+	ep.ZeroRTTHandshake = false
+	ep.UDPRelayMode = ""
+	if p == "tuic" {
+		ep.CongestionControl = strings.ToLower(strings.TrimSpace(str(in["congestion_control"])))
+		ep.ZeroRTTHandshake = boolean(in["zero_rtt_handshake"])
+		ep.UDPRelayMode = strings.ToLower(strings.TrimSpace(str(in["udp_relay_mode"])))
+	}
+
 	ep.Method = ""
 	ep.ServerPassword = ""
 	if p == "shadowsocks" {
@@ -494,7 +503,7 @@ func populateEndpointFromInbound(ep *Endpoint, in M, preferCurrentSNI bool) {
 	ep.ObfsPassword = ""
 	ep.UpMbps = 0
 	ep.DownMbps = 0
-	if p == "hysteria2" {
+	if p == "hysteria2" || p == "hysteria" {
 		obfs := mapping(in["obfs"])
 		ep.ObfsType = str(obfs["type"])
 		ep.ObfsPassword = str(obfs["password"])
@@ -521,6 +530,10 @@ func populateEndpointFromInbound(ep *Endpoint, in M, preferCurrentSNI bool) {
 			}
 		}
 	}
+	// XTLS Vision flow is only valid over raw TCP; clear it if a non-TCP transport is configured.
+	if p == "vless" && ep.TransportType != "" && ep.TransportType != "tcp" {
+		ep.Flow = ""
+	}
 }
 
 type Endpoint struct {
@@ -545,6 +558,9 @@ type Endpoint struct {
 	TransportPath        string   `json:"transport_path,omitempty" toml:"transport_path,omitempty"`
 	TransportHost        string   `json:"transport_host,omitempty" toml:"transport_host,omitempty"`
 	TransportServiceName string   `json:"transport_service_name,omitempty" toml:"transport_service_name,omitempty"`
+	CongestionControl    string   `json:"congestion_control,omitempty" toml:"congestion_control,omitempty"`
+	ZeroRTTHandshake     bool     `json:"zero_rtt_handshake,omitempty" toml:"zero_rtt_handshake,omitempty"`
+	UDPRelayMode         string   `json:"udp_relay_mode,omitempty" toml:"udp_relay_mode,omitempty"`
 }
 
 func (e *Endpoint) Validate() {
@@ -571,7 +587,7 @@ func (e *Endpoint) Validate() {
 			fail("ENDPOINT_INVALID", "ALPN 无效")
 		}
 	}
-	for _, s := range []string{e.Flow, e.Method, e.ObfsType, e.TransportType} {
+	for _, s := range []string{e.Flow, e.Method, e.ObfsType, e.TransportType, e.CongestionControl, e.UDPRelayMode} {
 		if s != "" && !match(`^[A-Za-z0-9_-]{1,64}$`, s) {
 			fail("ENDPOINT_INVALID", "协议传输或加密字段无效")
 		}

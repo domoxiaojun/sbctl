@@ -29,7 +29,12 @@ func (rt *apiRouter) registerUserGroupRoutes() {
 		jsonResponse(w, 200, c.DeleteGroup(str(a["admin_id"]), r.PathValue("id")))
 	})
 	rt.auth("GET /api/v1/users", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, PaginateUsers(v.Users(), userFilters(r)))
+		f := userFilters(r)
+		if f.View == "summary" {
+			jsonResponse(w, 200, PaginateUsers(v.UsersSummary(), f))
+			return
+		}
+		jsonResponse(w, 200, PaginateUsers(v.Users(), f))
 	})
 	rt.auth("GET /api/v1/users/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.User(r.PathValue("id")))

@@ -255,7 +255,7 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 	}
 	if uid := strings.TrimSpace(q.Get("user_id")); uid != "" {
 		validIdentity(uid)
-		f.conditions += " AND user_id=?"
+		f.conditions += " AND user_id<>'' AND user_id=?"
 		f.args = append(f.args, uid)
 	}
 	exact := connectionChoice(q, "match", "contains", "contains", "exact") == "exact"
@@ -491,6 +491,7 @@ var historicalConnectionGroups = struct {
 }{entries: map[string]connectionCacheEntry{}}
 
 func purgeCachedConnectionGroups(path string, cutoff time.Time) {
+	purgeCachedAuditInsights(path)
 	cache := &historicalConnectionGroups
 	cache.Lock()
 	defer cache.Unlock()
@@ -910,7 +911,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	for _, key := range f.dimensions {
 		summary[key] = []M{}
 	}
-	result := M{"items": []M{}, "total": int64(0), "summary": summary, "summary_totals": M{}, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}, "source_ip_regions": []M{}}
+	result := M{"items": []M{}, "total": int64(0), "summary": summary, "summary_totals": M{}, "history_gap": false, "history_gap_nodes": []string{}, "history_gap_details": []M{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}, "source_ip_regions": []M{}}
 	if f.trend != "" {
 		result["trend"] = []M{}
 	}
@@ -921,22 +922,91 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		return result
 	}
 	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
-		gapSQL := "SELECT node_id FROM connection_cursors WHERE history_gap<>0"
-		gapArgs := []any{}
-		if filterNodes := parseNodeFilter(q); len(filterNodes) > 0 {
-			clause, nArgs := nodeSQLIn("node_id", filterNodes)
-			gapSQL += " AND " + clause
-			gapArgs = append(gapArgs, nArgs...)
+		filterNodes := parseNodeFilter(q)
+		endOp := "<"
+		if q.Get("to") == "" && q.Get("to_ts") == "" {
+			endOp = "<="
 		}
-		gapSQL += " ORDER BY node_id"
-		gapNodes := []string{}
-		for _, r := range d.Rows(gapSQL, gapArgs...) {
-			if id := str(r["node_id"]); id != "" {
-				gapNodes = append(gapNodes, id)
+		evSQL := "SELECT node_id, occurred_at, reason, missing_estimate FROM connection_gap_events WHERE acknowledged=0 AND occurred_at>=? AND occurred_at" + endOp + "?"
+		evArgs := []any{connectionTime(f.start), connectionTime(f.end)}
+		if len(filterNodes) > 0 {
+			clause, nArgs := nodeSQLIn("node_id", filterNodes)
+			evSQL += " AND " + clause
+			evArgs = append(evArgs, nArgs...)
+		}
+		evSQL += " ORDER BY node_id, occurred_at ASC, id ASC"
+		type gapAgg struct {
+			nodeID  string
+			count   int64
+			firstAt string
+			lastAt  string
+			reason  string
+			missing int64
+		}
+		byNode := map[string]*gapAgg{}
+		for _, r := range d.Rows(evSQL, evArgs...) {
+			id := str(r["node_id"])
+			if id == "" {
+				continue
 			}
+			at := str(r["occurred_at"])
+			agg := byNode[id]
+			if agg == nil {
+				agg = &gapAgg{nodeID: id, firstAt: at}
+				byNode[id] = agg
+			}
+			agg.count++
+			agg.lastAt = at
+			if reason := str(r["reason"]); reason != "" {
+				agg.reason = reason
+			}
+			agg.missing += integer(r["missing_estimate"])
+		}
+		// Backward compatibility for unarchived timeless cursor rows (e.g. direct SQL fixtures).
+		legacySQL := "SELECT node_id FROM connection_cursors WHERE history_gap<>0 AND last_gap_at=''"
+		legacyArgs := []any{}
+		if len(filterNodes) > 0 {
+			clause, nArgs := nodeSQLIn("node_id", filterNodes)
+			legacySQL += " AND " + clause
+			legacyArgs = append(legacyArgs, nArgs...)
+		}
+		legacySQL += " ORDER BY node_id"
+		for _, r := range d.Rows(legacySQL, legacyArgs...) {
+			id := str(r["node_id"])
+			if id == "" || byNode[id] != nil {
+				continue
+			}
+			byNode[id] = &gapAgg{nodeID: id, count: 1, reason: gapReasonLegacyUnknown}
+		}
+		gapNodes := make([]string, 0, len(byNode))
+		for id := range byNode {
+			gapNodes = append(gapNodes, id)
+		}
+		slices.Sort(gapNodes)
+		gapDetails := make([]M, 0, len(gapNodes))
+		for _, id := range gapNodes {
+			agg := byNode[id]
+			reason := agg.reason
+			if reason == "" {
+				reason = gapReasonAgentReported
+			}
+			item := M{
+				"node_id":          agg.nodeID,
+				"count":            agg.count,
+				"reason":           reason,
+				"missing_estimate": agg.missing,
+			}
+			if agg.firstAt != "" {
+				item["first_at"] = agg.firstAt
+			}
+			if agg.lastAt != "" {
+				item["last_at"] = agg.lastAt
+			}
+			gapDetails = append(gapDetails, item)
 		}
 		result["history_gap"] = len(gapNodes) > 0
 		result["history_gap_nodes"] = gapNodes
+		result["history_gap_details"] = gapDetails
 
 		if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
 			v.trafficConnectionsCountryFiltered(d, f, geo, relayNodes, result, summary)
@@ -1046,29 +1116,30 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			}
 			summary[dim] = items
 		}
+		geoCache := newGeoLookupCache(geo)
 		if wantSrcCountries {
-			items, totalCount := foldIPGroupsByCountry(geo, grouped["source_ips"], f.rank, dimLimit("source_countries"))
+			items, totalCount := foldIPGroupsByCountryWithCache(geo, geoCache, grouped["source_ips"], f.rank, dimLimit("source_countries"))
 			summary["source_countries"] = items
 			summaryTotals["source_countries"] = totalCount
 		}
 		if wantDstCountries {
-			items, totalCount := foldIPGroupsByCountry(geo, grouped["destination_ips"], f.rank, dimLimit("destination_countries"))
+			items, totalCount := foldIPGroupsByCountryWithCache(geo, geoCache, grouped["destination_ips"], f.rank, dimLimit("destination_countries"))
 			summary["destination_countries"] = items
 			summaryTotals["destination_countries"] = totalCount
 		}
 		if wantSrcASNs {
-			items, totalCount := foldIPGroupsByASN(geo, grouped["source_ips"], f.rank, dimLimit("source_asns"))
+			items, totalCount := foldIPGroupsByASNWithCache(geo, geoCache, grouped["source_ips"], f.rank, dimLimit("source_asns"))
 			summary["source_asns"] = items
 			summaryTotals["source_asns"] = totalCount
 		}
 		if wantDstASNs {
-			items, totalCount := foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank, dimLimit("destination_asns"))
+			items, totalCount := foldIPGroupsByASNWithCache(geo, geoCache, grouped["destination_ips"], f.rank, dimLimit("destination_asns"))
 			summary["destination_asns"] = items
 			summaryTotals["destination_asns"] = totalCount
 		}
 		result["summary_totals"] = summaryTotals
 		if len(f.dimensions) > 0 {
-			result["source_ip_regions"] = foldSourceIPsByRegion(geo, grouped["source_ips"])
+			result["source_ip_regions"] = foldSourceIPsByRegionWithCache(geo, geoCache, grouped["source_ips"])
 		}
 		if hasUnattributed {
 			for _, g := range grouped["source_ips_unattributed"] {
@@ -1078,7 +1149,17 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			}
 		}
 		if len(f.dimensions) > 0 {
-			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f, relayNodes)
+			fullRevs := d.Rows("SELECT day,revision FROM connection_day_revisions WHERE day BETWEEN ? AND ? ORDER BY day",
+				f.start.UTC().Format(time.DateOnly), f.end.UTC().Format(time.DateOnly))
+			insightKey := digest([]any{
+				v.Settings.TrafficDB,
+				d.Value("SELECT value FROM meta WHERE key='connection-cache-identity'"),
+				fullRevs,
+				f.conditions,
+				f.bounds(f.start, f.end),
+				len(relayNodes),
+			})
+			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlowsCached(d, f, relayNodes, insightKey)
 			result["audit_insights"] = insights
 			result["flow_links"] = flowLinks
 			result["activity_heatmap"] = heatmap

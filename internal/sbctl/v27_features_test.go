@@ -260,13 +260,13 @@ func TestV27RouteSimulateHistoryRollbackLogsMetricsAndCosts(t *testing.T) {
 		t.Fatalf("expected 1 upcoming renewal, got %#v", costsObj["upcoming_renewals"])
 	}
 
-	// 7. Pure Nodelist Portal HTML check: must expose mihomo.yaml / sing-box.json / surge.conf / v2ray.txt and NOT clash.yaml full profile
+	// 7. Portal HTML check: must expose both ready-to-import full profiles (clash.yaml / sing-box-profile.json / surge-profile.conf)
+	// and pure nodelist links (mihomo.yaml / sing-box.json / surge.conf / v2ray.txt).
 	portalHTML := string(renderSubscriptionPortalHTML(httptest.NewRequest("GET", "https://sub.test/s/tok/portal", nil), strings.Repeat("a", 48), M{"portal": M{"name": "Alice"}}, []M{{"name": "HK-01", "region": "hk", "protocol": "anytls"}}))
-	if strings.Contains(portalHTML, "Clash / Mihomo 完整配置") || strings.Contains(portalHTML, "/clash.yaml") || strings.Contains(portalHTML, "/sing-box-profile.json") {
-		t.Fatalf("portal HTML must only expose pure nodelist links")
-	}
-	if !strings.Contains(portalHTML, "/mihomo.yaml") || !strings.Contains(portalHTML, "/sing-box.json") || !strings.Contains(portalHTML, "/surge.conf") {
-		t.Fatalf("portal HTML missing expected nodelist endpoints")
+	for _, want := range []string{"/clash.yaml", "/sing-box-profile.json", "/surge-profile.conf", "/mihomo.yaml", "/sing-box.json", "/surge.conf", "/v2ray.txt"} {
+		if !strings.Contains(portalHTML, want) {
+			t.Fatalf("portal HTML missing expected endpoint %q", want)
+		}
 	}
 }
 

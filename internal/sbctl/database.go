@@ -660,6 +660,46 @@ var schemaMigrations = map[string][]schemaMigration{
 END`)
 			},
 		},
+		{
+			metaKey: "migration:perf-indexes-v33",
+			apply: func(d *DB) {
+				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_active_user ON connections(user_id,observed_at) WHERE closed_at='' AND user_id<>''")
+				d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_user_node_time ON connections(user_id,node_id,started_at DESC) WHERE user_id<>''")
+				d.Exec("CREATE INDEX IF NOT EXISTS managed_usage_spans_user ON managed_usage_spans(user_id,day_from,day_to)")
+			},
+		},
+		{
+			metaKey: "migration:connection-gap-events-v35",
+			apply: func(d *DB) {
+				if d.Value("SELECT 1 FROM pragma_table_info('connection_cursors') WHERE name='last_page_gap'") == nil {
+					d.Exec("ALTER TABLE connection_cursors ADD COLUMN last_page_gap INTEGER NOT NULL DEFAULT 0")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('connection_cursors') WHERE name='last_gap_at'") == nil {
+					d.Exec("ALTER TABLE connection_cursors ADD COLUMN last_gap_at TEXT NOT NULL DEFAULT ''")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('connection_cursors') WHERE name='last_gap_reason'") == nil {
+					d.Exec("ALTER TABLE connection_cursors ADD COLUMN last_gap_reason TEXT NOT NULL DEFAULT ''")
+				}
+				if d.Value("SELECT 1 FROM pragma_table_info('connection_cursors') WHERE name='gap_count'") == nil {
+					d.Exec("ALTER TABLE connection_cursors ADD COLUMN gap_count INTEGER NOT NULL DEFAULT 0")
+				}
+				d.Exec(`CREATE TABLE IF NOT EXISTS connection_gap_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ node_id TEXT NOT NULL,
+ ledger_id TEXT NOT NULL DEFAULT '',
+ occurred_at TEXT NOT NULL,
+ reason TEXT NOT NULL DEFAULT 'agent_reported',
+ missing_estimate INTEGER NOT NULL DEFAULT 0,
+ acknowledged INTEGER NOT NULL DEFAULT 0
+)`)
+				d.Exec("CREATE INDEX IF NOT EXISTS connection_gap_events_node_time ON connection_gap_events(node_id,occurred_at DESC)")
+				d.Exec("CREATE INDEX IF NOT EXISTS connection_gap_events_time ON connection_gap_events(occurred_at)")
+				// Retire timeless legacy sticky flags while priming last_page_gap=1 so
+				// agents that keep reporting a sticky connection_gap=true won't immediately
+				// re-fire a spurious new event unless a real sequence jump or rising edge occurs.
+				d.Exec("UPDATE connection_cursors SET last_page_gap=1, history_gap=0 WHERE history_gap<>0 AND last_gap_at=''")
+			},
+		},
 	},
 }
 

@@ -83,15 +83,54 @@ func (s preflightSnapshot) Call(_ NodeConnection, body M, _ bool) M {
 	return M(s)
 }
 
-func TestPreflightConfigRejectsUnappliedAndRollbackUntilVerified(t *testing.T) {
+func TestPreflightConfigRejectsUnappliedAndAutoHealsSequenceDrift(t *testing.T) {
 	t.Parallel()
+	t.Run("not applied", func(t *testing.T) {
+		c, w, bridge, _ := syncFixture(t)
+		snap := object(canonical(snapshotConfig(bridge.a.Settings, bridge.e)))
+		snap["event_seq"] = 3
+		w.Transport = preflightSnapshot(snap)
+		w.SyncConfigSnapshots()
+		// A legacy omission is not a negative acknowledgement of an
+		// already verified event in the same runtime.
+		w.Transport = preflightSnapshot(without(snap, "applied"))
+		w.SyncConfigSnapshots()
+		if syncState(c) != "synced" {
+			t.Fatal("legacy snapshot invalidated existing proof")
+		}
+		c.CreateUser("admin", "preflight-queued-user-01", CreateUser{DisplayName: "待下发", GroupIDs: []string{"grp_hk"}}, nil)
+		task := w.Claim()
+		if task == nil {
+			t.Fatal("missing queued authorization")
+		}
+		unapplied := object(canonical(snap))
+		unapplied["applied"] = false
+		w.Transport = preflightSnapshot(unapplied)
+		w.SyncConfigSnapshots()
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			row := d.One("SELECT state,error_code,event_seq,semantic_hash FROM node_config_snapshots WHERE node_id='node_hk'")
+			if row["state"] != "pending_restart" || str(row["error_code"]) != "" || integer(row["event_seq"]) != 3 || row["semantic_hash"] != snap["semantic_hash"] {
+				t.Errorf("unapplied snapshot state mismatch: %v", row)
+			}
+			if len(grantableEndpoints(d, d.One("SELECT * FROM nodes WHERE id='node_hk'"))) != 0 {
+				t.Error("node remained grantable while pending_restart")
+			}
+		})
+		expectFault(t, "CONFIG_SYNC_PENDING", func() { w.Request(task) })
+		w.Transport = preflightSnapshot(snap)
+		w.SyncConfigSnapshots()
+		if syncState(c) != "synced" {
+			t.Fatal("trusted snapshot did not restore authorization")
+		}
+		w.Request(task)
+	})
+
 	for _, tc := range []struct {
-		name, state, code string
-		change            func(M)
+		name   string
+		change func(M)
 	}{
-		{"not applied", "pending_restart", "", func(s M) { s["applied"] = false }},
-		{"rollback", "conflict", "CONFIG_SEQUENCE_OLD", func(s M) { s["event_seq"] = 1 }},
-		{"divergent", "conflict", "CONFIG_SEQUENCE_CONFLICT", func(s M) {
+		{"rollback", func(s M) { s["event_seq"] = 1 }},
+		{"divergent", func(s M) {
 			config := M{"log": M{"level": "warn"}}
 			s["config"], s["semantic_hash"], s["config_hash"] = config, digest(config), digest(config)
 		}},
@@ -102,45 +141,25 @@ func TestPreflightConfigRejectsUnappliedAndRollbackUntilVerified(t *testing.T) {
 			snap["event_seq"] = 3
 			w.Transport = preflightSnapshot(snap)
 			w.SyncConfigSnapshots()
-			// A legacy omission is not a negative acknowledgement of an
-			// already verified event in the same runtime.
-			w.Transport = preflightSnapshot(without(snap, "applied"))
-			w.SyncConfigSnapshots()
 			if syncState(c) != "synced" {
-				t.Fatal("legacy snapshot invalidated existing proof")
+				t.Fatal("initial snapshot not synced")
 			}
-			c.CreateUser("admin", "preflight-queued-user-01", CreateUser{DisplayName: "待下发", GroupIDs: []string{"grp_hk"}}, nil)
-			task := w.Claim()
-			if task == nil {
-				t.Fatal("missing queued authorization")
-			}
-			bad := object(canonical(snap))
-			tc.change(bad)
-			w.Transport = preflightSnapshot(bad)
+			rebased := object(canonical(snap))
+			tc.change(rebased)
+			w.Transport = preflightSnapshot(rebased)
 			w.SyncConfigSnapshots()
-			w.SyncConfigSnapshots()
-			if tc.state == "conflict" {
-				// An incomplete retry must not overwrite the reason for
-				// quarantining this sequence or prevent eventual recovery.
-				w.Transport = preflightSnapshot(without(snap, "config_hash"))
-				w.SyncConfigSnapshots()
-			}
 			transaction(c.Settings.ControlDB, false, func(d *DB) {
 				row := d.One("SELECT state,error_code,event_seq,semantic_hash FROM node_config_snapshots WHERE node_id='node_hk'")
-				if row["state"] != tc.state || str(row["error_code"]) != tc.code || integer(row["event_seq"]) != 3 || row["semantic_hash"] != snap["semantic_hash"] {
-					t.Errorf("untrusted response moved or released previous proof: %v", row)
+				if row["state"] != "synced" || str(row["error_code"]) != "" || integer(row["event_seq"]) != integer(rebased["event_seq"]) || row["semantic_hash"] != rebased["semantic_hash"] {
+					t.Fatalf("expected auto-healed synced snapshot, got %v", row)
 				}
-				if len(grantableEndpoints(d, d.One("SELECT * FROM nodes WHERE id='node_hk'"))) != 0 {
-					t.Error("node remained grantable")
+				if len(grantableEndpoints(d, d.One("SELECT * FROM nodes WHERE id='node_hk'"))) == 0 {
+					t.Fatal("auto-healed node should remain grantable")
+				}
+				if integer(d.Value("SELECT count(*) FROM audit WHERE action='config_rebased' AND target_id='node_hk'")) == 0 {
+					t.Fatal("expected config_rebased audit log")
 				}
 			})
-			expectFault(t, "CONFIG_SYNC_PENDING", func() { w.Request(task) })
-			w.Transport = preflightSnapshot(snap)
-			w.SyncConfigSnapshots()
-			if syncState(c) != "synced" {
-				t.Fatal("trusted snapshot did not restore authorization")
-			}
-			w.Request(task)
 		})
 	}
 }

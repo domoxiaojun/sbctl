@@ -601,8 +601,19 @@ func (c *Control) AgentJoin(input M, source string) M {
 	if publicHost != "" && (len(publicHost) > 253 || strings.ContainsAny(publicHost, "\r\n\x00 /")) {
 		publicHost = ""
 	}
-	if publicHost == "" && peerIP != "" && !parsedPeer.IsLoopback() && !parsedPeer.IsPrivate() {
-		publicHost = peerIP
+	publicIPv4 := ""
+	publicIPv6 := ""
+	publicHostAutoInferred := false
+	if peerIP != "" && !parsedPeer.IsLoopback() && !parsedPeer.IsPrivate() && !parsedPeer.IsLinkLocalUnicast() && !parsedPeer.IsUnspecified() {
+		if parsedPeer.Is4() {
+			publicIPv4 = peerIP
+		} else if parsedPeer.Is6() {
+			publicIPv6 = peerIP
+		}
+		if publicHost == "" {
+			publicHost = peerIP
+			publicHostAutoInferred = true
+		}
 	}
 	geo := c.geo()
 
@@ -719,16 +730,22 @@ func (c *Control) AgentJoin(input M, source string) M {
 			GroupID:                 groupID,
 			GroupName:               groupName,
 			PublicHost:              publicHost,
+			PublicIPv4:              publicIPv4,
+			PublicIPv6:              publicIPv6,
 			SubscriptionAddressMode: "dual_stack",
 			Connection:              conn,
 			Container:               "sing-box",
 			ConfigDir:               "/etc/sing-box",
 		}
 		d.Exec("INSERT INTO nodes(id,name,region,location,management_address,public_host,public_ipv4,public_ipv6,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-			draft.ID, draft.Name, draft.Region, draft.Location, mgmtAddr, publicHost, "", "", "dual_stack", string(canonical(conn)), "[]", zeros, imageDigest, now())
+			draft.ID, draft.Name, draft.Region, draft.Location, mgmtAddr, publicHost, publicIPv4, publicIPv6, "dual_stack", string(canonical(conn)), "[]", zeros, imageDigest, now())
 		d.Exec("INSERT OR IGNORE INTO groups VALUES (?,?)", groupID, groupName)
 		d.Exec("INSERT INTO group_nodes VALUES (?,?)", groupID, draft.ID)
-		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,?)", draft.ID, string(canonical(M{"auto_joined": true, "config_dir": draft.ConfigDir})))
+		binding := M{"auto_joined": true, "config_dir": draft.ConfigDir}
+		if publicHostAutoInferred {
+			binding["public_host_auto_inferred"] = true
+		}
+		d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,?)", draft.ID, string(canonical(binding)))
 		d.Exec("INSERT INTO agents(node_id,token_hash,public_key,version,capabilities_json,last_seen,state) VALUES (?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET token_hash=excluded.token_hash,public_key=excluded.public_key,version=excluded.version,capabilities_json=excluded.capabilities_json,last_seen=excluded.last_seen,state='online'",
 			draft.ID, hashToken(agentToken), req.PublicKey, req.Version, string(canonical(req.Capabilities)), now(), "online")
 

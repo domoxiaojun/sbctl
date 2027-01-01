@@ -17,11 +17,11 @@ import { ResetSubscriptionButton } from '@/components/business/user-management'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 import { generateIdempotencyKey } from '@/lib/format'
 
-function encodeBase64Utf8(value: string): string {
+function encodeBase64UrlUtf8(value: string): string {
   const bytes = new TextEncoder().encode(value)
   let bin = ''
   bytes.forEach(b => { bin += String.fromCharCode(b) })
-  return btoa(bin)
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '')
 }
 
 function SingleNodeRow({ node }: { node: Schema['SubscriptionNodeURI'] }) {
@@ -77,14 +77,15 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
   userName: string
   compact?: boolean
 }) {
-  const mihomoTarget = links.mihomo_url || links.adaptive_url || links.url
-  const singboxTarget = links.singbox_url || links.adaptive_url || links.url
+  const clashTarget = links.clash_url || links.adaptive_url || links.mihomo_url || links.url
+  const singboxTarget = links.singbox_profile_url || links.adaptive_url || links.singbox_url || links.url
+  const surgeTarget = links.surge_profile_url || links.url
   const shadowrocketTarget = links.v2ray_url || links.adaptive_url || links.url
   const importItems = [
-    { label: '一键导入 Mihomo / Clash', href: `clash://install-config?url=${encodeURIComponent(mihomoTarget)}&name=${encodeURIComponent(userName)}` },
-    { label: '一键导入 Shadowrocket', href: `shadowrocket://add/sub://${encodeBase64Utf8(shadowrocketTarget)}?remark=${encodeURIComponent(userName)}` },
+    { label: '一键导入 Mihomo / Clash', href: `clash://install-config?url=${encodeURIComponent(clashTarget)}&name=${encodeURIComponent(userName)}` },
+    { label: '一键导入 Shadowrocket', href: `shadowrocket://add/sub://${encodeBase64UrlUtf8(shadowrocketTarget)}?remark=${encodeURIComponent(userName)}` },
     { label: '一键导入 sing-box', href: `sing-box://import-remote-profile?url=${encodeURIComponent(singboxTarget)}#${encodeURIComponent(userName)}` },
-    { label: '一键导入 Surge', href: `surge:///install-config?url=${encodeURIComponent(links.url)}` },
+    { label: '一键导入 Surge', href: `surge:///install-config?url=${encodeURIComponent(surgeTarget)}` },
   ]
   const nodes = links.nodes ?? []
   const collapseItems = [
@@ -93,13 +94,15 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
       label: `单节点分享链接（${nodes.length} 条 · 可单条复制或扫码）`,
       children: <ul className="divide-y">{nodes.map((node, idx) => <SingleNodeRow key={`${node.name}-${idx}`} node={node} />)}</ul>,
     }] : []),
-    ...((links.proxies_url || links.singbox_url || links.v2ray_url) ? [{
+    ...((links.mihomo_url || links.proxies_url || links.singbox_url || links.v2ray_url || links.url) ? [{
       key: 'more-formats',
-      label: '更多客户端格式（Sub-Store / sing-box / V2Ray）',
+      label: '纯节点列表与更多格式（Proxy-Provider / Sub-Store / Surge Policy-Path / V2Ray）',
       children: <div className={`grid items-stretch gap-3 ${compact ? 'sm:grid-cols-2' : 'xl:grid-cols-2'}`}>
-        {links.proxies_url && <SubscriptionLinkCard format="Sub-Store Proxies" url={links.proxies_url} />}
-        {links.singbox_url && <SubscriptionLinkCard format="sing-box" url={links.singbox_url} />}
-        {links.v2ray_url && <SubscriptionLinkCard format="V2Ray URI List (Base64)" url={links.v2ray_url} />}
+        {links.mihomo_url && <SubscriptionLinkCard format="Mihomo / Clash 纯节点列表 (mihomo.yaml)" url={links.mihomo_url} />}
+        {links.proxies_url && <SubscriptionLinkCard format="Sub-Store Proxies (proxies.yaml)" url={links.proxies_url} />}
+        <SubscriptionLinkCard format="Surge Proxy List (surge.conf)" url={links.url} />
+        {links.singbox_url && <SubscriptionLinkCard format="sing-box 纯出站片段 (sing-box.json)" url={links.singbox_url} />}
+        {links.v2ray_url && <SubscriptionLinkCard format="V2Ray / Shadowrocket URI (Base64)" url={links.v2ray_url} />}
       </div>,
     }] : []),
   ]
@@ -145,10 +148,10 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
         {links && <div className="space-y-3">
           <UserPortalStrip portalUrl={links.portal_url} />
           <div className="grid items-stretch gap-3 sm:grid-cols-2">
-            {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
-            {links.mihomo_url && <SubscriptionLinkCard format="Clash & Mihomo" url={links.mihomo_url} />}
-            <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
-            {links.singbox_url && <SubscriptionLinkCard format="sing-box" url={links.singbox_url} />}
+            {links.adaptive_url && <SubscriptionLinkCard format="自适应订阅（自动识别客户端）" url={links.adaptive_url} />}
+            {(links.clash_url || links.mihomo_url) && <SubscriptionLinkCard format="Clash & Mihomo 完整配置" url={links.clash_url || links.mihomo_url!} />}
+            {(links.singbox_profile_url || links.singbox_url) && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url || links.singbox_url!} />}
+            <SubscriptionLinkCard format="Surge 完整配置" url={links.surge_profile_url || links.url} />
           </div>
           <SubscriptionExtras links={links} userName={user.display_name} compact />
         </div>}
@@ -193,10 +196,10 @@ function RevealLinks({ user }: { user: User }) {
     {links && <>
       <UserPortalStrip portalUrl={links.portal_url} />
       <div className="grid items-stretch gap-3 xl:grid-cols-2">
-        {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
-        {links.mihomo_url && <SubscriptionLinkCard format="Clash & Mihomo" url={links.mihomo_url} />}
-        <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
-        {links.singbox_url && <SubscriptionLinkCard format="sing-box" url={links.singbox_url} />}
+        {links.adaptive_url && <SubscriptionLinkCard format="自适应订阅（自动识别客户端）" url={links.adaptive_url} />}
+        {(links.clash_url || links.mihomo_url) && <SubscriptionLinkCard format="Clash & Mihomo 完整配置" url={links.clash_url || links.mihomo_url!} />}
+        {(links.singbox_profile_url || links.singbox_url) && <SubscriptionLinkCard format="sing-box 完整配置" url={links.singbox_profile_url || links.singbox_url!} />}
+        <SubscriptionLinkCard format="Surge 完整配置" url={links.surge_profile_url || links.url} />
       </div>
       <SubscriptionExtras links={links} userName={user.display_name} />
     </>}

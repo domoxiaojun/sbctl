@@ -47,7 +47,7 @@ func (p *ProtocolChange) Validate() {
 	p.Listen = strings.TrimSpace(p.Listen)
 	p.TargetHost = strings.TrimSpace(p.TargetHost)
 	p.Username = strings.TrimSpace(p.Username)
-	if !contains([]string{"create", "create_raw", "edit", "enable", "disable", "delete"}, p.Action) || !hashRE.MatchString(p.BaseHash) || !validStatName(p.Tag) || len(p.Tag) > 80 {
+	if !contains([]string{"create", "create_raw", "edit", "enable", "disable", "delete"}, p.Action) || (p.BaseHash != "" && !hashRE.MatchString(p.BaseHash)) || !validStatName(p.Tag) || len(p.Tag) > 80 {
 		fail("INVALID_REQUEST", "协议操作、配置版本或入口标签无效", 422)
 	}
 	if p.RawInboundEnc != "" {

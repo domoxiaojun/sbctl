@@ -267,6 +267,12 @@ func (t Traffic) PurgeHistory(input TrafficHistoryPurgeInput) M {
 						break
 					}
 				}
+				transaction(t.Path, true, func(d *DB) {
+					d.Exec("DELETE FROM connection_gap_events WHERE (?='' OR node_id=?) AND occurred_at<?", input.Node, input.Node, connCutoff)
+					d.Exec(`UPDATE connection_cursors SET history_gap=0
+						WHERE (?='' OR node_id=?) AND history_gap<>0 AND last_gap_at<>'' AND last_gap_at<?
+						  AND NOT EXISTS (SELECT 1 FROM connection_gap_events e WHERE e.node_id=connection_cursors.node_id AND e.acknowledged=0)`, input.Node, input.Node, connCutoff)
+				})
 			} else {
 				purgeCachedConnectionGroups(t.Path, time.Now().AddDate(100, 0, 0))
 				for {
@@ -279,6 +285,12 @@ func (t Traffic) PurgeHistory(input TrafficHistoryPurgeInput) M {
 						break
 					}
 				}
+				transaction(t.Path, true, func(d *DB) {
+					d.Exec("DELETE FROM connection_gap_events WHERE (?='' OR node_id=?)", input.Node, input.Node)
+					// Preserve seq, ledger_id, and last_page_gap so Agents do not replay
+					// purged connections or immediately re-fire a sticky pageGap flag.
+					d.Exec("UPDATE connection_cursors SET history_gap=0, last_gap_at='', last_gap_reason='', gap_count=0 WHERE (?='' OR node_id=?)", input.Node, input.Node)
+				})
 			}
 		}
 

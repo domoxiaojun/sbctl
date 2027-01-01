@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Schema } from '../src/api/types'
 import { formatRate } from '../src/lib/format'
-import { averageBytes, dimensions, formatDuration, sharePercent } from '../src/lib/connection-analysis'
+import { averageBytes, dimensions, formatDuration, formatGapReason, gapReasonLabels, sharePercent } from '../src/lib/connection-analysis'
 import {
   calendarDate,
   connectionRankingCsv,
@@ -255,5 +255,11 @@ describe('分钟翻页、来源 IP 深链与连接分析计算', () => {
     expect(formatDuration('2026-12-23T10:00:00Z', '2026-12-23T10:01:28Z')).toBe('1m 28s')
     expect(formatDuration('2026-12-23T10:00:00Z', '2026-12-23T12:15:00Z')).toBe('2h 15m')
     expect(formatDuration('2026-12-23T10:00:00Z', '')).toBe('')
+    expect(formatGapReason('sequence_skip')).toBe(gapReasonLabels.sequence_skip)
+    expect(formatGapReason('cursor_jump')).toBe('游标断层')
+    expect(formatGapReason('agent_reported')).toBe('节点缓冲溢出')
+    expect(formatGapReason('initial_offset')).toBe('首次接入偏移')
+    expect(formatGapReason('legacy_unknown')).toBe('历史遗留标记')
+    expect(formatGapReason(undefined)).toBe('采集缺口')
   })
 })

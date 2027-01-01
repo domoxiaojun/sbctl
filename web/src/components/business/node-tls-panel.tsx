@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button as AntButton, Collapse, Space } from 'antd'
+import { Alert, Button as AntButton, Collapse, Space, Tag } from 'antd'
 import { Check, Copy, RefreshCw, Settings2, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
@@ -8,15 +8,40 @@ import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { StaleErrorBanner } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import {
+  addressFamilyLabel,
+  formatHostPort,
+  isIPLiteral,
+  isIPv6Literal,
+  suggestTlsDomainFromNode,
+} from '@/lib/firewall-hint'
 import { formatTime, generateIdempotencyKey } from '@/lib/format'
 
 type LedgerStatus = Schema['NodeLedgerStatus']
 type CertificateEntry = Schema['NodeTLSCheckEntry']
 
+function renderCertAddress(e: CertificateEntry) {
+  const dialHost = e.server || e.sni
+  const dialTarget = formatHostPort(dialHost, e.port)
+  const fam = addressFamilyLabel(e.server)
+  const hasSeparateSni = !!e.sni && !!e.server && e.sni.toLowerCase() !== e.server.toLowerCase()
+  return (
+    <div className="space-y-0.5">
+      <div className="inline-flex flex-wrap items-center gap-1.5">
+        <code className="break-all">{dialTarget}</code>
+        {fam && fam !== '域名' && <Tag color={fam === 'IPv6' ? 'purple' : 'default'} className="!m-0 text-[10px] leading-4">{fam}</Tag>}
+      </div>
+      {hasSeparateSni && (
+        <div className="text-[11px] text-muted-foreground break-all">SNI: <code>{e.sni}</code></div>
+      )}
+    </div>
+  )
+}
+
 const certColumns: DisplayColumn<CertificateEntry>[] = [
   { id: 'tag', label: '入口', render: e => <code>{e.tag}</code> },
   { id: 'protocol', label: '协议', render: e => <span className="protocol-tag">{e.protocol.toUpperCase()}</span> },
-  { id: 'address', label: 'SNI / 地址', render: e => <code>{e.sni || e.server}:{e.port}</code> },
+  { id: 'address', label: '拨号地址 / SNI', render: renderCertAddress },
   { id: 'status', label: '状态', render: e => <StatusBadge status={e.status} /> },
   { id: 'days', label: '剩余天数', render: e => e.days_remaining !== undefined ? <span className={e.days_remaining <= 14 ? 'font-semibold text-destructive tabular-nums' : 'tabular-nums'}>{e.days_remaining} 天</span> : '—' },
   { id: 'issuer', label: '签发者 / 说明', render: e => e.error ? <span className="inline-flex items-center gap-1 text-destructive"><ShieldAlert size={13} className="shrink-0" />{e.error}</span> : <span>{e.issuer || '—'}{e.not_after && ` · 到期 ${formatTime(e.not_after, true)}`}</span> },
@@ -41,8 +66,11 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
   const latest = ledger?.tls_check
   const result = check.data && (!latest || Date.parse(check.data.checked_at) > Date.parse(latest.checked_at)) ? check.data : latest
   const hasIssue = result && ['error', 'expired', 'expiring'].includes(result.status)
-  const domain = node.public_host && !/^[0-9.:]+$/.test(node.public_host) ? node.public_host : `${node.id}.example.com`
-  const isIPHost = !!node.public_host && /^[0-9.:]+$/.test(node.public_host)
+  const isIPHost = isIPLiteral(node.public_host)
+  const isIPv6Host = isIPv6Literal(node.public_host ?? '')
+  const suggestedDomain = suggestTlsDomainFromNode(node, result?.entries)
+  const domain = node.public_host && !isIPHost ? node.public_host : (suggestedDomain || `${node.id}.example.com`)
+  const showIPHostWarning = isIPHost && (hasIssue || !!suggestedDomain)
 
   const acmeShellCmd = [
     `# 在节点宿主机安装/使用 acme.sh 为 ${domain} 签发或续签证书，并自动重载 sing-box`,
@@ -81,13 +109,17 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
       {ledgerError && (result ? <StaleErrorBanner error={ledgerError} onRetry={retryLedger} /> : <Alert type="warning" showIcon title="暂时无法读取检测记录"
         description={ledgerError.message} action={<AntButton onClick={retryLedger}>重试</AntButton>} />)}
       {check.error && <p role="alert" className="field-error">{check.error.message}</p>}
-      {hasIssue && (
+      {(hasIssue || showIPHostWarning) && (
         <Alert
-          type={result.status === 'expired' || result.status === 'error' ? 'error' : 'warning'}
+          type={hasIssue && (result.status === 'expired' || result.status === 'error') ? 'error' : 'warning'}
           showIcon
-          title={isIPHost ? '当前节点公网地址为纯 IP，TLS 证书校验需要匹配有效域名' : '检测到证书临期、过期或域名不匹配'}
+          title={isIPHost
+            ? `当前节点公网地址为纯 ${isIPv6Host ? 'IPv6' : 'IPv4'}（${node.public_host}）${suggestedDomain ? `，检测到证书域名 ${suggestedDomain}` : ''}`
+            : '检测到证书临期、过期或域名不匹配'}
           description={isIPHost
-            ? '请在「配置与协议 → 编辑信息」中将公网主域名改为证书绑定的域名，或点击上方「续签指南」重新签发。'
+            ? (suggestedDomain
+              ? `探测与订阅当前实际拨号的是 ${node.public_host} 而非 ${suggestedDomain}；建议在「配置与协议 → 编辑信息」中将公网主域名改为 ${suggestedDomain}。`
+              : '请在「配置与协议 → 编辑信息」中将公网主域名改为证书绑定的域名，或点击上方「续签指南」重新签发。')
             : '点击上方「续签指南」可一键复制 acme.sh 续签命令或切换 sing-box 原生自动续签配置。'}
           action={
             <Space size={6}>
@@ -141,7 +173,10 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
       <div className="mobile-cards">
         {result.entries.map(e => <article key={e.inbound_id || `${e.tag}:${e.port}`} className="mobile-record space-y-1 border-t">
           <div className="flex items-center justify-between gap-2"><strong className="wrap-anywhere">{e.tag}</strong><StatusBadge status={e.status} /></div>
-          <p className="text-xs text-muted-foreground wrap-anywhere">{e.protocol.toUpperCase()} · {e.sni || e.server}:{e.port}</p>
+          <p className="text-xs text-muted-foreground wrap-anywhere">
+            {e.protocol.toUpperCase()} · {formatHostPort(e.server || e.sni, e.port)}
+            {e.sni && e.server && e.sni.toLowerCase() !== e.server.toLowerCase() ? ` (SNI: ${e.sni})` : ''}
+          </p>
           {e.error ? <p className="text-xs text-destructive">{e.error}</p> : <p className="text-xs text-muted-foreground">{e.days_remaining !== undefined && `剩余 ${e.days_remaining} 天`}{e.not_after && ` · ${formatTime(e.not_after, true)} 到期`}{e.issuer && ` · ${e.issuer}`}</p>}
         </article>)}
       </div>

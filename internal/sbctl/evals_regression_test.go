@@ -455,7 +455,7 @@ func TestEvalSubscriptionTransportsAndDelimiterInjection(t *testing.T) {
 		t.Fatalf("invalid base64 v2ray.txt: %v", err)
 	}
 	v2Text := string(rawV2)
-	for _, want := range []string{"type=ws", "type=httpupgrade", "serviceName=vless-svc", "type=http", "vmess://"} {
+	for _, want := range []string{"type=ws", "type=httpupgrade", "serviceName=vless-svc", "type=h2", "vmess://"} {
 		if !strings.Contains(v2Text, want) {
 			t.Fatalf("expected decoded v2ray.txt to contain %q\n%s", want, v2Text)
 		}

@@ -375,7 +375,7 @@ func markAccessPruned(dir string, nowTime time.Time) {
 	accessPruneMu.Unlock()
 }
 
-var subscriptionFiles = []string{"surge.conf", "mihomo.yaml", "clash.yaml", "proxies.yaml", "sing-box.json", "sing-box-profile.json", "v2ray.txt"}
+var subscriptionFiles = []string{"surge.conf", "surge-profile.conf", "mihomo.yaml", "clash.yaml", "proxies.yaml", "sing-box.json", "sing-box-profile.json", "v2ray.txt"}
 
 type PublicStore struct {
 	Root      string

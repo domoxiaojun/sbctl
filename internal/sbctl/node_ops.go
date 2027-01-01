@@ -360,12 +360,54 @@ func (c *Control) CheckNodeTLS(actor, key, id string) M {
 }
 
 func nodeFallbackHost(row M) string {
-	for _, key := range []string{"public_host", "public_ipv4", "public_ipv6", "management_address"} {
+	mode := normalizeSubscriptionAddressMode(str(row["subscription_address_mode"]))
+	var order []string
+	switch mode {
+	case "ipv4_only":
+		order = []string{"public_ipv4", "public_host", "public_ipv6", "management_address"}
+	case "ipv6_only":
+		order = []string{"public_ipv6", "public_host", "public_ipv4", "management_address"}
+	default:
+		order = []string{"public_host", "public_ipv4", "public_ipv6", "management_address"}
+	}
+	for _, key := range order {
 		if v := str(row[key]); v != "" {
 			return v
 		}
 	}
 	return ""
+}
+
+func applyNodeProbeAddressMode(endpoints []Endpoint, row M, fallbackHost string) []Endpoint {
+	publicHost := str(row["public_host"])
+	publicIPv4 := str(row["public_ipv4"])
+	publicIPv6 := str(row["public_ipv6"])
+	mode := normalizeSubscriptionAddressMode(str(row["subscription_address_mode"]))
+	out := make([]Endpoint, len(endpoints))
+	for i, ep := range endpoints {
+		if ep.Server == "" {
+			ep.Server = fallbackHost
+		}
+		if ep.SNI == "" {
+			if ep.Server != "" && !isIPLiteral(ep.Server) {
+				ep.SNI = ep.Server
+			} else if publicHost != "" && !isIPLiteral(publicHost) {
+				ep.SNI = publicHost
+			}
+		}
+		switch mode {
+		case "ipv4_only":
+			if publicIPv4 != "" {
+				ep.Server = publicIPv4
+			}
+		case "ipv6_only":
+			if publicIPv6 != "" {
+				ep.Server = publicIPv6
+			}
+		}
+		out[i] = ep
+	}
+	return out
 }
 
 func mergeCatalogProbeTargets(endpoints []Endpoint, catalogRaw, fallbackHost string) []Endpoint {
@@ -421,13 +463,14 @@ func mergeCatalogProbeTargets(endpoints []Endpoint, catalogRaw, fallbackHost str
 }
 
 func resolveNodeProbeTargets(d *DB, id string) ([]Endpoint, string) {
-	row := d.One("SELECT endpoints_json,public_host,public_ipv4,public_ipv6,management_address FROM nodes WHERE id=?", id)
+	row := d.One("SELECT endpoints_json,public_host,public_ipv4,public_ipv6,subscription_address_mode,management_address FROM nodes WHERE id=?", id)
 	if row == nil {
 		fail("NOT_FOUND", "节点不存在", 404)
 	}
 	fallbackHost := nodeFallbackHost(row)
 	catalogRaw := str(d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", id))
-	return mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), catalogRaw, fallbackHost), fallbackHost
+	targets := mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), catalogRaw, fallbackHost)
+	return applyNodeProbeAddressMode(targets, row, fallbackHost), fallbackHost
 }
 
 func (c *Control) probeNodeTLS(id string) M {

@@ -234,7 +234,13 @@ func loadManagedUserTotals(trafficDB string) (map[string]rawManagedTraffic, erro
 
 func loadUserQuotaBaselines(d *DB, filterID string) map[string]userQuotaBaseline {
 	out := map[string]userQuotaBaseline{}
-	for _, r := range d.Rows("SELECT user_id,upload_offset,download_offset,reset_at FROM user_quota_baselines WHERE (?='' OR user_id=?)", filterID, filterID) {
+	var rows []M
+	if filterID != "" {
+		rows = d.Rows("SELECT user_id,upload_offset,download_offset,reset_at FROM user_quota_baselines WHERE user_id=?", filterID)
+	} else {
+		rows = d.Rows("SELECT user_id,upload_offset,download_offset,reset_at FROM user_quota_baselines")
+	}
+	for _, r := range rows {
 		out[str(r["user_id"])] = userQuotaBaseline{
 			UploadOffset:   bytesInt(r["upload_offset"]),
 			DownloadOffset: bytesInt(r["download_offset"]),

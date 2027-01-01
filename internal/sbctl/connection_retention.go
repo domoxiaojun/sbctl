@@ -83,6 +83,10 @@ func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.T
 	hourCutoff := at.In(trafficZone).AddDate(0, 0, -hourlyRetentionDays).Format(hourKey)
 	revCutoff := at.UTC().AddDate(0, 0, -days-1).Format(time.DateOnly)
 	transaction(t.Path, true, func(d *DB) {
+		d.Exec("DELETE FROM connection_gap_events WHERE occurred_at<?", cutoff)
+		d.Exec(`UPDATE connection_cursors SET history_gap=0
+			WHERE history_gap<>0 AND last_gap_at<>'' AND last_gap_at<?
+			  AND NOT EXISTS (SELECT 1 FROM connection_gap_events e WHERE e.node_id=connection_cursors.node_id AND e.acknowledged=0)`, cutoff)
 		d.Exec("DELETE FROM history_hours WHERE hour<?", hourCutoff)
 		d.Exec("DELETE FROM connection_day_revisions WHERE day<?", revCutoff)
 		managedCutoff := at.In(trafficZone).AddDate(0, 0, -managedUsageDays+1).Format(time.DateOnly)

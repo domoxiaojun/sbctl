@@ -171,7 +171,7 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 50,
+              "maximum": 500,
               "minimum": 1,
               "default": 8,
               "title": "Page Size"
@@ -213,6 +213,19 @@
               "default": "created",
               "title": "Sort"
             }
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary"
+              ],
+              "title": "View"
+            },
+            "description": "视图模式：summary 返回仅查 control.db 的轻量节点摘要（单页上限 500）"
           }
         ],
         "responses": {
@@ -322,7 +335,7 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 50,
+              "maximum": 500,
               "minimum": 1,
               "default": 8,
               "title": "Page Size"
@@ -420,6 +433,19 @@
               ]
             },
             "description": "按运营关注状态筛选"
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary"
+              ],
+              "title": "View"
+            },
+            "description": "视图模式：summary 返回仅查 control.db 的轻量用户摘要（单页上限 500）"
           }
         ],
         "responses": {
@@ -6346,6 +6372,77 @@
         ]
       }
     },
+    "/api/v1/traffic/connections/gaps/ack": {
+      "post": {
+        "operationId": "post__traffic_connections_gaps_ack",
+        "summary": "忽略/确认指定节点或全局的连接采集缺口提示",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128,
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrafficConnectionGapAckInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "连接采集缺口忽略结果",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrafficConnectionGapAckResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tools/protocol-keygen": {
       "post": {
         "operationId": "post__tools_protocol_keygen",
@@ -9604,6 +9701,17 @@
               }
             ],
             "title": "Portal Url"
+          },
+          "surge_profile_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Surge Profile Url"
           }
         },
         "additionalProperties": false,
@@ -11875,6 +11983,13 @@
               "type": "string"
             }
           },
+          "history_gap_details": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficConnectionGapDetail"
+            },
+            "description": "当前查询时间窗内未确认的连接采集缺口明细（按节点聚合）"
+          },
           "upload_bytes": {
             "type": "string",
             "pattern": "^(0|[1-9][0-9]*)$"
@@ -11984,6 +12099,92 @@
           "as_of",
           "summary",
           "history_gap"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficConnectionGapReason": {
+        "type": "string",
+        "enum": [
+          "sequence_skip",
+          "cursor_jump",
+          "initial_offset",
+          "agent_reported",
+          "legacy_unknown"
+        ]
+      },
+      "TrafficConnectionGapDetail": {
+        "type": "object",
+        "properties": {
+          "node_id": {
+            "type": "string"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "first_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/TrafficConnectionGapReason"
+          },
+          "missing_estimate": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "node_id",
+          "count",
+          "reason",
+          "missing_estimate"
+        ],
+        "additionalProperties": false
+      },
+      "TrafficConnectionGapAckInput": {
+        "type": "object",
+        "properties": {
+          "nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 500
+          },
+          "before": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "additionalProperties": false
+      },
+      "TrafficConnectionGapAckResult": {
+        "type": "object",
+        "properties": {
+          "acknowledged_events": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "cleared_nodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "acknowledged_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "acknowledged_events",
+          "cleared_nodes",
+          "acknowledged_at"
         ],
         "additionalProperties": false
       },
@@ -16046,6 +16247,7 @@
             "type": "string",
             "enum": [
               "surge.conf",
+              "surge-profile.conf",
               "mihomo.yaml",
               "clash.yaml",
               "proxies.yaml",

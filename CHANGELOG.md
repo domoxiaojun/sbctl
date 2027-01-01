@@ -6,6 +6,19 @@
 
 ## [Unreleased]
 
+### Fixed
+- **大幅精简节点协议与配置版本校验并消除无效 409 冲突**：
+  - 彻底解除 `verify_inbounds` 的 `template_hash` / `endpoints_json` 双哈希死锁（消除修改域名/路由后必报「节点拨测结果与当前配置版本不符」），并在协议入口页精简移除冗余「连通性检测」按钮与小字，统一以「延迟巡检」真实可达结果为准；
+  - 节点任务提交与执行时自动读取数据库最新连接信息与版本，不再因 Agent 心跳更新版本号或修改节点名称/分组/计费导致只读同步、重启或协议/配置编辑报 `STALE_REVISION`；
+  - `protocol_change` / `config_change` / `outbound_change` 新增旧版 Agent 兼容的 `nodeLock` 自动重基准（遇到过时 `base_hash` 自动拉取节点最新哈希重试一次，以最新提交为准），同步解除前端弹窗与配置片段编辑器的过严 `stale` 锁死；
+  - 节点配置同步遇到序号倒退或同序号分叉（如容器重建、配置回退）且 `sing-box` 已运行合法配置时，自动续接同步为 `synced` 并入队 `reconcile_config` 权威对账授权与撤销黑名单（记录 `config_rebased` 审计），不再将节点锁死在 `conflict` 且确保已撤销用户永不复活。
+- **彻底重构连接采集缺口机制（消除永久粘性误报并提升高并发排空吞吐）**：
+  - `traffic.db` 新增 `connection_gap_events` 缺口事件表与 `connection_cursors` 扩展列（`last_page_gap`/`last_gap_at`/`last_gap_reason`/`gap_count`），升级迁移一次性清理旧版无时间戳的永久粘性 `history_gap` 标记并预置边沿状态，防止粘性 Agent 重复刷出假警报；
+  - 重构 `ingestConnectionBatchTx` / `syncConnectionPages`：按上升沿去重 `pageGap`、精确区分序号跳空/游标断层/首次接入偏移/节点缓冲溢出并 60 秒同类合并，彻底消除节点账本换代后的误报；
+  - 节点上报连接存在队列积压时自动将 `next_interval_ms` 缩短至 `1000ms` 加速 5 倍排空，并将单批连接上限放宽至 `1024` 条；
+  - `/api/v1/traffic/connections` 改为严格按当前查询时间窗聚合未确认缺口并返回 `history_gap_details`（含原因、发生时间、次数与估算缺失条数），同步联动留存裁剪与手动清理历史自动过期；
+  - 新增 `POST /api/v1/traffic/connections/gaps/ack`（含幂等与审计日志 `ack_connection_gaps`）及前端缺口明细弹窗，支持按节点或一键忽略已阅缺口提示。
+
 ## [0.34.0] - 2027-01-01
 
 ### Added

@@ -31,6 +31,7 @@ import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { accountingModeNames, formatBytes, formatRate, formatTime, generateIdempotencyKey } from '@/lib/format'
+import { addressFamilyLabel, isIPLiteral, isIPv6Literal, suggestTlsDomainFromNode } from '@/lib/firewall-hint'
 import { useI18n } from '@/lib/i18n'
 import { nodeListSearch } from '@/lib/node-view'
 import { toast } from '@/lib/toast'
@@ -52,12 +53,12 @@ function ProtocolSummary({ node }: { node: Node }) {
   const protos = [...new Set(current.map(i => i.protocol))]
   const shown = protos.slice(0, 2)
   const extra = protos.length - shown.length
-  return node.quality.sampled_at ? <div className="space-y-1.5">
-    <div className="flex flex-wrap items-center gap-1.5">
+  return node.quality.sampled_at ? <div className="space-y-1">
+    <div className="flex flex-wrap items-center gap-1">
       {shown.map(p => <span key={p} className="protocol-tag">{p.toUpperCase()}</span>)}
       {extra > 0 && <span className="protocol-tag">+{extra}</span>}
     </div>
-    <p className="m-0 text-[11.5px] leading-4 text-muted-foreground whitespace-nowrap">{`${current.length} 入口 · ${outCount} 出站`}</p>
+    <p className="m-0 text-xs leading-4 text-muted-foreground whitespace-nowrap">{`${current.length} 入口 · ${outCount} 出站`}</p>
   </div> : <span className="inline-block leading-5 text-xs text-muted-foreground">待同步</span>
 }
 
@@ -65,17 +66,17 @@ function LiveRateSummary({ node }: { node: Node }) {
   if (!node.live_fresh) return <span className="inline-block leading-5 text-xs text-muted-foreground">无采样</span>
   return <div className="space-y-0.5 tabular-nums text-xs leading-4">
     {node.live_rate_valid === false ? <div className="text-muted-foreground">等待采样</div> : <>
-      <div className="whitespace-nowrap"><span className="text-primary">↓</span> <strong className="font-semibold text-foreground">{formatRate(node.download_bps)}</strong></div>
-      <div className="whitespace-nowrap text-muted-foreground"><span className="text-chart-2">↑</span> {formatRate(node.upload_bps)}</div>
+      <div className="whitespace-nowrap"><span className="text-[var(--chart-1)]">↓</span> <strong className="font-semibold text-foreground">{formatRate(node.download_bps)}</strong></div>
+      <div className="whitespace-nowrap text-muted-foreground"><span className="text-[var(--chart-2)]">↑</span> {formatRate(node.upload_bps)}</div>
     </>}
-    <div className="text-[11px] text-muted-foreground whitespace-nowrap">{`${node.active_connections} 连接`}</div>
+    <div className="text-xs text-muted-foreground whitespace-nowrap">{`${node.active_connections} 连接`}</div>
   </div>
 }
 
 function NodeStatusSummary({ node }: { node: Node }) {
   return <div className="flex flex-wrap items-center gap-1.5">
     <NodeStatusBadge node={node} />
-    {node.failover_isolated && <Tag color="warning" className="!m-0">已隔离</Tag>}
+    {node.failover_isolated && <Tag color="warning">已隔离</Tag>}
     <NodeLatencySummaryBadge probe={node.endpoint_probe} />
   </div>
 }
@@ -94,21 +95,23 @@ function BillingBar({ node, fullWidth = false }: { node: Node; fullWidth?: boole
   if (b.state === 'unconfigured' || b.quota_bytes === '0') {
     return <span className="text-xs text-muted-foreground">未设月配额</span>
   }
-  if (b.completeness === 'unavailable') return <div className="space-y-1"><span className="text-xs text-muted-foreground">用量未知 · 本周期暂无记录</span>{b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30 ml-1">已自动熔断</span>}</div>
+  if (b.completeness === 'unavailable') return <div className="space-y-1"><span className="text-xs text-muted-foreground">用量未知 · 本周期暂无记录</span>{b.auto_drained && <span className="protocol-tag ml-1 bg-[var(--destructive-bg)] text-destructive">已自动熔断</span>}</div>
   const partial = b.completeness === 'partial'
   const barWidth = Math.min(100, Math.max(0, b.used_percent))
-  const tone = b.state === 'exceeded' ? 'var(--destructive)' : b.state === 'warning' ? 'var(--warning)' : 'var(--primary)'
+  const tone = b.state === 'exceeded' ? 'var(--destructive)' : b.state === 'warning' ? 'var(--warning)' : 'var(--chart-1)'
   const tzNote = b.cycle_timezone && b.cycle_timezone !== 'Asia/Singapore' ? ` · ${b.cycle_timezone}` : ''
   return <div className={fullWidth ? 'w-full' : 'w-48'}>
-    <div className="flex items-center justify-between gap-2 text-[11.5px] leading-4 tabular-nums whitespace-nowrap">
+    <div className="flex items-center justify-between gap-2 text-xs leading-4 tabular-nums whitespace-nowrap">
       <span>{partial && '≥'}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
       <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-warning' : ''}>{b.used_percent.toFixed(0)}%</strong>
     </div>
-    <Progress className="!my-1.5 !leading-none" percent={barWidth} size={['100%', 5]} showInfo={false} strokeColor={tone} railColor="var(--track-bg)" aria-label="账期流量使用比例" />
-    <div className="flex flex-wrap items-center gap-1 text-[11px] leading-4 text-muted-foreground">
+    <div className="my-1.5 leading-none">
+      <Progress percent={barWidth} size={['100%', 5]} showInfo={false} strokeColor={tone} railColor="var(--track-bg)" aria-label="账期流量使用比例" />
+    </div>
+    <div className="flex flex-wrap items-center gap-1 text-xs leading-4 text-muted-foreground">
       <span>{`${b.reset_day}日重置 · ${accountingModeNames[b.accounting_mode]}${tzNote}`}</span>
       {b.source === 'host_interface' && <span className="protocol-tag">网卡</span>}
-      {b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30">已自动暂停</span>}
+      {b.auto_drained && <span className="protocol-tag bg-[var(--destructive-bg)] text-destructive">已自动暂停</span>}
     </div>
     {(BigInt(b.boundary_upload_bytes ?? '0') > 0n || BigInt(b.boundary_download_bytes ?? '0') > 0n) && <p className="text-xs text-muted-foreground">跨账期归属待定，上传最多 {formatBytes(b.boundary_upload_bytes ?? '0')}，下载最多 {formatBytes(b.boundary_download_bytes ?? '0')}。配额提醒按已确认用量计算。</p>}
   </div>
@@ -224,18 +227,19 @@ export function NodesPage() {
     ) : <>
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     {unknownRegionCount > 0 && (
-      <Alert
-        type="info"
-        showIcon
-        className="!mb-4"
-        title={`有 ${unknownRegionCount} 台节点尚未识别地区（暂未在 3D 地球标注）`}
-        description="点击右侧按钮可按服务器公网 IP 归属地与节点名称一键自动补全地区。"
-        action={
-          <AntButton size="small" type="primary" icon={<Sparkles size={13} />} loading={detectRegions.isPending} onClick={() => detectRegions.mutate()}>
-            自动识别地区
-          </AntButton>
-        }
-      />
+      <div className="mb-6">
+        <Alert
+          type="info"
+          showIcon
+          title={`有 ${unknownRegionCount} 台节点尚未识别地区（暂未在 3D 地球标注）`}
+          description="点击右侧按钮可按服务器公网 IP 归属地与节点名称一键自动补全地区。"
+          action={
+            <AntButton size="small" type="primary" icon={<Sparkles size={13} />} loading={detectRegions.isPending} onClick={() => detectRegions.mutate()}>
+              自动识别地区
+            </AntButton>
+          }
+        />
+      </div>
     )}
     <section className="panel node-directory overflow-hidden" aria-label={m.nodes.viewDirectory}>
       <FilterBar placeholder={m.nodes.searchPlaceholder} filters={filters} onChange={update} statuses={[['online', m.status.online], ['degraded', m.status.degraded], ['offline', m.overview.offline], ['paused', m.status.paused]]} regions={regionOptions.length ? regionOptions : true} sort={true} />
@@ -262,16 +266,16 @@ export function NodesPage() {
                 </div>
                 {(n.failover_isolated || n.endpoint_probe) && (
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    {n.failover_isolated && <Tag color="warning" className="!m-0">已隔离</Tag>}
+                    {n.failover_isolated && <Tag color="warning">已隔离</Tag>}
                     <NodeLatencySummaryBadge probe={n.endpoint_probe} />
                   </div>
                 )}
-                <dl className="surface-well grid grid-cols-2 gap-3 rounded-xl px-3 py-2.5">
-                  <div><dt className="mb-1 text-[11px] text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
-                  <div><dt className="mb-1 text-[11px] text-muted-foreground">授权用户</dt><dd className="text-sm font-semibold tabular-nums text-foreground">{n.users_count} 位</dd></div>
+                <dl className="surface-well grid grid-cols-2 gap-3 rounded-lg px-3 py-2.5">
+                  <div><dt className="mb-1 text-xs text-muted-foreground">实时速率</dt><dd><LiveRateSummary node={n} /></dd></div>
+                  <div><dt className="mb-1 text-xs text-muted-foreground">授权用户</dt><dd className="text-sm font-semibold tabular-nums text-foreground">{n.users_count} 位</dd></div>
                 </dl>
                 <div className="space-y-2 pt-0.5">
-                  <div className="text-[11px] font-medium text-muted-foreground">月度配额</div>
+                  <div className="text-xs font-medium text-muted-foreground">月度配额</div>
                   <BillingBar node={n} fullWidth />
                   <ProtocolSummary node={n} />
                 </div>
@@ -366,7 +370,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
     <div className="workspace-identity">
       <PageHeader title={n.name} description={`${n.id} · ${n.location}`} action={<div className="flex flex-wrap items-center gap-2">
         <NodeStatusBadge node={n} />
-        {n.failover_isolated && <Tag color="warning" className="!m-0">已摘除订阅</Tag>}
+        {n.failover_isolated && <Tag color="warning">已摘除订阅</Tag>}
         <AntButton size="small" loading={probe.isPending} onClick={() => probe.mutate()}>测延迟</AntButton>
         <Link to="/usage" search={{ node: nodeId, traffic_view: 'ledger' }} className="workspace-link">查看节点流量 <ArrowUpRight size={15} /></Link>
       </div>} />
@@ -388,38 +392,38 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
     )}
     {nodeQuery.error && <StaleErrorBanner error={nodeQuery.error} onRetry={() => { void nodeQuery.refetch() }} />}
 
-    {/* 跨页签 4 格紧凑 KPI 摘要条（与新版流量页风格统一） */}
-    <section aria-label="节点核心摘要" className="mb-4 grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-      <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5" data-accent={n.agent_state === 'online' ? 'emerald' : 'amber'}>
+    {/* 跨页签 4 格紧凑 KPI 摘要条 */}
+    <section aria-label="节点核心摘要" className="mb-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="kpi-tile p-3 flex flex-col justify-between gap-1.5" data-accent={n.agent_state === 'online' ? 'emerald' : 'amber'}>
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><Radio size={13} className="text-primary" aria-hidden />连接状态</span>
+          <span className="inline-flex items-center gap-1.5"><Radio size={13} className="text-[var(--link)]" aria-hidden />连接状态</span>
           <NodeLatencySummaryBadge probe={n.endpoint_probe} />
         </div>
         <div className="text-sm font-bold text-foreground">{controlState(n)}</div>
-        <div className="text-[11px] text-muted-foreground tabular-nums">
+        <div className="text-xs text-muted-foreground tabular-nums">
           最近通信：{n.agent_last_seen ? formatTime(n.agent_last_seen, true) : '暂无'}
         </div>
       </div>
 
-      <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5" data-accent="primary">
+      <div className="kpi-tile p-3 flex flex-col justify-between gap-1.5" data-accent="primary">
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><Activity size={13} className="text-primary" aria-hidden />实时速率</span>
+          <span className="inline-flex items-center gap-1.5"><Activity size={13} className="text-[var(--link)]" aria-hidden />实时速率</span>
           <DataFreshness quality={n.quality} compact />
         </div>
         {n.live_fresh && n.live_rate_valid !== false ? (
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 tabular-nums">
-            <span className="text-base font-bold text-foreground"><span className="text-primary">↓</span> {formatRate(n.download_bps)}</span>
-            <span className="text-xs text-muted-foreground"><span className="text-chart-2">↑</span> {formatRate(n.upload_bps)}</span>
+            <span className="text-base font-bold text-foreground"><span className="text-[var(--chart-1)]">↓</span> {formatRate(n.download_bps)}</span>
+            <span className="text-xs text-muted-foreground"><span className="text-[var(--chart-2)]">↑</span> {formatRate(n.upload_bps)}</span>
           </div>
         ) : (
           <div className="text-sm font-medium text-muted-foreground">{n.live_fresh ? '统计中' : '暂无数据'}</div>
         )}
-        <div className="text-[11px] text-muted-foreground tabular-nums">
+        <div className="text-xs text-muted-foreground tabular-nums">
           {n.live_fresh ? `${n.active_connections} 个活跃连接` : '等待数据上报'}
         </div>
       </div>
 
-      <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between gap-1.5" data-accent={b.state === 'exceeded' ? 'danger' : b.state === 'warning' ? 'amber' : 'cyan'}>
+      <div className="kpi-tile p-3 flex flex-col justify-between gap-1.5" data-accent={b.state === 'exceeded' ? 'danger' : b.state === 'warning' ? 'amber' : 'cyan'}>
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>{b.source === 'host_interface' ? '网卡月配额' : '月流量配额'}</span>
           {hasQuota && b.completeness !== 'unavailable' ? (
@@ -427,7 +431,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
               {b.used_percent.toFixed(0)}%
             </strong>
           ) : (
-            <button type="button" onClick={() => { void select('config') }} className="text-[11px] text-primary hover:underline">设置</button>
+            <button type="button" onClick={() => { void select('config') }} className="text-xs text-[var(--link)] hover:underline">设置</button>
           )}
         </div>
         {hasQuota ? (
@@ -438,15 +442,17 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
             </div>
             <div className="space-y-1">
               {b.completeness !== 'unavailable' && (
-                <Progress className="!m-0 !leading-none" percent={Math.min(100, Math.max(0, b.used_percent))} size={['100%', 4]} showInfo={false} strokeColor={quotaTone} railColor="var(--track-bg)" aria-label="月度配额进度" />
+                <div className="leading-none">
+                  <Progress percent={Math.min(100, Math.max(0, b.used_percent))} size={['100%', 4]} showInfo={false} strokeColor={quotaTone} railColor="var(--track-bg)" aria-label="月度配额进度" />
+                </div>
               )}
-              <div className="text-[11px] text-muted-foreground tabular-nums">{`${b.reset_day}日重置 · ${accountingModeNames[b.accounting_mode]}`}</div>
+              <div className="text-xs text-muted-foreground tabular-nums">{`${b.reset_day}日重置 · ${accountingModeNames[b.accounting_mode]}`}</div>
             </div>
           </>
         ) : (
           <>
             <div className="text-sm font-bold text-foreground">不限流量</div>
-            <div className="text-[11px] text-muted-foreground">可在「配置与协议」设置配额</div>
+            <div className="text-xs text-muted-foreground">可在「配置与协议」设置配额</div>
           </>
         )}
       </div>
@@ -454,12 +460,12 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
       <button
         type="button"
         onClick={() => { void select('config') }}
-        className="kpi-tile group px-3 py-2.5 sm:px-4 sm:py-3 text-left flex flex-col justify-between gap-1.5"
+        className="kpi-tile group p-3 text-left flex flex-col justify-between gap-1.5"
         data-accent="slate"
       >
         <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5"><Users size={13} className="text-primary" aria-hidden />用户与协议</span>
-          <span className="inline-flex items-center gap-0.5 text-[11px] text-primary opacity-80 group-hover:opacity-100">
+          <span className="inline-flex items-center gap-1.5"><Users size={13} className="text-[var(--link)]" aria-hidden />用户与协议</span>
+          <span className="inline-flex items-center gap-0.5 text-xs text-[var(--link)] opacity-80 group-hover:opacity-100">
             管理 <ArrowUpRight size={11} />
           </span>
         </div>
@@ -469,9 +475,9 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
         </div>
         <div className="flex flex-wrap items-center gap-1">
           {activeProtos.length > 0 ? activeProtos.slice(0, 3).map(p => (
-            <span key={p} className="protocol-tag !text-[10px] !py-0">{p.toUpperCase()}</span>
-          )) : <span className="text-[11px] text-muted-foreground">待同步协议</span>}
-          {activeProtos.length > 3 && <span className="protocol-tag !text-[10px] !py-0">+{activeProtos.length - 3}</span>}
+            <span key={p} className="protocol-tag">{p.toUpperCase()}</span>
+          )) : <span className="text-xs text-muted-foreground">待同步协议</span>}
+          {activeProtos.length > 3 && <span className="protocol-tag">+{activeProtos.length - 3}</span>}
         </div>
       </button>
     </section>
@@ -504,7 +510,7 @@ const subAddressModes: Record<NonNullable<Node['subscription_address_mode']>, st
 function NodeMetaCell({ label, children, span2 = false }: { label: string; children: ReactNode; span2?: boolean }) {
   return (
     <div className={`min-w-0 py-2.5 ${span2 ? 'sm:col-span-2' : ''}`}>
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-xs font-medium text-foreground break-words">{children}</div>
     </div>
   )
@@ -514,10 +520,15 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
   node: Node; ledger?: LedgerStatus; ledgerError: Error | null; retryLedger: () => void; active: boolean; onConfigure: () => void
 }) {
   const b = n.billing
-  return <div className="grid min-w-0 gap-4">
+  const publicHostFam = addressFamilyLabel(n.public_host)
+  const publicHostIsIP = isIPLiteral(n.public_host)
+  const publicHostIsIPv6 = isIPv6Literal(n.public_host ?? '')
+  const suggestedDomain = suggestTlsDomainFromNode(n, ledger?.tls_check?.entries)
+  const showAddressHint = publicHostIsIPv6 || (publicHostIsIP && !!suggestedDomain)
+  return <div className="grid min-w-0 gap-6">
     <NodeProbeChart nodeId={n.id} active={active} />
-    <div className="grid min-w-0 items-start gap-4 min-[1180px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <section id="node-sync" className="panel min-w-0 p-5 space-y-2 scroll-mt-20" aria-label="节点资料">
+    <div className="grid min-w-0 items-start gap-6 min-[1180px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+      <section id="node-sync" className="panel min-w-0 p-4 space-y-2 scroll-mt-20" aria-label="节点资料">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--soft-border)]">
           <h2>基本信息</h2>
           <span className="text-xs text-muted-foreground tabular-nums">
@@ -533,7 +544,14 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
               <IPGeoBadge ip={n.management_address} geo={n.management_geo} label="服务器 IP" />
             </span>
           </NodeMetaCell>
-          {n.public_host && <NodeMetaCell label="公网域名"><code className="wrap-anywhere">{n.public_host}</code></NodeMetaCell>}
+          {n.public_host && (
+            <NodeMetaCell label={publicHostIsIP ? '公网主地址' : '公网域名'}>
+              <span className="inline-flex flex-wrap items-center gap-1.5">
+                <code className="wrap-anywhere">{n.public_host}</code>
+                {publicHostIsIP && publicHostFam && <Tag color={publicHostIsIPv6 ? 'purple' : 'default'}>{publicHostFam}</Tag>}
+              </span>
+            </NodeMetaCell>
+          )}
           {n.public_ipv4 && (
             <NodeMetaCell label="IPv4 地址">
               <span className="inline-flex flex-wrap items-center gap-1.5">
@@ -557,6 +575,19 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
             <span className="tabular-nums">{formatTime(n.live_sampled_at || n.quality.sampled_at, true) || '—'}</span>
           </NodeMetaCell>
         </div>
+        {showAddressHint && (
+          <Alert
+            type="warning"
+            showIcon
+            title={suggestedDomain
+              ? `公网主地址当前为纯 ${publicHostFam}，建议改为证书域名 ${suggestedDomain}`
+              : '公网主地址当前为纯 IPv6 地址'}
+            description={suggestedDomain
+              ? `主控探测与用户订阅目前实际拨号的是 ${n.public_host}，而非 ${suggestedDomain}；如果该节点主要通过域名或 IPv4 接入，请前往「配置与协议 → 编辑信息」修正公网主地址。`
+              : '主控探测与用户订阅会直接拨号此 IPv6 地址；若 VPS 未开放 IPv6 入口端口或客户端主要使用 IPv4/域名，请前往「配置与协议 → 编辑信息」修改。'}
+            action={<AntButton size="small" type="primary" onClick={onConfigure}>去编辑信息</AntButton>}
+          />
+        )}
         {n.config_sync_error && (
           <p role="alert" className="field-error text-xs">同步错误：<code>{n.config_sync_error}</code></p>
         )}
@@ -564,7 +595,7 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
       <NodeBilling node={n} active={active} onConfigure={onConfigure} />
     </div>
     <NodeDiagnosticsPanel nodeId={n.id} active={active} />
-    <div className="grid min-w-0 items-stretch gap-4 min-[1180px]:grid-cols-2">
+    <div className="grid min-w-0 items-stretch gap-6 min-[1180px]:grid-cols-2">
       <NodeInterfaceTraffic nodeId={n.id} cycleTimezone={b.cycle_timezone} active={active} />
       <NodeTlsPanel node={n} ledger={ledger} ledgerError={ledgerError} retryLedger={retryLedger} onConfigure={onConfigure} />
     </div>
@@ -577,10 +608,10 @@ function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolea
   const history = useQuery({
     queryKey: ['node-billing-history', node.id], queryFn: ({ signal }) => api.nodeBillingHistory(node.id, 6, signal), enabled: active && historyOpen,
   })
-  return <section className="panel min-w-0 p-5 sm:p-6 space-y-3" aria-label="节点流量账单">
+  return <section className="panel min-w-0 p-4 space-y-3" aria-label="节点流量账单">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2>{b.source === 'host_interface' ? '本月网卡流量' : '本月流量'}</h2>
-      <AntButton type="link" className="!px-0" onClick={onConfigure}>修改配额</AntButton>
+      <AntButton type="link" style={{ paddingInline: 0 }} onClick={onConfigure}>修改配额</AntButton>
     </div>
     {b.state === 'unconfigured' || b.quota_bytes === '0' ? (
       <p className="text-sm text-muted-foreground">暂未设置月流量上限，可在「配置与协议 → 编辑信息」中开启。</p>
@@ -595,15 +626,15 @@ function NodeBilling({ node, active, onConfigure }: { node: Node; active: boolea
       </div>
     )}
     {((b.monthly_cost ?? 0) > 0 || b.renew_at) && (
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+      <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[var(--surface-well)] px-3 py-2 text-xs">
         {(b.monthly_cost ?? 0) > 0 && (
-          <Tag color="blue" className="!m-0 tabular-nums">
+          <Tag color="blue" className="tabular-nums">
             费用 {(b.monthly_cost ?? 0).toFixed(2)} {b.currency || 'USD'} / {b.billing_cycle === 'annual' ? '年' : b.billing_cycle === 'semiannual' ? '半年' : b.billing_cycle === 'quarterly' ? '季' : '月'}
             {(b.monthly_equivalent_cost ?? 0) > 0 && b.billing_cycle && b.billing_cycle !== 'monthly' ? `（折合 ${(b.monthly_equivalent_cost ?? 0).toFixed(2)}/月）` : ''}
           </Tag>
         )}
         {b.renew_at && (
-          <Tag color={typeof b.days_until_renew === 'number' && b.days_until_renew <= 7 && !b.auto_renew ? 'error' : 'default'} className="!m-0 tabular-nums">
+          <Tag color={typeof b.days_until_renew === 'number' && b.days_until_renew <= 7 && !b.auto_renew ? 'error' : 'default'} className="tabular-nums">
             续费日 {b.renew_at}
             {typeof b.days_until_renew === 'number' ? (b.days_until_renew < 0 ? `（已超期 ${-b.days_until_renew} 天）` : `（剩 ${b.days_until_renew} 天）`) : ''}
             {b.auto_renew ? ' · 自动续费' : ''}

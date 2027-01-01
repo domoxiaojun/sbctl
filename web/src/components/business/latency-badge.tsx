@@ -1,5 +1,6 @@
 import { Tooltip } from 'antd'
 import type { Schema } from '@/api/types'
+import { addressFamilyLabel, formatHostPort } from '@/lib/firewall-hint'
 import { formatTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -31,17 +32,21 @@ function LatencyPill({ tone, children }: { tone: Tone; children: React.ReactNode
 
 export function EndpointLatencyBadge({ entry, checkedAt }: { entry?: ProbeEntry; checkedAt?: string }) {
   if (!entry) return null
+  const target = formatHostPort(entry.server, entry.port)
+  const fam = addressFamilyLabel(entry.server)
+  const proto = entry.transport === 'udp' ? 'UDP' : 'TCP'
+  const stackTag = fam ? `${fam} ${proto}` : proto
   if (entry.status === 'udp_skipped') {
     return (
-      <Tooltip title={`${entry.server}:${entry.port} 为 UDP 协议，主控不做 TCP 探活${checkedAt ? ` · 检测于 ${formatTime(checkedAt, true)}` : ''}`}>
+      <Tooltip title={`${target} (${stackTag}) 为混淆 QUIC/UDP 入口，已跳过测速${checkedAt ? ` · 检测于 ${formatTime(checkedAt, true)}` : ''}`}>
         <span><LatencyPill tone="neutral">UDP</LatencyPill></span>
       </Tooltip>
     )
   }
   if (entry.status === 'ok' && entry.reachable && entry.latency_ms !== null) {
     const detail = [
-      `主控 → ${entry.server}:${entry.port}`,
-      `TCP 连通耗时 ${entry.latency_ms} ms`,
+      `主控 → ${target} (${stackTag})`,
+      `${proto} 连通耗时 ${entry.latency_ms} ms`,
       entry.tls_days_remaining !== undefined ? `TLS 剩余 ${entry.tls_days_remaining} 天` : '',
       checkedAt ? `检测于 ${formatTime(checkedAt, true)}` : '',
     ].filter(Boolean).join(' · ')
@@ -52,8 +57,9 @@ export function EndpointLatencyBadge({ entry, checkedAt }: { entry?: ProbeEntry;
     )
   }
   const detail = [
-    `主控 → ${entry.server}:${entry.port}`,
+    `主控 → ${target} (${stackTag})`,
     entry.error || '连接失败',
+    '请核对 VPS 防火墙放行或节点公网地址',
     checkedAt ? `检测于 ${formatTime(checkedAt, true)}` : '',
   ].filter(Boolean).join(' · ')
   return (
@@ -72,9 +78,12 @@ export function NodeLatencySummaryBadge({ probe }: { probe?: Probe | null }) {
   const tooltipText = [
     `主控侧最近巡检：${formatTime(probe.checked_at, true)}`,
     ...probe.entries.map(e => {
-      if (e.status === 'ok' && e.reachable && e.latency_ms !== null) return `${e.tag} (${e.protocol.toUpperCase()}): ${e.latency_ms} ms`
-      if (e.status === 'udp_skipped') return `${e.tag} (${e.protocol.toUpperCase()}): UDP`
-      return `${e.tag} (${e.protocol.toUpperCase()}): 不可达 (${e.error || '失败'})`
+      const target = formatHostPort(e.server, e.port)
+      const fam = addressFamilyLabel(e.server)
+      const addrDesc = fam && fam !== '域名' ? `${target} (${fam})` : target
+      if (e.status === 'ok' && e.reachable && e.latency_ms !== null) return `${e.tag} (${e.protocol.toUpperCase()} · ${addrDesc}): ${e.latency_ms} ms`
+      if (e.status === 'udp_skipped') return `${e.tag} (${e.protocol.toUpperCase()} · ${addrDesc}): UDP`
+      return `${e.tag} (${e.protocol.toUpperCase()} · ${addrDesc}): 不可达 (${e.error || '失败'})`
     }),
   ].join('\n')
 

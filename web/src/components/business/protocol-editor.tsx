@@ -9,8 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { FilterSelect } from './common'
+import { FirewallHintBox } from './firewall-hint-box'
 import { useNodeCommand } from '@/lib/node-jobs'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { collectFirewallRules } from '@/lib/firewall-hint'
 import { generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 import {
@@ -158,6 +160,12 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
     () => JSON.stringify([activeObject, subHost.trim(), sni.trim()]),
     [activeObject, subHost, sni],
   )
+  const firewallRules = useMemo(() => collectFirewallRules([{
+    protocol: String(activeObject?.type ?? kind),
+    port: Number(activeObject?.listen_port ?? port),
+    listen: String(activeObject?.listen ?? listen),
+    tag: String(activeObject?.tag ?? tag),
+  }]), [activeObject, kind, port, listen, tag])
   const pushed = pushedSig === scratchPayloadSig
 
   const canDirectPush = !!config.protocol_catalog && !!activeObject && !stale && !nodeBusy && !pushed && subHost.trim().length > 0
@@ -435,8 +443,10 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
           <Input id={`${id}-scratch-sub-host`} value={subHost} disabled={pushed || submit.isPending} onChange={e => setSubHost(e.target.value)} placeholder="hk.example.com" />
         </div>
         {submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
-        {pushed && <p role="status" className="notice">新协议入口已提交下发，生效后即可直接分配用户。</p>}
+        {pushed && <p role="status" className="notice">新协议入口已提交下发，生效后即可直接分配用户；请同步确认下方 VPS 防火墙端口已放行。</p>}
       </div>
+
+      <FirewallHintBox rules={firewallRules} mode="compact" title="新增端口后需在 VPS 放行防火墙" />
 
       <DialogFooter className="gap-2">
         <Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>关闭</Button>
@@ -470,6 +480,10 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
   const hasTargetHost = targetHost.trim().length > 0
   const supportsSubscription = editing && (['anytls', 'tuic', 'trojan', 'hysteria2', 'vless'].includes(protocol ?? '') ? !!item?.tls : ['vmess', 'shadowsocks'].includes(protocol ?? ''))
   const defaultNodeHost = config.draft.public_host || config.draft.public_ipv4 || config.draft.public_ipv6 || ''
+  const editFirewallChanged = editing && !!item && (port !== item.port || listen.trim() !== (item.listen || '::'))
+  const editFirewallRules = useMemo(() => (editFirewallChanged
+    ? collectFirewallRules([{ protocol, port, listen, tag }])
+    : []), [editFirewallChanged, protocol, port, listen, tag])
   const validationReason = !editing ? '' :
     !tag.trim() ? '请填写入口标签。' :
     !(Number.isInteger(port) && port > 0 && port <= 65535) ? '请填写有效的监听端口（1–65535）。' :
@@ -536,8 +550,11 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
             <div className="field"><Label htmlFor={`${id}-server-name`}>TLS 域名 SNI（可选）</Label><Input id={`${id}-server-name`} placeholder="留空默认跟随连接域名" value={serverName} readOnly={submit.isPending} onChange={e => setServerName(e.target.value)} /></div>
           </div>
         </div> : <p className="text-xs text-muted-foreground">{protocol === 'direct' ? '转发入口不参与用户订阅分发，可直接编辑标签、监听地址/端口与可选目标转发。' : ['socks', 'http', 'mixed', 'shadowtls', 'naive', 'hysteria'].includes(protocol ?? '') ? '该协议入口可正常编辑标签与监听地址/端口，暂不参与面板订阅自动分发。' : '当前入口未启用 TLS，可直接编辑标签与监听地址/端口；如需用于用户订阅请先启用 TLS。'}</p>)}
+        {editFirewallRules.length > 0 && (
+          <FirewallHintBox rules={editFirewallRules} mode="compact" title="端口或监听地址已变更，请同步放行 VPS 防火墙" />
+        )}
         {validationReason && !stale && <p className="text-xs text-muted-foreground">{validationReason}</p>}
-        {stale && !submit.isPending ? <p role="alert" className="field-error">协议配置已变化或读取失败，请关闭后重新核对入口。</p> : submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
+        {stale && !submit.isPending ? <p role="alert" className="field-error">协议配置读取失败，请稍后重试。</p> : submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
         <DialogFooter><Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>取消</Button><Button type="submit" variant={action === 'delete' ? 'destructive' : 'default'} disabled={blocked}>{submit.isPending ? '正在提交…' : `确认${labels[action].slice(0, 2)}`}</Button></DialogFooter>
       </form>
     )}

@@ -35,7 +35,7 @@ async function trafficNodes(signal: AbortSignal) {
 }
 
 async function trafficUsers(signal: AbortSignal) {
-  const page = await api.users({ page: 1, page_size: 200, archived: 'false' }, signal)
+  const page = await api.users({ view: 'summary', page: 1, page_size: 200, archived: 'false' }, signal)
   return (page.items ?? []).map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
 }
 

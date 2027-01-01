@@ -132,3 +132,16 @@ export function formatDuration(startedAt: string, closedAt?: string): string {
   const hr = Math.floor(min / 60), remMin = min % 60
   return remMin ? `${hr}h ${remMin}m` : `${hr}h`
 }
+
+export const gapReasonLabels: Record<Schema['TrafficConnectionGapReason'], string> = {
+  sequence_skip: '序号跳空',
+  cursor_jump: '游标断层',
+  initial_offset: '首次接入偏移',
+  agent_reported: '节点缓冲溢出',
+  legacy_unknown: '历史遗留标记',
+}
+
+export function formatGapReason(reason?: string): string {
+  if (!reason) return '采集缺口'
+  return gapReasonLabels[reason as Schema['TrafficConnectionGapReason']] ?? reason
+}

@@ -18,7 +18,8 @@
     "api:generate": "openapi-typescript ../contracts/openapi.json -o src/api/generated/schema.d.ts",
     "api:check": "node scripts/check-contract.mjs",
     "theme:generate": "node scripts/theme-css.mjs",
-    "theme:check": "node scripts/theme-css.mjs --check"
+    "theme:check": "node scripts/theme-css.mjs --check && node scripts/check-style-guardrails.mjs",
+    "style:check": "node scripts/check-style-guardrails.mjs"
   },
   "dependencies": {
     "@phosphor-icons/react": "^2.1.10",

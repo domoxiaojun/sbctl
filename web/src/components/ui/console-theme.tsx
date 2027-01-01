@@ -67,6 +67,7 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
   const reducedMotion = useSyncExternalStore(subscribeReducedMotion, getReducedMotion, () => false)
   const config = useMemo<ThemeConfig>(() => {
     const p = palette[mode]
+    const s = palette.scale
     return {
       algorithm: mode === 'dark' ? theme.darkAlgorithm : theme.defaultAlgorithm,
       cssVar: { key: 'sbctl-console' },
@@ -74,32 +75,19 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
         motion: !reducedMotion,
         colorPrimary: p.primary,
         colorPrimaryHover: p.primaryHover,
-        colorLink: p.primary,
-        colorInfo: p.primary,
+        colorLink: p.link,
+        colorInfo: p.link,
         colorWarning: p.warning,
         colorSuccess: p.success,
         colorError: p.destructive,
-        ...(mode === 'light'
-          ? {
-              colorSuccessBg: '#ecfdf3',
-              colorSuccessBorder: '#a7f3d0',
-              colorWarningBg: '#fffbeb',
-              colorWarningBorder: '#fde68a',
-              colorErrorBg: '#fff1f2',
-              colorErrorBorder: '#fecdd3',
-              colorInfoBg: '#eff6ff',
-              colorInfoBorder: '#bfdbfe',
-            }
-          : {
-              colorSuccessBg: '#0d261d',
-              colorSuccessBorder: '#1b4d3a',
-              colorWarningBg: '#291e0c',
-              colorWarningBorder: '#573f14',
-              colorErrorBg: '#2c1219',
-              colorErrorBorder: '#5e2332',
-              colorInfoBg: '#102038',
-              colorInfoBorder: '#1f3e6b',
-            }),
+        colorSuccessBg: p.successBg,
+        colorSuccessBorder: p.successBorder,
+        colorWarningBg: p.warningBg,
+        colorWarningBorder: p.warningBorder,
+        colorErrorBg: p.destructiveBg,
+        colorErrorBorder: p.destructiveBorder,
+        colorInfoBg: p.infoBg,
+        colorInfoBorder: p.infoBorder,
         colorText: p.foreground,
         colorTextSecondary: p.mutedForeground,
         colorTextPlaceholder: p.mutedForeground,
@@ -112,6 +100,9 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
         fontFamily: 'var(--console-font)',
         fontFamilyCode: 'var(--console-mono)',
         fontSize: 13,
+        fontSizeSM: 12,
+        fontSizeLG: 15,
+        fontSizeXL: 18,
         borderRadius: 8,
         borderRadiusSM: 6,
         borderRadiusLG: 10,
@@ -122,48 +113,63 @@ export function ConsoleTheme({ children }: { children: ReactNode }) {
       },
       components: {
         Table: {
-          headerBg: mode === 'dark' ? 'rgba(19, 30, 51, 0.72)' : 'rgba(248, 250, 252, 0.78)',
+          headerBg: p.tableHeaderBg,
           headerColor: p.mutedForeground,
-          rowHoverBg: mode === 'dark' ? 'rgba(56, 189, 248, 0.08)' : 'rgba(0, 102, 255, 0.045)',
+          headerSplitColor: 'transparent',
+          rowHoverBg: p.tableRowHoverBg,
           headerBorderRadius: 0,
-          cellPaddingBlockMD: 11,
-          cellPaddingInlineMD: 10,
-          borderColor: mode === 'dark' ? 'rgba(148, 197, 255, 0.07)' : 'rgba(15, 23, 42, 0.055)',
+          cellPaddingBlockMD: s.tableCellBlock,
+          cellPaddingInlineMD: s.tableCellInline,
+          cellFontSizeMD: 13,
+          borderColor: p.borderSubtle,
         },
         Button: {
           defaultShadow: 'none',
-          primaryShadow: mode === 'dark'
-            ? '0 4px 16px -4px rgba(56, 189, 248, 0.48)'
-            : '0 4px 14px -4px rgba(0, 102, 255, 0.42)',
+          primaryShadow: 'none',
+          dangerShadow: 'none',
           primaryColor: p.primaryForeground,
-          defaultBorderColor: p.input, defaultHoverBg: p.muted, defaultHoverColor: p.foreground,
+          defaultBorderColor: p.input,
+          defaultHoverBg: p.muted,
+          defaultHoverColor: p.foreground,
           fontWeight: 500,
         },
         Drawer: {
-          padding: 20, colorBgElevated: p.card, colorText: p.foreground,
-          colorIcon: p.mutedForeground, colorIconHover: p.foreground, colorSplit: p.border,
+          padding: 20,
+          colorBgElevated: p.card,
+          colorText: p.foreground,
+          colorIcon: p.mutedForeground,
+          colorIconHover: p.foreground,
+          colorSplit: p.border,
         },
         Modal: {
-          contentBg: p.popover, headerBg: p.popover, footerBg: p.popover,
-          borderRadiusLG: 16,
+          contentBg: p.popover,
+          headerBg: p.popover,
+          footerBg: p.popover,
+          borderRadiusLG: 12,
         },
         Collapse: {
-          headerBg: p.muted, contentBg: p.card, borderRadiusLG: 8,
+          headerBg: p.surfaceHead,
+          contentBg: p.card,
+          borderRadiusLG: 8,
         },
         Segmented: {
-          trackBg: mode === 'dark' ? '#060c18' : '#dde6f3',
-          itemSelectedBg: mode === 'dark' ? '#1b2d4b' : '#ffffff',
-          itemSelectedColor: mode === 'dark' ? '#f8fafc' : '#0b1220',
+          trackBg: p.segmentedTrackBg,
+          itemSelectedBg: p.segmentedSelectedBg,
+          itemSelectedColor: p.segmentedSelectedInk,
           itemColor: p.mutedForeground,
           itemHoverColor: p.foreground,
           trackPadding: 3,
         },
-        Tag: { defaultBg: p.muted, defaultColor: p.mutedForeground, borderRadiusSM: 6 },
+        Tag: {
+          defaultBg: p.muted,
+          defaultColor: p.mutedForeground,
+          borderRadiusSM: 6,
+        },
       },
     }
   }, [mode, reducedMotion])
 
-  return <ConfigProvider locale={antdLocale} button={{ autoInsertSpace: false }} theme={config}>
+  return <ConfigProvider locale={antdLocale} button={{ autoInsertSpace: false }} tag={{ style: { marginInlineEnd: 0 } }} theme={config}>
     <App component={false} message={{ top: 72 }}>
       <ToastRegistrar />
       {children}

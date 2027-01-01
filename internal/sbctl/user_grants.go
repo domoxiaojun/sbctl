@@ -84,6 +84,15 @@ func loadUserDirectGrants(d *DB, user string) []EndpointGrant {
 func resolveSelectionTargets(d *DB, groupIDs []string, direct []EndpointGrant, strict bool) (map[string]M, map[string]map[string]Endpoint, []string) {
 	nodeRows := map[string]M{}
 	wantedByNode := map[string]map[string]Endpoint{}
+	grantableCache := map[string][]Endpoint{}
+	getGrantable := func(nid string, n M) []Endpoint {
+		if eps, ok := grantableCache[nid]; ok {
+			return eps
+		}
+		eps := grantableEndpoints(d, n)
+		grantableCache[nid] = eps
+		return eps
+	}
 	if len(groupIDs) > 0 {
 		for _, n := range groupNodes(d, groupIDs) {
 			id := str(n["id"])
@@ -91,7 +100,7 @@ func resolveSelectionTargets(d *DB, groupIDs []string, direct []EndpointGrant, s
 			if wantedByNode[id] == nil {
 				wantedByNode[id] = map[string]Endpoint{}
 			}
-			for _, ep := range grantableEndpoints(d, n) {
+			for _, ep := range getGrantable(id, n) {
 				wantedByNode[id][ep.InboundID] = ep
 			}
 		}
@@ -117,7 +126,7 @@ func resolveSelectionTargets(d *DB, groupIDs []string, direct []EndpointGrant, s
 		if wantedByNode[g.NodeID] == nil {
 			wantedByNode[g.NodeID] = map[string]Endpoint{}
 		}
-		eligible := grantableEndpoints(d, n)
+		eligible := getGrantable(g.NodeID, n)
 		if g.InboundID == "*" {
 			if strict && len(eligible) == 0 {
 				fail("GRANT_EMPTY", "所选节点暂无可用代理协议入口: "+str(n["name"]), 409)
@@ -226,11 +235,19 @@ func grantPreview(d *DB, user string, selection GrantSelection) M {
 		id := str(n["id"])
 		allNodes[id] = n
 		orderedAllNodes = append(orderedAllNodes, id)
-		epMap := map[string]Endpoint{}
-		for _, ep := range decodeEndpoints(n["endpoints_json"]) {
-			epMap[ep.InboundID] = ep
+	}
+	nodeEndpoints := func(nid string) map[string]Endpoint {
+		if epMap, ok := allEndpointsByNode[nid]; ok {
+			return epMap
 		}
-		allEndpointsByNode[id] = epMap
+		epMap := map[string]Endpoint{}
+		if n := allNodes[nid]; n != nil {
+			for _, ep := range decodeEndpoints(n["endpoints_json"]) {
+				epMap[ep.InboundID] = ep
+			}
+		}
+		allEndpointsByNode[nid] = epMap
+		return epMap
 	}
 
 	added, retained, removed := []M{}, []M{}, []M{}
@@ -269,7 +286,7 @@ func grantPreview(d *DB, user string, selection GrantSelection) M {
 		if _, ok := wantedByNode[nid][iid]; !ok {
 			removedNodeSet[nid] = true
 			nodeName := str(allNodes[nid]["name"])
-			ep, ok := allEndpointsByNode[nid][iid]
+			ep, ok := nodeEndpoints(nid)[iid]
 			if !ok {
 				ep = Endpoint{InboundID: iid, Protocol: str(r["protocol"]), Tag: iid}
 			}
@@ -321,6 +338,7 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 	}
 	path := "/users/" + user + "/grants"
 	var result M
+	hasRevocation := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		if result = c.replay(d, actor, key, path, req); result != nil {
 			return
@@ -356,6 +374,7 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 		for _, n := range preview["removed"].([]M) {
 			revokedNodes[str(n["id"])] = true
 		}
+		hasRevocation = len(revokedNodes) > 0
 		for _, nid := range orderedNodeIDs {
 			node := nodeRows[nid]
 			for _, ep := range sortedEndpointSlice(wantedByNode[nid]) {
@@ -391,8 +410,12 @@ func (c *Control) UpdateGrants(actor, key, user string, req UpdateGrants) M {
 		audit(d, actor, "update_grants", user, req.Reason)
 	})
 	// Publication failure must not roll back or block already durable revocations.
+	// When only adding unverified grants, the published subscription cannot include them
+	// until nodes acknowledge the credentials, so defer subscription refresh to the worker.
 	c.hub().invalidatePublish(user)
-	c.RefreshSubscription(user)
+	if hasRevocation {
+		c.RefreshSubscription(user)
+	}
 	c.hub().NotifyWork()
 	return result
 }
@@ -882,6 +905,20 @@ func (c *Control) RefreshSubscription(user string) {
 		unlock := c.Public.Lock()
 		defer unlock()
 		batch := c.Public.NewIndexBatch()
+		// Pre-render and write immutable subscription files outside the control.db write
+		// transaction to keep SQLite write lock hold time minimal.
+		var sharedCtx *publishSharedContext
+		var pre *preRenderedPublication
+		transaction(c.Settings.ControlDB, false, func(d *DB) {
+			u := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", user)
+			if u != nil {
+				sharedCtx = loadPublishSharedContext(d)
+				pre = c.preparePublishUserOutsideTx(d, u, batch.CurrentEntry(str(u["token_hash"])), sharedCtx)
+			}
+		})
+		if pre != nil && pre.needsWrite {
+			c.Public.PreparePublishFiles(pre.tokenHash, pre.rev, pre.files)
+		}
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
 			u := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", user)
 			if u != nil {
@@ -891,7 +928,7 @@ func (c *Control) RefreshSubscription(user string) {
 					base := loadUserQuotaBaselines(d, user)[user]
 					usage = map[string]UserQuotaView{user: computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))}
 				}
-				if stage := c.publishUserWithBatch(d, u, batch, usage); stage != nil {
+				if stage := c.publishUserWithBatchContext(d, u, batch, sharedCtx, pre, usage); stage != nil {
 					stage()
 				}
 				batch.Commit()

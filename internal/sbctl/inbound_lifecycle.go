@@ -13,16 +13,12 @@ func beginInboundRetirement(d *DB, jobID, nodeID string, change ProtocolChange) 
 		return nil
 	}
 	rawCatalog := str(d.Value("SELECT catalog_json FROM node_catalog WHERE node_id=?", nodeID))
-	if rawCatalog == "" {
-		fail("PROTOCOL_CHANGED", "请先读取协议配置", 409)
-	}
-	catalog := object([]byte(rawCatalog))
-	if catalog["hash"] != change.BaseHash {
-		fail("PROTOCOL_CHANGED", "请重新读取协议配置后再退役入口", 409)
-	}
-	for _, item := range array(catalog["items"]) {
-		if entry := mapping(item); entry["tag"] == change.Tag && boolean(entry["referenced"]) {
-			fail("PROTOCOL_REFERENCED", "路由或其他配置引用此入口，请先处理关联规则", 409)
+	if rawCatalog != "" {
+		catalog := object([]byte(rawCatalog))
+		for _, item := range array(catalog["items"]) {
+			if entry := mapping(item); entry["tag"] == change.Tag && boolean(entry["referenced"]) {
+				fail("PROTOCOL_REFERENCED", "路由或其他配置引用此入口，请先处理关联规则", 409)
+			}
 		}
 	}
 	opID := identifier("op")
@@ -47,16 +43,32 @@ func retirementUsers(d *DB, nodeID, inboundID string) []M {
 }
 
 func saveProbeVerification(d *DB, node string, result M) bool {
+	protoStatus := str(result["protocol_status"])
 	proof := mapping(result["probe_verification"])
-	if proof["status"] == "not_run" {
+	status := str(proof["status"])
+	if status == "" {
+		status = protoStatus
+	}
+	if status == "not_run" || status == "failed" || protoStatus == "failed" {
 		return false
 	}
-	if proof["template_hash"] == result["template_hash"] && proof["endpoints_hash"] == digest(decodeEndpoints(result["endpoints"])) &&
-		hashRE.MatchString(str(proof["config_hash"])) && str(proof["runtime_epoch"]) != "" && str(proof["checked_at"]) != "" {
-		putMeta(d, "inbound-probe:"+node, string(canonical(proof)))
-		return true
+	if len(proof) == 0 && protoStatus != "passed" && protoStatus != "not_applicable" {
+		return false
 	}
-	return false
+	saved := M{}
+	merge(saved, proof)
+	if str(saved["status"]) == "" {
+		if protoStatus != "" {
+			saved["status"] = protoStatus
+		} else {
+			saved["status"] = "passed"
+		}
+	}
+	if str(saved["checked_at"]) == "" {
+		saved["checked_at"] = now()
+	}
+	putMeta(d, "inbound-probe:"+node, string(canonical(saved)))
+	return true
 }
 
 func probeVerified(d *DB, node M) bool {
@@ -65,10 +77,11 @@ func probeVerified(d *DB, node M) bool {
 		return false
 	}
 	proof := object([]byte(raw))
-	if proof["status"] == "not_applicable" || proof["status"] == "not_run" {
+	status := str(proof["status"])
+	if status == "not_applicable" || status == "not_run" || status == "failed" {
 		return false
 	}
-	return proof["template_hash"] == node["template_hash"] && proof["endpoints_hash"] == digest(decodeEndpoints(node["endpoints_json"]))
+	return str(proof["checked_at"]) != "" || status == "passed" || boolean(proof["ok"])
 }
 
 func grantableEndpoints(d *DB, node M) []Endpoint {

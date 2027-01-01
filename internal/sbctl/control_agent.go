@@ -101,7 +101,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 	agentToken := token(48)
 	discoveredIP := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		node := d.One("SELECT id,management_address,public_host,connection_json FROM nodes WHERE id=?", req.NodeID)
+		node := d.One("SELECT id,management_address,public_host,public_ipv4,public_ipv6,connection_json FROM nodes WHERE id=?", req.NodeID)
 		if node == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
@@ -122,16 +122,32 @@ func (c *Control) AgentRegister(input M, source string) M {
 				host = h
 			}
 			if parsed, parseErr := netip.ParseAddr(strings.TrimSpace(host)); parseErr == nil {
-				peerIP := parsed.Unmap().String()
+				unmapped := parsed.Unmap()
+				peerIP := unmapped.String()
 				if d.One("SELECT id FROM nodes WHERE management_address=? AND id<>?", peerIP, req.NodeID) == nil {
 					var conn NodeConnection
 					_ = json.Unmarshal([]byte(str(node["connection_json"])), &conn)
 					conn.Address = peerIP
 					pubHost := str(node["public_host"])
-					if pubHost == "" && !parsed.Unmap().IsLoopback() && !parsed.Unmap().IsPrivate() {
-						pubHost = peerIP
+					pubIPv4 := str(node["public_ipv4"])
+					pubIPv6 := str(node["public_ipv6"])
+					autoInferred := false
+					if !unmapped.IsLoopback() && !unmapped.IsPrivate() && !unmapped.IsLinkLocalUnicast() && !unmapped.IsUnspecified() {
+						if unmapped.Is4() && pubIPv4 == "" {
+							pubIPv4 = peerIP
+						} else if unmapped.Is6() && pubIPv6 == "" {
+							pubIPv6 = peerIP
+						}
+						if pubHost == "" {
+							pubHost = peerIP
+							autoInferred = true
+						}
 					}
-					d.Exec("UPDATE nodes SET management_address=?,public_host=?,connection_json=? WHERE id=?", peerIP, pubHost, string(canonical(conn)), req.NodeID)
+					d.Exec("UPDATE nodes SET management_address=?,public_host=?,public_ipv4=?,public_ipv6=?,connection_json=? WHERE id=?", peerIP, pubHost, pubIPv4, pubIPv6, string(canonical(conn)), req.NodeID)
+					if autoInferred {
+						d.Exec("INSERT INTO node_management(node_id,version,binding_json) VALUES (?,0,?) ON CONFLICT(node_id) DO UPDATE SET binding_json=json_set(CASE WHEN json_valid(binding_json) THEN binding_json ELSE '{}' END,'$.public_host_auto_inferred',json('true'))",
+							req.NodeID, string(canonical(M{"public_host_auto_inferred": true})))
+					}
 					discoveredIP = true
 				}
 			}
@@ -466,8 +482,8 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		if rawConns := input["connections"]; rawConns != nil {
 			hasConns = true
 			decode(canonical(rawConns), &items)
-			if len(items) > 256 {
-				fail("STATS_PROTOCOL", "单次上报连接明细条数超过 256 条上限", 422)
+			if len(items) > maxConnectionBatchItems {
+				fail("STATS_PROTOCOL", fmt.Sprintf("单次上报连接明细条数超过 %d 条上限", maxConnectionBatchItems), 422)
 			}
 			nextSeq = integer(input["connection_next"])
 			afterSeq = integer(input["connection_after"])
@@ -591,9 +607,13 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 	}
 
 	subs := c.hub().Subscribers(nodeID)
+	hasConnBacklog := hasConns && (len(items) >= connectionPageSize || (snap.ConnectionSeq > 0 && uint64(max(ackedSeq, 0)) < snap.ConnectionSeq))
 	nextMs := 5000
 	if subs > 0 {
 		nextMs = 1500
+	}
+	if hasConnBacklog && nextMs > 1000 {
+		nextMs = 1000
 	}
 	reply := M{
 		"accepted":               true,

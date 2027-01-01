@@ -636,3 +636,240 @@ func TestAutoAdoptSanitizesLegacyAgentDirtyEndpointsAndIPv6AnyTLS(t *testing.T) 
 		t.Fatalf("Mihomo YAML must omit empty sni, got: %s", artifacts["mihomo.yaml"])
 	}
 }
+
+func TestAutoAdoptUpgradesInferredIPv6ToTLSDomainAndKeepsPublicIPv6(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	adminHandler := AdminOnlyAPI(c)
+	agentHandler := AgentAPI(c)
+	callAPI, _ := newV22APITestHelper(t, c, adminHandler)
+
+	enabled := object(callAPI("POST", "/api/v1/cluster/join-token", M{
+		"enabled":            true,
+		"default_group_id":   "grp_au",
+		"default_group_name": "澳大利亚",
+		"default_region":     "au",
+	}, "v6-upgrade-enable-0001").Body.Bytes())
+	joinTok := str(enabled["join_token"])
+
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/join", bytes.NewReader(canonical(M{
+		"join_token": joinTok,
+		"hostname":   "edge-au-v6",
+		"region":     "au",
+		"public_key": "sbctl-singbox-" + strings.Repeat("e", 32),
+		"version":    "1.14.4-sbctl.13",
+	})))
+	req.RemoteAddr = "[2001:db8:100::1bd]:51234"
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	agentHandler.ServeHTTP(rec, req)
+	if rec.Code != 201 {
+		t.Fatalf("join failed: %d %s", rec.Code, rec.Body.String())
+	}
+	nodeID := str(object(rec.Body.Bytes())["node_id"])
+
+	var joinHost, joinV4, joinV6 string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		row := d.One("SELECT public_host,public_ipv4,public_ipv6 FROM nodes WHERE id=?", nodeID)
+		joinHost, joinV4, joinV6 = str(row["public_host"]), str(row["public_ipv4"]), str(row["public_ipv6"])
+	})
+	if joinHost != "2001:db8:100::1bd" || joinV4 != "" || joinV6 != "2001:db8:100::1bd" {
+		t.Fatalf("expected inferred IPv6 archived on join, got host=%q v4=%q v6=%q", joinHost, joinV4, joinV6)
+	}
+
+	tlsTrue := true
+	ft := funcTransport(func(_ NodeConnection, body M, stats bool) M {
+		if stats {
+			return M{"ready": true}
+		}
+		switch str(body["action"]) {
+		case "inspect":
+			return M{"node_id": nodeID, "can_adopt": true, "endpoints": []M{}}
+		case "configure":
+			return M{
+				"node_id":         nodeID,
+				"ready":           true,
+				"template_hash":   strings.Repeat("7", 64),
+				"engine_build_id": strings.Repeat("8", 64),
+				"version":         "sing-box version 1.14.4-sbctl.13",
+				"endpoints": []Endpoint{
+					{InboundID: "inb_anytls", Protocol: "anytls", Tag: "anytls-in", Server: "2001:db8:100::1bd", Port: 5443, SNI: "au.example.com"},
+					{InboundID: "inb_tuic", Protocol: "tuic", Tag: "tuic-in", Server: "2001:db8:100::1bd", Port: 4443, SNI: "au.example.com"},
+					{InboundID: "inb_reality", Protocol: "vless", Tag: "reality-in", Server: "2001:db8:100::1bd", Port: 15319, SNI: "www.microsoft.com", TLS: &tlsTrue, RealityPublicKey: "pubKeyReality01"},
+					{InboundID: "inb_ss", Protocol: "shadowsocks", Tag: "ss-in", Server: "2001:db8:100::1bd", Port: 15313, Method: "2022-blake3-aes-128-gcm", ServerPassword: "c2VydmVyS2V5MTIzNDU2Nw=="},
+				},
+			}
+		case "protocols":
+			return M{"node_id": nodeID, "inbounds": []M{}}
+		default:
+			return M{"node_id": nodeID}
+		}
+	})
+	w := NewWorker(c, ft)
+	job := w.ClaimNodeJob()
+	if job == nil {
+		t.Fatal("expected queued auto_adopt job")
+	}
+	w.RunNodeJob(job)
+
+	var gotHost, gotV6, epsRaw, bindingRaw string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		row := d.One("SELECT n.public_host,n.public_ipv6,n.endpoints_json,m.binding_json FROM nodes n LEFT JOIN node_management m ON m.node_id=n.id WHERE n.id=?", nodeID)
+		gotHost, gotV6, epsRaw, bindingRaw = str(row["public_host"]), str(row["public_ipv6"]), str(row["endpoints_json"]), str(row["binding_json"])
+	})
+	if gotHost != "au.example.com" {
+		t.Fatalf("expected auto_adopt to upgrade inferred IPv6 public_host to au.example.com, got %q", gotHost)
+	}
+	if gotV6 != "2001:db8:100::1bd" {
+		t.Fatalf("expected public_ipv6 to retain original IPv6, got %q", gotV6)
+	}
+	if boolean(object([]byte(bindingRaw))["public_host_auto_inferred"]) {
+		t.Fatalf("expected public_host_auto_inferred cleared after upgrade, got %s", bindingRaw)
+	}
+	eps := decodeEndpoints(epsRaw)
+	if len(eps) != 4 {
+		t.Fatalf("expected 4 endpoints, got %d", len(eps))
+	}
+	for _, ep := range eps {
+		if ep.Server != "au.example.com" {
+			t.Fatalf("expected endpoint %s server upgraded to au.example.com, got %q", ep.Tag, ep.Server)
+		}
+		if ep.Tag == "reality-in" && ep.SNI != "www.microsoft.com" {
+			t.Fatalf("expected reality SNI preserved, got %q", ep.SNI)
+		}
+	}
+}
+
+func TestAutoAdoptDoesNotOverrideExplicitIPOrRealityOnlyNode(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	adminHandler := AdminOnlyAPI(c)
+	agentHandler := AgentAPI(c)
+	callAPI, _ := newV22APITestHelper(t, c, adminHandler)
+
+	enabled := object(callAPI("POST", "/api/v1/cluster/join-token", M{
+		"enabled":            true,
+		"default_group_id":   "grp_hk",
+		"default_group_name": "香港",
+		"default_region":     "hk",
+	}, "v6-no-override-enable-01").Body.Bytes())
+	joinTok := str(enabled["join_token"])
+
+	postJoin := func(body M, addr string) string {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/agent/join", bytes.NewReader(canonical(body)))
+		req.RemoteAddr = addr
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		agentHandler.ServeHTTP(rec, req)
+		if rec.Code != 201 {
+			t.Fatalf("join failed: %d %s", rec.Code, rec.Body.String())
+		}
+		return str(object(rec.Body.Bytes())["node_id"])
+	}
+
+	// Case A: explicit IP public_host must NOT be overwritten even when TLS domain exists.
+	explicitID := postJoin(M{
+		"join_token":  joinTok,
+		"hostname":    "explicit-ip-node",
+		"public_host": "2001:db8:200::1",
+		"public_key":  "sbctl-singbox-" + strings.Repeat("f", 32),
+		"version":     "1.14.4-sbctl.13",
+	}, "[2001:db8:200::1]:51234")
+
+	// Case B: inferred IPv6 with Reality-only endpoint must NOT pick camouflage domain www.microsoft.com.
+	realityID := postJoin(M{
+		"join_token": joinTok,
+		"hostname":   "reality-only-node",
+		"public_key": "sbctl-singbox-" + strings.Repeat("a", 32),
+		"version":    "1.14.4-sbctl.13",
+	}, "[2001:db8:200::2]:51235")
+
+	tlsTrue := true
+	ft := funcTransport(func(_ NodeConnection, body M, stats bool) M {
+		if stats {
+			return M{"ready": true}
+		}
+		nid := str(body["node_id"])
+		switch str(body["action"]) {
+		case "inspect":
+			return M{"node_id": nid, "can_adopt": true, "endpoints": []M{}}
+		case "configure":
+			if nid == explicitID {
+				return M{
+					"node_id":         nid,
+					"ready":           true,
+					"template_hash":   strings.Repeat("1", 64),
+					"engine_build_id": strings.Repeat("2", 64),
+					"version":         "sing-box version 1.14.4-sbctl.13",
+					"endpoints":       []Endpoint{{InboundID: "inb_exp", Protocol: "anytls", Tag: "anytls-in", Server: "2001:db8:200::1", Port: 5443, SNI: "hk.example.com"}},
+				}
+			}
+			return M{
+				"node_id":         nid,
+				"ready":           true,
+				"template_hash":   strings.Repeat("3", 64),
+				"engine_build_id": strings.Repeat("4", 64),
+				"version":         "sing-box version 1.14.4-sbctl.13",
+				"endpoints":       []Endpoint{{InboundID: "inb_real", Protocol: "vless", Tag: "reality-in", Server: "2001:db8:200::2", Port: 443, SNI: "www.microsoft.com", TLS: &tlsTrue, RealityPublicKey: "pubKeyReality02"}},
+			}
+		case "protocols":
+			return M{"node_id": nid, "inbounds": []M{}}
+		default:
+			return M{"node_id": nid}
+		}
+	})
+	w := NewWorker(c, ft)
+	for {
+		job := w.ClaimNodeJob()
+		if job == nil {
+			break
+		}
+		w.RunNodeJob(job)
+	}
+
+	var explicitHost, realityHost, realityV6 string
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		explicitHost = str(d.Value("SELECT public_host FROM nodes WHERE id=?", explicitID))
+		r := d.One("SELECT public_host,public_ipv6 FROM nodes WHERE id=?", realityID)
+		realityHost, realityV6 = str(r["public_host"]), str(r["public_ipv6"])
+	})
+	if explicitHost != "2001:db8:200::1" {
+		t.Fatalf("expected explicit IP public_host preserved, got %q", explicitHost)
+	}
+	if realityHost != "2001:db8:200::2" || realityV6 != "2001:db8:200::2" {
+		t.Fatalf("expected reality-only node to keep IPv6 and ignore camouflage SNI, got host=%q v6=%q", realityHost, realityV6)
+	}
+}
+
+func TestResolveNodeProbeTargetsRespectsSubscriptionAddressMode(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	zeros := strings.Repeat("0", 64)
+	eps := []Endpoint{{InboundID: "inb_anytls", Protocol: "anytls", Tag: "anytls-in", Server: "2001:db8:300::1", Port: 5443, SNI: "au.example.com"}}
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec(
+			"INSERT INTO nodes(id,name,region,location,management_address,public_host,public_ipv4,public_ipv6,subscription_address_mode,connection_json,endpoints_json,template_hash,image_digest,enabled,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,1,?)",
+			"node_mode_probe", "Mode Probe", "au", "澳大利亚", "2001:db8:300::1", "au.example.com", "198.51.100.29", "2001:db8:300::1", "ipv4_only", "{}", string(canonical(eps)), zeros, "sha256:"+zeros, now(),
+		)
+	})
+	var got []Endpoint
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		got, _ = resolveNodeProbeTargets(d, "node_mode_probe")
+	})
+	if len(got) != 1 || got[0].Server != "198.51.100.29" || got[0].SNI != "au.example.com" {
+		t.Fatalf("expected ipv4_only probe target to dial public_ipv4 with SNI preserved, got %+v", got)
+	}
+
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE nodes SET subscription_address_mode='ipv6_only' WHERE id='node_mode_probe'")
+	})
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		got, _ = resolveNodeProbeTargets(d, "node_mode_probe")
+	})
+	if len(got) != 1 || got[0].Server != "2001:db8:300::1" || got[0].SNI != "au.example.com" {
+		t.Fatalf("expected ipv6_only probe target to dial public_ipv6 with SNI preserved, got %+v", got)
+	}
+}

@@ -59,7 +59,12 @@ func (rt *apiRouter) registerNodeRoutes() {
 		jsonResponse(w, 202, c.RetryNodeJob(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), r.PathValue("id")))
 	})
 	rt.auth("GET /api/v1/nodes", func(w http.ResponseWriter, r *http.Request, a M) {
-		page := Paginate(v.Nodes(), filters(r))
+		f := nodeFilters(r)
+		if f.View == "summary" {
+			jsonResponse(w, 200, Paginate(v.NodesSummary(), f))
+			return
+		}
+		page := Paginate(v.Nodes(), f)
 		if items, ok := page["items"].([]M); ok {
 			c.geo().annotateNodes(items)
 		}

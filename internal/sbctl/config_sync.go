@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -296,26 +297,13 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 	}
 	c := w.Control
 	var plan configSyncPlan
-	var sequenceFault *Fault
 	work := false
+	rebasedNotify := false
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
 		old := d.One("SELECT * FROM node_config_snapshots WHERE node_id=?", id)
-		if old != nil && snap.EventSeq < integer(old["event_seq"]) {
-			sequenceFault = &Fault{"CONFIG_SEQUENCE_OLD", "配置事件序号退回，需要恢复节点状态", 409}
-		}
-		if old != nil && snap.EventSeq == integer(old["event_seq"]) && snap.SemanticHash != str(old["semantic_hash"]) {
-			sequenceFault = &Fault{"CONFIG_SEQUENCE_CONFLICT", "相同配置事件内容不同", 409}
-		}
-		sequenceConflict := old["state"] == "conflict" && (old["error_code"] == "CONFIG_SEQUENCE_OLD" || old["error_code"] == "CONFIG_SEQUENCE_CONFLICT")
-		if sequenceFault != nil {
-			// Persist the grant/dispatch gate before releasing the node lock.
-			// Never replace the high-water mark, a pending adoption or a binding conflict.
-			if old["state"] == "synced" || (sequenceConflict && old["error_code"] != sequenceFault.Code) {
-				d.Exec("UPDATE node_config_snapshots SET state='conflict',error_code=?,updated_at=? WHERE node_id=?", sequenceFault.Code, now(), id)
-			}
-			return
-		}
-		sameEvent := old != nil && snap.EventSeq == integer(old["event_seq"])
+		seqDrifted := old != nil && (snap.EventSeq < integer(old["event_seq"]) || (snap.EventSeq == integer(old["event_seq"]) && snap.SemanticHash != str(old["semantic_hash"])))
+		sequenceConflict := old != nil && old["state"] == "conflict" && (old["error_code"] == "CONFIG_SEQUENCE_OLD" || old["error_code"] == "CONFIG_SEQUENCE_CONFLICT")
+		sameEvent := old != nil && !seqDrifted && snap.EventSeq == integer(old["event_seq"])
 		sameRuntime := sameEvent && snap.RuntimeEpoch == str(old["runtime_epoch"])
 		if sameRuntime && old["state"] == "synced" && (snap.Applied || !reportsApplied) {
 			d.Exec("UPDATE node_config_snapshots SET checked_at=?,error_code=NULL WHERE node_id=?", now(), id)
@@ -346,12 +334,26 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 				plan.Adoption.RuntimeEpoch = snap.RuntimeEpoch
 				work = true
 				state = "pending_sync"
-			} else if !snap.External {
-				if snap.TemplateHash != str(d.Value("SELECT template_hash FROM nodes WHERE id=?", id)) && base != syncContext(d, id) {
+			} else if !snap.External || (seqDrifted && snapshotHasRevokedOrDisabledUser(d, id, snap.Config)) {
+				// Auto-heal on sequence reset/rollback when sing-box is already running
+				// a valid config, and force an authoritative credential/revocation
+				// reconciliation so revoked users can never be resurrected.
+				if !seqDrifted && snap.TemplateHash != str(d.Value("SELECT template_hash FROM nodes WHERE id=?", id)) && base != syncContext(d, id) {
 					fail("CONFIG_CHANGED", "同步期间中心授权已变化，重新读取", 409)
 				}
 				state = "synced"
 				d.Exec("UPDATE nodes SET template_hash=? WHERE id=?", snap.TemplateHash, id)
+				if seqDrifted || sequenceConflict {
+					d.Exec("UPDATE nodes SET revision=max(revision,?)+1 WHERE id=?", snap.NodeRevision, id)
+					d.Exec("UPDATE outbox SET request_id=NULL WHERE node_id=? AND state<>'done'", id)
+					d.Exec("UPDATE operation_targets SET request_id=NULL WHERE node_id=? AND state NOT IN ('verified','superseded')", id)
+					d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "config-sync:"+id)
+					if seqDrifted {
+						enqueueNodeConfigReconcile(d, id)
+						rebasedNotify = true
+						audit(d, "worker", "config_rebased", id, fmt.Sprintf("检测到节点配置序号重置或变更（#%d → #%d），已自动按当前运行配置续接并校验授权", integer(old["event_seq"]), snap.EventSeq))
+					}
+				}
 			} else if base != syncContext(d, id) {
 				fail("CONFIG_CHANGED", "同步期间中心授权已变化，重新读取", 409)
 			} else {
@@ -367,6 +369,9 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 				} else {
 					state = "pending_sync"
 					work = true
+					if seqDrifted {
+						audit(d, "worker", "config_rebased", id, fmt.Sprintf("检测到节点配置序号重置或变更（#%d → #%d），已自动接纳当前运行配置", integer(old["event_seq"]), snap.EventSeq))
+					}
 				}
 			}
 		}
@@ -380,12 +385,15 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 		if snap.External {
 			histSource = "external"
 			histSummary = "检测到节点外部修改（事件 #" + str(snap.EventSeq) + "）"
+		} else if seqDrifted && snap.Applied {
+			histSource = "controller"
+			histSummary = "节点配置序号重置，已自动续接同步（事件 #" + str(snap.EventSeq) + "）"
 		}
 		recordNodeConfigHistory(d, c.Vault, id, snap.EventSeq, snap.SemanticHash, histSource, state, histSummary, snap.Config)
 		audit(d, "worker", "config_observed", id, "配置事件 "+str(snap.EventSeq)+"，状态 "+state)
 	})
-	if sequenceFault != nil {
-		panic(sequenceFault)
+	if rebasedNotify {
+		c.hub().NotifyWork()
 	}
 	if !work {
 		return
@@ -532,4 +540,60 @@ func revokeNodeCredentials(d *DB, id string) {
 		d.Exec("UPDATE credentials SET revoked=1,verified_revision=NULL WHERE id=?", row["id"])
 		d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=?", row["user_id"])
 	}
+}
+
+func snapshotHasRevokedOrDisabledUser(d *DB, nodeID string, config M) bool {
+	revokedSet := map[string]bool{}
+	for _, r := range d.Rows("SELECT fingerprint FROM revocations WHERE node_id=?", nodeID) {
+		revokedSet[str(r["fingerprint"])] = true
+	}
+	disabledSet := map[string]bool{}
+	for _, r := range d.Rows("SELECT id FROM users WHERE status='disabled'") {
+		disabledSet[str(r["id"])] = true
+	}
+	eps := decodeEndpoints(d.Value("SELECT endpoints_json FROM nodes WHERE id=?", nodeID))
+	epByTag := map[string]Endpoint{}
+	for _, ep := range eps {
+		epByTag[ep.Tag] = ep
+	}
+	for _, rawIn := range array(config["inbounds"]) {
+		in := mapping(rawIn)
+		ep, managed := epByTag[str(in["tag"])]
+		if !managed {
+			continue
+		}
+		for _, rawU := range array(in["users"]) {
+			u := mapping(rawU)
+			name := str(u["name"])
+			if !strings.HasPrefix(name, "usr_") {
+				continue
+			}
+			if disabledSet[name] {
+				return true
+			}
+			cred := Credential{UserID: name, Protocol: ep.Protocol, InboundID: ep.InboundID, Password: str(u["password"]), UUID: nullable(str(u["uuid"]))}
+			if revokedSet[cred.Fingerprint()] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func enqueueNodeConfigReconcile(d *DB, nodeID string) {
+	if integer(d.Value("SELECT enabled FROM nodes WHERE id=?", nodeID)) == 0 {
+		return
+	}
+	if d.One("SELECT 1 FROM outbox WHERE node_id=? AND state<>'done' LIMIT 1", nodeID) != nil {
+		return
+	}
+	hasAuth := d.One("SELECT 1 FROM credentials WHERE node_id=? AND revoked=0 LIMIT 1", nodeID) != nil ||
+		d.One("SELECT 1 FROM revocations WHERE node_id=? LIMIT 1", nodeID) != nil
+	if !hasAuth {
+		return
+	}
+	opID := identifier("op")
+	d.Exec("INSERT INTO operations(id,kind,user_id,subject,state,priority,created_at) VALUES (?,'reconcile_config',NULL,?,'queued',20,?)", opID, nodeID, now())
+	d.Exec("INSERT INTO operation_targets VALUES (?,?,'queued','等待对账节点授权与撤销状态',NULL)", opID, nodeID)
+	d.Exec("INSERT INTO outbox(id,operation_id,node_id,priority,state,next_attempt_at) VALUES (?,?,?,20,'queued',?)", identifier("task"), opID, nodeID, timestamp())
 }

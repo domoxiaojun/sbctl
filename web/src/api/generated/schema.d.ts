@@ -1734,6 +1734,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/traffic/connections/gaps/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 忽略/确认指定节点或全局的连接采集缺口提示 */
+        post: operations["post__traffic_connections_gaps_ack"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tools/protocol-keygen": {
         parameters: {
             query?: never;
@@ -2854,6 +2871,8 @@ export interface components {
             singbox_profile_url?: string | null;
             /** Portal Url */
             portal_url?: string | null;
+            /** Surge Profile Url */
+            surge_profile_url?: string | null;
         };
         /** User */
         User: {
@@ -3407,6 +3426,8 @@ export interface components {
             };
             history_gap: boolean;
             history_gap_nodes?: string[];
+            /** @description 当前查询时间窗内未确认的连接采集缺口明细（按节点聚合） */
+            history_gap_details?: components["schemas"]["TrafficConnectionGapDetail"][];
             upload_bytes?: string;
             download_bytes?: string;
             trend?: {
@@ -3430,6 +3451,29 @@ export interface components {
             summary_totals?: {
                 [key: string]: number;
             };
+        };
+        /** @enum {string} */
+        TrafficConnectionGapReason: "sequence_skip" | "cursor_jump" | "initial_offset" | "agent_reported" | "legacy_unknown";
+        TrafficConnectionGapDetail: {
+            node_id: string;
+            count: number;
+            /** Format: date-time */
+            first_at?: string;
+            /** Format: date-time */
+            last_at?: string;
+            reason: components["schemas"]["TrafficConnectionGapReason"];
+            missing_estimate: number;
+        };
+        TrafficConnectionGapAckInput: {
+            nodes?: string[];
+            /** Format: date-time */
+            before?: string;
+        };
+        TrafficConnectionGapAckResult: {
+            acknowledged_events: number;
+            cleared_nodes: string[];
+            /** Format: date-time */
+            acknowledged_at: string;
         };
         TrafficSourceRegionIP: {
             ip: string;
@@ -4329,7 +4373,7 @@ export interface components {
         };
         SubscriptionPreviewInput: {
             /** @enum {string} */
-            format?: "surge.conf" | "mihomo.yaml" | "clash.yaml" | "proxies.yaml" | "sing-box.json" | "sing-box-profile.json" | "v2ray.txt";
+            format?: "surge.conf" | "surge-profile.conf" | "mihomo.yaml" | "clash.yaml" | "proxies.yaml" | "sing-box.json" | "sing-box-profile.json" | "v2ray.txt";
             region?: string;
             protocol?: string;
             /** @enum {string} */
@@ -5602,6 +5646,8 @@ export interface operations {
                 status?: string;
                 region?: string;
                 sort?: "name" | "bytes" | "created";
+                /** @description 视图模式：summary 返回仅查 control.db 的轻量节点摘要（单页上限 500） */
+                view?: "summary";
             };
             header?: never;
             path?: never;
@@ -5669,6 +5715,8 @@ export interface operations {
                 subscription_state?: "published" | "pending" | "revoked" | "revoke_pending";
                 /** @description 按运营关注状态筛选 */
                 attention?: "expiring_7d" | "expired" | "quota_warning" | "quota_exceeded" | "ip_exceeded" | "unlimited" | "limited";
+                /** @description 视图模式：summary 返回仅查 control.db 的轻量用户摘要（单页上限 500） */
+                view?: "summary";
             };
             header?: never;
             path?: never;
@@ -9544,6 +9592,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TrafficQuickBlockResponse"];
+                };
+            };
+            /** @description Error */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    post__traffic_connections_gaps_ack: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrafficConnectionGapAckInput"];
+            };
+        };
+        responses: {
+            /** @description 连接采集缺口忽略结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrafficConnectionGapAckResult"];
                 };
             };
             /** @description Error */

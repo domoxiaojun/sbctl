@@ -37,6 +37,12 @@ func normalizeIPLimitAction(action string) string {
 // ActiveUserOnlineIPs aggregates deduplicated live source IPs per user_id across
 // all fresh active connections in traffic.db.
 func ActiveUserOnlineIPs(s Settings) map[string][]string {
+	return ActiveUserOnlineIPsFor(s, "")
+}
+
+// ActiveUserOnlineIPsFor scopes the active connection lookup to a single user when
+// filterUserID is non-empty, using the partial index on (user_id, observed_at) WHERE closed_at='' AND user_id<>''.
+func ActiveUserOnlineIPsFor(s Settings, filterUserID string) map[string][]string {
 	out := map[string][]string{}
 	if !exists(s.TrafficDB) {
 		return out
@@ -44,7 +50,12 @@ func ActiveUserOnlineIPs(s Settings) map[string][]string {
 	perUser := map[string]map[string]struct{}{}
 	_ = Attempt(func() {
 		transaction(s.TrafficDB, false, func(d *DB) {
-			rows := d.Rows("SELECT user_id,source_ip,source,observed_at FROM connections WHERE closed_at='' AND user_id<>''")
+			var rows []M
+			if filterUserID != "" {
+				rows = d.Rows("SELECT user_id,source_ip,source,observed_at FROM connections WHERE closed_at='' AND user_id<>'' AND user_id=?", filterUserID)
+			} else {
+				rows = d.Rows("SELECT user_id,source_ip,source,observed_at FROM connections WHERE closed_at='' AND user_id<>''")
+			}
 			for _, r := range rows {
 				if !isSnapshotFresh(str(r["observed_at"]), s.StaleSeconds) {
 					continue

@@ -371,6 +371,7 @@ export const api = {
   auditPolicy: (signal?: AbortSignal) => request<Schema['TrafficAuditPolicyView']>('/settings/audit-policy', 'GET', undefined, undefined, signal),
   saveAuditPolicy: (body: Schema['TrafficAuditPolicyInput'], key: string) => request<Schema['TrafficAuditPolicyView']>('/settings/audit-policy', 'POST', body, key),
   quickBlockTraffic: (body: Schema['TrafficQuickBlockInput'], key: string) => request<Schema['TrafficQuickBlockResponse']>('/traffic/connections/block', 'POST', body, key),
+  ackTrafficConnectionGaps: (body: Schema['TrafficConnectionGapAckInput'], key: string) => request<Schema['TrafficConnectionGapAckResult']>('/traffic/connections/gaps/ack', 'POST', body, key),
   protocolKeygen: (body: Schema['ProtocolKeygenInput']) => request<Schema['ProtocolKeygenResult']>('/tools/protocol-keygen', 'POST', body),
   protocolTemplates: (signal?: AbortSignal) => request<Schema['ProtocolTemplateListResponse']>('/protocol-templates', 'GET', undefined, undefined, signal),
   saveProtocolTemplate: (body: Schema['SaveProtocolTemplateInput'], key: string) => request<Schema['ProtocolTemplateSaveResponse']>('/protocol-templates', 'POST', body, key),

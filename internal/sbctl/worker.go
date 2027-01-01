@@ -237,6 +237,10 @@ func (w *Worker) Deliver(task M) {
 						}
 						d.Exec("UPDATE operations SET state=? WHERE id=?", nextOpState, task["operation_id"])
 					}
+					if op["kind"] == "reconcile_config" {
+						goal = true
+						d.Exec("UPDATE operations SET state='completed' WHERE id=?", task["operation_id"])
+					}
 				}
 				goal = goal && operationCurrent(d, op)
 				state, message, done = "superseded", "用户后续变更已替代本次授权目标", true
@@ -590,7 +594,7 @@ func (w *Worker) runAutoTLSCheck(ctx context.Context) {
 	cutoff := time.Now().Add(-5 * time.Minute)
 	if err := Attempt(func() {
 		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-			rows := d.Rows(`SELECT n.id,n.endpoints_json,n.public_host,n.public_ipv4,n.public_ipv6,n.management_address,a.last_seen,COALESCE(nc.catalog_json,'') AS catalog_json FROM nodes n JOIN agents a ON a.node_id=n.id LEFT JOIN node_catalog nc ON nc.node_id=n.id WHERE n.enabled=1`)
+			rows := d.Rows(`SELECT n.id,n.endpoints_json,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.management_address,a.last_seen,COALESCE(nc.catalog_json,'') AS catalog_json FROM nodes n JOIN agents a ON a.node_id=n.id LEFT JOIN node_catalog nc ON nc.node_id=n.id WHERE n.enabled=1`)
 			for _, row := range rows {
 				seenRaw := str(row["last_seen"])
 				if seenRaw == "" {
@@ -601,7 +605,7 @@ func (w *Worker) runAutoTLSCheck(ctx context.Context) {
 					continue
 				}
 				fallbackHost := nodeFallbackHost(row)
-				targets := mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), str(row["catalog_json"]), fallbackHost)
+				targets := applyNodeProbeAddressMode(mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), str(row["catalog_json"]), fallbackHost), row, fallbackHost)
 				hasTLS := false
 				for _, ep := range targets {
 					tlsActive := ep.Protocol == "anytls" || ep.Protocol == "tuic" || ep.Protocol == "hysteria2" || (ep.TLS != nil && *ep.TLS)
@@ -643,7 +647,7 @@ func (w *Worker) runAutoEndpointProbe(ctx context.Context) {
 	cutoff := time.Now().Add(-5 * time.Minute)
 	if err := Attempt(func() {
 		transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
-			rows := d.Rows(`SELECT n.id,n.endpoints_json,n.public_host,n.public_ipv4,n.public_ipv6,n.management_address,a.last_seen,COALESCE(nc.catalog_json,'') AS catalog_json FROM nodes n JOIN agents a ON a.node_id=n.id LEFT JOIN node_catalog nc ON nc.node_id=n.id WHERE n.enabled=1 AND a.state='online'`)
+			rows := d.Rows(`SELECT n.id,n.endpoints_json,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.management_address,a.last_seen,COALESCE(nc.catalog_json,'') AS catalog_json FROM nodes n JOIN agents a ON a.node_id=n.id LEFT JOIN node_catalog nc ON nc.node_id=n.id WHERE n.enabled=1 AND a.state='online'`)
 			for _, row := range rows {
 				seenRaw := str(row["last_seen"])
 				if seenRaw == "" {
@@ -653,7 +657,8 @@ func (w *Worker) runAutoEndpointProbe(ctx context.Context) {
 				if err := Attempt(func() { seenAt = stamp(seenRaw) }); err != nil || seenAt.Before(cutoff) {
 					continue
 				}
-				targets := mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), str(row["catalog_json"]), nodeFallbackHost(row))
+				fallbackHost := nodeFallbackHost(row)
+				targets := applyNodeProbeAddressMode(mergeCatalogProbeTargets(decodeEndpoints(row["endpoints_json"]), str(row["catalog_json"]), fallbackHost), row, fallbackHost)
 				if len(targets) > 0 {
 					candidateIDs = append(candidateIDs, str(row["id"]))
 				}

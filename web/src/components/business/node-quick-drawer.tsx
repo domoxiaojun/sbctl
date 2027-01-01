@@ -6,6 +6,7 @@ import type { Filters, Node } from '@/api/types'
 import { IPGeoBadge } from '@/components/business/ip-geo-badge'
 import { StatusBadge } from '@/components/business/status'
 import { accountingModeNames, copyText, formatBytes, formatRate, formatTime } from '@/lib/format'
+import { compareProtocolInbounds } from '@/lib/protocol-sort'
 import { toast } from '@/lib/toast'
 import { useIsMobile } from '@/hooks/use-mobile'
 
@@ -19,7 +20,9 @@ const addressModeLabels: Record<string, string> = {
 export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSearch: Filters }) {
   const [open, setOpen] = useState(false)
   const isMobile = useIsMobile()
-  const activeInbounds = node.inbounds.filter(i => i.active)
+  const activeInbounds = node.inbounds
+    .filter(i => i.active)
+    .sort((a, b) => compareProtocolInbounds({ tag: a.tag, protocol: a.protocol, port: a.port, enabled: true }, { tag: b.tag, protocol: b.protocol, port: b.port, enabled: true }))
   const billing = node.billing
   const hasBilling = billing.state !== 'unconfigured' && billing.quota_bytes !== '0'
   const billingPct = Math.min(100, Math.max(0, billing.used_percent))

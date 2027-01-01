@@ -11,11 +11,13 @@ import { generateIdempotencyKey } from '@/lib/format'
 type ProtocolItem = Schema['ProtocolItem']
 
 async function fetchAllActiveUsers(signal?: AbortSignal): Promise<User[]> {
-  const first = await api.users({ archived: 'false', page: 1, page_size: 50 }, signal)
+  const first = await api.users({ view: 'summary', archived: 'false', page: 1, page_size: 200 }, signal)
   const items = [...first.items]
-  const totalPages = Math.min(10, Math.ceil(first.total / 50))
+  const pageSize = first.page_size || 200
+  const totalPages = Math.min(10, Math.ceil(first.total / pageSize))
   for (let p = 2; p <= totalPages; p++) {
-    const next = await api.users({ archived: 'false', page: p, page_size: 50 }, signal)
+    const next = await api.users({ view: 'summary', archived: 'false', page: p, page_size: 200 }, signal)
+    if (!next.items.length) break
     items.push(...next.items)
   }
   const seen = new Set<string>()

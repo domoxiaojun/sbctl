@@ -61,6 +61,16 @@ func (b *configBridge) Call(_ NodeConnection, body M, _ bool) M {
 		result := maintenance.Apply(str(body["request_id"]), &change)
 		b.a = NewAgent(updatedMaintenance(maintenance).Settings, b.e)
 		return result
+	case "config":
+		config, _ := currentConfig(b.a.Settings)
+		return configView(b.a.Settings.NodeID, config)
+	case "config_change":
+		var change ConfigChange
+		decode(canonical(body["change"]), &change)
+		maintenance := NodeMaintenance{b.a.Settings, b.settingsPath, func(s NodeSettings) Engine { b.e.s = s; return b.e }}
+		result := maintenance.ApplyConfig(str(body["request_id"]), change)
+		b.a = NewAgent(updatedMaintenance(maintenance).Settings, b.e)
+		return result
 	case "submit":
 		r := parseRequest(body["request"])
 		b.a.Accept(r)
@@ -453,16 +463,46 @@ func TestConfigSyncSerializesPublishAndAdoption(t *testing.T) {
 	}
 }
 
-func TestConfigSyncRejectsSequenceRollbackAndIdentityConflicts(t *testing.T) {
+func TestConfigSyncAutoHealsSequenceRollbackWithoutResurrectingRevokedUsers(t *testing.T) {
 	t.Parallel()
-	c, w, b, _ := syncFixture(t)
+	c, w, b, user := syncFixture(t)
 	snap := object(canonical(snapshotConfig(b.a.Settings, b.e)))
 	snap["semantic_hash"] = strings.Repeat("a", 64)
 	expectFault(t, "NODE_RESPONSE", func() { parseNodeSnapshot(snap) })
-	// The center keeps its own high-water mark, including across a restart of
-	// the node helper. A rolled-back node cannot silently replace that snapshot.
-	transaction(c.Settings.ControlDB, true, func(d *DB) { d.Exec("UPDATE node_config_snapshots SET event_seq=100 WHERE node_id='node_hk'") })
-	expectFault(t, "CONFIG_SEQUENCE_OLD", func() { w.syncNodeConfig("node_hk", parseConnection(M{"address": "100.70.0.10"})) })
+
+	// Disable the user so their credentials are recorded in revocations.
+	var userRev int64
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		userRev = integer(d.Value("SELECT revision FROM users WHERE id=?", user))
+	})
+	c.DisableUser("admin", "disable-before-rollback-01", user, DisableUser{Revision: &userRev, Reason: "撤销测试"})
+	w.Step()
+
+	// Simulate a node container rebuild whose event_seq reset below the controller's
+	// previous high-water mark while running a valid config.
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("UPDATE node_config_snapshots SET event_seq=100 WHERE node_id='node_hk'")
+	})
+	w.syncNodeConfig("node_hk", parseConnection(M{"address": "100.70.0.10"}))
+	if syncState(c) != "synced" {
+		t.Fatalf("expected auto-healed synced state after sequence rollback, got %s", syncState(c))
+	}
+	// Run the queued reconcile_config task and verify the revoked user stays disabled/revoked.
+	w.Step()
+	transaction(c.Settings.ControlDB, false, func(d *DB) {
+		if str(d.Value("SELECT status FROM users WHERE id=?", user)) != "disabled" {
+			t.Fatal("disabled user was resurrected during sequence rollback recovery")
+		}
+		if integer(d.Value("SELECT count(*) FROM credentials WHERE user_id=? AND revoked=0", user)) != 0 {
+			t.Fatal("revoked credentials became active after sequence rollback recovery")
+		}
+		if integer(d.Value("SELECT count(*) FROM revocations WHERE node_id='node_hk'")) == 0 {
+			t.Fatal("historical revocations were lost after sequence rollback recovery")
+		}
+		if integer(d.Value("SELECT count(*) FROM audit WHERE action='config_rebased' AND target_id='node_hk'")) == 0 {
+			t.Fatal("expected config_rebased audit entry")
+		}
+	})
 }
 func TestConfigAdoptionChecksObservedVersionBeforeWriting(t *testing.T) {
 	t.Parallel()

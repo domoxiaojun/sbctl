@@ -37,16 +37,9 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 		if n == nil {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
-		if digest(parseConnection(object([]byte(str(n["connection_json"]))))) != digest(input.Draft.Connection) {
-			fail("STALE_REVISION", "节点连接配置已变化，请重新打开操作", 409)
-		}
-		if mutatingNodeJob(input.Kind) && integer(n["version"]) != input.ExpectedVersion {
-			// Recovery after the control record was committed requires no second remote write.
-			binding := object([]byte(str(d.Value("SELECT binding_json FROM node_management WHERE node_id=?", id))))
-			if binding["management_job_id"] != job["id"] {
-				fail("STALE_REVISION", "节点管理配置已变化，请重新读取", 409)
-			}
-		}
+		// Use the latest connection info from the database instead of rejecting
+		// stale snapshots caused by background heartbeats or metadata edits.
+		input.Draft.Connection = parseConnection(object([]byte(str(n["connection_json"]))))
 		hasAuthorizationWork = mutatingNodeJob(input.Kind) && integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", id)) > 0
 		retirement = d.One("SELECT r.inbound_id,r.template_hash,t.state,q.revision FROM inbound_retirements r JOIN operation_targets t ON t.operation_id=r.operation_id LEFT JOIN node_requests q ON q.id=t.request_id WHERE r.job_id=?", job["id"])
 	})
@@ -83,36 +76,110 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			fail("AUTHORIZATION_PENDING", "节点授权任务尚未完成，维护任务排队等待", 409)
 		}
 	}
-	body := M{"action": "protocols"}
 	var discovery protocolDiscovery
-	if input.Kind == "protocols" {
-		body, discovery = c.protocolRequest(id)
-	}
-	if input.Kind == "protocol_change" {
-		body = M{"action": "protocol_change", "request_id": str(job["id"]), "change": input.Change}
-	}
-	if input.Kind == "config_change" {
-		body = M{"action": "config_change", "request_id": str(job["id"]), "change": input.ConfigChange}
-	}
-	if input.Kind == "outbound_change" {
-		body = M{"action": "outbound_change", "request_id": str(job["id"]), "change": input.OutboundChange}
-	}
-	if input.Kind == "restart" {
-		body = M{"action": "restart", "request_id": str(job["id"])}
-	}
 	result := recovered
-	if result == nil && (input.Kind == "config_change" || input.Kind == "outbound_change") {
-		result = callNewerAction(w.Transport, input.Draft.Connection, body)
-	} else if result == nil && input.Kind == "protocol_change" && input.Change != nil && input.Change.Action == "create_raw" {
-		if err := Attempt(func() { result = w.Transport.Call(input.Draft.Connection, body, false) }); err != nil {
-			pf := PublicFault(err)
-			if pf.Code == "ACTION_REJECTED" || (pf.Code == "INVALID_REQUEST" && strings.Contains(pf.Message, "未知协议变更动作")) {
-				fail("NODE_UPGRADE_REQUIRED", "当前节点 sing-box 镜像尚不支持从零直推新协议，请先升级配套节点镜像，或复制下方 JSON 写入节点后由主控自动发现", 409)
+	// Fill missing base_hash automatically from the live node before sending
+	// so callers do not need to manage optimistic hashes by hand.
+	fetchFreshBaseHash := func(kind string) string {
+		if kind == "protocol_change" {
+			raw := w.Transport.Call(input.Draft.Connection, M{"action": "protocols"}, false)
+			cat := decodeProtocolCatalog(raw)
+			if cat.NodeID == id && hashRE.MatchString(cat.Hash) {
+				return cat.Hash
 			}
-			panic(err)
+			return ""
 		}
-	} else if result == nil {
-		result = w.Transport.Call(input.Draft.Connection, body, false)
+		raw := callNewerAction(w.Transport, input.Draft.Connection, M{"action": "config"})
+		if str(raw["node_id"]) == id && hashRE.MatchString(str(raw["hash"])) {
+			return str(raw["hash"])
+		}
+		return ""
+	}
+	if result == nil {
+		if input.Kind == "protocol_change" && input.Change != nil && retirement == nil && input.Change.BaseHash == "" {
+			if fresh := fetchFreshBaseHash("protocol_change"); fresh != "" {
+				input.Change.BaseHash = fresh
+			}
+		}
+		if input.Kind == "config_change" && input.ConfigChange != nil && input.ConfigChange.BaseHash == "" {
+			if fresh := fetchFreshBaseHash("config_change"); fresh != "" {
+				input.ConfigChange.BaseHash = fresh
+			}
+		}
+		if input.Kind == "outbound_change" && input.OutboundChange != nil && input.OutboundChange.BaseHash == "" {
+			if fresh := fetchFreshBaseHash("outbound_change"); fresh != "" {
+				input.OutboundChange.BaseHash = fresh
+			}
+		}
+	}
+	buildBody := func() M {
+		b := M{"action": "protocols"}
+		if input.Kind == "protocols" {
+			b, discovery = c.protocolRequest(id)
+		}
+		if input.Kind == "protocol_change" {
+			b = M{"action": "protocol_change", "request_id": str(job["id"]), "change": input.Change}
+		}
+		if input.Kind == "config_change" {
+			b = M{"action": "config_change", "request_id": str(job["id"]), "change": input.ConfigChange}
+		}
+		if input.Kind == "outbound_change" {
+			b = M{"action": "outbound_change", "request_id": str(job["id"]), "change": input.OutboundChange}
+		}
+		if input.Kind == "restart" {
+			b = M{"action": "restart", "request_id": str(job["id"])}
+		}
+		return b
+	}
+	dispatchChange := func(b M) M {
+		if input.Kind == "config_change" || input.Kind == "outbound_change" {
+			return callNewerAction(w.Transport, input.Draft.Connection, b)
+		}
+		if input.Kind == "protocol_change" && input.Change != nil && input.Change.Action == "create_raw" {
+			var out M
+			if err := Attempt(func() { out = w.Transport.Call(input.Draft.Connection, b, false) }); err != nil {
+				pf := PublicFault(err)
+				if pf.Code == "ACTION_REJECTED" || (pf.Code == "INVALID_REQUEST" && strings.Contains(pf.Message, "未知协议变更动作")) {
+					fail("NODE_UPGRADE_REQUIRED", "当前节点 sing-box 镜像尚不支持从零直推新协议，请先升级配套节点镜像，或复制下方 JSON 写入节点后由主控自动发现", 409)
+				}
+				panic(err)
+			}
+			return out
+		}
+		return w.Transport.Call(input.Draft.Connection, b, false)
+	}
+	body := buildBody()
+	if result == nil {
+		// Last-Write-Wins auto-rebase: if an existing Agent rejects a stale
+		// base_hash with PROTOCOL_CHANGED/CONFIG_CHANGED (before writing any
+		// durable plan), fetch the node's latest hash under nodeLock and retry once.
+		err := Attempt(func() { result = dispatchChange(body) })
+		if err != nil {
+			code := PublicFault(err).Code
+			retried := false
+			if input.Kind == "protocol_change" && input.Change != nil && retirement == nil && code == "PROTOCOL_CHANGED" {
+				if fresh := fetchFreshBaseHash("protocol_change"); fresh != "" && fresh != input.Change.BaseHash {
+					input.Change.BaseHash = fresh
+					result = dispatchChange(buildBody())
+					retried = true
+				}
+			} else if input.Kind == "config_change" && input.ConfigChange != nil && code == "CONFIG_CHANGED" {
+				if fresh := fetchFreshBaseHash("config_change"); fresh != "" && fresh != input.ConfigChange.BaseHash {
+					input.ConfigChange.BaseHash = fresh
+					result = dispatchChange(buildBody())
+					retried = true
+				}
+			} else if input.Kind == "outbound_change" && input.OutboundChange != nil && code == "CONFIG_CHANGED" {
+				if fresh := fetchFreshBaseHash("outbound_change"); fresh != "" && fresh != input.OutboundChange.BaseHash {
+					input.OutboundChange.BaseHash = fresh
+					result = dispatchChange(buildBody())
+					retried = true
+				}
+			}
+			if !retried {
+				panic(err)
+			}
+		}
 	}
 	if str(result["node_id"]) != id {
 		fail("NODE_IDENTITY", "节点响应身份不匹配", 409)
@@ -171,11 +238,14 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 			}
 			row := d.One("SELECT version,binding_json FROM node_management WHERE node_id=?", id)
 			binding := M{}
+			currentVersion := int64(0)
 			if row != nil {
+				currentVersion = integer(row["version"])
 				binding = object([]byte(str(row["binding_json"])))
 			}
-			if integer(row["version"]) != input.ExpectedVersion && binding["management_job_id"] != job["id"] {
-				fail("STALE_REVISION", "节点资料在执行期间变化", 409)
+			nextVersion := currentVersion + 1
+			if binding["management_job_id"] == job["id"] && currentVersion > 0 {
+				nextVersion = currentVersion
 			}
 			merge(binding, without(result, "catalog"))
 			binding["management_job_id"] = job["id"]
@@ -191,7 +261,7 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 					d.Exec("UPDATE operation_targets SET request_id=NULL WHERE node_id=? AND request_id=? AND state NOT IN ('verified','superseded')", id, r["id"])
 				}
 			}
-			d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=excluded.binding_json,checked_at=excluded.checked_at", id, input.ExpectedVersion+1, string(canonical(binding)), now())
+			d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at) VALUES (?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=excluded.version,binding_json=excluded.binding_json,checked_at=excluded.checked_at", id, nextVersion, string(canonical(binding)), now())
 			if input.Kind == "config_change" {
 				if input.PendingRoutingApplied != nil {
 					applied := *input.PendingRoutingApplied

@@ -92,6 +92,8 @@ const ACTION_LABELS: Record<string, string> = {
   delete_user_plan: '删除套餐模板',
   update_audit_policy: '更新屏蔽规则',
   quick_block_traffic: '快捷流量封禁',
+  ack_connection_gaps: '忽略连接采集缺口',
+  config_rebased: '节点配置自动续接',
   purge_traffic_history: '清理历史流量',
 }
 
@@ -112,6 +114,7 @@ const ACTION_OPTIONS = [
   { value: 'update_agent_access', label: '更新节点白名单' },
   { value: 'node_failover_isolate', label: '故障节点自动隔离' },
   { value: 'quick_block_traffic', label: '快捷流量封禁' },
+  { value: 'ack_connection_gaps', label: '忽略连接采集缺口' },
   { value: 'update_audit_policy', label: '更新屏蔽规则' },
   { value: 'purge_traffic_history', label: '清理历史流量' },
   { value: 'controller_backup', label: '创建主控备份' },

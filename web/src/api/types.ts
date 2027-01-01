@@ -11,4 +11,5 @@ export type Filters = NonNullable<operations['get__nodes']['parameters']['query'
   group_id?: string
   subscription_state?: UserSubStateFilter
   attention?: UserAttentionFilter
+  view?: 'summary'
 }

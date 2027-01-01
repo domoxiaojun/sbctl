@@ -448,7 +448,7 @@ func (w *Worker) reconcileOperationsAndNodeBilling(telemetryNodes M, nodeViews [
 func checkNeedsOpsOrBillingWriteTx(d *DB, telemetryNodes M, nodeViews []M) (bool, []M, []string) {
 	var toDrain []M
 	var toResume []string
-	if d.One("SELECT 1 FROM operations WHERE state NOT IN ('completed','superseded') AND kind NOT IN ('retire_inbound','retire_node') LIMIT 1") != nil {
+	if d.One("SELECT 1 FROM operations WHERE state NOT IN ('completed','superseded') AND kind NOT IN ('retire_inbound','retire_node','reconcile_config') LIMIT 1") != nil {
 		return true, nil, nil
 	}
 	openAlerts := map[string]string{}
@@ -513,7 +513,7 @@ func checkNeedsOpsOrBillingWriteTx(d *DB, telemetryNodes M, nodeViews []M) (bool
 }
 
 func reconcilePendingOperationsTx(d *DB) {
-	for _, op := range d.Rows("SELECT o.*,COALESCE(s.state,'') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded') AND o.kind NOT IN ('retire_inbound','retire_node')") {
+	for _, op := range d.Rows("SELECT o.*,COALESCE(s.state,'') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.state NOT IN ('completed','superseded') AND o.kind NOT IN ('retire_inbound','retire_node','reconcile_config')") {
 		states := []string{}
 		for _, r := range d.Rows("SELECT state FROM operation_targets WHERE operation_id=?", op["id"]) {
 			states = append(states, str(r["state"]))

@@ -1,18 +1,29 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Checkbox, Collapse } from 'antd'
-import { Copy, Terminal } from 'lucide-react'
+import { Checkbox, Collapse, DatePicker, Input as AntInput, Select, Switch, Tag } from 'antd'
+import dayjs from 'dayjs'
+import { Copy, Terminal, Wallet } from 'lucide-react'
 import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
-import { DataState, FilterSelect } from './common'
+import { DataState } from './common'
 import { StatusBadge } from './status'
 import { copyText } from '@/lib/format'
-import { gibToQuotaBytes, quotaBytesToGib } from '@/lib/quota'
+import { gibToQuotaBytes } from '@/lib/quota'
 import { nodeCheck } from '@/lib/node-check'
 import type { Billing, Job } from '@/lib/node-draft'
+import {
+  billingToFormInputs,
+  validateBillingInputs,
+  type BillingFormInputs,
+} from '@/lib/node-edit-validation'
+
+const MAX_INT64 = 9223372036854775807n
+
+const defaultPopupContainer = (trigger: HTMLElement): HTMLElement =>
+  (trigger.closest('.ant-drawer-body, .ant-modal-body, [data-slot="dialog-content"]') as HTMLElement | null) ?? document.body
 
 export function Field({
   name,
@@ -22,9 +33,12 @@ export function Field({
   onBlur,
   required = false,
   hint,
+  error,
+  badge,
   placeholder,
   readOnly = false,
   type = 'text',
+  inputClassName,
 }: {
   name: string
   label: string
@@ -33,182 +47,212 @@ export function Field({
   onBlur?: () => void
   required?: boolean
   hint?: string
+  error?: string
+  badge?: string
   placeholder?: string
   readOnly?: boolean
   type?: string
+  inputClassName?: string
 }) {
   return (
-    <div className="field">
-      <Label htmlFor={name}>
-        {label}
-        {required && <span aria-hidden="true" className="text-destructive"> *</span>}
-      </Label>
+    <div className="field min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+        <Label htmlFor={name} className="min-w-0">
+          {label}
+          {required && !readOnly && <span aria-hidden="true" className="text-destructive"> *</span>}
+        </Label>
+        {badge && <Tag className="m-0 shrink-0">{badge}</Tag>}
+      </div>
       <Input
         id={name}
         type={type}
         value={value}
         onChange={e => onChange(e.target.value)}
         onBlur={onBlur}
-        required={required}
+        required={required && !readOnly}
         readOnly={readOnly}
+        aria-invalid={error ? true : undefined}
         placeholder={placeholder}
         autoComplete="off"
+        className={`${readOnly ? 'bg-muted/50 text-muted-foreground cursor-default' : ''}${inputClassName ? ` ${inputClassName}` : ''}`.trim()}
       />
-      {hint && <p className="text-xs text-muted-foreground leading-5">{hint}</p>}
+      {error ? (
+        <p role="alert" className="field-error">{error}</p>
+      ) : (
+        hint && <p className="text-xs text-muted-foreground leading-5 break-words">{hint}</p>
+      )}
     </div>
   )
 }
 
-export function BillingEditor({ billing, onChange }: { billing: Billing; onChange: (next: Billing) => void }) {
-  const [gibInput, setGibInput] = useState(() => quotaBytesToGib(billing.quota_bytes))
-  const [warnInput, setWarnInput] = useState(() => String(billing.warn_percent))
-  const [drainInput, setDrainInput] = useState(() => String(billing.auto_drain_percent ?? 0))
-  const [resetInput, setResetInput] = useState(() => String(billing.reset_day))
-  const [costInput, setCostInput] = useState(() => String(billing.monthly_cost ?? 0))
-  const [remindInput, setRemindInput] = useState(() => String(billing.renew_remind_days ?? 7))
-  return <div className="space-y-4 rounded-xl border p-4">
-    <div>
-      <h3 className="text-sm font-medium">月流量配额（可选）</h3>
-      <p className="text-xs text-muted-foreground mt-1">按节点累计流量计算，达到阈值时自动提醒，填 0 不限制。</p>
+function ControlField({
+  htmlFor,
+  label,
+  required,
+  hint,
+  error,
+  badge,
+  children,
+}: {
+  htmlFor?: string
+  label: string
+  required?: boolean
+  hint?: string
+  error?: string
+  badge?: string
+  children: ReactNode
+}) {
+  return (
+    <div className="field min-w-0">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 min-w-0">
+        <Label htmlFor={htmlFor} className="min-w-0">
+          {label}
+          {required && <span aria-hidden="true" className="text-destructive"> *</span>}
+        </Label>
+        {badge && <Tag className="m-0 shrink-0">{badge}</Tag>}
+      </div>
+      <div className="min-w-0">{children}</div>
+      {error ? (
+        <p role="alert" className="field-error">{error}</p>
+      ) : (
+        hint && <p className="text-xs text-muted-foreground leading-5 break-words">{hint}</p>
+      )}
     </div>
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      <div className="field">
-        <Label htmlFor="billing-quota-gib">月流量配额 (GiB)</Label>
-        <Input id="billing-quota-gib" type="number" min="0" step="any" required value={gibInput}
-          onChange={event => {
-            const input = event.currentTarget
-            setGibInput(input.value)
-            input.setCustomValidity('')
-            if (!input.value) return
-            try {
-              const bytes = gibToQuotaBytes(input.value)
-              if (BigInt(bytes) > 9223372036854775807n) throw new Error('月配额超出节点计数范围。')
-              onChange({ ...billing, quota_bytes: bytes })
-            } catch (error) {
-              input.setCustomValidity(error instanceof Error ? error.message : '月配额无效。')
-            }
-          }} />
-        <p className="text-xs text-muted-foreground">1024 GiB = 1 TiB，按整字节向下取整。输入 0 关闭提醒。</p>
-      </div>
-      <Field
-        name="billing-reset-day"
-        label="每月重置日 (1-31)"
-        type="number"
-        value={resetInput}
-        onChange={val => {
-          setResetInput(val)
-          const parsed = Math.trunc(Number(val))
-          if (val.trim() !== '' && Number.isFinite(parsed)) {
-            onChange({ ...billing, reset_day: Math.min(31, Math.max(1, parsed)) })
-          }
-        }}
-        onBlur={() => setResetInput(String(billing.reset_day))}
-        hint="大小月与二月自动对齐月末"
-      />
-      <div className="field">
-        <Label>计费方向</Label>
-        <FilterSelect
-          label="选择计费方向"
-          value={billing.accounting_mode}
-          onChange={val => onChange({ ...billing, accounting_mode: val as Billing['accounting_mode'] })}
-          options={[
-            { value: 'both', label: '双向合计（上传+下载）' },
-            { value: 'download_only', label: '仅计下载（节点出站）' },
-            { value: 'upload_only', label: '仅计上传（节点入站）' },
-            { value: 'max_direction', label: '单向取最大值' },
-          ]}
-        />
-      </div>
-      <Field
-        name="billing-warn-percent"
-        label="预警阈值 (%)"
-        type="number"
-        value={warnInput}
-        onChange={val => {
-          setWarnInput(val)
-          const parsed = Math.trunc(Number(val))
-          if (val.trim() !== '' && Number.isFinite(parsed)) {
-            onChange({ ...billing, warn_percent: Math.min(100, Math.max(1, parsed)) })
-          }
-        }}
-        onBlur={() => setWarnInput(String(billing.warn_percent))}
-        hint="达到百分比时触发告警"
-      />
-    </div>
-    <div className="grid gap-4 sm:grid-cols-3 pt-2 border-t">
-      <div className="field">
-        <Label>计费数据源</Label>
-        <FilterSelect
-          label="计费数据源"
-          value={billing.source ?? 'inbounds'}
-          onChange={val => onChange({ ...billing, source: val as Billing['source'] })}
-          options={[
-            { value: 'inbounds', label: '代理入口统计（sing-box）' },
-            { value: 'host_interface', label: '宿主机物理网卡（RX/TX）' },
-          ]}
-        />
-      </div>
-      <div className="field">
-        <Label>结算周期时区</Label>
-        <FilterSelect
-          label="结算周期时区"
-          value={billing.cycle_timezone || 'Asia/Singapore'}
-          onChange={val => onChange({ ...billing, cycle_timezone: val })}
-          options={(() => {
-            const base = [
-              { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8)' },
-              { value: 'UTC', label: 'UTC (标准协调时)' },
-              { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
-              { value: 'America/Los_Angeles', label: 'America/Los_Angeles' },
-              { value: 'Europe/London', label: 'Europe/London' },
-            ]
-            const cur = billing.cycle_timezone || 'Asia/Singapore'
-            return base.some(o => o.value === cur) ? base : [{ value: cur, label: cur }, ...base]
-          })()}
-        />
-      </div>
-      <Field
-        name="billing-auto-drain"
-        label="超额自动熔断阈值 (%)"
-        type="number"
-        value={drainInput}
-        onChange={val => {
-          setDrainInput(val)
-          const n = Math.trunc(Number(val))
-          if (val.trim() !== '' && Number.isFinite(n)) {
-            onChange({ ...billing, auto_drain_percent: n <= 0 ? 0 : Math.min(100, Math.max(50, n)) })
-          }
-        }}
-        onBlur={() => setDrainInput(String(billing.auto_drain_percent ?? 0))}
-        hint="0 关闭；设 50~100 时达标自动排空凭据，新周期自动恢复"
-      />
-    </div>
-    <div className="space-y-3 pt-3 border-t">
-      <div>
-        <h4 className="text-xs font-semibold text-foreground">VPS 费用与续费到期提醒（可选）</h4>
-        <p className="text-xs text-muted-foreground mt-0.5">用于全局总览成本与每 GiB 单价统计，以及到期前自动告警与 Telegram 续费提醒。</p>
-      </div>
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <Field
-          name="billing-monthly-cost"
+  )
+}
+
+const CYCLE_SHORT_LABEL: Record<string, string> = {
+  monthly: '月付',
+  quarterly: '季付',
+  semiannual: '半年付',
+  annual: '年付',
+}
+
+export function BillingEditor({
+  billing,
+  onChange,
+  getPopupContainer = defaultPopupContainer,
+  financeCollapsible = false,
+  defaultFinanceOpen = false,
+  showErrors = true,
+  onErrorsChange,
+}: {
+  billing: Billing
+  onChange: (next: Billing) => void
+  getPopupContainer?: (trigger: HTMLElement) => HTMLElement
+  financeCollapsible?: boolean
+  defaultFinanceOpen?: boolean
+  showErrors?: boolean
+  onErrorsChange?: (errors: Record<string, string>) => void
+}) {
+  const [inputs, setInputs] = useState<BillingFormInputs>(() => billingToFormInputs(billing))
+  const [financeOpen, setFinanceOpen] = useState<boolean>(defaultFinanceOpen)
+  const errors = useMemo(() => validateBillingInputs(inputs), [inputs])
+
+  useEffect(() => {
+    onErrorsChange?.(errors)
+  }, [errors, onErrorsChange])
+
+  const hasFinanceError = Boolean(errors.monthly_cost || errors.renew_at || errors.renew_remind_days)
+  const effectiveFinanceOpen = financeOpen || (showErrors && hasFinanceError)
+
+  const patchInputs = (patch: Partial<BillingFormInputs>) => {
+    setInputs(prev => ({ ...prev, ...patch }))
+  }
+
+  const timezoneOptions = useMemo(() => {
+    const base = [
+      { value: 'Asia/Singapore', label: 'Asia/Singapore (UTC+8)' },
+      { value: 'UTC', label: 'UTC (标准协调时)' },
+      { value: 'Asia/Tokyo', label: 'Asia/Tokyo (UTC+9)' },
+      { value: 'America/Los_Angeles', label: 'America/Los_Angeles' },
+      { value: 'Europe/London', label: 'Europe/London' },
+    ]
+    const cur = billing.cycle_timezone || 'Asia/Singapore'
+    return base.some(o => o.value === cur) ? base : [{ value: cur, label: cur }, ...base]
+  }, [billing.cycle_timezone])
+
+  const hasCostOrRenew = (billing.monthly_cost ?? 0) > 0 || Boolean(billing.renew_at?.trim())
+  const financeSummary = useMemo(() => {
+    const parts: string[] = []
+    if ((billing.monthly_cost ?? 0) > 0) {
+      const cycle = CYCLE_SHORT_LABEL[billing.billing_cycle ?? 'monthly'] ?? '月付'
+      parts.push(`${billing.monthly_cost} ${billing.currency ?? 'USD'} / ${cycle}`)
+    }
+    if (billing.renew_at?.trim()) {
+      parts.push(`续费 ${billing.renew_at.trim()}`)
+    }
+    return parts.join(' · ')
+  }, [billing.monthly_cost, billing.currency, billing.billing_cycle, billing.renew_at])
+
+  const handleQuotaToggle = (enabled: boolean) => {
+    if (!enabled) {
+      patchInputs({ quotaEnabled: false, drainEnabled: false })
+      onChange({ ...billing, quota_bytes: '0', auto_drain_percent: 0 })
+      return
+    }
+    const nextGib = inputs.quotaGib.trim() && Number(inputs.quotaGib) > 0 ? inputs.quotaGib.trim() : '1024'
+    patchInputs({ quotaEnabled: true, quotaGib: nextGib })
+    try {
+      const bytes = gibToQuotaBytes(nextGib)
+      if (BigInt(bytes) > 0n && BigInt(bytes) <= MAX_INT64) {
+        onChange({ ...billing, quota_bytes: bytes })
+      }
+    } catch { /* inline error will show */ }
+  }
+
+  const handleDrainToggle = (enabled: boolean) => {
+    if (!enabled) {
+      patchInputs({ drainEnabled: false })
+      onChange({ ...billing, auto_drain_percent: 0 })
+      return
+    }
+    const parsed = Number(inputs.autoDrainPercent.trim())
+    const nextVal = Number.isInteger(parsed) && parsed >= 50 && parsed <= 100 ? String(parsed) : '95'
+    patchInputs({ drainEnabled: true, autoDrainPercent: nextVal })
+    onChange({ ...billing, auto_drain_percent: Number(nextVal) })
+  }
+
+  const errFor = (key: string) => (showErrors ? errors[key] : undefined)
+
+  const financeBody = (
+    <div className="space-y-3.5">
+      <div className="grid grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 gap-x-4 gap-y-3.5">
+        <ControlField
+          htmlFor="billing-monthly-cost"
           label="周期费用金额"
-          type="number"
-          value={costInput}
-          onChange={val => {
-            setCostInput(val)
-            const n = Number(val)
-            if (val.trim() !== '' && Number.isFinite(n) && n >= 0) {
-              onChange({ ...billing, monthly_cost: Math.min(1000000, Math.round(n * 100) / 100) })
-            }
-          }}
-          onBlur={() => setCostInput(String(billing.monthly_cost ?? 0))}
           hint="填 0 关闭成本统计"
-        />
-        <div className="field">
-          <Label>币种</Label>
-          <FilterSelect
-            label="计费币种"
+          error={errFor('monthly_cost')}
+        >
+          <AntInput
+            id="billing-monthly-cost"
+            type="number"
+            min={0}
+            max={1000000}
+            step="any"
+            status={errFor('monthly_cost') ? 'error' : undefined}
+            value={inputs.monthlyCost}
+            onChange={e => {
+              const val = e.target.value
+              patchInputs({ monthlyCost: val })
+              if (val.trim() === '') {
+                onChange({ ...billing, monthly_cost: 0 })
+                return
+              }
+              const n = Number(val)
+              if (Number.isFinite(n) && n >= 0 && n <= 1000000) {
+                onChange({ ...billing, monthly_cost: Math.round(n * 100) / 100 })
+              }
+            }}
+          />
+        </ControlField>
+        <ControlField htmlFor="billing-currency" label="币种">
+          <Select
+            id="billing-currency"
+            aria-label="计费币种"
+            className="w-full"
             value={billing.currency ?? 'USD'}
+            getPopupContainer={getPopupContainer}
             onChange={val => onChange({ ...billing, currency: val as Billing['currency'] })}
             options={[
               { value: 'USD', label: 'USD ($)' },
@@ -219,12 +263,14 @@ export function BillingEditor({ billing, onChange }: { billing: Billing; onChang
               { value: 'GBP', label: 'GBP (£)' },
             ]}
           />
-        </div>
-        <div className="field">
-          <Label>付费周期</Label>
-          <FilterSelect
-            label="付费周期"
+        </ControlField>
+        <ControlField htmlFor="billing-cycle" label="付费周期" hint="用于折算月均成本与单价">
+          <Select
+            id="billing-cycle"
+            aria-label="付费周期"
+            className="w-full"
             value={billing.billing_cycle ?? 'monthly'}
+            getPopupContainer={getPopupContainer}
             onChange={val => onChange({ ...billing, billing_cycle: val as Billing['billing_cycle'] })}
             options={[
               { value: 'monthly', label: '月付 (÷1)' },
@@ -233,39 +279,315 @@ export function BillingEditor({ billing, onChange }: { billing: Billing; onChang
               { value: 'annual', label: '年付 (÷12)' },
             ]}
           />
-        </div>
-        <Field
-          name="billing-renew-at"
+        </ControlField>
+        <ControlField
+          htmlFor="billing-renew-at"
           label="下次续费日期"
-          type="date"
-          value={billing.renew_at ?? ''}
-          onChange={val => onChange({ ...billing, renew_at: val })}
           hint="留空关闭续费监控"
-        />
-        <Field
-          name="billing-renew-remind"
+          error={errFor('renew_at')}
+        >
+          <DatePicker
+            id="billing-renew-at"
+            aria-label="下次续费日期"
+            className="w-full"
+            allowClear
+            format="YYYY-MM-DD"
+            placeholder="选择续费日期"
+            status={errFor('renew_at') ? 'error' : undefined}
+            value={inputs.renewAt && dayjs(inputs.renewAt, 'YYYY-MM-DD', true).isValid() ? dayjs(inputs.renewAt, 'YYYY-MM-DD') : null}
+            getPopupContainer={getPopupContainer}
+            onChange={d => {
+              const next = d && d.isValid() ? d.format('YYYY-MM-DD') : ''
+              patchInputs({ renewAt: next })
+              onChange({ ...billing, renew_at: next })
+            }}
+          />
+        </ControlField>
+        <ControlField
+          htmlFor="billing-renew-remind"
           label="提前提醒天数"
-          type="number"
-          value={remindInput}
-          onChange={val => {
-            setRemindInput(val)
-            const n = Math.trunc(Number(val))
-            if (val.trim() !== '' && Number.isFinite(n)) {
-              onChange({ ...billing, renew_remind_days: Math.min(60, Math.max(0, n)) })
-            }
-          }}
-          onBlur={() => setRemindInput(String(billing.renew_remind_days ?? 7))}
-          hint="默认提前 7 天，0 关闭"
-        />
+          hint="0–60 天，0 为关闭提醒"
+          error={errFor('renew_remind_days')}
+        >
+          <AntInput
+            id="billing-renew-remind"
+            type="number"
+            min={0}
+            max={60}
+            step={1}
+            status={errFor('renew_remind_days') ? 'error' : undefined}
+            value={inputs.renewRemindDays}
+            onChange={e => {
+              const val = e.target.value
+              patchInputs({ renewRemindDays: val })
+              if (val.trim() === '') {
+                onChange({ ...billing, renew_remind_days: 0 })
+                return
+              }
+              const n = Number(val)
+              if (Number.isInteger(n) && n >= 0 && n <= 60) {
+                onChange({ ...billing, renew_remind_days: n })
+              }
+            }}
+          />
+        </ControlField>
       </div>
       <Checkbox
         checked={billing.auto_renew ?? false}
         onChange={e => onChange({ ...billing, auto_renew: e.target.checked })}
       >
-        <span className="text-xs text-muted-foreground">服务商已开启自动续费（仅展示倒计时，不触发人工到期告警）</span>
+        <span className="text-xs text-muted-foreground">服务商已开启自动续费（仅展示倒计时，不发送人工到期告警）</span>
       </Checkbox>
     </div>
-  </div>
+  )
+
+  return (
+    <div className="@container space-y-4">
+      <div className="rounded-xl border border-[var(--soft-border)] bg-card p-4 space-y-3.5">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-semibold text-foreground">月流量配额与超额熔断</h3>
+            <p className="text-xs text-muted-foreground mt-0.5 leading-5">
+              {inputs.quotaEnabled
+                ? '按节点月账期累计统计流量，达预警阈值触发告警，可选超额自动熔断。'
+                : '当前不限制月流量；开启后可配置月配额上限、重置日、计费口径与超额熔断。'}
+            </p>
+          </div>
+          <Switch
+            aria-label="开启月流量配额"
+            checked={inputs.quotaEnabled}
+            onChange={handleQuotaToggle}
+          />
+        </div>
+
+        {inputs.quotaEnabled && (
+          <div className="space-y-4 pt-3 border-t border-[var(--soft-border)]">
+            <div className="grid grid-cols-1 @lg:grid-cols-2 @4xl:grid-cols-3 gap-x-4 gap-y-3.5">
+              <ControlField
+                htmlFor="billing-quota-gib"
+                label="月流量配额 (GiB)"
+                required
+                hint="1024 GiB = 1 TiB，按整字节向下取整"
+                error={errFor('quota_gib')}
+              >
+                <AntInput
+                  id="billing-quota-gib"
+                  type="number"
+                  min={0}
+                  step="any"
+                  status={errFor('quota_gib') ? 'error' : undefined}
+                  value={inputs.quotaGib}
+                  onChange={e => {
+                    const val = e.target.value
+                    patchInputs({ quotaGib: val })
+                    if (!val.trim()) return
+                    try {
+                      const bytes = gibToQuotaBytes(val)
+                      if (BigInt(bytes) > 0n && BigInt(bytes) <= MAX_INT64) {
+                        onChange({ ...billing, quota_bytes: bytes })
+                      }
+                    } catch { /* validation displays inline error */ }
+                  }}
+                />
+              </ControlField>
+
+              <ControlField
+                htmlFor="billing-reset-day"
+                label="每月重置日 (1-31)"
+                required
+                hint="小月及二月自动对齐月末"
+                error={errFor('reset_day')}
+              >
+                <AntInput
+                  id="billing-reset-day"
+                  type="number"
+                  min={1}
+                  max={31}
+                  step={1}
+                  status={errFor('reset_day') ? 'error' : undefined}
+                  value={inputs.resetDay}
+                  onChange={e => {
+                    const val = e.target.value
+                    patchInputs({ resetDay: val })
+                    const n = Number(val.trim())
+                    if (val.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= 31) {
+                      onChange({ ...billing, reset_day: n })
+                    }
+                  }}
+                />
+              </ControlField>
+
+              <ControlField htmlFor="billing-accounting-mode" label="计费方向" hint="按服务商实际计费口径选择">
+                <Select
+                  id="billing-accounting-mode"
+                  aria-label="选择计费方向"
+                  className="w-full"
+                  value={billing.accounting_mode}
+                  getPopupContainer={getPopupContainer}
+                  onChange={val => onChange({ ...billing, accounting_mode: val as Billing['accounting_mode'] })}
+                  options={[
+                    { value: 'both', label: '双向合计（上传+下载）' },
+                    { value: 'download_only', label: '仅计下载（节点出站）' },
+                    { value: 'upload_only', label: '仅计上传（节点入站）' },
+                    { value: 'max_direction', label: '单向取最大值' },
+                  ]}
+                />
+              </ControlField>
+
+              <ControlField
+                htmlFor="billing-warn-percent"
+                label="预警阈值 (%)"
+                required
+                hint="达到该比例时触发告警（1–100）"
+                error={errFor('warn_percent')}
+              >
+                <AntInput
+                  id="billing-warn-percent"
+                  type="number"
+                  min={1}
+                  max={100}
+                  step={1}
+                  status={errFor('warn_percent') ? 'error' : undefined}
+                  value={inputs.warnPercent}
+                  onChange={e => {
+                    const val = e.target.value
+                    patchInputs({ warnPercent: val })
+                    const n = Number(val.trim())
+                    if (val.trim() !== '' && Number.isInteger(n) && n >= 1 && n <= 100) {
+                      onChange({ ...billing, warn_percent: n })
+                    }
+                  }}
+                />
+              </ControlField>
+
+              <ControlField
+                htmlFor="billing-source"
+                label="计费数据源"
+                hint="代理入口仅计 sing-box；物理网卡含系统非代理流量"
+              >
+                <Select
+                  id="billing-source"
+                  aria-label="计费数据源"
+                  className="w-full"
+                  value={billing.source ?? 'inbounds'}
+                  getPopupContainer={getPopupContainer}
+                  onChange={val => onChange({ ...billing, source: val as Billing['source'] })}
+                  options={[
+                    { value: 'inbounds', label: '代理入口统计（sing-box）' },
+                    { value: 'host_interface', label: '宿主机物理网卡（RX/TX）' },
+                  ]}
+                />
+              </ControlField>
+
+              <ControlField
+                htmlFor="billing-timezone"
+                label="结算周期时区"
+                hint="决定每月重置日的零点切分时刻"
+              >
+                <Select
+                  id="billing-timezone"
+                  aria-label="结算周期时区"
+                  className="w-full"
+                  value={billing.cycle_timezone || 'Asia/Singapore'}
+                  getPopupContainer={getPopupContainer}
+                  onChange={val => onChange({ ...billing, cycle_timezone: val })}
+                  options={timezoneOptions}
+                />
+              </ControlField>
+            </div>
+
+            <div className="rounded-lg bg-[var(--surface-well)] p-3.5 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-xs font-medium text-foreground">超额自动熔断（达标自动停用节点用户凭据）</div>
+                  <p className="text-xs text-muted-foreground mt-0.5 leading-5">
+                    触发后会下线该节点全部用户凭据并中断当前代理连接，新账期重置后自动恢复。
+                  </p>
+                </div>
+                <Switch
+                  aria-label="开启超额自动熔断"
+                  size="small"
+                  checked={inputs.drainEnabled}
+                  onChange={handleDrainToggle}
+                />
+              </div>
+              {inputs.drainEnabled && (
+                <div className="max-w-xs">
+                  <ControlField
+                    htmlFor="billing-auto-drain"
+                    label="熔断触发比例 (%)"
+                    required
+                    hint="仅允许填写 50 到 100 之间的整数"
+                    error={errFor('auto_drain_percent')}
+                  >
+                    <AntInput
+                      id="billing-auto-drain"
+                      type="number"
+                      min={50}
+                      max={100}
+                      step={1}
+                      status={errFor('auto_drain_percent') ? 'error' : undefined}
+                      value={inputs.autoDrainPercent}
+                      onChange={e => {
+                        const val = e.target.value
+                        patchInputs({ autoDrainPercent: val })
+                        const n = Number(val.trim())
+                        if (val.trim() !== '' && Number.isInteger(n) && n >= 50 && n <= 100) {
+                          onChange({ ...billing, auto_drain_percent: n })
+                        }
+                      }}
+                    />
+                  </ControlField>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {financeCollapsible ? (
+        <Collapse
+          size="small"
+          activeKey={effectiveFinanceOpen ? ['finance'] : []}
+          onChange={keys => setFinanceOpen(Array.isArray(keys) ? keys.includes('finance') : keys === 'finance')}
+          items={[{
+            key: 'finance',
+            label: (
+              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 w-full pr-1 min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-foreground min-w-0">
+                  <Wallet size={14} className="shrink-0" />
+                  <span>VPS 费用与续费到期提醒（可选）</span>
+                </span>
+                {hasCostOrRenew ? (
+                  <Tag color="blue" className="m-0 max-w-full truncate">{financeSummary}</Tag>
+                ) : (
+                  <span className="text-xs text-muted-foreground">未配置</span>
+                )}
+              </div>
+            ),
+            children: (
+              <div className="space-y-3">
+                <p className="text-xs text-muted-foreground leading-5">
+                  用于全局总览月度成本与每 GiB 单价统计，以及到期前自动告警与 Telegram 续费提醒。
+                </p>
+                {financeBody}
+              </div>
+            ),
+          }]}
+        />
+      ) : (
+        <div className="rounded-xl border border-[var(--soft-border)] bg-card p-4 space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">VPS 费用与续费到期提醒（可选）</h3>
+            <p className="text-xs text-muted-foreground mt-0.5 leading-5">
+              用于全局总览月度成本与每 GiB 单价统计，以及到期前自动告警与 Telegram 续费提醒。
+            </p>
+          </div>
+          {financeBody}
+        </div>
+      )}
+    </div>
+  )
 }
 
 export function JobState({ job, error, retry }: { job?: Job; error?: Error | null; retry?: () => void }) {

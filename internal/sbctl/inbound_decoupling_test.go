@@ -136,3 +136,64 @@ func TestOnDemandVerifyInboundsUpdatesProbeState(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyInboundsAndConfigEditsSurviveMetadataAndHashDrift(t *testing.T) {
+	t.Parallel()
+	c, w, b, _ := syncFixture(t)
+	staleDraft := draftFor(c)
+	staleDraft.ConfigDir = "/etc/sing-box"
+	staleDraft.Connection.Version = "1.14.4-sbctl.old"
+
+	// 1. Editing node public_host mutates controller endpoints_json & increments version,
+	// while the node's local endpoints still hold the old host.
+	updated := draftFor(c)
+	updated.PublicHost = "new-domain.example.test"
+	cfgBefore := c.NodeConfig(updated.ID)
+	c.UpdateNodeLabels("admin", "meta-edit-before-verify01", updated.ID, integer(cfgBefore["version"]), updated)
+
+	// 2. Running verify_inbounds with the stale draft & mismatched controller endpoints_json
+	// must succeed cleanly without STALE_REVISION.
+	b.e.binding["config_hash"] = hash(read(filepath.Join(b.a.Settings.ConfigDir, "config.json")))
+	verifyJob := c.SubmitNodeJob("admin", "verify-after-meta-edit01", NodeJobInput{Kind: "verify_inbounds", Draft: staleDraft})
+	w.NodeStep()
+	if status := c.NodeJob(str(verifyJob["job_id"])); status["state"] != "completed" {
+		t.Fatalf("verify_inbounds failed after metadata/endpoints drift: %+v", status)
+	}
+
+	// 3. Submitting protocol_change with stale base_hash, stale version, and stale connection
+	// must auto-rebase against the live node under nodeLock and succeed in one shot.
+	editChange := &ProtocolChange{
+		Action:   "edit",
+		BaseHash: strings.Repeat("0", 64),
+		Tag:      "anytls-in",
+		Listen:   "::",
+		Port:     9443,
+	}
+	editJob := c.SubmitNodeJob("admin", "proto-edit-auto-rebase01", NodeJobInput{
+		Kind:            "protocol_change",
+		Draft:           staleDraft,
+		ExpectedVersion: 0,
+		Change:          editChange,
+	})
+	w.NodeStep()
+	if status := c.NodeJob(str(editJob["job_id"])); status["state"] != "completed" {
+		t.Fatalf("protocol_change failed to auto-rebase stale base_hash: %+v", status)
+	}
+
+	// 4. Submitting config_change with stale base_hash must also auto-rebase and succeed.
+	cfgChange := &ConfigChange{
+		BaseHash: strings.Repeat("f", 64),
+		Section:  "log",
+		Content:  M{"level": "info"},
+	}
+	cfgJob := c.SubmitNodeJob("admin", "cfg-edit-auto-rebase-001", NodeJobInput{
+		Kind:            "config_change",
+		Draft:           staleDraft,
+		ExpectedVersion: 0,
+		ConfigChange:    cfgChange,
+	})
+	w.NodeStep()
+	if status := c.NodeJob(str(cfgJob["job_id"])); status["state"] != "completed" {
+		t.Fatalf("config_change failed to auto-rebase stale base_hash: %+v", status)
+	}
+}

@@ -84,18 +84,26 @@ func (p protocolDiscovery) commit(d *DB, catalog *ProtocolCatalog) {
 	}
 	id := catalog.NodeID
 	row := d.One(`SELECT n.public_host,n.public_ipv4,n.public_ipv6,n.template_hash,n.endpoints_json,s.semantic_hash FROM nodes n JOIN node_config_snapshots s ON s.node_id=n.id WHERE n.id=? AND s.state='synced'`, id)
-	if row == nil || row["semantic_hash"] != p.semantic || row["template_hash"] != p.template || protocolHost(row) != p.host {
-		fail("CONFIG_CHANGED", "节点配置已变化，等待重新同步入口", 409)
+	if row == nil || protocolHost(row) != p.host {
+		return
 	}
 	eps := decodeEndpoints(row["endpoints_json"])
+	existingTags := map[string]bool{}
+	existingIDs := map[string]bool{}
+	for _, existing := range eps {
+		existingTags[existing.Tag] = true
+		existingIDs[existing.InboundID] = true
+	}
 	before := len(eps)
 	for _, item := range catalog.Items {
 		ep, ok := p.candidates[item.Tag]
-		if !ok || !item.Managed || !item.Enabled || item.InboundID == "" || item.Protocol != ep.Protocol || item.Port != ep.Port {
+		if !ok || !item.Managed || !item.Enabled || item.InboundID == "" || item.Protocol != ep.Protocol || item.Port != ep.Port || existingTags[item.Tag] || existingIDs[item.InboundID] {
 			continue
 		}
 		ep.InboundID = item.InboundID
 		eps = append(eps, ep)
+		existingTags[item.Tag] = true
+		existingIDs[item.InboundID] = true
 		preserveGrantScope(d, id, item.InboundID)
 	}
 	if len(eps) == before {

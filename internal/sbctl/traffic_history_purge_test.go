@@ -68,7 +68,7 @@ func TestTrafficHistorySummaryAndPurge(t *testing.T) {
 			{ID: "c_old", StartedAt: oldT.Format(time.RFC3339Nano), Domain: "old.example", Destination: "1.1.1.1:443", Inbound: "ss-in", InboundType: "shadowsocks", Outbound: "direct", OutboundType: "direct", Network: "tcp", Upload: "100", Download: "200"},
 			{ID: "c_new", StartedAt: recentT.Format(time.RFC3339Nano), Domain: "new.example", Destination: "1.1.1.1:443", Inbound: "ss-in", InboundType: "shadowsocks", Outbound: "direct", OutboundType: "direct", Network: "tcp", Upload: "300", Download: "400"},
 		})
-		d.Exec("INSERT INTO connection_cursors VALUES ('node_a','ledger_1',99,0)")
+		d.Exec("INSERT INTO connection_cursors(node_id,ledger_id,seq,history_gap) VALUES ('node_a','ledger_1',99,0)")
 		d.Exec("INSERT INTO history_nodes VALUES ('node_a',?)", oldT.Format(time.RFC3339))
 		d.Exec("INSERT INTO history_days VALUES ('node_a',?,'{}',0)", oldDay)
 		d.Exec("INSERT INTO history_days VALUES ('node_a',?,'{}',0)", recentDay)

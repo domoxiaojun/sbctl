@@ -214,7 +214,8 @@ func TestProdReadyDeleteNodeCleansAlertsMetaAndTrafficRuntime(t *testing.T) {
 		d.Exec("INSERT OR REPLACE INTO observations VALUES ('node_hk','',?)", ts)
 		d.Exec("INSERT OR REPLACE INTO live_minutes VALUES ('node_hk',1000,1000,1,1,10,20,1,10,20)")
 		d.Exec("INSERT INTO connections(node_id,connection_id,started_at,observed_at) VALUES ('node_hk','conn_rt_1',?,?)", ts, ts)
-		d.Exec("INSERT OR REPLACE INTO connection_cursors VALUES ('node_hk','ledger_del_runtime',1,0)")
+		d.Exec("INSERT OR REPLACE INTO connection_cursors(node_id,ledger_id,seq,history_gap) VALUES ('node_hk','ledger_del_runtime',1,0)")
+		d.Exec("INSERT INTO connection_gap_events(node_id,ledger_id,occurred_at,reason,missing_estimate,acknowledged) VALUES ('node_hk','ledger_del_runtime',?,'agent_reported',0,0)", ts)
 		d.Exec("INSERT OR REPLACE INTO host_interfaces VALUES ('node_hk','eth0','boot1',1,1,2,3,'10','20','10','20',1,1,0,0,'',1.0,2.0)")
 		d.Exec("INSERT OR REPLACE INTO history_hours VALUES ('node_hk','2026-12-01T00','{}',0)")
 		putMeta(d, "pending-ledger:node_hk", `{"pending":true}`)
@@ -240,7 +241,7 @@ func TestProdReadyDeleteNodeCleansAlertsMetaAndTrafficRuntime(t *testing.T) {
 		}
 	})
 	transaction(c.Settings.TrafficDB, false, func(d *DB) {
-		for _, table := range []string{"observations", "live_minutes", "connections", "connection_cursors", "host_interfaces", "history_hours"} {
+		for _, table := range []string{"observations", "live_minutes", "connections", "connection_cursors", "connection_gap_events", "host_interfaces", "history_hours"} {
 			if integer(d.Value("SELECT count(*) FROM "+table+" WHERE node_id='node_hk'")) != 0 {
 				t.Fatalf("expected runtime traffic table %s purged for deleted node", table)
 			}

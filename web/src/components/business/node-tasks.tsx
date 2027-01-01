@@ -17,11 +17,10 @@ import { formatTime, generateIdempotencyKey } from '@/lib/format'
 export function RestartNodeButton({ config }: { config: Schema['NodeConfiguration'] }) {
   const [intent, setIntent] = useState<{ config: Schema['NodeConfiguration']; key: string } | null>(null)
   const { submit, job, busy, unreadId, stopTracking } = useNodeCommand(config.draft.id)
-  const stale = !!intent && (intent.config.version !== config.version || intent.config.draft.id !== config.draft.id)
+  const stale = !!intent && intent.config.draft.id !== config.draft.id
   const confirm = () => {
     if (!intent || stale || busy) return
-    const { draft, version } = intent.config
-    submit.mutate({ key: intent.key, input: { kind: 'restart', draft, expected_version: version, inspection_id: '' } }, { onSuccess: () => setIntent(null) })
+    submit.mutate({ key: intent.key, input: { kind: 'restart', draft: config.draft, expected_version: config.version, inspection_id: '' } }, { onSuccess: () => setIntent(null) })
   }
   return <>
     <Button variant="outline" disabled={busy} onClick={() => { submit.reset(); setIntent({ config, key: generateIdempotencyKey() }) }}><RefreshCw size={14} />重启 sing-box</Button>

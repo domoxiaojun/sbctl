@@ -135,7 +135,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
   const [section, setSection] = useState<Section>('route'), [drafts, setDrafts] = useState<Partial<Record<Section, string>>>({})
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [saved, setSaved] = useState('')
   const view = snapshot?.view
-  const stale = !!snapshot && (snapshot.version !== config.data?.version || !!config.error)
+  const stale = !!snapshot && !!config.error
   const refresh = () => { for (const query of [['node-jobs', nodeId], ['node-config', nodeId], ['node-config-history', nodeId], ['node', nodeId]]) void client.invalidateQueries({ queryKey: query }) }
   const read = useMutation({
     gcTime: 0,
@@ -157,8 +157,8 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
   const save = useMutation({
     gcTime: 0,
     mutationFn: (change: Schema['ConfigChange']) => {
-      if (!snapshot || !config.data || stale) throw new Error('节点配置已变化，请重新读取。')
-      return runNodeJob({ kind: 'config_change', config_change: change, draft: config.data.draft, expected_version: snapshot.version, inspection_id: '' }, key, abortRef.current?.signal)
+      if (!snapshot || !config.data || stale) throw new Error('节点配置读取失败，请稍后重试。')
+      return runNodeJob({ kind: 'config_change', config_change: change, draft: config.data.draft, expected_version: config.data.version, inspection_id: '' }, key, abortRef.current?.signal)
     },
     onSuccess: () => {
       // A completed write remains successful even if the independent read fails.
@@ -174,8 +174,8 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
   const outboundMutation = useMutation({
     gcTime: 0,
     mutationFn: (change: Schema['OutboundChange']) => {
-      if (!snapshot || !config.data || stale) throw new Error('节点配置已变化，请重新读取。')
-      return runNodeJob({ kind: 'outbound_change', outbound_change: change, draft: config.data.draft, expected_version: snapshot.version, inspection_id: '' }, generateIdempotencyKey(), abortRef.current?.signal)
+      if (!snapshot || !config.data || stale) throw new Error('节点配置读取失败，请稍后重试。')
+      return runNodeJob({ kind: 'outbound_change', outbound_change: change, draft: config.data.draft, expected_version: config.data.version, inspection_id: '' }, generateIdempotencyKey(), abortRef.current?.signal)
     },
     onSuccess: (_job, change) => {
       setSnapshot(null)
@@ -219,7 +219,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     ) : panelTab === 'visual' ? (
       <>
         {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}
-        {stale && !open && !error && <p role="alert" className="field-error">节点配置已变化，请重新读取。</p>}
+        {stale && !open && !error && <p role="alert" className="field-error">节点配置读取失败，请重新读取。</p>}
         {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
         {!view ? (
           <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前出站与分流规则（只读操作，不会重启节点），即可可视化编排出站绑定与分流优先级。</p>
@@ -258,7 +258,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     ) : (
       <>
         {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}
-        {stale && !open && !error && <p role="alert" className="field-error">节点配置已变化，请重新读取。</p>}
+        {stale && !open && !error && <p role="alert" className="field-error">节点配置读取失败，请重新读取。</p>}
         {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
         {!view ? <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前 JSON（只读操作，不会重启节点）。</p> : <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -286,6 +286,6 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
         </>}
       </>
     )}
-    <Dialog open={open} onOpenChange={next => { if (!save.isPending) setOpen(next) }}><DialogContent><DialogHeader><DialogTitle>保存{label}配置并重启 sing-box？</DialogTitle><DialogDescription>将更新「{config.data?.draft.name}」的{label}配置并重启 sing-box，现有连接短暂中断；验证失败会自动回滚，用户和流量统计不受影响。</DialogDescription></DialogHeader>{stale ? <p role="alert" className="field-error">节点配置已变化或读取失败，请取消后重新读取。</p> : save.error && <p role="alert" className="field-error">{save.error.message}</p>}<DialogFooter><Button variant="outline" disabled={save.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={stale || save.isPending || !view || !parsed.value} onClick={() => save.mutate({ base_hash: view!.hash, section, content: parsed.value! })}>{save.isPending ? '正在保存并验证…' : '确认保存并重启'}</Button></DialogFooter></DialogContent></Dialog>
+    <Dialog open={open} onOpenChange={next => { if (!save.isPending) setOpen(next) }}><DialogContent><DialogHeader><DialogTitle>保存{label}配置并重启 sing-box？</DialogTitle><DialogDescription>将更新「{config.data?.draft.name}」的{label}配置并重启 sing-box，现有连接短暂中断；验证失败会自动回滚，用户和流量统计不受影响。</DialogDescription></DialogHeader>{stale ? <p role="alert" className="field-error">节点配置读取失败，请取消后重新读取。</p> : save.error && <p role="alert" className="field-error">{save.error.message}</p>}<DialogFooter><Button variant="outline" disabled={save.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={stale || save.isPending || !view || !parsed.value} onClick={() => save.mutate({ base_hash: view!.hash, section, content: parsed.value! })}>{save.isPending ? '正在保存并验证…' : '确认保存并重启'}</Button></DialogFooter></DialogContent></Dialog>
   </section>
 }

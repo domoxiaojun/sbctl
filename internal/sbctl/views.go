@@ -18,6 +18,7 @@ import (
 type Filters struct {
 	Q, Status, Region, Sort, Archived     string
 	GroupID, SubscriptionState, Attention string
+	View                                  string
 	Page, PageSize                        int
 }
 
@@ -479,20 +480,43 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 	endpointProbes := map[string]M{}
 	isolatedNodes := map[string]storedFailoverIsolation{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		rows = d.Rows("SELECT n.*,(SELECT count(DISTINCT user_id) FROM credentials WHERE node_id=n.id AND revoked=0) AS users_count,COALESCE(cs.event_seq,0) AS config_event_seq,COALESCE(cs.semantic_hash,'') AS config_semantic_hash,COALESCE(cs.state,'unknown') AS config_sync_state,cs.updated_at AS config_sync_at,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,COALESCE(a.version,'') AS agent_version,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE (?='' OR n.id=?) ORDER BY n.id LIMIT 1001", filterID, filterID)
+		nodeBaseSelect := "SELECT n.*,(SELECT count(DISTINCT user_id) FROM credentials WHERE node_id=n.id AND revoked=0) AS users_count,COALESCE(cs.event_seq,0) AS config_event_seq,COALESCE(cs.semantic_hash,'') AS config_semantic_hash,COALESCE(cs.state,'unknown') AS config_sync_state,cs.updated_at AS config_sync_at,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,COALESCE(a.version,'') AS agent_version,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id"
+		if filterID != "" {
+			rows = d.Rows(nodeBaseSelect+" WHERE n.id=? LIMIT 1", filterID)
+		} else {
+			rows = d.Rows(nodeBaseSelect + " ORDER BY n.id LIMIT 1001")
+		}
 		billingMap = loadNodeBillingMap(d)
 		if loadFailoverPolicyTx(d).Enabled {
 			isolatedNodes = loadIsolatedNodesTx(d)
 		}
-		for _, rr := range d.Rows("SELECT j.node_id,r.inbound_id FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.state<>'completed' AND (?='' OR j.node_id=?)", filterID, filterID) {
+		var retireRows []M
+		if filterID != "" {
+			retireRows = d.Rows("SELECT j.node_id,r.inbound_id FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.state<>'completed' AND j.node_id=?", filterID)
+		} else {
+			retireRows = d.Rows("SELECT j.node_id,r.inbound_id FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.state<>'completed'")
+		}
+		for _, rr := range retireRows {
 			retiringMap[str(rr["node_id"])+"\x00"+str(rr["inbound_id"])] = true
 		}
-		for _, cr := range d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 AND (?='' OR node_id=?) GROUP BY node_id,inbound_id", filterID, filterID) {
+		var credRows []M
+		if filterID != "" {
+			credRows = d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 AND node_id=? GROUP BY node_id,inbound_id", filterID)
+		} else {
+			credRows = d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 GROUP BY node_id,inbound_id")
+		}
+		for _, cr := range credRows {
 			inboundUserCounts[str(cr["node_id"])+"\x00"+str(cr["inbound_id"])] = int(integer(cr["total"]))
 		}
-		for _, pr := range d.Rows("SELECT key,value FROM meta WHERE key >= 'endpoint-probe:' AND key < 'endpoint-probe;'") {
-			nid := strings.TrimPrefix(str(pr["key"]), "endpoint-probe:")
-			if filterID == "" || nid == filterID {
+		if filterID != "" {
+			if rawProbe := str(d.Value("SELECT value FROM meta WHERE key=?", "endpoint-probe:"+filterID)); rawProbe != "" {
+				_ = Attempt(func() {
+					endpointProbes[filterID] = objectTrusted([]byte(rawProbe))
+				})
+			}
+		} else {
+			for _, pr := range d.Rows("SELECT key,value FROM meta WHERE key >= 'endpoint-probe:' AND key < 'endpoint-probe;'") {
+				nid := strings.TrimPrefix(str(pr["key"]), "endpoint-probe:")
 				_ = Attempt(func() {
 					endpointProbes[nid] = objectTrusted([]byte(str(pr["value"])))
 				})
@@ -664,35 +688,167 @@ func (v Views) nodesWhere(t M, filterID string) []M {
 	return result
 }
 
-func (v Views) Users() []M {
-	return v.usersWhere("")
+// NodesSummary returns schema-compatible lightweight Node rows purely from control.db
+// (plus in-memory live rates), skipping telemetry snapshots, billing history JSON files,
+// traffic.db host interface queries, and GeoIP lookups. Ideal for grant pickers and selectors.
+func (v Views) NodesSummary() []M {
+	var rows []M
+	retiringMap := map[string]bool{}
+	inboundUserCounts := map[string]int{}
+	isolatedNodes := map[string]storedFailoverIsolation{}
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		rows = d.Rows("SELECT n.*,(SELECT count(DISTINCT user_id) FROM credentials WHERE node_id=n.id AND revoked=0) AS users_count,COALESCE(cs.event_seq,0) AS config_event_seq,COALESCE(cs.semantic_hash,'') AS config_semantic_hash,COALESCE(cs.state,'unknown') AS config_sync_state,cs.updated_at AS config_sync_at,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,COALESCE(a.version,'') AS agent_version,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id ORDER BY n.id LIMIT 1001")
+		if loadFailoverPolicyTx(d).Enabled {
+			isolatedNodes = loadIsolatedNodesTx(d)
+		}
+		for _, rr := range d.Rows("SELECT j.node_id,r.inbound_id FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.state<>'completed'") {
+			retiringMap[str(rr["node_id"])+"\x00"+str(rr["inbound_id"])] = true
+		}
+		for _, cr := range d.Rows("SELECT node_id,inbound_id,count(DISTINCT user_id) AS total FROM credentials WHERE revoked=0 GROUP BY node_id,inbound_id") {
+			inboundUserCounts[str(cr["node_id"])+"\x00"+str(cr["inbound_id"])] = int(integer(cr["total"]))
+		}
+	})
+	nowTime := time.Now()
+	heartbeatCutoff := nowTime.Add(-agentHeartbeatTimeoutSecs * time.Second)
+	hub := hubFor(v.Settings.ControlDB)
+	liveByNode := map[string]M{}
+	if hub != nil {
+		liveByNode = hub.nodeRates(rows, nowTime.UTC())
+	}
+	today := nowTime.In(trafficZone).Format(time.DateOnly)
+	fallbackNow := now()
+	result := make([]M, 0, len(rows))
+	for _, r := range rows {
+		id := str(r["id"])
+		agentState := "unregistered"
+		if str(r["agent_raw_state"]) != "" {
+			agentState = "offline"
+			if str(r["agent_raw_state"]) == "online" {
+				_ = Attempt(func() {
+					if stamp(str(r["agent_last_seen"])).After(heartbeatCutoff) {
+						agentState = "online"
+					}
+				})
+			}
+		}
+		status := "offline"
+		if agentState == "online" {
+			status = "online"
+			configState := str(r["config_sync_state"])
+			if integer(r["revision"]) != integer(r["applied_revision"]) || str(r["config_sync_error"]) != "" || !contains([]string{"", "synced", "unknown"}, configState) {
+				status = "degraded"
+			}
+		}
+		protocols := []string{}
+		managedEndpoints := []M{}
+		for _, e := range decodeEndpoints(r["endpoints_json"]) {
+			protocols = append(protocols, protocolDisplayName(e.Protocol))
+			managedEndpoints = append(managedEndpoints, M{
+				"inbound_id":  e.InboundID,
+				"tag":         e.Tag,
+				"protocol":    e.Protocol,
+				"port":        e.Port,
+				"server":      e.Server,
+				"sni":         e.SNI,
+				"retiring":    retiringMap[id+"\x00"+e.InboundID],
+				"users_count": inboundUserCounts[id+"\x00"+e.InboundID],
+			})
+		}
+		row := pick(r, "id", "name", "region", "location", "management_address", "public_host", "public_ipv4", "public_ipv6", "revision", "users_count", "config_event_seq", "config_semantic_hash", "config_sync_state", "config_sync_at", "config_sync_error")
+		row["managed_endpoints"] = managedEndpoints
+		row["endpoint_probe"] = nil
+		subMode := str(r["subscription_address_mode"])
+		if subMode == "" || subMode == "auto" {
+			subMode = "dual_stack"
+		}
+		row["subscription_address_mode"] = subMode
+		row["enabled"] = integer(r["enabled"]) != 0
+		if iso, ok := isolatedNodes[id]; ok {
+			row["failover_isolated"] = true
+			row["failover_reason"] = iso.Reason
+			row["failover_since"] = iso.IsolatedAt
+		} else {
+			row["failover_isolated"] = false
+			row["failover_reason"] = nil
+			row["failover_since"] = nil
+		}
+		row["config_external_drift"] = str(r["config_sync_state"]) != "unknown" && str(r["config_sync_state"]) != "synced"
+		row["agent_state"] = agentState
+		row["agent_version"] = str(r["agent_version"])
+		row["agent_last_seen"] = r["agent_last_seen"]
+		ver := str(r["agent_version"])
+		if ver == "" || ver == "unknown" {
+			ver = str(objectTrusted([]byte(str(r["connection_json"])))["version"])
+		}
+		startedAt := str(r["created_at"])
+		if startedAt == "" {
+			startedAt = fallbackNow
+		}
+		live := liveByNode[id]
+		merge(row, M{
+			"protocols":               protocols,
+			"status":                  status,
+			"version":                 ver,
+			"quality":                 M{"freshness": "unknown", "integrity_state": "ok", "has_historical_gap": false, "gap_count": int64(0), "started_at": startedAt, "sampled_at": nil, "synced_at": nil},
+			"inbounds":                []M{},
+			"outbounds":               []M{},
+			"local_users":             []M{},
+			"total_inbounds":          int64(len(managedEndpoints)),
+			"inbound_upload_bytes":    "0",
+			"inbound_download_bytes":  "0",
+			"outbound_upload_bytes":   "0",
+			"outbound_download_bytes": "0",
+			"upload_bps":              integer(live["upload_bps"]),
+			"download_bps":            integer(live["download_bps"]),
+			"active_connections":      integer(live["active_connections"]),
+			"live_fresh":              boolean(live["fresh"]),
+			"live_rate_valid":         boolean(live["rate_valid"]),
+			"live_sampled_at":         live["sampled_at"],
+			"live_received_at":        live["received_at"],
+			"billing": M{
+				"quota_bytes":          "0",
+				"used_bytes":           "0",
+				"upload_bytes":         "0",
+				"download_bytes":       "0",
+				"interface_used_bytes": "0",
+				"used_percent":         0.0,
+				"reset_day":            1,
+				"accounting_mode":      "both",
+				"warn_percent":         80,
+				"source":               "inbounds",
+				"cycle_timezone":       "Asia/Singapore",
+				"auto_drain_percent":   0,
+				"auto_drained":         false,
+				"cycle_from":           today,
+				"cycle_to":             today,
+				"state":                "unconfigured",
+				"completeness":         "unavailable",
+			},
+		})
+		result = append(result, row)
+	}
+	return result
 }
 
-func (v Views) User(id string) M {
-	return one(v.usersWhere(id), id)
-}
-
-func (v Views) usersWhere(filterID string) []M {
-	t := v.Telemetry()
-	rawTotals, totalsErr := loadManagedUserTotals(v.Settings.TrafficDB)
+// UsersSummary returns schema-compatible lightweight User rows purely from control.db,
+// skipping traffic.json telemetry, traffic.db quota aggregation, and active online IP scans.
+func (v Views) UsersSummary() []M {
 	var users []M
-	var baselines map[string]userQuotaBaseline
 	grants, nodes, regions := map[string][]string{}, map[string][]string{}, map[string][]string{}
 	directGrants := map[string][]EndpointGrant{}
 	activeEndpoints := map[string][]M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.max_online_ips,0) AS max_online_ips,COALESCE(NULLIF(m.ip_limit_action,''),'alert') AS ip_limit_action FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id WHERE (?='' OR u.id=?) ORDER BY u.created_at DESC LIMIT 10001", filterID, filterID)
-		baselines = loadUserQuotaBaselines(d, filterID)
-		for _, r := range d.Rows("SELECT * FROM grants WHERE (?='' OR user_id=?)", filterID, filterID) {
+		users = d.Rows("SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.max_online_ips,0) AS max_online_ips,COALESCE(NULLIF(m.ip_limit_action,''),'alert') AS ip_limit_action FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id ORDER BY u.created_at DESC LIMIT 10001")
+		for _, r := range d.Rows("SELECT user_id,group_id FROM grants") {
 			id := str(r["user_id"])
 			grants[id] = append(grants[id], str(r["group_id"]))
 		}
-		for _, r := range d.Rows("SELECT user_id,node_id,inbound_id FROM user_inbound_grants WHERE (?='' OR user_id=?) ORDER BY node_id,inbound_id", filterID, filterID) {
+		for _, r := range d.Rows("SELECT user_id,node_id,inbound_id FROM user_inbound_grants ORDER BY node_id,inbound_id") {
 			id := str(r["user_id"])
 			directGrants[id] = append(directGrants[id], EndpointGrant{NodeID: str(r["node_id"]), InboundID: str(r["inbound_id"])})
 		}
 		nodeEndpointMap := map[string]map[string]Endpoint{}
-		for _, r := range d.Rows("SELECT c.user_id,c.node_id,c.inbound_id,c.protocol,c.verified_revision,n.name AS node_name,n.region,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 AND (?='' OR c.user_id=?) ORDER BY c.node_id,c.inbound_id", filterID, filterID) {
+		for _, r := range d.Rows("SELECT c.user_id,c.node_id,c.inbound_id,c.protocol,c.verified_revision,n.name AS node_name,n.region,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 ORDER BY c.node_id,c.inbound_id") {
 			id := str(r["user_id"])
 			nid := str(r["node_id"])
 			iid := str(r["inbound_id"])
@@ -724,7 +880,130 @@ func (v Views) usersWhere(filterID string) []M {
 			})
 		}
 	})
-	onlineIPsByUser := ActiveUserOnlineIPs(v.Settings)
+	fallbackNow := now()
+	for _, u := range users {
+		id := str(u["id"])
+		u["archived"] = u["archived_at"] != nil
+		ns := unique(nodes[id])
+		dg := directGrants[id]
+		if dg == nil {
+			dg = []EndpointGrant{}
+		}
+		ae := activeEndpoints[id]
+		if ae == nil {
+			ae = []M{}
+		}
+		qState := "unconfigured"
+		if ql := strings.TrimSpace(str(u["quota_limit_bytes"])); ql != "" && ql != "0" {
+			qState = "unknown"
+		}
+		startedAt := str(u["created_at"])
+		if startedAt == "" {
+			startedAt = fallbackNow
+		}
+		merge(u, M{
+			"group_ids":            unique(grants[id]),
+			"direct_grants":        dg,
+			"active_endpoints":     ae,
+			"node_count":           len(ns),
+			"quality":              M{"freshness": "unknown", "integrity_state": "ok", "has_historical_gap": false, "gap_count": int64(0), "started_at": startedAt, "sampled_at": nil, "synced_at": nil},
+			"_regions":             unique(regions[id]),
+			"quota_upload_bytes":   "0",
+			"quota_download_bytes": "0",
+			"quota_used_bytes":     "0",
+			"quota_used_percent":   0.0,
+			"quota_state":          qState,
+			"online_ip_count":      0,
+			"online_ips":           []string{},
+		})
+	}
+	return users
+}
+
+func (v Views) Users() []M {
+	return v.usersWhere("")
+}
+
+func (v Views) User(id string) M {
+	return one(v.usersWhere(id), id)
+}
+
+func (v Views) usersWhere(filterID string) []M {
+	t := v.Telemetry()
+	rawTotals, totalsErr := loadManagedUserTotals(v.Settings.TrafficDB)
+	var users []M
+	var baselines map[string]userQuotaBaseline
+	grants, nodes, regions := map[string][]string{}, map[string][]string{}, map[string][]string{}
+	directGrants := map[string][]EndpointGrant{}
+	activeEndpoints := map[string][]M{}
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		userBaseSelect := "SELECT u.*,s.state AS subscription_state,s.generation AS subscription_generation,COALESCE(m.version,0) AS metadata_version,m.archived_at,m.expires_at,COALESCE(m.quota_limit_bytes,'0') AS quota_limit_bytes,COALESCE(m.quota_reset_day,0) AS quota_reset_day,COALESCE(m.max_online_ips,0) AS max_online_ips,COALESCE(NULLIF(m.ip_limit_action,''),'alert') AS ip_limit_action FROM users u JOIN subscriptions s ON s.user_id=u.id LEFT JOIN user_management m ON m.user_id=u.id"
+		if filterID != "" {
+			users = d.Rows(userBaseSelect+" WHERE u.id=? LIMIT 1", filterID)
+		} else {
+			users = d.Rows(userBaseSelect + " ORDER BY u.created_at DESC LIMIT 10001")
+		}
+		baselines = loadUserQuotaBaselines(d, filterID)
+		var grantRows []M
+		if filterID != "" {
+			grantRows = d.Rows("SELECT user_id,group_id FROM grants WHERE user_id=?", filterID)
+		} else {
+			grantRows = d.Rows("SELECT user_id,group_id FROM grants")
+		}
+		for _, r := range grantRows {
+			id := str(r["user_id"])
+			grants[id] = append(grants[id], str(r["group_id"]))
+		}
+		var directRows []M
+		if filterID != "" {
+			directRows = d.Rows("SELECT user_id,node_id,inbound_id FROM user_inbound_grants WHERE user_id=? ORDER BY node_id,inbound_id", filterID)
+		} else {
+			directRows = d.Rows("SELECT user_id,node_id,inbound_id FROM user_inbound_grants ORDER BY node_id,inbound_id")
+		}
+		for _, r := range directRows {
+			id := str(r["user_id"])
+			directGrants[id] = append(directGrants[id], EndpointGrant{NodeID: str(r["node_id"]), InboundID: str(r["inbound_id"])})
+		}
+		nodeEndpointMap := map[string]map[string]Endpoint{}
+		var credRows []M
+		if filterID != "" {
+			credRows = d.Rows("SELECT c.user_id,c.node_id,c.inbound_id,c.protocol,c.verified_revision,n.name AS node_name,n.region,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 AND c.user_id=? ORDER BY c.node_id,c.inbound_id", filterID)
+		} else {
+			credRows = d.Rows("SELECT c.user_id,c.node_id,c.inbound_id,c.protocol,c.verified_revision,n.name AS node_name,n.region,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.revoked=0 ORDER BY c.node_id,c.inbound_id")
+		}
+		for _, r := range credRows {
+			id := str(r["user_id"])
+			nid := str(r["node_id"])
+			iid := str(r["inbound_id"])
+			nodes[id] = append(nodes[id], nid)
+			regions[id] = append(regions[id], str(r["region"]))
+			epMap, ok := nodeEndpointMap[nid]
+			if !ok {
+				epMap = map[string]Endpoint{}
+				var eps []Endpoint
+				decodeTrusted([]byte(str(r["endpoints_json"])), &eps)
+				for _, ep := range normalizeEndpoints(eps) {
+					epMap[ep.InboundID] = ep
+				}
+				nodeEndpointMap[nid] = epMap
+			}
+			ep := epMap[iid]
+			tag := ep.Tag
+			if tag == "" {
+				tag = iid
+			}
+			activeEndpoints[id] = append(activeEndpoints[id], M{
+				"node_id":    nid,
+				"node_name":  str(r["node_name"]),
+				"inbound_id": iid,
+				"tag":        tag,
+				"protocol":   str(r["protocol"]),
+				"port":       ep.Port,
+				"verified":   r["verified_revision"] != nil,
+			})
+		}
+	})
+	onlineIPsByUser := ActiveUserOnlineIPsFor(v.Settings, filterID)
 	for _, u := range users {
 		id := str(u["id"])
 		u["archived"] = u["archived_at"] != nil
@@ -783,7 +1062,7 @@ func formatOperationRow(r M, ts []M) M {
 func (v Views) Operation(id string) M {
 	var out M
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		r := d.One("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.id=? AND o.kind NOT IN ('retire_inbound','retire_node')", id)
+		r := d.One("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.id=? AND o.kind NOT IN ('retire_inbound','retire_node','reconcile_config')", id)
 		if r == nil {
 			fail("NOT_FOUND", "对象不存在", 404)
 		}
@@ -804,12 +1083,12 @@ func (v Views) Operations() []M {
 func (v Views) operationsLimit(limit int) []M {
 	out := []M{}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		rows := d.Rows("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT ?", limit)
+		rows := d.Rows("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.kind NOT IN ('retire_inbound','retire_node','reconcile_config') ORDER BY created_at DESC LIMIT ?", limit)
 		if len(rows) == 0 {
 			return
 		}
 		targets := map[string][]M{}
-		for _, r := range d.Rows("SELECT t.operation_id,t.node_id,n.name,t.state,t.message FROM operation_targets t JOIN nodes n ON n.id=t.node_id WHERE t.operation_id IN (SELECT id FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT ?)", limit) {
+		for _, r := range d.Rows("SELECT t.operation_id,t.node_id,n.name,t.state,t.message FROM operation_targets t JOIN nodes n ON n.id=t.node_id WHERE t.operation_id IN (SELECT id FROM operations WHERE kind NOT IN ('retire_inbound','retire_node','reconcile_config') ORDER BY created_at DESC LIMIT ?)", limit) {
 			id := str(r["operation_id"])
 			targets[id] = append(targets[id], pick(r, "node_id", "name", "state", "message"))
 		}
@@ -997,12 +1276,12 @@ func (v Views) Overview() M {
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		nodeRows = d.Rows("SELECT n.id,n.region,n.location,n.revision,n.applied_revision,n.created_at,COALESCE(cs.state,'unknown') AS config_sync_state,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE n.enabled=1 ORDER BY n.id LIMIT 1001")
 		userCount = integer(d.Value("SELECT count(*) FROM users WHERE status='active'"))
-		pendingCount = integer(d.Value("SELECT count(*) FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') AND state NOT IN ('completed','failed','superseded')"))
+		pendingCount = integer(d.Value("SELECT count(*) FROM operations WHERE kind NOT IN ('retire_inbound','retire_node','reconcile_config') AND state NOT IN ('completed','failed','superseded')"))
 		openAlerts = d.Rows("SELECT " + alertViewColumns + " FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 20")
-		opRows := d.Rows("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT 5")
+		opRows := d.Rows("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.kind NOT IN ('retire_inbound','retire_node','reconcile_config') ORDER BY created_at DESC LIMIT 5")
 		if len(opRows) > 0 {
 			targets := map[string][]M{}
-			for _, r := range d.Rows("SELECT t.operation_id,t.node_id,n.name,t.state,t.message FROM operation_targets t JOIN nodes n ON n.id=t.node_id WHERE t.operation_id IN (SELECT id FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT 5)") {
+			for _, r := range d.Rows("SELECT t.operation_id,t.node_id,n.name,t.state,t.message FROM operation_targets t JOIN nodes n ON n.id=t.node_id WHERE t.operation_id IN (SELECT id FROM operations WHERE kind NOT IN ('retire_inbound','retire_node','reconcile_config') ORDER BY created_at DESC LIMIT 5)") {
 				id := str(r["operation_id"])
 				targets[id] = append(targets[id], pick(r, "node_id", "name", "state", "message"))
 			}

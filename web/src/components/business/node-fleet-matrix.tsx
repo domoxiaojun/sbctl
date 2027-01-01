@@ -41,7 +41,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
 
   const nodesQuery = useQuery({
     queryKey: ['nodes', 'fleet-matrix'],
-    queryFn: ({ signal }) => fetchAllNodes(signal),
+    queryFn: ({ signal }) => fetchAllNodes(signal, { view: 'full' }),
     refetchInterval: 10_000,
   })
   const groupsQuery = useQuery({

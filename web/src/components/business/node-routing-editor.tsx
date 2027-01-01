@@ -105,7 +105,7 @@ export function NodeRoutingEditor({
 
   const usersQuery = useQuery({
     queryKey: ['users', 'route-auth-user'],
-    queryFn: ({ signal }) => api.users({ page: 1, page_size: 200, archived: 'false' }, signal),
+    queryFn: ({ signal }) => api.users({ view: 'summary', page: 1, page_size: 200, archived: 'false' }, signal),
     staleTime: 60_000,
   })
   const userOptions = useMemo(

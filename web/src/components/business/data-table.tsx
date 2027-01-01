@@ -13,40 +13,48 @@ export type DisplayColumn<T> = {
   defaultSortDir?: SortDir
 }
 
-export function DataTable<T extends object>({ data, columns, rowId, selectedRowId, onRowClick }: {
+export function DataTable<T extends object>({ data, columns, rowId, selectedRowId, onRowClick, sort: controlledSort, onSort }: {
   data: T[]
   columns: DisplayColumn<T>[]
   rowId: (row: T) => string
   selectedRowId?: string | null
   onRowClick?: (row: T) => void
+  sort?: SortState | null
+  onSort?: (key: string, defaultDir: SortDir) => void
 }) {
-  const [sort, setSort] = useState<SortState | null>(null)
+  const [internalSort, setInternalSort] = useState<SortState | null>(null)
+  const controlled = onSort !== undefined
+  const activeSort = controlled ? (controlledSort ?? null) : internalSort
   const sortedData = useMemo(() => {
-    if (!sort) return data
-    const col = columns.find(c => c.id === sort.key)
+    if (controlled || !activeSort) return data
+    const col = columns.find(c => c.id === activeSort.key)
     if (!col?.sortValue) return data
     const getter = col.sortValue
-    const factor = sort.dir === 'asc' ? 1 : -1
+    const factor = activeSort.dir === 'asc' ? 1 : -1
     return [...data].sort((a, b) => compareSortValues(getter(a), getter(b)) * factor)
-  }, [data, columns, sort])
+  }, [controlled, data, columns, activeSort])
 
   const defs = useMemo<TableColumnsType<T>>(() => columns.map(column => ({
     key: column.id,
     title: column.header !== undefined ? column.header : column.sortValue ? (
       <SortButton
         label={column.label}
-        active={sort?.key === column.id}
-        dir={sort?.dir}
-        onClick={() => setSort(prev => toggleSort(prev, column.id, column.defaultSortDir ?? 'desc'))}
+        active={activeSort?.key === column.id}
+        dir={activeSort?.dir}
+        onClick={() => {
+          const defaultDir = column.defaultSortDir ?? 'desc'
+          if (onSort) onSort(column.id, defaultDir)
+          else setInternalSort(prev => toggleSort(prev, column.id, defaultDir))
+        }}
       />
     ) : column.label,
     onHeaderCell: column.sortValue ? () => ({
-      'aria-sort': sort?.key === column.id ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
+      'aria-sort': activeSort?.key === column.id ? (activeSort.dir === 'asc' ? 'ascending' : 'descending') : 'none',
     }) : undefined,
     render: (_: unknown, record: T) => column.render(record),
     align: column.id === 'preview' || column.id === 'actions' ? 'right' : undefined,
     width: column.id === 'select' ? 52 : column.id === 'detail' ? 44 : undefined,
-  })), [columns, sort])
+  })), [columns, activeSort, onSort])
 
   if (!data.length) return <DataState />
   // Paging/filtering belong to the route and server, not to a second client-side table state.

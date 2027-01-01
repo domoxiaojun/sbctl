@@ -92,7 +92,7 @@ func configSectionEmpty(v any) bool {
 }
 
 func (c ConfigChange) Validate() {
-	if !hashRE.MatchString(c.BaseHash) || !contains(configSections, c.Section) || c.Content == nil {
+	if (c.BaseHash != "" && !hashRE.MatchString(c.BaseHash)) || !contains(configSections, c.Section) || c.Content == nil {
 		fail("INVALID_REQUEST", "配置片段或版本无效", 422)
 	}
 	if c.Section == "endpoints" {
@@ -126,7 +126,7 @@ type OutboundChange struct {
 }
 
 func (o *OutboundChange) Validate() {
-	if !contains([]string{"upsert", "delete"}, o.Action) || !hashRE.MatchString(o.BaseHash) || !validStatName(o.Tag) || len(o.Tag) > 80 {
+	if !contains([]string{"upsert", "delete"}, o.Action) || (o.BaseHash != "" && !hashRE.MatchString(o.BaseHash)) || !validStatName(o.Tag) || len(o.Tag) > 80 {
 		fail("INVALID_REQUEST", "出站操作、配置版本或出站标签无效", 422)
 	}
 	if o.OutboundEnc != "" {

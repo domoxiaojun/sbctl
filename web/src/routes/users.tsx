@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { Progress, Tag } from 'antd'
-import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react'
+import { Button as AntButton, Popover, Progress, Tag } from 'antd'
+import { ArrowLeft, ArrowRight, BarChart3, ChevronRight, MoreHorizontal } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, User, UserAttentionFilter, UserSubStateFilter } from '@/api/types'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
@@ -83,6 +83,44 @@ function UserLimit({ user, evaluatedAt }: { user: User; evaluatedAt: number }) {
   </div>
 }
 
+function UserRowMoreActions({ user, stale }: { user: User; stale: boolean }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      trigger="click"
+      placement="bottomRight"
+      arrow={false}
+      styles={{ container: { padding: 6 } }}
+      content={
+        <div className="flex min-w-28 flex-col gap-1">
+          <Link
+            to="/usage"
+            search={{ traffic_view: 'ledger', user_id: user.id }}
+            onClick={() => setOpen(false)}
+            className="inline-flex h-8 items-center gap-2 rounded-md px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted whitespace-nowrap"
+          >
+            <BarChart3 size={13} className="text-muted-foreground" />
+            <span>查看流量</span>
+          </Link>
+          {!stale && !user.archived && (
+            <div className="[&_button]:w-full [&_button]:justify-start [&_button]:border-0 [&_button]:bg-transparent [&_button]:px-2.5 [&_button]:shadow-none [&_button]:hover:bg-muted">
+              <EditUserButton user={user} compact />
+            </div>
+          )}
+        </div>
+      }
+    >
+      <AntButton
+        size="small"
+        aria-label={`更多操作：${user.display_name}`}
+        icon={<MoreHorizontal size={14} />}
+      />
+    </Popover>
+  )
+}
+
 function AccessLink({ user, search }: { user: User; search: Filters }) {
   return <Link to="/users/$userId" params={{ userId: user.id }} search={{ ...search, user_view: 'access' }}
     className="inline-flex h-8 items-center gap-1 rounded-md px-1.5 text-xs font-medium text-primary hover:bg-primary/5 hover:underline whitespace-nowrap"
@@ -134,7 +172,7 @@ function UserRecords({ items, search, stale, filterKey, evaluatedAt }: { items: 
     { id: 'grants', label: '可用节点', sortValue: user => user.node_count, render: user => <div className="text-sm"><strong className="font-medium tabular-nums">{`${user.node_count} 个节点`}</strong><div className="max-w-36 text-xs text-muted-foreground break-words" data-no-i18n=""><UserGroupNames user={user} groupMap={groupMap} /></div></div> },
     { id: 'limit', label: '用量 / 有效期', sortValue: user => BigInt(user.quota_used_bytes || '0'), render: user => <UserLimit user={user} evaluatedAt={evaluatedAt} /> },
     { id: 'subscription', label: '订阅', defaultSortDir: 'asc', sortValue: user => user.subscription_state, render: user => <StatusBadge status={user.subscription_state} /> },
-    { id: 'actions', label: '操作', render: user => <div className="flex flex-wrap items-center justify-end gap-2"><UserQuickDrawerButton user={user} search={search} stale={stale} /><Link to="/usage" search={{ traffic_view: 'ledger', user_id: user.id }} className="inline-flex h-8 items-center rounded-md border border-[var(--input)] px-2.5 text-xs font-medium text-foreground hover:bg-muted whitespace-nowrap">流量</Link><QuickSubscriptionButton user={user} search={search} />{!stale && !user.archived && <EditUserButton user={user} compact />}</div> },
+    { id: 'actions', label: '操作', render: user => <div className="user-row-actions flex items-center justify-end gap-1.5"><UserQuickDrawerButton user={user} search={search} stale={stale} /><QuickSubscriptionButton user={user} search={search} /><UserRowMoreActions user={user} stale={stale} /></div> },
   ], [selectAllHeader, selection, search, groupMap, evaluatedAt, stale])
   const clear = () => setSelected([])
   if (!items.length) return <DataState />
@@ -174,15 +212,14 @@ function UserRecords({ items, search, stale, filterKey, evaluatedAt }: { items: 
           <UserStatus user={user} />
           <StatusBadge status={user.subscription_state} />
         </div>
-        <div className="surface-well flex flex-wrap items-start justify-between gap-3 rounded-xl px-3 py-2.5">
+        <div className="surface-well flex flex-wrap items-start justify-between gap-3 rounded-lg px-3 py-2.5">
           <div className="min-w-0 text-xs text-muted-foreground"><strong className="text-foreground tabular-nums">{user.node_count} 个节点</strong><div className="break-words"><UserGroupNames user={user} groupMap={groupMap} /></div></div>
           <UserLimit user={user} evaluatedAt={evaluatedAt} />
         </div>
-        <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        <div className="user-row-actions flex flex-wrap items-center gap-1.5 pt-0.5">
           <UserQuickDrawerButton user={user} search={search} stale={stale} />
-          <Link to="/usage" search={{ traffic_view: 'ledger', user_id: user.id }} className="inline-flex h-8 items-center rounded-md border border-[var(--input)] px-2.5 text-xs font-medium text-foreground hover:bg-muted whitespace-nowrap">流量</Link>
           <QuickSubscriptionButton user={user} search={search} />
-          {!stale && !user.archived && <EditUserButton user={user} compact />}
+          <UserRowMoreActions user={user} stale={stale} />
         </div>
       </article>)}</div>
     )}
@@ -262,32 +299,17 @@ export function UsersPage() {
               { value: 'revoke_pending', label: '作废中' },
             ]}
           />
-          <FilterSelect
-            label="按配额与到期筛选"
-            value={filters.attention ?? 'all'}
-            onChange={v => { void update({ attention: v === 'all' ? undefined : (v as UserAttentionFilter), page: 1 }) }}
-            options={[
-              { value: 'all', label: '全部配额与到期' },
-              { value: 'limited', label: '有限配额' },
-              { value: 'unlimited', label: '不限流量' },
-              { value: 'expiring_7d', label: '7 天内到期' },
-              { value: 'expired', label: '已到期' },
-              { value: 'quota_warning', label: '接近配额上限' },
-              { value: 'quota_exceeded', label: '配额已用完' },
-              { value: 'ip_exceeded', label: '在线 IP 超限' },
-            ]}
-          />
         </>}
       />
-      <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 border-b border-[var(--soft-border)] px-3.5 py-2.5 text-xs sm:flex-wrap sm:px-5" role="group" aria-label="运营关注快捷筛选">
+      <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 border-b border-[var(--soft-border)] px-3.5 py-2.5 text-xs sm:flex-wrap sm:px-4" role="group" aria-label="运营关注快捷筛选">
         <span className="shrink-0 text-muted-foreground mr-0.5">快捷关注：</span>
         <button
           type="button"
           onClick={() => { void update({ attention: undefined, page: 1 }) }}
-          className={`shrink-0 rounded-md border px-2.5 py-1 transition-colors whitespace-nowrap ${
+          className={`shrink-0 rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
             !filters.attention
-              ? 'border-primary bg-primary/10 font-medium text-primary'
-              : 'border-border bg-muted/25 text-muted-foreground hover:text-foreground'
+              ? 'bg-[var(--accent)] font-medium text-[var(--accent-foreground)]'
+              : 'bg-[var(--surface-well)] text-muted-foreground hover:text-foreground'
           }`}
         >
           全部
@@ -300,14 +322,14 @@ export function UsersPage() {
               key={chip.value}
               type="button"
               onClick={() => { void update({ attention: active ? undefined : chip.value, page: 1 }) }}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2.5 py-1 transition-colors whitespace-nowrap ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors whitespace-nowrap ${
                 active
-                  ? 'border-primary bg-primary/10 font-medium text-primary'
+                  ? 'bg-[var(--accent)] font-medium text-[var(--accent-foreground)]'
                   : highlight && chip.tone === 'danger'
-                    ? 'border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/10'
+                    ? 'bg-[var(--destructive-bg)] text-destructive hover:opacity-90'
                     : highlight && chip.tone === 'warning'
-                      ? 'border-warning/35 bg-warning/10 text-warning hover:bg-warning/15'
-                      : 'border-border bg-background text-muted-foreground hover:text-foreground'
+                      ? 'bg-[var(--warning-bg)] text-warning hover:opacity-90'
+                      : 'bg-[var(--surface-well)] text-muted-foreground hover:text-foreground'
               }`}
             >
               <span>{chip.label}</span>
@@ -315,6 +337,15 @@ export function UsersPage() {
             </button>
           )
         })}
+        {(filters.attention === 'limited' || filters.attention === 'unlimited') && (
+          <button
+            type="button"
+            onClick={() => { void update({ attention: undefined, page: 1 }) }}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[var(--accent)] px-2.5 py-1 font-medium text-[var(--accent-foreground)] whitespace-nowrap"
+          >
+            {filters.attention === 'limited' ? '有限配额 ×' : '不限流量 ×'}
+          </button>
+        )}
       </div>
       {filters.archived === 'true' && <p className="px-4 pt-3 text-xs text-muted-foreground sm:px-5">恢复归档不会自动重新启用。</p>}
       {!query.data ? (
@@ -332,9 +363,9 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
   const hasQuota = user.quota_limit_bytes !== '0'
   const quota = user.quota_used_percent
   const usageKnown = user.quota_state !== 'unknown'
-  return <div className="space-y-5">
-    <div className="grid items-start gap-5 lg:grid-cols-2">
-      <section className="panel flex flex-col p-5 sm:p-6" aria-labelledby={infoTitle}>
+  return <div className="space-y-6">
+    <div className="grid items-start gap-6 lg:grid-cols-2">
+      <section className="panel flex flex-col p-4" aria-labelledby={infoTitle}>
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--soft-border)]">
           <h2 id={infoTitle}>用户信息</h2>
           {!stale && <EditUserButton user={user} size="sm" />}
@@ -349,7 +380,7 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
         </dl>
         <div className="mt-3 border-t border-[var(--soft-border)] pt-3"><AccessLink user={user} search={search} /></div>
       </section>
-      <section className="panel flex flex-col p-5 sm:p-6" aria-labelledby={usageTitle}>
+      <section className="panel flex flex-col p-4" aria-labelledby={usageTitle}>
         <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--soft-border)]">
           <h2 id={usageTitle}>有效期与配额</h2>
           {usageKnown && !stale && !user.archived && <ResetUserQuotaButton user={user} />}
@@ -358,7 +389,7 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
           <KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue>
           <KeyValue label="流量配额">{hasQuota ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue>
           <KeyValue label="自动重置">{(user.quota_reset_day ?? 0) > 0
-            ? <Tag color="blue" className="!m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag>
+            ? <Tag color="blue">每月 {user.quota_reset_day} 日（UTC+8）</Tag>
             : <span className="text-muted-foreground">未开启</span>}</KeyValue>
           <KeyValue label="并发在线 IP">
             <span className="tabular-nums">
@@ -395,10 +426,10 @@ function UserAccessArea({ user, stale, onDelete }: {
   onDelete: () => Promise<unknown>
 }) {
   const title = useId()
-  return <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+  return <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
     <SubscriptionDelivery key={user.id + ':' + user.revision + ':' + user.subscription_generation} user={user} userStale={stale} />
-    <div className="space-y-4">
-      <section className="panel p-4 sm:p-5" aria-labelledby={title}>
+    <div className="space-y-6">
+      <section className="panel p-4" aria-labelledby={title}>
         <h2 id={title}>节点授权</h2>
         <dl className="mt-2">
           <KeyValue label="节点组"><UserGroupNames user={user} /></KeyValue>
@@ -416,7 +447,7 @@ function UserAccessArea({ user, stale, onDelete }: {
           {user.status === 'disabled' ? <EnableUserButton user={user} /> : <UserGrantsButton user={user} />}
         </div>}
       </section>
-      {!stale && <section className="panel p-4 sm:p-5 space-y-3" key={user.id} aria-label="账号管理操作">
+      {!stale && <section className="panel p-4 space-y-3" key={user.id} aria-label="账号管理操作">
         <h2 className="text-sm font-semibold">
           {user.archived ? '归档与删除' : user.status === 'disabled' ? '归档与删除' : '密码与停用'}
         </h2>

@@ -148,6 +148,8 @@ export function TrafficLedger({ search, update }: {
   const sampled = nodes.map(node => node.quality.sampled_at).filter((stamp): stamp is string => !!stamp).sort()[0]
   const incompletePeriod = period && !!report?.periods.some(p => p.status !== 'complete')
   const unavailablePeriod = period && !!report?.periods.some(p => p.status === 'unavailable')
+  const issuePeriods = period ? (report?.periods.filter(p => p.status !== 'complete') ?? []) : []
+  const currentScopeLabel = ledgerScopes.find(item => item.value === scope)?.label ?? '协议入口'
 
   const live = liveQuery.data
   const liveTotalBps = live ? live.upload_bps + live.download_bps : 0
@@ -184,41 +186,41 @@ export function TrafficLedger({ search, update }: {
   const managedUserMap = new Map((managedUsersQuery.data?.rows ?? []).map(u => [u.user_id, u]))
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="traffic-ledger-view min-w-0 space-y-6">
       {error && <p role="alert" className="notice notice-warning">{error}</p>}
 
       {(filters.protocol || filters.outbound || filters.local_user || filters.activity || filters.q) && (
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border bg-muted/20 px-3 py-2 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--surface-well)] px-3 py-2 text-xs">
           <span className="text-muted-foreground">当前筛选：</span>
           {filters.q && (
-            <Tag closable onClose={() => change({ q: undefined })} className="!m-0">
+            <Tag closable onClose={() => change({ q: undefined })}>
               关键词：{filters.q}
             </Tag>
           )}
           {filters.protocol && (
-            <Tag closable onClose={() => change({ protocol: undefined })} color="blue" className="!m-0">
+            <Tag closable onClose={() => change({ protocol: undefined })} color="blue">
               协议：{trafficProtocolLabel(filters.protocol)}
             </Tag>
           )}
           {filters.outbound && (
-            <Tag closable onClose={() => change({ outbound: undefined })} color="blue" className="!m-0">
+            <Tag closable onClose={() => change({ outbound: undefined })} color="blue">
               出站：{filters.outbound}
             </Tag>
           )}
           {filters.local_user && (
-            <Tag closable onClose={() => change({ local_user: undefined })} color="blue" className="!m-0">
+            <Tag closable onClose={() => change({ local_user: undefined })} color="blue">
               本地用户：{filters.local_user}
             </Tag>
           )}
           {filters.activity && (
-            <Tag closable onClose={() => change({ activity: undefined })} className="!m-0">
+            <Tag closable onClose={() => change({ activity: undefined })}>
               状态：{filters.activity === 'active' ? '仅活跃记录' : '仅已移除'}
             </Tag>
           )}
           <button
             type="button"
             onClick={() => change({ q: undefined, protocol: undefined, outbound: undefined, local_user: undefined, activity: undefined })}
-            className="ml-auto text-xs font-medium text-primary hover:underline"
+            className="ml-auto text-xs font-medium text-[var(--link)] hover:underline"
           >
             清除筛选
           </button>
@@ -229,28 +231,28 @@ export function TrafficLedger({ search, update }: {
         <>
           <StaleErrorBanner error={query.error} onRetry={() => { void refresh() }} />
 
-          {/* 4 格核心 KPI：实时脉冲 + 合计 + 上传 + 下载 */}
-          <section aria-label="筛选结果汇总" className="space-y-2">
-            <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+          {/* 4 格核心 KPI：去框化中性表面，外间距 16px > 内边距 12px */}
+          <section aria-label="筛选结果汇总" className="space-y-4">
+            <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
               <button
                 type="button"
                 onClick={() => change({ traffic_view: 'live' })}
-                className="kpi-tile group px-3 py-2.5 text-left sm:px-4 sm:py-3"
+                className="kpi-tile group p-3 text-left"
                 data-accent="emerald"
               >
                 <div className="flex items-center justify-between text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1.5">
-                    <span className={`h-2 w-2 rounded-full ${liveHasRate ? 'bg-emerald-500 animate-pulse motion-reduce:animate-none' : 'bg-muted-foreground/40'}`} />
+                    <span className="status-dot" data-tone={liveHasRate ? 'ok' : 'idle'} />
                     <span>实时速率</span>
                   </span>
-                  <span className="inline-flex items-center gap-0.5 text-[11px] text-primary opacity-80 group-hover:opacity-100">
+                  <span className="inline-flex items-center gap-0.5 text-xs text-[var(--link)] opacity-85 group-hover:opacity-100">
                     <span>监控</span> <ArrowUpRight size={12} />
                   </span>
                 </div>
-                <div className="numeric mt-1 text-xl font-semibold sm:text-2xl">
+                <div className="numeric mt-1.5 text-xl font-semibold text-foreground sm:text-2xl">
                   {liveHasRate ? formatRate(liveTotalBps) : '—'}
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-muted-foreground tabular-nums">
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground tabular-nums">
                   {liveHasRate && live ? (
                     <>
                       <span>↑{formatRate(live.upload_bps)}</span>
@@ -263,7 +265,7 @@ export function TrafficLedger({ search, update }: {
                 </div>
               </button>
 
-              <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="primary">
+              <div className="kpi-tile p-3" data-accent="primary">
                 <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
                     <span>{period ? '区间合计' : '累计合计'}</span>
@@ -277,73 +279,90 @@ export function TrafficLedger({ search, update }: {
                     <button
                       type="button"
                       onClick={() => setShowPeriodDetails(prev => !prev)}
-                      className="inline-flex items-center gap-1 text-[11px] font-medium text-warning hover:underline"
+                      className="inline-flex items-center gap-1 text-xs font-medium text-warning hover:underline"
                     >
-                      <AlertTriangle size={11} />
-                      <span>{unavailablePeriod ? '无明细' : '不完整'}</span>
+                      <AlertTriangle size={12} />
+                      <span>{unavailablePeriod ? '部分无明细' : '不完整'}</span>
                     </button>
                   )}
                 </div>
                 <div
                   title={nodes.length ? exactBytes(sumTotal) : undefined}
-                  className="numeric mt-1 break-words text-xl font-semibold text-primary sm:text-2xl"
+                  className="numeric mt-1.5 break-words text-xl font-semibold text-foreground sm:text-2xl"
                 >
                   {nodes.length ? formatBytes(sumTotal) : '—'}
                 </div>
                 {nodes.length > 0 && BigInt(sumTotal) > 0n ? (
-                  <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <div className="mt-2 flex h-1 overflow-hidden rounded-full bg-[var(--track-bg)]" aria-hidden>
                     <span style={{ width: `${upPct}%`, background: 'var(--chart-2)' }} />
                     <span style={{ width: `${Math.max(0, 100 - upPct)}%`, background: 'var(--chart-1)' }} />
                   </div>
                 ) : (
-                  <div className="mt-1 text-[11px] text-muted-foreground">{`${rows.length} 条记录`}</div>
+                  <div className="mt-1 text-xs text-muted-foreground">{`${rows.length} 条记录`}</div>
                 )}
               </div>
 
-              <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="cyan">
+              <div className="kpi-tile p-3" data-accent="cyan">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <i className="legend-dot upload" />
                   <span>{period ? '区间上传' : '累计上传'}</span>
                 </div>
                 <div
                   title={nodes.length ? exactBytes(sum.upload_bytes) : undefined}
-                  className="numeric mt-1 break-words text-xl font-semibold sm:text-2xl"
+                  className="numeric mt-1.5 break-words text-xl font-semibold text-foreground sm:text-2xl"
                 >
                   {nodes.length ? formatBytes(sum.upload_bytes) : '—'}
                 </div>
-                <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
                   {nodes.length > 0 && BigInt(sumTotal) > 0n ? `占比 ${upPct}%` : '—'}
                 </div>
               </div>
 
-              <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="slate">
+              <div className="kpi-tile p-3" data-accent="slate">
                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
                   <i className="legend-dot download" />
                   <span>{period ? '区间下载' : '累计下载'}</span>
                 </div>
                 <div
                   title={nodes.length ? exactBytes(sum.download_bytes) : undefined}
-                  className="numeric mt-1 break-words text-xl font-semibold sm:text-2xl"
+                  className="numeric mt-1.5 break-words text-xl font-semibold text-foreground sm:text-2xl"
                 >
                   {nodes.length ? formatBytes(sum.download_bytes) : '—'}
                 </div>
-                <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
                   {nodes.length > 0 && BigInt(sumTotal) > 0n ? `占比 ${(100 - upPct).toFixed(1)}%` : '—'}
                 </div>
               </div>
             </div>
 
-            {(showPeriodDetails || unavailablePeriod) && period && (
-              <div className="space-y-1.5 rounded-xl border border-warning/30 bg-warning/5 px-4 py-2.5 text-xs text-muted-foreground">
-                {report.periods.map(p => (
-                  <p key={p.node_id}>
-                    <strong className="font-medium text-foreground">
-                      {report.nodes.find(n => n.id === p.node_id)?.name ?? p.node_id}
-                    </strong>
-                    ：{p.status === 'unavailable' ? '该时段无日期明细，不能按零流量判断。' : p.status === 'partial' ? '当前显示已记录部分。' : '该时段记录完整。'}
-                    {' '}明细起点：{formatTime(p.history_started_at, true)}。
-                  </p>
-                ))}
+            {period && issuePeriods.length > 0 && (
+              <div className="rounded-lg bg-[var(--warning-bg)] px-3 py-2.5 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 font-medium text-warning">
+                    <AlertTriangle size={13} className="shrink-0" />
+                    <span>{`当前区间有 ${issuePeriods.length} 台节点明细不完整或暂无日期记录（缺失节点不按零流量统计）`}</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPeriodDetails(prev => !prev)}
+                    className="font-medium text-[var(--link)] hover:underline whitespace-nowrap"
+                  >
+                    {showPeriodDetails ? '收起节点明细' : '查看节点明细'}
+                  </button>
+                </div>
+                {showPeriodDetails && (
+                  <div className="mt-2 space-y-1 border-t border-[var(--warning-border)] pt-2 text-muted-foreground">
+                    {report.periods.map(p => (
+                      <p key={p.node_id}>
+                        <strong className="font-medium text-foreground">
+                          {report.nodes.find(n => n.id === p.node_id)?.name ?? p.node_id}
+                        </strong>
+                        ：{p.status === 'unavailable' ? '该时段无日期明细，不能按零流量判断。' : p.status === 'partial' ? '当前显示已记录部分。' : '该时段记录完整。'}
+                        {' '}明细起点：{formatTime(p.history_started_at, true)}。
+                      </p>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </section>
@@ -358,8 +377,8 @@ export function TrafficLedger({ search, update }: {
             />
           </Suspense>
 
-          {/* 核心多维排行：节点 Top + 授权用户 Top（点击用户直接进单用户全订阅/多节点统计） */}
-          <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          {/* 核心多维排行：节点 Top + 授权用户 Top */}
+          <div className="grid min-w-0 gap-6 lg:grid-cols-2">
             <RankingList
               title="节点用量排行"
               rows={rankings.nodes}
@@ -374,7 +393,7 @@ export function TrafficLedger({ search, update }: {
                 <button
                   type="button"
                   onClick={() => change({ traffic_view: 'managed-users' })}
-                  className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline"
+                  className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--link)] hover:underline"
                 >
                   <span>{`全部用户 (${managedUsersQuery.data?.total_users ?? 0})`}</span> <ArrowUpRight size={12} />
                 </button>
@@ -383,7 +402,7 @@ export function TrafficLedger({ search, update }: {
                 const u = managedUserMap.get(row.id)
                 if (!u?.quota_state || u.quota_state === 'unconfigured' || u.quota_state === 'normal') return null
                 return (
-                  <Tag color={u.quota_state === 'exceeded' ? 'red' : 'orange'} className="!m-0 !text-[10px]">
+                  <Tag color={u.quota_state === 'exceeded' ? 'red' : 'orange'}>
                     {u.quota_state === 'exceeded' ? '已超额' : '预警'}
                   </Tag>
                 )
@@ -391,8 +410,8 @@ export function TrafficLedger({ search, update }: {
             />
           </div>
 
-          {/* 协议 / 出站 / 本地用户分布（维度局部化） + 地区分布 */}
-          <div className="space-y-4">
+          {/* 协议 / 出站 / 本地用户分布 + 地区分布双栏并排 */}
+          <div className="traffic-secondary-grid grid min-w-0 items-start gap-6 lg:grid-cols-2">
             <RankingList
               title={secondaryTitle}
               rows={rankings.identities}
@@ -413,13 +432,14 @@ export function TrafficLedger({ search, update }: {
             <TrafficRegionDistribution report={report} scope={scope} />
           </div>
 
-          {/* 底部用量明细：所有细粒度搜索、过滤、状态、导出均优雅下沉到此处 */}
+          {/* 底部用量明细：承接上方统一维度切换，去除重复 Segmented */}
           <section className="panel min-w-0 overflow-hidden" aria-label="用量明细">
             <div className="panel-header-band space-y-2.5 px-4 py-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-sm font-semibold">用量明细</h2>
+                    <span className="protocol-tag">{currentScopeLabel}</span>
                     <span className="text-xs text-muted-foreground tabular-nums">{`共 ${rows.length} 条`}</span>
                     <span role="status" className="text-xs text-muted-foreground">
                       · {refreshMessage || (sampled ? `最早采样 ${formatTime(sampled, true)}` : '等待快照')}
@@ -467,24 +487,13 @@ export function TrafficLedger({ search, update }: {
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
-                <Segmented
-                  size="small"
-                  aria-label="统计范围"
-                  value={scope}
-                  onChange={value => {
-                    const nextScope = value as NonNullable<TrafficFilters['scope']>
-                    if (scope !== nextScope) change({ scope: nextScope, q: undefined, protocol: undefined, outbound: undefined, local_user: undefined })
-                  }}
-                  options={[...ledgerScopes]}
-                />
+              <div className="traffic-ledger-filters flex flex-wrap items-center gap-2">
                 <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
                   <LedgerSearch key={scope} q={search.q} scope={scope} update={update} />
                   {scope === 'inbounds' && (
                     <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                       <FilterSelect
                         label="筛选协议"
-                        triggerClassName="!h-8 !min-h-8 text-xs"
                         value={search.protocol ?? 'all'}
                         onChange={value => change({ protocol: value === 'all' ? undefined : value })}
                         options={[
@@ -498,7 +507,6 @@ export function TrafficLedger({ search, update }: {
                     <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                       <FilterSelect
                         label="筛选出站"
-                        triggerClassName="!h-8 !min-h-8 text-xs"
                         value={search.outbound ?? 'all'}
                         onChange={value => change({ outbound: value === 'all' ? undefined : value })}
                         options={[
@@ -511,7 +519,6 @@ export function TrafficLedger({ search, update }: {
                   <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                     <FilterSelect
                       label="筛选记录状态"
-                      triggerClassName="!h-8 !min-h-8 text-xs"
                       value={search.activity ?? 'all'}
                       onChange={value => change({ activity: value === 'all' ? undefined : value })}
                       options={[
@@ -526,7 +533,7 @@ export function TrafficLedger({ search, update }: {
               {needsCatalog && catalog.isError && (
                 <p className="text-xs text-muted-foreground">
                   筛选项暂未更新。
-                  <button type="button" className="ml-1 text-primary hover:underline" onClick={() => { void catalog.refetch() }}>重试</button>
+                  <button type="button" className="ml-1 text-[var(--link)] hover:underline" onClick={() => { void catalog.refetch() }}>重试</button>
                 </p>
               )}
             </div>

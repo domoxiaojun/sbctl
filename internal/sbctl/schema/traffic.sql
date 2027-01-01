@@ -36,6 +36,8 @@ CREATE TABLE IF NOT EXISTS connections (
  PRIMARY KEY(node_id, connection_id)
 );
 CREATE INDEX IF NOT EXISTS traffic_connections_user_time ON connections(user_id,started_at DESC) WHERE user_id<>'';
+CREATE INDEX IF NOT EXISTS traffic_connections_user_node_time ON connections(user_id,node_id,started_at DESC) WHERE user_id<>'';
+CREATE INDEX IF NOT EXISTS traffic_connections_active_user ON connections(user_id,observed_at) WHERE closed_at='' AND user_id<>'';
 CREATE INDEX IF NOT EXISTS traffic_connections_started ON connections(started_at);
 CREATE INDEX IF NOT EXISTS traffic_connections_started_order ON connections(started_at DESC,connection_id DESC,node_id DESC);
 CREATE INDEX IF NOT EXISTS traffic_connections_node_started ON connections(node_id,started_at DESC);
@@ -63,8 +65,23 @@ CREATE TRIGGER IF NOT EXISTS connection_revision_update AFTER UPDATE ON connecti
 END;
 CREATE TABLE IF NOT EXISTS connection_cursors (
  node_id TEXT PRIMARY KEY, ledger_id TEXT NOT NULL, seq INTEGER NOT NULL,
- history_gap INTEGER NOT NULL DEFAULT 0
+ history_gap INTEGER NOT NULL DEFAULT 0,
+ last_page_gap INTEGER NOT NULL DEFAULT 0,
+ last_gap_at TEXT NOT NULL DEFAULT '',
+ last_gap_reason TEXT NOT NULL DEFAULT '',
+ gap_count INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS connection_gap_events (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ node_id TEXT NOT NULL,
+ ledger_id TEXT NOT NULL DEFAULT '',
+ occurred_at TEXT NOT NULL,
+ reason TEXT NOT NULL DEFAULT 'agent_reported',
+ missing_estimate INTEGER NOT NULL DEFAULT 0,
+ acknowledged INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS connection_gap_events_node_time ON connection_gap_events(node_id,occurred_at DESC);
+CREATE INDEX IF NOT EXISTS connection_gap_events_time ON connection_gap_events(occurred_at);
 
 CREATE TABLE IF NOT EXISTS live_minutes (
  node_id TEXT NOT NULL, minute INTEGER NOT NULL, last_ns INTEGER NOT NULL,
@@ -108,3 +125,4 @@ CREATE TABLE IF NOT EXISTS managed_usage_spans (
  day_from TEXT NOT NULL,day_to TEXT NOT NULL,node_id TEXT NOT NULL,user_id TEXT NOT NULL,
  upload TEXT NOT NULL,download TEXT NOT NULL,PRIMARY KEY(day_from,day_to,node_id,user_id)
 );
+CREATE INDEX IF NOT EXISTS managed_usage_spans_user ON managed_usage_spans(user_id,day_from,day_to);

@@ -163,9 +163,9 @@ export function TrafficNodeHealthMatrix({
                   type="button"
                   onClick={() => onSelectNode(node.id)}
                   className={`flex min-w-0 items-center gap-1 text-left text-[11.5px] font-medium hover:text-primary ${isNodeSelected ? 'text-primary' : 'text-foreground'}`}
-                  title={`点击按节点「${node.name}」筛选`}
+                  title={node.hasGap ? `点击按节点「${node.name}」筛选（当前时段存在连接采集缺口）` : `点击按节点「${node.name}」筛选`}
                 >
-                  {node.hasGap && <AlertTriangle size={11} className="shrink-0 text-amber-500" />}
+                  {node.hasGap && <AlertTriangle size={11} className="shrink-0 text-amber-500" aria-label="当前时段存在连接采集缺口" />}
                   <span className="truncate">{node.name}</span>
                 </button>
 

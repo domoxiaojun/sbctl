@@ -343,7 +343,7 @@ func (c *Control) DeleteNode(actor, key, id string, req NodeDeleteInput) M {
 		d.Exec("DELETE FROM node_jobs WHERE node_id=?", id)
 		d.Exec("DELETE FROM outbox WHERE node_id=?", id)
 		d.Exec("DELETE FROM operation_targets WHERE node_id=?", id)
-		d.Exec("DELETE FROM operations WHERE kind IN ('retire_inbound','retire_node') AND NOT EXISTS (SELECT 1 FROM operation_targets t WHERE t.operation_id=operations.id)")
+		d.Exec("DELETE FROM operations WHERE kind IN ('retire_inbound','retire_node','reconcile_config') AND NOT EXISTS (SELECT 1 FROM operation_targets t WHERE t.operation_id=operations.id)")
 		d.Exec("DELETE FROM revocations WHERE node_id=?", id)
 		d.Exec("DELETE FROM credentials WHERE node_id=?", id)
 		d.Exec("DELETE FROM user_inbound_grants WHERE node_id=?", id)

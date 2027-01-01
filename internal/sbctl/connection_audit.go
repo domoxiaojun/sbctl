@@ -13,6 +13,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -820,6 +821,64 @@ func (m *temporalMatrixAccumulator) nodeHourlyResult() []M {
 	return out
 }
 
+type cachedAuditInsightsEntry struct {
+	dbPath     string
+	insights   M
+	flowLinks  []M
+	heatmap    []M
+	nodeHourly []M
+}
+
+var connectionAuditInsightCache = struct {
+	sync.Mutex
+	entries map[string]cachedAuditInsightsEntry
+	order   []string
+}{entries: map[string]cachedAuditInsightsEntry{}}
+
+func purgeCachedAuditInsights(dbPath string) {
+	connectionAuditInsightCache.Lock()
+	defer connectionAuditInsightCache.Unlock()
+	connectionAuditInsightCache.order = slices.DeleteFunc(connectionAuditInsightCache.order, func(k string) bool {
+		if e, ok := connectionAuditInsightCache.entries[k]; ok && e.dbPath == dbPath {
+			delete(connectionAuditInsightCache.entries, k)
+			return true
+		}
+		return false
+	})
+}
+
+func computeConnectionAuditInsightsAndFlowsCached(d *DB, f connectionQuery, relayNodes map[string]relayNodeMeta, cacheKey string) (M, []M, []M, []M) {
+	if cacheKey != "" {
+		connectionAuditInsightCache.Lock()
+		if cached, ok := connectionAuditInsightCache.entries[cacheKey]; ok {
+			connectionAuditInsightCache.Unlock()
+			return cached.insights, cached.flowLinks, cached.heatmap, cached.nodeHourly
+		}
+		connectionAuditInsightCache.Unlock()
+	}
+	insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f, relayNodes)
+	if cacheKey != "" {
+		connectionAuditInsightCache.Lock()
+		if _, exists := connectionAuditInsightCache.entries[cacheKey]; !exists {
+			for len(connectionAuditInsightCache.order) >= 48 {
+				old := connectionAuditInsightCache.order[0]
+				connectionAuditInsightCache.order = connectionAuditInsightCache.order[1:]
+				delete(connectionAuditInsightCache.entries, old)
+			}
+			connectionAuditInsightCache.entries[cacheKey] = cachedAuditInsightsEntry{
+				dbPath:     f.dbPath,
+				insights:   insights,
+				flowLinks:  flowLinks,
+				heatmap:    heatmap,
+				nodeHourly: nodeHourly,
+			}
+			connectionAuditInsightCache.order = append(connectionAuditInsightCache.order, cacheKey)
+		}
+		connectionAuditInsightCache.Unlock()
+	}
+	return insights, flowLinks, heatmap, nodeHourly
+}
+
 func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery, relayNodes map[string]relayNodeMeta) (M, []M, []M, []M) {
 	acc := newAuditInsightAccumulatorWithRelay(relayNodes)
 	flows := newFlowLinkAccumulator()
@@ -845,6 +904,10 @@ func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery, relayNodes
 }
 
 func countryBucketForIP(geo *connectionGeo, raw string) (code, label string) {
+	return countryBucketForIPWithCache(geo, nil, raw)
+}
+
+func countryBucketForIPWithCache(geo *connectionGeo, cache *geoLookupCache, raw string) (code, label string) {
 	addr := connectionIP(raw)
 	if !addr.IsValid() {
 		return "", ""
@@ -856,7 +919,12 @@ func countryBucketForIP(geo *connectionGeo, raw string) (code, label string) {
 	if geo == nil {
 		return "", ""
 	}
-	loc := geo.lookupLocation(addr.String())
+	var loc ipLocation
+	if cache != nil {
+		loc = cache.lookupAddr(addr)
+	} else {
+		loc = geo.lookupAddr(addr)
+	}
 	if loc.countryCode == "" {
 		return "", ""
 	}
@@ -899,6 +967,10 @@ func topConnectionGroups(groups []connectionGroup, rank string, limit int) []con
 }
 
 func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank string, limit int) ([]M, int) {
+	return foldIPGroupsByCountryWithCache(geo, nil, ipGroups, rank, limit)
+}
+
+func foldIPGroupsByCountryWithCache(geo *connectionGeo, cache *geoLookupCache, ipGroups []connectionGroup, rank string, limit int) ([]M, int) {
 	if len(ipGroups) == 0 {
 		return []M{}, 0
 	}
@@ -908,7 +980,7 @@ func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank 
 	}
 	byCode := map[string]*countryAgg{}
 	for _, g := range ipGroups {
-		code, label := countryBucketForIP(geo, g.name)
+		code, label := countryBucketForIPWithCache(geo, cache, g.name)
 		if code == "" {
 			continue
 		}
@@ -951,6 +1023,10 @@ func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank 
 }
 
 func asnBucketForIP(geo *connectionGeo, raw string) (code, label string) {
+	return asnBucketForIPWithCache(geo, nil, raw)
+}
+
+func asnBucketForIPWithCache(geo *connectionGeo, cache *geoLookupCache, raw string) (code, label string) {
 	if geo == nil {
 		return "", ""
 	}
@@ -958,7 +1034,12 @@ func asnBucketForIP(geo *connectionGeo, raw string) (code, label string) {
 	if !publicGeoIP(addr) {
 		return "", ""
 	}
-	loc := geo.lookupLocation(addr.String())
+	var loc ipLocation
+	if cache != nil {
+		loc = cache.lookupAddr(addr)
+	} else {
+		loc = geo.lookupAddr(addr)
+	}
 	if loc.asn == 0 {
 		return "", ""
 	}
@@ -973,6 +1054,10 @@ func asnBucketForIP(geo *connectionGeo, raw string) (code, label string) {
 }
 
 func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank string, limit int) ([]M, int) {
+	return foldIPGroupsByASNWithCache(geo, nil, ipGroups, rank, limit)
+}
+
+func foldIPGroupsByASNWithCache(geo *connectionGeo, cache *geoLookupCache, ipGroups []connectionGroup, rank string, limit int) ([]M, int) {
 	if len(ipGroups) == 0 || geo == nil {
 		return []M{}, 0
 	}
@@ -982,7 +1067,7 @@ func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank stri
 	}
 	byCode := map[string]*asnAgg{}
 	for _, g := range ipGroups {
-		code, label := asnBucketForIP(geo, g.name)
+		code, label := asnBucketForIPWithCache(geo, cache, g.name)
 		if code == "" {
 			continue
 		}
@@ -1096,6 +1181,10 @@ func canonicalCityBucketKey(countryCode, name string) (key, display string) {
 }
 
 func foldSourceIPsByRegion(geo *connectionGeo, ipGroups []connectionGroup) []M {
+	return foldSourceIPsByRegionWithCache(geo, nil, ipGroups)
+}
+
+func foldSourceIPsByRegionWithCache(geo *connectionGeo, cache *geoLookupCache, ipGroups []connectionGroup) []M {
 	if len(ipGroups) == 0 {
 		return []M{}
 	}
@@ -1172,8 +1261,10 @@ func foldSourceIPsByRegion(geo *connectionGeo, ipGroups []connectionGroup) []M {
 			}
 		} else {
 			var loc ipLocation
-			if geo != nil {
-				loc = geo.lookupLocation(ipStr)
+			if cache != nil {
+				loc = cache.lookupAddr(addr)
+			} else if geo != nil {
+				loc = geo.lookupAddr(addr)
 			}
 			if loc.countryCode == "" {
 				key = "UNKNOWN"

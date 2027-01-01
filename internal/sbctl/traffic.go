@@ -477,6 +477,7 @@ func (t Traffic) PurgeNodeRuntime(nodeID string) {
 			d.Exec("DELETE FROM live_minutes WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM connections WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM connection_cursors WHERE node_id=?", nodeID)
+			d.Exec("DELETE FROM connection_gap_events WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM host_interfaces WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM history_hours WHERE node_id=?", nodeID)
 			d.Exec("DELETE FROM meta WHERE key=?", "pending-ledger:"+nodeID)

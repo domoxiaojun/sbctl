@@ -29,6 +29,11 @@ func (rt *apiRouter) registerTrafficRoutes() {
 		decode(requestBody(w, r), &input)
 		jsonResponse(w, 200, c.QuickBlockTrafficTarget(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
+	rt.auth("POST /api/v1/traffic/connections/gaps/ack", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input TrafficConnectionGapAckInput
+		decode(requestBody(w, r), &input)
+		jsonResponse(w, 200, c.AckTrafficConnectionGaps(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
+	})
 	rt.auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
 		g := c.geo()
 		report := v.TrafficConnectionsWithGeo(r.URL.Query(), g)

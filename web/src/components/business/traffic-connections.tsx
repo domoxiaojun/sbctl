@@ -1,20 +1,20 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Pagination as AntPagination, Popover, Segmented, Tag } from 'antd'
 import {
-  AlertTriangle, Ban, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
+  AlertTriangle, Ban, BarChart3, CheckCheck, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, MapPin, Maximize2, Radar, Search, Server, ShieldAlert, ShieldBan,
 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
-import { exactBytes, formatBytes, operationNames, totalBytes, usageChartScale } from '@/lib/format'
+import { exactBytes, formatBytes, formatTime, generateIdempotencyKey, operationNames, totalBytes, usageChartScale } from '@/lib/format'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
 import { calendarDate, connectionRankingCsv, downloadTrafficCsv, parseSelectedNodes, type TrafficFilters } from '@/lib/traffic'
 import { toast } from '@/lib/toast'
 import { useIsMobile } from '@/hooks/use-mobile'
 import {
-  averageBytes, bucketTime, dimensions, filterDimensions, metrics, metricValue,
+  averageBytes, bucketTime, dimensions, filterDimensions, formatGapReason, metrics, metricValue,
   sharePercent, TRAFFIC_DIRECTION_HINT, type Dimension, type Metric,
 } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
@@ -132,6 +132,9 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   const [exportingCsv, setExportingCsv] = useState(false)
   const [insightTab, setInsightTab] = useState<InsightTab>('trend')
   const [analysisCollapsed, setAnalysisCollapsed] = useState(false)
+  const queryClient = useQueryClient()
+  const [gapPopoverOpen, setGapPopoverOpen] = useState(false)
+  const [ackPendingNode, setAckPendingNode] = useState<string | null>(null)
   const [viewMode, setViewMode] = useState<ConnectionViewMode>('table')
   const [sourcePool, setSourcePool] = useState<{ key: string; items: Schema['TrafficConnectionSummary'][] }>({ key: '', items: [] })
   const [trendCache, setTrendCache] = useState<{
@@ -437,7 +440,45 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     ? BigInt(report?.total ?? 0)
     : metric === 'upload' ? uploadBig : metric === 'download' ? downloadBig : totalBig
 
-  const gapLabels = (report?.history_gap_nodes ?? []).map(id => nodeNames.get(id) ?? id)
+  const gapDetails = useMemo<Schema['TrafficConnectionGapDetail'][]>(() => {
+    if (report?.history_gap_details && report.history_gap_details.length > 0) {
+      return report.history_gap_details
+    }
+    return (report?.history_gap_nodes ?? []).map(node_id => ({
+      node_id,
+      count: 1,
+      reason: 'legacy_unknown' as const,
+      missing_estimate: 0,
+    }))
+  }, [report?.history_gap_details, report?.history_gap_nodes])
+
+  const ackGapMutation = useMutation({
+    mutationFn: async (opts: { nodes?: string[]; before?: string; label?: string }) => {
+      setAckPendingNode(opts.nodes?.length === 1 ? opts.nodes[0] : '__all__')
+      try {
+        return await api.ackTrafficConnectionGaps(
+          { nodes: opts.nodes, before: opts.before },
+          `ack-conn-gaps-${generateIdempotencyKey()}`,
+        )
+      } finally {
+        setAckPendingNode(null)
+      }
+    },
+    onSuccess: (_res, vars) => {
+      if (vars.label) {
+        toast.success(`已忽略节点「${vars.label}」的采集缺口提示`)
+      } else {
+        toast.success('已忽略当前全部连接采集缺口提示')
+      }
+      if (!vars.nodes || vars.nodes.length === 0 || gapDetails.length <= 1) {
+        setGapPopoverOpen(false)
+      }
+      void queryClient.invalidateQueries({ queryKey: ['traffic-connections'] })
+    },
+    onError: (err: Error) => {
+      toast.error(`忽略失败：${err.message}`)
+    },
+  })
   const insights = report?.audit_insights
   const ipv4Bytes = BigInt(insights?.ipv4_bytes ?? '0')
   const ipv6Bytes = BigInt(insights?.ipv6_bytes ?? '0')
@@ -647,15 +688,83 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             <h2 className="text-sm font-semibold text-foreground">连接记录与分析</h2>
             {report?.history_gap && (
               <Popover
+                open={gapPopoverOpen}
+                onOpenChange={setGapPopoverOpen}
                 trigger="click"
                 placement="bottomLeft"
                 content={
-                  <div className="max-w-72 space-y-1 text-xs">
-                    <div className="font-semibold text-foreground">连接采集缺口提示</div>
-                    <p className="text-muted-foreground">
-                      {gapLabels.length > 0
-                        ? `节点 ${gapLabels.join('、')} 曾出现连接采集缺口，排行与明细仅覆盖已同步记录（不代表当前所选时段必然缺失）。`
-                        : '部分节点曾出现连接采集缺口，排行与明细仅覆盖已同步记录。'}
+                  <div className="w-80 space-y-2.5 text-xs sm:w-96">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="font-semibold text-foreground">当前时段连接采集缺口</div>
+                      <AntButton
+                        size="small"
+                        type="link"
+                        className="!h-auto !px-1 text-xs"
+                        icon={<CheckCheck size={12} />}
+                        loading={ackGapMutation.isPending && ackPendingNode === '__all__'}
+                        disabled={ackGapMutation.isPending}
+                        onClick={() => ackGapMutation.mutate({
+                          nodes: gapDetails.length > 0 ? gapDetails.map(d => d.node_id) : undefined,
+                          before: report.to,
+                        })}
+                      >
+                        全部忽略
+                      </AntButton>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-muted-foreground">
+                      以下节点在当前查询时段内存在未确认的连接记录缺口，仅影响明细与排行审计，不影响流量总账与用户配额。
+                    </p>
+                    {gapDetails.length > 0 && (
+                      <div className="max-h-60 divide-y divide-border/60 overflow-y-auto rounded-lg border border-border/60 bg-muted/20">
+                        {gapDetails.map(item => {
+                          const label = nodeNames.get(item.node_id) ?? item.node_id
+                          const isPending = ackGapMutation.isPending && ackPendingNode === item.node_id
+                          return (
+                            <div key={item.node_id} className="flex items-start justify-between gap-2 px-2.5 py-2">
+                              <div className="min-w-0 space-y-0.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    className="max-w-[140px] truncate font-medium text-foreground hover:text-primary"
+                                    title={`按节点「${label}」筛选`}
+                                    onClick={() => {
+                                      change({ node: search.node === item.node_id ? undefined : item.node_id })
+                                      setGapPopoverOpen(false)
+                                    }}
+                                  >
+                                    {label}
+                                  </button>
+                                  <Tag color="warning" className="!m-0 text-[10px] leading-4">
+                                    {formatGapReason(item.reason)}
+                                  </Tag>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
+                                  {item.last_at && <span>最近：{formatTime(item.last_at)}</span>}
+                                  {item.count > 1 && <span>共 {item.count} 次</span>}
+                                  {item.missing_estimate > 0 && <span>约缺 {item.missing_estimate.toLocaleString()} 条</span>}
+                                </div>
+                              </div>
+                              <AntButton
+                                size="small"
+                                type="text"
+                                className="shrink-0 !px-1.5 text-[11px] text-muted-foreground hover:!text-foreground"
+                                loading={isPending}
+                                disabled={ackGapMutation.isPending}
+                                onClick={() => ackGapMutation.mutate({
+                                  nodes: [item.node_id],
+                                  before: item.last_at || report.to,
+                                  label,
+                                })}
+                              >
+                                忽略
+                              </AntButton>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    )}
+                    <p className="text-[11px] text-muted-foreground">
+                      忽略后历史提示不再反复出现；若短期内再次触发，请检查该节点短连接并发或与主控的网络连通性。
                     </p>
                   </div>
                 }
@@ -665,7 +774,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                   className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
                 >
                   <AlertTriangle size={11} />
-                  <span>{gapLabels.length > 0 ? `采集缺口 (${gapLabels.length})` : '采集缺口'}</span>
+                  <span>{gapDetails.length > 0 ? `采集缺口 (${gapDetails.length})` : '采集缺口'}</span>
                 </button>
               </Popover>
             )}

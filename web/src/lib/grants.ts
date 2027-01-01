@@ -4,11 +4,20 @@ import type { Filters, Node, Schema } from '@/api/types'
 
 export type EndpointGrant = Schema['EndpointGrant']
 
-export async function fetchAllNodes(signal?: AbortSignal, options?: { sort?: Filters['sort'] }): Promise<Node[]> {
-  const base = { page_size: 50, ...(options?.sort ? { sort: options.sort } : {}) }
+export async function fetchAllNodes(
+  signal?: AbortSignal,
+  options?: { sort?: Filters['sort']; view?: 'summary' | 'full' },
+): Promise<Node[]> {
+  const isSummary = options?.view !== 'full'
+  const limit = isSummary ? 200 : 50
+  const base: Filters = {
+    page_size: limit,
+    ...(isSummary ? { view: 'summary' } : {}),
+    ...(options?.sort ? { sort: options.sort } : {}),
+  }
   const first = await api.nodes({ ...base, page: 1 }, signal)
   const items = [...first.items]
-  const pageSize = first.page_size || 50
+  const pageSize = first.page_size || limit
   const totalPages = Math.min(10, Math.ceil(first.total / pageSize))
   for (let p = 2; p <= totalPages; p++) {
     const next = await api.nodes({ ...base, page: p }, signal)

@@ -7,17 +7,17 @@ import { toast } from '@/lib/toast'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { DataState, FilterSelect } from './common'
+import { NodeEditDrawer } from './node-edit-drawer'
 import { RestartNodeButton } from './node-tasks'
 import { NodeUpgradeButton } from './node-upgrade-modal'
 import { formatTime, generateIdempotencyKey } from '@/lib/format'
+import { suggestTlsDomainFromNode } from '@/lib/firewall-hint'
 import { nodeCheck } from '@/lib/node-check'
 import { nodeListSearch } from '@/lib/node-view'
 import {
-  BillingEditor,
   Field,
   InstallCommand,
   JobState,
@@ -25,7 +25,6 @@ import {
 import {
   asRecord,
   defaultBilling,
-  subscriptionAddressModeOptions,
   text,
   useNodeJob,
   type Billing,
@@ -43,8 +42,8 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), enabled: !propNode })
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal) })
   const nodeGroups = (groupsQuery.data ?? []).filter(g => g.node_ids.includes(nodeId))
-  const multiGroup = nodeGroups.length > 1
   const currentNode = propNode ?? nodeQuery.data
+  const suggestedDomain = currentNode ? suggestTlsDomainFromNode(currentNode) : ''
   const enabled = currentNode?.enabled ?? true
   const [intent, setIntent] = useState<NodeIntent | null>(null)
   const [jobId, setJobId] = useState(''), [draft, setDraft] = useState<Draft | null>(null), [billing, setBilling] = useState<Billing>(defaultBilling)
@@ -226,45 +225,37 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         />
       )}
     </section>
-    <Dialog open={intent?.kind === 'edit'} onOpenChange={v => { if (!v && !save.isPending) cancel() }}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader><DialogTitle>编辑节点信息与月度配额</DialogTitle><DialogDescription>修改节点名称、所属分组与月流量配额。</DialogDescription></DialogHeader>
-        {draft && <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (intent?.kind === 'edit' && !stale && !save.isPending) save.mutate(intent) }}>
-          <div className="grid gap-4 sm:grid-cols-2">
-            {([['name', '节点名称'], ['region', '地区代码'], ['location', '位置'], ['group_id', '节点组 ID'], ['group_name', '节点组名称']] as const).map(([key, label]) => {
-              const readOnly = multiGroup && (key === 'group_id' || key === 'group_name')
-              return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个节点组，请在节点列表页「节点组管理」中调整成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(generateIdempotencyKey()) }} required />
-            })}
-            <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="可选；VPS 更换出口公网 IP 时可同步更新（若开启了 Agent 来源白名单需同步放行）。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(generateIdempotencyKey()) }} />
-          </div>
-          <div className="space-y-3 rounded-xl border p-4">
-            <div>
-              <h3 className="text-sm font-medium">公网地址与订阅双栈策略</h3>
-              <p className="text-xs text-muted-foreground mt-1">支持同时维护主域名、IPv4 与 IPv6 地址；切换为 IPv4/IPv6 拆条或单栈接入时自动保留 TLS SNI，且复用同一用户凭据与流量统计。</p>
-            </div>
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field name="edit-public-host" label="公网主域名 / 地址" value={draft.public_host} placeholder="hk.example.com" hint="双栈模式默认使用的连接地址，也可作为 TLS 域名参考。" onChange={value => { setDraft(d => d ? { ...d, public_host: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
-              <div className="field">
-                <Label>订阅地址模式</Label>
-                <FilterSelect
-                  label="选择订阅地址模式"
-                  value={draft.subscription_address_mode || 'dual_stack'}
-                  onChange={value => { setDraft(d => d ? { ...d, subscription_address_mode: value as Draft['subscription_address_mode'] } : d); setMetadataKey(generateIdempotencyKey()) }}
-                  options={[...subscriptionAddressModeOptions]}
-                />
-                <p className="text-xs text-muted-foreground leading-5">中转覆盖（中转与别名）仍优先生效。</p>
-              </div>
-              <Field name="edit-public-ipv4" label="节点 IPv4 地址 / v4 域名" value={draft.public_ipv4 ?? ''} placeholder="203.0.113.10 或 v4.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv4: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
-              <Field name="edit-public-ipv6" label="节点 IPv6 地址 / v6 域名" value={draft.public_ipv6 ?? ''} placeholder="2001:db8::1 或 v6.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv6: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
-            </div>
-          </div>
-          <BillingEditor key={nodeId + String(intent?.version)} billing={billing} onChange={b => { setBilling(b); setMetadataKey(generateIdempotencyKey()) }} />
-          {staleNotice}
-          {save.error && <p role="alert" className="field-error">{save.error.message}</p>}
-          <DialogFooter><Button type="button" variant="outline" disabled={save.isPending} onClick={cancel}>取消</Button><Button type="submit" disabled={stale || save.isPending}>保存信息</Button></DialogFooter>
-        </form>}
-      </DialogContent>
-    </Dialog>
+    {intent?.kind === 'edit' && draft && (
+      <NodeEditDrawer
+        key={`edit-${nodeId}-${intent.version}`}
+        open
+        nodeId={nodeId}
+        version={intent.version}
+        initialDraft={config.data.draft}
+        initialBilling={config.data.billing}
+        draft={draft}
+        billing={billing}
+        allGroups={groupsQuery.data ?? []}
+        nodeGroups={nodeGroups}
+        activeUsersCount={currentNode?.users_count ?? 0}
+        suggestedDomain={suggestedDomain}
+        stale={stale}
+        saving={save.isPending}
+        saveError={save.error}
+        onDraftChange={updater => {
+          setDraft(prev => (prev ? updater(prev) : prev))
+          setMetadataKey(generateIdempotencyKey())
+        }}
+        onBillingChange={next => {
+          setBilling(next)
+          setMetadataKey(generateIdempotencyKey())
+        }}
+        onSubmit={() => {
+          if (intent?.kind === 'edit' && !stale && !save.isPending) save.mutate(intent)
+        }}
+        onClose={cancel}
+      />
+    )}
     <Dialog open={reconcileOpen} onOpenChange={v => { if (!reconcile.isPending) setReconcileOpen(v) }}>
       <DialogContent>
         <DialogHeader><DialogTitle>同步分组用户授权？</DialogTitle><DialogDescription>为分组「{config.data.draft.group_name || config.data.draft.group_id}」中尚未获取此节点权限的活跃用户自动补发密码并更新订阅，不影响已有连接。</DialogDescription></DialogHeader>

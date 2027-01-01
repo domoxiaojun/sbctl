@@ -1,6 +1,7 @@
 package sbctl
 
 import (
+	"context"
 	"encoding/csv"
 	"fmt"
 	"math/big"
@@ -322,9 +323,12 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 			}
 
 			// 2. Per-protocol, per-domain, per-rule & recent connections from connections(user_id).
+			// Explicitly include `user_id<>''` so SQLite's query planner proves the partial index
+			// traffic_connections_user_time / traffic_connections_user_node_time is usable, and
+			// aggregate all breakdowns in a single streaming pass instead of 5-6 separate scans.
 			hasUserCol := d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='user_id'") != nil
 			if hasUserCol {
-				where := "WHERE user_id=? AND started_at>=? AND started_at<?"
+				where := "WHERE user_id=? AND user_id<>'' AND started_at>=? AND started_at<?"
 				args := []any{userID, fromStamp, toStamp}
 				if nodeClause != "" {
 					where += " AND " + nodeClause
@@ -334,101 +338,152 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 					where += " AND LOWER(COALESCE(inbound_type,''))<>'direct'"
 				}
 
-				// Summary count
-				if cRow := d.One("SELECT COUNT(*) AS cnt FROM connections "+where, args...); cRow != nil {
-					connCount = integer(cRow["cnt"])
-				}
-
-				// If hourly/daily managed counters are empty (e.g., fresh connection data), also populate series from connections if needed.
-				useConnSeries := totalUp.Sign() == 0 && totalDown.Sign() == 0 && connCount > 0
-
-				// Aggregate protocols
-				for _, r := range d.Rows("SELECT COALESCE(NULLIF(inbound_type,''),'unknown') AS k, SUM(upload) AS up, SUM(download) AS down, COUNT(*) AS cnt FROM connections "+where+" GROUP BY k", args...) {
-					k := str(r["k"])
-					agg := newUserTrafficAgg(k, strings.ToUpper(k))
-					agg.upload.SetInt64(integer(r["up"]))
-					agg.download.SetInt64(integer(r["down"]))
-					agg.connections = integer(r["cnt"])
-					protoAgg[k] = agg
-				}
-
-				// Aggregate domains (fallback to destination_ip when domain is empty)
-				for _, r := range d.Rows("SELECT COALESCE(NULLIF(domain,''),NULLIF(destination_ip,''),'unknown') AS k, SUM(upload) AS up, SUM(download) AS down, COUNT(*) AS cnt FROM connections "+where+" GROUP BY k ORDER BY (SUM(upload)+SUM(download)) DESC LIMIT 20", args...) {
-					k := str(r["k"])
-					agg := newUserTrafficAgg(k, k)
-					agg.upload.SetInt64(integer(r["up"]))
-					agg.download.SetInt64(integer(r["down"]))
-					agg.connections = integer(r["cnt"])
-					domainAgg[k] = agg
-				}
-
-				// Aggregate rules / outbounds
-				for _, r := range d.Rows("SELECT COALESCE(NULLIF(rule,''),NULLIF(outbound,''),'direct') AS k, SUM(upload) AS up, SUM(download) AS down, COUNT(*) AS cnt FROM connections "+where+" GROUP BY k ORDER BY (SUM(upload)+SUM(download)) DESC LIMIT 12", args...) {
-					k := str(r["k"])
-					agg := newUserTrafficAgg(k, k)
-					agg.upload.SetInt64(integer(r["up"]))
-					agg.download.SetInt64(integer(r["down"]))
-					agg.connections = integer(r["cnt"])
-					ruleAgg[k] = agg
-				}
-
-				// Recent connections (latest 20)
-				for _, r := range d.Rows("SELECT node_id,connection_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,outbound,rule,upload,download,started_at,closed_at FROM connections "+where+" ORDER BY started_at DESC LIMIT 20", args...) {
-					nid := str(r["node_id"])
-					nName := nodeNames[nid]
-					if nName == "" {
-						nName = nid
+				useConnSeries := totalUp.Sign() == 0 && totalDown.Sign() == 0
+				protoFast := map[string]*fastConnGroup{}
+				domainFast := map[string]*fastConnGroup{}
+				ruleFast := map[string]*fastConnGroup{}
+				addFast := func(m map[string]*fastConnGroup, key string, up, down int64) {
+					g := m[key]
+					if g == nil {
+						g = &fastConnGroup{name: key}
+						m[key] = g
 					}
-					recentConns = append(recentConns, M{
-						"node_id":          nid,
-						"node_name":        nName,
-						"connection_id":    str(r["connection_id"]),
-						"inbound":          str(r["inbound_tag"]),
-						"inbound_type":     str(r["inbound_type"]),
-						"network":          str(r["network"]),
-						"domain":           str(r["domain"]),
-						"destination":      str(r["destination"]),
-						"destination_ip":   str(r["destination_ip"]),
-						"destination_port": integer(r["destination_port"]),
-						"outbound":         str(r["outbound"]),
-						"rule":             str(r["rule"]),
-						"upload_bytes":     strconv.FormatInt(integer(r["upload"]), 10),
-						"download_bytes":   strconv.FormatInt(integer(r["download"]), 10),
-						"started_at":       str(r["started_at"]),
-						"closed_at":        str(r["closed_at"]),
-					})
+					g.add(up, down)
 				}
 
-				if useConnSeries {
-					for _, r := range d.Rows("SELECT node_id,started_at,upload,download FROM connections "+where, args...) {
-						ts := stamp(str(r["started_at"])).In(trafficZone)
+				rows, qErr := d.conn.QueryContext(context.Background(),
+					"SELECT node_id,inbound_type,domain,destination_ip,rule,outbound,upload,download,started_at FROM connections "+where,
+					args...)
+				check(qErr)
+				var lastPrefix, lastBucket string
+				var bucketCache map[string]string
+				resolveUserBucket := func(raw string) string {
+					if len(raw) >= 13 {
+						prefix := raw[:13]
+						if prefix == lastPrefix {
+							return lastBucket
+						}
+						if bucketCache != nil {
+							if bk, ok := bucketCache[prefix]; ok {
+								lastPrefix, lastBucket = prefix, bk
+								return bk
+							}
+						}
+						ts := stamp(raw).In(trafficZone)
 						var bk string
 						if granularity == "hour" {
 							bk = ts.Format("2006-01-02T15")
 						} else {
 							bk = ts.Format(time.DateOnly)
 						}
-						up := big.NewInt(integer(r["upload"]))
-						down := big.NewInt(integer(r["download"]))
+						if bucketCache == nil {
+							bucketCache = make(map[string]string, 64)
+						}
+						bucketCache[prefix] = bk
+						lastPrefix, lastBucket = prefix, bk
+						return bk
+					}
+					ts := stamp(raw).In(trafficZone)
+					if granularity == "hour" {
+						return ts.Format("2006-01-02T15")
+					}
+					return ts.Format(time.DateOnly)
+				}
+				var rNodeID, rInType, rDomain, rDstIP, rRule, rOutbound, rStarted string
+				var rUp, rDown int64
+				for rows.Next() {
+					check(rows.Scan(&rNodeID, &rInType, &rDomain, &rDstIP, &rRule, &rOutbound, &rUp, &rDown, &rStarted))
+					connCount++
+					pKey := rInType
+					if pKey == "" {
+						pKey = "unknown"
+					}
+					addFast(protoFast, pKey, rUp, rDown)
+
+					dKey := rDomain
+					if dKey == "" {
+						dKey = rDstIP
+					}
+					if dKey == "" {
+						dKey = "unknown"
+					}
+					addFast(domainFast, dKey, rUp, rDown)
+
+					rKey := rRule
+					if rKey == "" {
+						rKey = rOutbound
+					}
+					if rKey == "" {
+						rKey = "direct"
+					}
+					addFast(ruleFast, rKey, rUp, rDown)
+
+					if useConnSeries {
+						bk := resolveUserBucket(rStarted)
+						upBig := big.NewInt(rUp)
+						downBig := big.NewInt(rDown)
 						if pair, ok := bucketMap[bk]; ok {
-							pair[0].Add(pair[0], up)
-							pair[1].Add(pair[1], down)
+							pair[0].Add(pair[0], upBig)
+							pair[1].Add(pair[1], downBig)
 						}
-						totalUp.Add(totalUp, up)
-						totalDown.Add(totalDown, down)
-						nid := str(r["node_id"])
-						agg := nodeAgg[nid]
+						totalUp.Add(totalUp, upBig)
+						totalDown.Add(totalDown, downBig)
+						agg := nodeAgg[rNodeID]
 						if agg == nil {
-							label := nodeNames[nid]
+							label := nodeNames[rNodeID]
 							if label == "" {
-								label = nid
+								label = rNodeID
 							}
-							agg = newUserTrafficAgg(nid, label)
-							nodeAgg[nid] = agg
+							agg = newUserTrafficAgg(rNodeID, label)
+							nodeAgg[rNodeID] = agg
 						}
-						agg.upload.Add(agg.upload, up)
-						agg.download.Add(agg.download, down)
+						agg.upload.Add(agg.upload, upBig)
+						agg.download.Add(agg.download, downBig)
 						agg.connections++
+					}
+				}
+				check(rows.Err())
+				_ = rows.Close()
+
+				for k, g := range protoFast {
+					cg := g.toConnectionGroup()
+					protoAgg[k] = &userTrafficAgg{key: k, label: strings.ToUpper(k), upload: cg.up, download: cg.down, connections: cg.count}
+				}
+				for k, g := range domainFast {
+					cg := g.toConnectionGroup()
+					domainAgg[k] = &userTrafficAgg{key: k, label: k, upload: cg.up, download: cg.down, connections: cg.count}
+				}
+				for k, g := range ruleFast {
+					cg := g.toConnectionGroup()
+					ruleAgg[k] = &userTrafficAgg{key: k, label: k, upload: cg.up, download: cg.down, connections: cg.count}
+				}
+
+				// Recent connections (latest 20) — streams directly from descending index.
+				if connCount > 0 {
+					for _, r := range d.Rows("SELECT node_id,connection_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,outbound,rule,upload,download,started_at,closed_at FROM connections "+where+" ORDER BY started_at DESC LIMIT 20", args...) {
+						nid := str(r["node_id"])
+						nName := nodeNames[nid]
+						if nName == "" {
+							nName = nid
+						}
+						recentConns = append(recentConns, M{
+							"node_id":          nid,
+							"node_name":        nName,
+							"connection_id":    str(r["connection_id"]),
+							"inbound":          str(r["inbound_tag"]),
+							"inbound_type":     str(r["inbound_type"]),
+							"network":          str(r["network"]),
+							"domain":           str(r["domain"]),
+							"destination":      str(r["destination"]),
+							"destination_ip":   str(r["destination_ip"]),
+							"destination_port": integer(r["destination_port"]),
+							"outbound":         str(r["outbound"]),
+							"rule":             str(r["rule"]),
+							"upload_bytes":     strconv.FormatInt(integer(r["upload"]), 10),
+							"download_bytes":   strconv.FormatInt(integer(r["download"]), 10),
+							"started_at":       str(r["started_at"]),
+							"closed_at":        str(r["closed_at"]),
+						})
 					}
 				}
 			}
@@ -554,7 +609,7 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 		}
 	}
 
-	conds := []string{"user_id=?", "started_at>=?", "started_at<?"}
+	conds := []string{"user_id=?", "user_id<>''", "started_at>=?", "started_at<?"}
 	args := []any{userID, fromStamp, toStamp}
 
 	if filterNodes := parseNodeFilter(q); len(filterNodes) > 0 {
@@ -581,16 +636,16 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 		args = append(args, dom, "%."+escapeLike(dom))
 	}
 	if srcIP := strings.TrimSpace(q.Get("source_ip")); srcIP != "" {
-		conds = append(conds, "source_ip=?")
+		conds = append(conds, "source_ip<>'' AND source_ip=?")
 		args = append(args, srcIP)
 	}
 	if dstIP := strings.TrimSpace(q.Get("destination_ip")); dstIP != "" {
-		conds = append(conds, "destination_ip=?")
+		conds = append(conds, "destination_ip<>'' AND destination_ip=?")
 		args = append(args, dstIP)
 	}
 	if rawPort := strings.TrimSpace(q.Get("port")); rawPort != "" {
 		if p, err := strconv.Atoi(rawPort); err == nil && p >= 1 && p <= 65535 {
-			conds = append(conds, "destination_port=?")
+			conds = append(conds, "destination_port>0 AND destination_port=?")
 			args = append(args, p)
 		}
 	}
