@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -130,12 +131,15 @@ VALUES ('node_paused','SG Legacy','sg','Singapore','100.64.0.3','sg.example.test
 
 func TestOverviewDailyTrafficEmptyFleet(t *testing.T) {
 	t.Parallel()
-	c := testControl(t)
-	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		d.Exec("DELETE FROM nodes")
-	})
+	dir := t.TempDir()
+	s := DefaultSettings()
+	s.ControlDB = filepath.Join(dir, "control.db")
+	s.TrafficDB = filepath.Join(dir, "traffic.db")
+	s.TrafficSnapshot = filepath.Join(dir, "traffic.json")
+	initialize(s.ControlDB, "control")
+	t.Cleanup(func() { invalidatePooledDB(s.ControlDB) })
 	nowRef := time.Date(2026, 1, 2, 3, 15, 0, 0, trafficZone)
-	res := (Views{c.Settings}).overviewDailyTrafficAt(nowRef, 7)
+	res := (Views{s}).overviewDailyTrafficAt(nowRef, 7)
 	if integer(res["node_count"]) != 0 || integer(res["known_days"]) != 0 || integer(res["complete_days"]) != 0 {
 		t.Fatalf("unexpected empty fleet header: %#v", res)
 	}

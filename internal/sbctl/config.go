@@ -504,9 +504,13 @@ func populateEndpointFromInbound(ep *Endpoint, in M, preferCurrentSNI bool) {
 	ep.UpMbps = 0
 	ep.DownMbps = 0
 	if p == "hysteria2" || p == "hysteria" {
-		obfs := mapping(in["obfs"])
-		ep.ObfsType = str(obfs["type"])
-		ep.ObfsPassword = str(obfs["password"])
+		if rawObfs, ok := in["obfs"].(string); ok {
+			ep.ObfsPassword = strings.TrimSpace(rawObfs)
+		} else {
+			obfs := mapping(in["obfs"])
+			ep.ObfsType = str(obfs["type"])
+			ep.ObfsPassword = str(obfs["password"])
+		}
 		ep.UpMbps = int(integer(in["up_mbps"]))
 		ep.DownMbps = int(integer(in["down_mbps"]))
 	}

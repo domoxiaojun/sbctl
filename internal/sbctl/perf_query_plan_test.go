@@ -109,13 +109,13 @@ func TestTrafficQueryPlansAndUserTrafficDetailSinglePass(t *testing.T) {
 		"to":   {"2026-06-16"},
 	}
 	detail := v.UserTrafficDetail("usr_perf01", q)
-	totals := mapping(detail["totals"])
-	if integer(totals["connections"]) != 60 {
-		t.Fatalf("expected 60 connections for usr_perf01, got %v", totals["connections"])
+	summary := mapping(detail["summary"])
+	if integer(summary["connection_count"]) != 60 {
+		t.Fatalf("expected 60 connections for usr_perf01, got %v (summary=%#v)", summary["connection_count"], summary)
 	}
-	if len(array(detail["by_node"])) != 2 || len(array(detail["top_domains"])) == 0 || len(array(detail["recent_connections"])) != 20 {
+	if len(array(detail["nodes"])) != 2 || len(array(detail["domains"])) == 0 || len(array(detail["recent_connections"])) != 20 {
 		t.Fatalf("unexpected UserTrafficDetail breakdown: nodes=%d domains=%d recent=%d",
-			len(array(detail["by_node"])), len(array(detail["top_domains"])), len(array(detail["recent_connections"])))
+			len(array(detail["nodes"])), len(array(detail["domains"])), len(array(detail["recent_connections"])))
 	}
 }
 

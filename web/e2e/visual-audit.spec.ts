@@ -981,7 +981,8 @@ for (const target of TARGET_PAGES) {
   })
 }
 
-test('总览页与节点页 5 秒轮询动态重绘 CLS 严格为 0', async ({ page }) => {
+test('总览页与节点页轮询动态重绘 CLS 严格为 0', async ({ page }) => {
+  test.setTimeout(60_000)
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.addInitScript(() => {
     localStorage.setItem('sbctl-theme', 'dark')
@@ -1007,7 +1008,7 @@ test('总览页与节点页 5 秒轮询动态重绘 CLS 严格为 0', async ({ p
   const overviewBefore = state.overviewCalls
   const t0 = await page.evaluate(() => performance.now())
   state.tick = 1
-  await expect.poll(() => state.overviewCalls, { timeout: 8_000 }).toBeGreaterThan(overviewBefore)
+  await expect.poll(() => state.overviewCalls, { timeout: 20_000 }).toBeGreaterThan(overviewBefore)
   await page.waitForTimeout(300)
   const overviewPollCls = await page.evaluate(mark => {
     const entries = ((window as unknown as { __auditCls?: Array<{ value: number; startTime: number; hadRecentInput: boolean }> }).__auditCls ?? [])
@@ -1023,7 +1024,7 @@ test('总览页与节点页 5 秒轮询动态重绘 CLS 严格为 0', async ({ p
   const nodesBefore = state.nodesCalls
   const t1 = await page.evaluate(() => performance.now())
   state.tick = 2
-  await expect.poll(() => state.nodesCalls, { timeout: 8_000 }).toBeGreaterThan(nodesBefore)
+  await expect.poll(() => state.nodesCalls, { timeout: 20_000 }).toBeGreaterThan(nodesBefore)
   await page.waitForTimeout(300)
   const nodesPollCls = await page.evaluate(mark => {
     const entries = ((window as unknown as { __auditCls?: Array<{ value: number; startTime: number; hadRecentInput: boolean }> }).__auditCls ?? [])

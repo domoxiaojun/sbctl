@@ -9170,7 +9170,7 @@
           },
           "page_size": {
             "type": "integer",
-            "maximum": 50,
+            "maximum": 500,
             "minimum": 1,
             "title": "Page Size"
           },
@@ -10114,7 +10114,7 @@
           },
           "page_size": {
             "type": "integer",
-            "maximum": 50,
+            "maximum": 500,
             "minimum": 1,
             "title": "Page Size"
           },

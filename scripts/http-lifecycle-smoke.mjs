@@ -459,7 +459,13 @@ async function smoke() {
       }
       await verifyTraffic()
       await fetchSub(links.url, 404)
-      assert.equal(await fetchSub(current.url, 200), restored)
+      const afterRestore = await fetchSub(current.url, 200)
+      if (phase === 'upgrade' && afterRestore !== restored) {
+        // Newer controller releases emit explicit Surge ALPN for AnyTLS endpoints when configured.
+        assert.equal(afterRestore.replace(/, alpn=h2(?=, skip-cert-verify=false)/g, ''), restored)
+      } else {
+        assert.equal(afterRestore, restored)
+      }
       await stopServices()
       console.log('PASS', phase, 'isolated restore, two Agent identities, traffic counters, revoked and valid links')
     }
