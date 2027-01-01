@@ -267,6 +267,7 @@ export const api = {
   deleteUserPlan: (id: string) => request<Schema['DeleteUserPlanResult']>(`/user-plans/${encodeURIComponent(id)}`, 'DELETE'),
   overview: (signal?: AbortSignal) => request<Schema['Overview']>('/overview', 'GET', undefined, undefined, signal),
   overviewCosts: (signal?: AbortSignal) => request<Schema['FleetCostSummary']>('/overview/costs', 'GET', undefined, undefined, signal),
+  overviewDailyTraffic: (days = 7, signal?: AbortSignal) => request<Schema['OverviewDailyTraffic']>(`/overview/daily-traffic${query({ days })}`, 'GET', undefined, undefined, signal),
   nodes: (f?: Filters, signal?: AbortSignal) => request<Schema['NodePage']>(`/nodes${query(f)}`, 'GET', undefined, undefined, signal),
   node: (id: string, signal?: AbortSignal) => request<Schema['Node']>(`/nodes/${encodeURIComponent(id)}`, 'GET', undefined, undefined, signal),
   nodeOnboarding: (signal?: AbortSignal) => request<Schema['NodeOnboarding']>('/node-onboarding', 'GET', undefined, undefined, signal),

@@ -177,6 +177,43 @@ async function installMobileFixtures(page: Page) {
     if (path.endsWith('/overview/costs')) {
       return route.fulfill({ json: { has_configured: false, totals_by_currency: [], upcoming_renewals: [], nodes: [] } })
     }
+    if (path.endsWith('/overview/daily-traffic')) {
+      const reqUrl = new URL(route.request().url())
+      const days = Math.max(1, Math.min(90, Number(reqUrl.searchParams.get('days')) || 7))
+      const baseMs = Date.parse('2027-01-02T00:00:00+08:00')
+      const items = Array.from({ length: days }, (_, idx) => {
+        const d = new Date(baseMs - (days - 1 - idx) * 86_400_000)
+        const date = new Date(d.getTime() + 8 * 3600_000).toISOString().slice(0, 10)
+        const up = BigInt(idx + 1) * 1_073_741_824n
+        const down = BigInt(idx + 2) * 3_221_225_472n
+        return {
+          date,
+          upload_bytes: up.toString(),
+          download_bytes: down.toString(),
+          total_bytes: (up + down).toString(),
+          status: idx === 0 ? 'partial' : 'complete',
+        }
+      })
+      const totalUp = items.reduce((acc, item) => acc + BigInt(item.upload_bytes), 0n)
+      const totalDown = items.reduce((acc, item) => acc + BigInt(item.download_bytes), 0n)
+      return route.fulfill({
+        json: {
+          timezone: 'Asia/Singapore',
+          days,
+          from: items[0].date,
+          to: items[items.length - 1].date,
+          node_count: 1,
+          known_days: items.length,
+          complete_days: Math.max(0, items.length - 1),
+          total_upload_bytes: totalUp.toString(),
+          total_download_bytes: totalDown.toString(),
+          total_bytes: (totalUp + totalDown).toString(),
+          as_of: now,
+          today: items[items.length - 1],
+          items,
+        },
+      })
+    }
     if (path.endsWith('/nodes')) {
       return route.fulfill({ json: { items: [sampleNode], total: 1, page: 1, page_size: 20 } })
     }
@@ -336,6 +373,7 @@ test('375px 移动端全核心页面零横向溢出、底栏导航顺畅且业�
   const bottomNav = page.getByRole('navigation', { name: '移动端主导航' })
   await expect(bottomNav).toBeVisible()
   await expect(page.getByRole('heading', { name: '全局总览' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '每日总流量' })).toBeVisible()
   await assertNoHorizontalOverflow(page, '总览页')
   if (process.env.SBCTL_CAPTURE_CONSOLE === '1') {
     await page.screenshot({ path: info.outputPath('mobile-01-overview.png'), animations: 'disabled' })

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -501,4 +502,159 @@ func (v Views) hourlyTrend(start, end time.Time, group string, nodes []string, k
 		trend = append(trend, point)
 	}
 	return trend
+}
+
+func parseOverviewDailyTrafficDays(q url.Values) int {
+	raw := strings.TrimSpace(q.Get("days"))
+	if raw == "" {
+		return 7
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > 90 {
+		fail("INVALID_REQUEST", "查询天数须在 1 至 90 之间", 422)
+	}
+	return n
+}
+
+func (v Views) OverviewDailyTraffic(q url.Values) M {
+	return v.overviewDailyTrafficAt(time.Now(), parseOverviewDailyTrafficDays(q))
+}
+
+func (v Views) overviewDailyTrafficAt(nowTime time.Time, days int) M {
+	if days < 1 {
+		days = 1
+	} else if days > 90 {
+		days = 90
+	}
+	today := nowTime.In(trafficZone)
+	trendEnd := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, trafficZone).AddDate(0, 0, 1)
+	trendStart := trendEnd.AddDate(0, 0, -days)
+
+	type dailyNode struct {
+		id      string
+		enabled bool
+	}
+	var nodes []dailyNode
+	enabledCount := 0
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		for _, r := range d.Rows("SELECT id,enabled FROM nodes ORDER BY id LIMIT 1001") {
+			enabled := integer(r["enabled"]) != 0
+			if enabled {
+				enabledCount++
+			}
+			nodes = append(nodes, dailyNode{id: str(r["id"]), enabled: enabled})
+		}
+	})
+
+	type dayAgg struct {
+		date         string
+		start        time.Time
+		upload       *big.Int
+		download     *big.Int
+		known        int
+		enabledKnown int
+		partial      bool
+	}
+	buckets := make([]*dayAgg, 0, days)
+	for day := trendStart; day.Before(trendEnd); day = day.AddDate(0, 0, 1) {
+		buckets = append(buckets, &dayAgg{
+			date:     day.Format(time.DateOnly),
+			start:    day,
+			upload:   new(big.Int),
+			download: new(big.Int),
+		})
+	}
+
+	if v.Settings.TrafficSnapshot != "" && len(nodes) > 0 {
+		for _, node := range nodes {
+			dir := filepath.Dir(historyPath(v.Settings.TrafficSnapshot, node.id, "2000-01-01"))
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				if os.IsNotExist(err) {
+					continue
+				}
+				check(err)
+			}
+			present := make(map[string]bool, len(entries))
+			for _, entry := range entries {
+				if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".json") && !strings.HasSuffix(entry.Name(), ".hours.json") {
+					present[entry.Name()] = true
+				}
+			}
+			if len(present) == 0 {
+				continue
+			}
+			for _, bucket := range buckets {
+				if !present[bucket.date+".json"] {
+					continue
+				}
+				doc := readHistoryDay(v.Settings.TrafficSnapshot, node.id, bucket.start)
+				if doc == nil {
+					continue
+				}
+				dayEnd := bucket.start.AddDate(0, 0, 1)
+				requiredEnd := dayEnd
+				if requiredEnd.After(nowTime) {
+					requiredEnd = nowTime
+				}
+				binDoc := historyForRange(doc, bucket.start, bucket.start, dayEnd)
+				partialCoverage := stamp(str(doc["from"])).After(bucket.start) || stamp(str(doc["to"])).Before(requiredEnd.Add(-180*time.Second))
+				bucket.known++
+				if node.enabled {
+					bucket.enabledKnown++
+					bucket.partial = bucket.partial || partialCoverage
+				}
+				bucket.partial = bucket.partial || boolean(binDoc["incomplete"])
+				for _, raw := range mapping(binDoc["inbounds"]) {
+					row := mapping(raw)
+					bucket.upload.Add(bucket.upload, bytesInt(row["upload_bytes"]))
+					bucket.download.Add(bucket.download, bytesInt(row["download_bytes"]))
+				}
+			}
+		}
+	}
+
+	items := make([]M, 0, len(buckets))
+	totalUp, totalDown := new(big.Int), new(big.Int)
+	knownDays, completeDays := 0, 0
+	for _, bucket := range buckets {
+		item := M{"date": bucket.date}
+		if bucket.known == 0 {
+			item["upload_bytes"] = nil
+			item["download_bytes"] = nil
+			item["total_bytes"] = nil
+			item["status"] = "unavailable"
+		} else {
+			knownDays++
+			dayTotal := new(big.Int).Add(bucket.upload, bucket.download)
+			totalUp.Add(totalUp, bucket.upload)
+			totalDown.Add(totalDown, bucket.download)
+			item["upload_bytes"] = bucket.upload.String()
+			item["download_bytes"] = bucket.download.String()
+			item["total_bytes"] = dayTotal.String()
+			if bucket.enabledKnown < enabledCount || bucket.partial {
+				item["status"] = "partial"
+			} else {
+				item["status"] = "complete"
+				completeDays++
+			}
+		}
+		items = append(items, item)
+	}
+	grandTotal := new(big.Int).Add(totalUp, totalDown)
+	return M{
+		"timezone":             "Asia/Singapore",
+		"days":                 days,
+		"from":                 trendStart.Format(time.DateOnly),
+		"to":                   trendEnd.AddDate(0, 0, -1).Format(time.DateOnly),
+		"node_count":           enabledCount,
+		"known_days":           knownDays,
+		"complete_days":        completeDays,
+		"total_upload_bytes":   totalUp.String(),
+		"total_download_bytes": totalDown.String(),
+		"total_bytes":          grandTotal.String(),
+		"as_of":                nowTime.UTC().Format(time.RFC3339Nano),
+		"today":                items[len(items)-1],
+		"items":                items,
+	}
 }

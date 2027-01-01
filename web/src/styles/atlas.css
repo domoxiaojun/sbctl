@@ -61,7 +61,7 @@
 
   .atlas-instruments {
     position: relative;
-    display: flex; flex-direction: column; justify-content: center; gap: 20px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 16px;
     min-width: 0; padding: var(--panel-py) var(--panel-px);
   }
   .atlas-instruments::after {
@@ -100,7 +100,7 @@
   .atlas-rate-ratio .up { background: var(--atlas-up); border-radius: 999px; transition: width .36s ease; }
   .atlas-kpi-strip {
     display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--tile-gap);
-    margin: 16px 0 0;
+    margin: 14px 0 0;
   }
   .atlas-kpi-tile {
     position: relative;
@@ -120,7 +120,255 @@
   .atlas-kpi-tile:hover span svg { opacity: 1; color: var(--atlas-link); }
   .atlas-kpi-tile strong { font-family: var(--console-display); font-variant-numeric: tabular-nums; font-size: var(--text-metric); font-weight: 600; color: var(--atlas-ink); line-height: 1.2; }
 
-  .atlas-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; padding-top: 16px; border-top: 1px solid var(--soft-border); }
+  .atlas-status { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 8px 12px; padding-top: 14px; border-top: 1px solid var(--soft-border); }
+
+  /* Daily traffic summary inside the left telemetry cockpit */
+  .atlas-daily {
+    display: flex; flex-direction: column; gap: 10px;
+    padding-top: 15px; border-top: 1px solid var(--soft-border);
+    min-width: 0;
+  }
+  .atlas-daily-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+  }
+  .atlas-daily-title-group {
+    display: flex; align-items: center; gap: 6px; min-width: 0; flex-wrap: wrap;
+  }
+  .atlas-daily-title-group h2 {
+    font-size: 12px; font-weight: 500; color: var(--atlas-muted); letter-spacing: .02em;
+  }
+  .atlas-daily-date-chip {
+    display: inline-flex; align-items: center;
+    height: 20px; padding: 0 7px; border-radius: 999px;
+    font-size: 11px; font-weight: 560; line-height: 1;
+    color: var(--atlas-muted);
+    background: color-mix(in srgb, var(--muted) 72%, transparent);
+    border: 1px solid var(--soft-border);
+  }
+  .atlas-daily-date-chip[data-today="true"] {
+    color: var(--atlas-link);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+    border-color: color-mix(in srgb, var(--primary) 24%, transparent);
+  }
+  .atlas-daily-partial {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; color: var(--atlas-gold); cursor: help;
+  }
+  .atlas-daily-partial > i {
+    width: 5px; height: 5px; border-radius: 999px; background: currentColor;
+  }
+  .atlas-daily-reset {
+    font-size: 11px; font-weight: 500; color: var(--atlas-link);
+    padding: 1px 4px; border-radius: 4px;
+    transition: background .14s ease;
+  }
+  .atlas-daily-reset:hover { background: color-mix(in srgb, var(--primary) 10%, transparent); }
+  .atlas-daily-controls {
+    display: flex; align-items: center; gap: 6px; flex-shrink: 0;
+  }
+  .atlas-daily-window {
+    display: inline-flex; align-items: center; gap: 1px; padding: 2px;
+    border-radius: 7px; border: 1px solid var(--soft-border);
+    background: var(--surface-well);
+  }
+  .atlas-daily-window button {
+    min-height: 20px; padding: 0 6px; border-radius: 5px;
+    font-size: 11px; font-weight: 500; color: var(--atlas-muted);
+    transition: color .14s ease, background .14s ease;
+  }
+  .atlas-daily-window button:hover { color: var(--atlas-ink); }
+  .atlas-daily-window button[aria-pressed="true"] {
+    color: var(--atlas-ink); background: var(--muted); font-weight: 600;
+  }
+  .atlas-daily-mode-btn {
+    display: inline-grid; place-items: center;
+    width: 24px; height: 24px; border-radius: 7px;
+    border: 1px solid var(--soft-border); background: var(--surface-well);
+    color: var(--atlas-muted);
+    transition: color .14s ease, border-color .14s ease, background .14s ease;
+  }
+  .atlas-daily-mode-btn:hover { color: var(--atlas-ink); border-color: color-mix(in srgb, var(--primary) 30%, var(--soft-border)); }
+  .atlas-daily-mode-btn[aria-pressed="true"] {
+    color: var(--atlas-link);
+    background: color-mix(in srgb, var(--primary) 10%, var(--surface-well));
+    border-color: color-mix(in srgb, var(--primary) 30%, transparent);
+  }
+  .atlas-daily-link {
+    display: inline-flex; align-items: center; gap: 2px;
+    font-size: 11.5px; font-weight: 500; color: var(--atlas-link);
+    padding: 2px 2px;
+    transition: opacity .14s ease;
+  }
+  .atlas-daily-link:hover { opacity: .82; text-decoration: none; }
+
+  .atlas-daily-metrics {
+    display: flex; align-items: baseline; justify-content: space-between;
+    flex-wrap: wrap; gap: 6px 14px;
+  }
+  .atlas-daily-total {
+    display: flex; align-items: baseline; gap: 7px; min-width: 0;
+  }
+  .atlas-daily-metric-label {
+    font-size: 11.5px; color: var(--atlas-muted);
+  }
+  .atlas-daily-total-value {
+    display: inline-flex; align-items: baseline; gap: 4px; line-height: 1;
+    font-family: var(--console-display); font-variant-numeric: tabular-nums;
+  }
+  .atlas-daily-total-value strong {
+    font-size: 22px; font-weight: 650; letter-spacing: -.025em; color: var(--atlas-ink);
+  }
+  .atlas-daily-total-value span {
+    font-size: 12px; font-weight: 560; color: var(--atlas-muted);
+  }
+  .atlas-daily-total-value.is-empty strong { color: var(--atlas-muted); }
+  .atlas-daily-split {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 4px 14px;
+    font-size: 12px; color: var(--atlas-muted);
+  }
+  .atlas-daily-split > span {
+    display: inline-flex; align-items: center; gap: 4px;
+  }
+  .atlas-daily-down-icon { color: var(--atlas-blue); }
+  .atlas-daily-up-icon { color: var(--atlas-up); }
+  .atlas-daily-dir-label { color: var(--atlas-muted); }
+  .atlas-daily-split b {
+    font-family: var(--console-display); font-variant-numeric: tabular-nums;
+    font-weight: 600; font-size: 13px; color: var(--atlas-ink);
+  }
+
+  .atlas-daily-chart-wrap { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .atlas-daily-bars {
+    display: grid; align-items: end; gap: 4px; min-width: 0;
+    padding: 4px 2px 2px;
+  }
+  .atlas-daily-bars[data-density="medium"] { gap: 3px; }
+  .atlas-daily-bars[data-density="dense"] { gap: 2px; }
+  .atlas-daily-bar-btn {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    min-width: 0; padding: 4px 2px 3px; border-radius: 7px;
+    border: 1px solid transparent; background: transparent;
+    transition: background .14s ease, border-color .14s ease;
+  }
+  .atlas-daily-bars[data-density="dense"] .atlas-daily-bar-btn { padding: 4px 0 3px; border-radius: 4px; }
+  .atlas-daily-bar-btn:hover,
+  .atlas-daily-bar-btn[data-active="true"] {
+    background: color-mix(in srgb, var(--primary) 8%, transparent);
+  }
+  .atlas-daily-bar-btn[data-selected="true"] {
+    border-color: color-mix(in srgb, var(--primary) 28%, transparent);
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .atlas-daily-bar-track {
+    width: 100%; max-width: 24px; height: 42px;
+    display: flex; align-items: flex-end; justify-content: center;
+  }
+  .atlas-daily-bars[data-density="medium"] .atlas-daily-bar-track { max-width: 14px; }
+  .atlas-daily-bars[data-density="dense"] .atlas-daily-bar-track { max-width: 9px; }
+  .atlas-daily-bar-stack {
+    width: 100%; min-height: 3px;
+    display: flex; flex-direction: column; gap: 1px;
+    border-radius: 3px 3px 2px 2px; overflow: hidden;
+    opacity: .72; transition: opacity .14s ease, transform .14s ease;
+  }
+  .atlas-daily-bar-btn[data-active="true"] .atlas-daily-bar-stack,
+  .atlas-daily-bar-btn[data-selected="true"] .atlas-daily-bar-stack,
+  .atlas-daily-bar-btn:hover .atlas-daily-bar-stack { opacity: 1; }
+  .atlas-daily-bar-stack .up { background: var(--atlas-up); border-radius: 2px 2px 0 0; }
+  .atlas-daily-bar-stack .down { background: var(--atlas-blue); border-radius: 0 0 2px 2px; }
+  .atlas-daily-bar-btn[data-status="partial"] .atlas-daily-bar-stack {
+    box-shadow: inset 0 2px 0 var(--atlas-gold);
+  }
+  .atlas-daily-bar-zero {
+    display: block; width: 100%; height: 2px; border-radius: 999px;
+    background: var(--track-bg);
+  }
+  .atlas-daily-bar-missing {
+    display: block; width: 100%; height: 0;
+    border-bottom: 1.5px dashed color-mix(in srgb, var(--atlas-muted) 42%, transparent);
+  }
+  .atlas-daily-bar-tick {
+    font-size: 10.5px; line-height: 1.1; color: var(--atlas-muted);
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+    min-height: 12px;
+  }
+  .atlas-daily-bar-btn[data-active="true"] .atlas-daily-bar-tick,
+  .atlas-daily-bar-btn[data-selected="true"] .atlas-daily-bar-tick {
+    color: var(--atlas-ink); font-weight: 600;
+  }
+  .atlas-daily-foot {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font-size: 11px; color: var(--atlas-muted); font-variant-numeric: tabular-nums;
+    overflow: hidden;
+  }
+  .atlas-daily-foot > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .atlas-daily-foot b { color: var(--atlas-ink); font-weight: 600; }
+  .atlas-daily-foot-split { color: var(--atlas-muted); }
+
+  .atlas-daily-table-wrap {
+    height: 102px; overflow-y: auto;
+    border-radius: 9px; border: 1px solid var(--soft-border);
+    background: var(--surface-well);
+  }
+  .atlas-daily-table {
+    width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums;
+  }
+  .atlas-daily-table thead th {
+    position: sticky; top: 0; z-index: 1;
+    background: var(--surface-well); color: var(--atlas-muted);
+    font-weight: 500; text-align: right; padding: 6px 8px;
+    border-bottom: 1px solid var(--soft-border);
+  }
+  .atlas-daily-table thead th:first-child { text-align: left; }
+  .atlas-daily-table tbody tr {
+    cursor: pointer; border-bottom: 1px solid color-mix(in srgb, var(--soft-border) 70%, transparent);
+    transition: background .12s ease;
+  }
+  .atlas-daily-table tbody tr:last-child { border-bottom: none; }
+  .atlas-daily-table tbody tr:hover { background: color-mix(in srgb, var(--muted) 52%, transparent); }
+  .atlas-daily-table tbody tr[data-selected="true"] {
+    background: color-mix(in srgb, var(--primary) 10%, transparent);
+  }
+  .atlas-daily-table tbody td {
+    padding: 5px 8px; text-align: right; color: var(--atlas-muted); white-space: nowrap;
+  }
+  .atlas-daily-td-date {
+    text-align: left !important; color: var(--atlas-ink) !important; font-weight: 500;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .atlas-daily-dot-partial {
+    width: 5px; height: 5px; border-radius: 999px; background: var(--atlas-gold); flex: none;
+  }
+  .atlas-daily-td-total { color: var(--atlas-ink) !important; font-weight: 600; }
+  .atlas-daily-td-link { width: 26px; padding-left: 2px !important; }
+  .atlas-daily-td-link a {
+    display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
+    color: var(--atlas-muted);
+    transition: color .14s ease, background .14s ease;
+  }
+  .atlas-daily-td-link a:hover { color: var(--atlas-link); background: color-mix(in srgb, var(--primary) 12%, transparent); }
+
+  .atlas-daily-skeleton { display: flex; flex-direction: column; gap: 10px; }
+  .atlas-daily-skeleton-summary {
+    height: 24px; width: 65%; border-radius: 6px;
+    background: var(--track-bg); animation: atlas-pulse 1.5s ease-in-out infinite;
+  }
+  .atlas-daily-skeleton-bars {
+    display: grid; grid-template-columns: repeat(7, 1fr); align-items: end; gap: 8px;
+    height: 54px; padding-top: 8px;
+  }
+  .atlas-daily-skeleton-bars span {
+    border-radius: 3px; background: var(--track-bg);
+    animation: atlas-pulse 1.5s ease-in-out infinite;
+  }
+  .atlas-daily-empty {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 10px 12px; border-radius: 9px; border: 1px solid var(--soft-border);
+    background: var(--surface-well); font-size: 12px; color: var(--atlas-muted);
+  }
+  .atlas-daily-empty button {
+    font-size: 12px; font-weight: 500; color: var(--atlas-link);
+  }
   .atlas-health-summary, .atlas-status > p { color: var(--atlas-muted); font-size: var(--text-meta); }
   .atlas-health-figure { display: inline-flex; align-items: baseline; gap: 2px; margin-right: 6px; line-height: 1; font-family: var(--console-display); font-variant-numeric: tabular-nums; }
   .atlas-health-figure strong { color: var(--atlas-ink); font-size: var(--text-metric); font-weight: 650; }
@@ -323,6 +571,15 @@
     .atlas-kpi-tile span svg { display: none; }
     .atlas-kpi-tile strong { font-size: 18px; }
     .atlas-status { padding-top: 12px; gap: 8px; }
+    .atlas-daily { padding-top: 12px; gap: 8px; }
+    .atlas-daily-total-value strong { font-size: 20px; }
+    .atlas-daily-split { gap: 4px 10px; font-size: 11.5px; }
+    .atlas-daily-split b { font-size: 12.5px; }
+    .atlas-daily-bar-track { height: 36px; }
+    .atlas-daily-bar-tick { font-size: 10px; }
+    .atlas-daily-foot-split { display: none; }
+    .atlas-daily-link span { display: none; }
+    .atlas-daily-table thead th, .atlas-daily-table tbody td { padding: 5px 6px; font-size: 11px; }
     .atlas-health-figure strong { font-size: 20px; }
     .atlas-health-links { gap: 4px 10px; }
     .atlas-view { --globe-height: clamp(220px, 64cqi, 280px); border-top: 1px solid var(--soft-border); }

@@ -9,8 +9,10 @@ import { AtlasView } from '@/components/atlas/atlas-view'
 import { buildLiveGlobeArcs } from '@/components/atlas/globe-arcs'
 import { RegionOverview } from '@/components/atlas/region-overview'
 import { NocWallboard } from '@/components/business/noc-wallboard'
+import { OverviewDailyTraffic } from '@/components/business/overview-daily-traffic'
 import { OverviewTasks } from '@/components/business/overview-tasks'
 import { StatusBadge } from '@/components/business/status'
+import type { DailyTrafficWindow } from '@/lib/daily-traffic'
 import { fetchAllNodes } from '@/lib/grants'
 import {
   IconAlerts, IconArrowDown, IconArrowRight, IconArrowUp, IconArrowUpRight,
@@ -95,6 +97,7 @@ export default function Overview() {
   const { label: tzLabel } = useTimezone()
   const [wallboardOpen, setWallboardOpen] = useState(false)
   const [showCostDetails, setShowCostDetails] = useState(false)
+  const [dailyDays, setDailyDays] = useState<DailyTrafficWindow>(7)
   const [globeCollapsed, setGlobeCollapsed] = useState<boolean>(readGlobeCollapsed)
   const toggleGlobe = () => {
     setGlobeCollapsed(prev => {
@@ -162,6 +165,13 @@ export default function Overview() {
     queryKey: ['overview-costs'], queryFn: ({ signal }) => api.overviewCosts(signal),
     refetchInterval: 60_000, staleTime: 30_000,
   })
+  const dailyTraffic = useQuery({
+    queryKey: ['overview-daily-traffic', dailyDays],
+    queryFn: ({ signal }) => api.overviewDailyTraffic(dailyDays, signal),
+    refetchInterval: wallboardOpen ? false : 60_000,
+    staleTime: 30_000,
+    placeholderData: prev => prev,
+  })
   const alerts = data?.alerts.filter(alert => alert.state === 'open') ?? []
   const recentAlerts = alerts.slice(0, 3)
   const partialData = hasPending ? partial.data : undefined
@@ -180,6 +190,7 @@ export default function Overview() {
     if (data) {
       void health.refetch()
       void costs.refetch()
+      void dailyTraffic.refetch()
     }
   }
   const restoreStatus = health.data?.operational ? restorePoint(health.data.operational, health.dataUpdatedAt) : null
@@ -245,6 +256,15 @@ export default function Overview() {
               </div>
             </div>
           </section>
+
+          <OverviewDailyTraffic
+            data={dailyTraffic.data}
+            days={dailyDays}
+            onDaysChange={setDailyDays}
+            loading={dailyTraffic.isPending}
+            error={dailyTraffic.error}
+            onRetry={() => { void dailyTraffic.refetch() }}
+          />
 
           <section className="atlas-status" aria-labelledby="atlas-health">
             <h2 id="atlas-health">{m.overview.networkHealth}</h2>
