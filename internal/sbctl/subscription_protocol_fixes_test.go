@@ -164,7 +164,7 @@ func TestSubscriptionProtocolFixesMatrix(t *testing.T) {
 		}
 	}
 	surgeProfile := files["surge-profile.conf"]
-	for _, sec := range []string{"[General]", "[Proxy]", "[Proxy Group]", "[Rule]", "GEOIP,JP,DIRECT", "DOMAIN-SUFFIX,openai.com,🚀 节点选择"} {
+	for _, sec := range []string{"[General]", "[Proxy]", "[Proxy Group]", "[Rule]", "GEOIP,JP,🎯 全球直连,no-resolve", "DOMAIN-SUFFIX,openai.com,🚀 节点选择"} {
 		if !strings.Contains(surgeProfile, sec) {
 			t.Fatalf("surge-profile.conf missing %q:\n%s", sec, surgeProfile)
 		}

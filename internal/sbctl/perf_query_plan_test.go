@@ -58,9 +58,15 @@ func TestTrafficQueryPlansAndUserTrafficDetailSinglePass(t *testing.T) {
 		for i := 0; i < 200; i++ {
 			uid := fmt.Sprintf("usr_perf%02d", (i%20)+1)
 			day := fmt.Sprintf("2026-06-%02d", (i%25)+1)
+			nid := "node_hk"
+			if (i/20)%2 == 1 {
+				nid = "node_sg"
+			}
 			d.Exec("INSERT OR REPLACE INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES(?,?,?,?,?,?)",
-				day, day, fmt.Sprintf("node_%02d", i%5), uid, "100", "200")
+				day, day, nid, uid, "100", "200")
 		}
+		d.Exec("INSERT OR REPLACE INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES('2026-06-15','2026-06-15','node_hk','usr_perf01','100','200')")
+		d.Exec("INSERT OR REPLACE INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES('2026-06-15','2026-06-15','node_sg','usr_perf01','100','200')")
 		d.Exec("ANALYZE")
 	})
 
