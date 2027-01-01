@@ -24,21 +24,30 @@ const allPresets = [
 export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChange }: {
   from?: string
   to?: string
-  mode?: 'ledger' | 'connections' | 'managed-users'
+  mode?: 'ledger' | 'connections' | 'managed-users' | 'user-scope'
   onChange: (dates: { from: string; to: string }) => void
 }) {
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState({ from, to })
+  const validationMode = mode === 'user-scope' ? 'managed-users' : mode
   const presetLabel = (key: string, text: string) => mode === 'connections' && key === 'all' ? '近 24 小时' : text
-  const selected = allPresets.find(([key]) => {
-    const dates = presetDates(key)
-    return dates.from === from && dates.to === to
-  })
+  const visibleQuickPresets = mode === 'user-scope'
+    ? quickPresets.filter(([key]) => key !== 'all')
+    : quickPresets
+  const visibleAllPresets = mode === 'user-scope'
+    ? allPresets.filter(([key]) => key !== 'all')
+    : allPresets
+  const selected = (mode === 'user-scope' && !from && !to)
+    ? (['month30', '近 30 天'] as const)
+    : visibleAllPresets.find(([key]) => {
+      const dates = presetDates(key)
+      return dates.from === from && dates.to === to
+    })
   const isCustom = !selected && Boolean(from && to)
   const isYesterday = selected?.[0] === 'yesterday'
   const label = selected ? presetLabel(selected[0], selected[1]) : isCustom ? `${from} 至 ${to}` : '自定义'
   const shortCustom = isYesterday ? '昨天' : isCustom ? `${from.slice(5)} ~ ${to.slice(5)}` : '自定义'
-  const error = trafficViewDateError(draft.from, draft.to, mode)
+  const error = trafficViewDateError(draft.from, draft.to, validationMode)
   const apply = (dates: { from: string; to: string }) => {
     onChange(dates)
     setOpen(false)
@@ -51,7 +60,7 @@ export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChang
         <div className="mt-0.5 text-xs text-muted-foreground">UTC+8 · 包含结束日期全天{mode !== 'ledger' && ' · 最多 90 天'}</div>
       </div>
       <div className="flex flex-wrap gap-1.5" role="group" aria-label="快捷日期">
-        {allPresets.map(([key, text]) => {
+        {visibleAllPresets.map(([key, text]) => {
           const active = selected?.[0] === key
           return (
             <AntButton
@@ -103,7 +112,7 @@ export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChang
     <div className="flex w-full items-center gap-1.5 sm:w-auto sm:flex-wrap sm:gap-1" role="group" aria-label="日期快捷选择">
       <div className="mobile-scroll-x min-w-0 flex-1 sm:flex-none">
         <div className="inline-flex flex-nowrap items-center gap-0.5 rounded-lg border bg-muted/35 p-0.5">
-          {quickPresets.map(([key, text]) => {
+          {visibleQuickPresets.map(([key, text]) => {
             const active = selected?.[0] === key
             const display = presetLabel(key, text)
             return (

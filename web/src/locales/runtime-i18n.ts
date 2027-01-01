@@ -58,6 +58,12 @@ const TW_PHRASES: ReadonlyArray<readonly [string, string]> = [
   ['监控', '監控'],
   ['运行', '執行'],
   ['触发', '觸發'],
+  ['阿里', '阿里'],
+  ['公里', '公里'],
+  ['复杂', '複雜'],
+  ['皇后', '皇后'],
+  ['回复', '回覆'],
+  ['恢复', '恢復'],
   ['恢复', '還原'],
   ['删除', '刪除'],
   ['编辑', '編輯'],
@@ -282,7 +288,7 @@ const S2T_CHAR_MAP: Record<string, string> = {
   峡: '峽', 币: '幣', 帅: '帥', 师: '師', 帐: '帳', 带: '帶', 帧: '幀', 帮: '幫', 并: '並', 广: '廣',
   庄: '莊', 庆: '慶', 应: '應', 废: '廢', 庙: '廟', 开: '開', 异: '異', 弃: '棄', 弹: '彈', 强: '強',
   归: '歸', 当: '當', 录: '錄', 彻: '徹', 径: '徑', 态: '態', 怀: '懷', 总: '總', 恋: '戀', 恒: '恆',
-  恢: '恢復'['恢'.length - 1] === '恢' ? '恢' : '恢', 恶: '惡', 恼: '惱', 悬: '懸', 惊: '驚', 惯: '慣',
+  恢: '恢', 恶: '惡', 恼: '惱', 悬: '懸', 惊: '驚', 惯: '慣',
   惨: '慘', 惩: '懲', 惫: '憊', 爱: '愛', 战: '戰', 戏: '戲', 户: '戶', 扩: '擴', 扫: '掃', 扬: '揚',
   扰: '擾', 找: '找', 护: '護', 拟: '擬', 拢: '攏', 拥: '擁', 拦: '攔', 拧: '擰', 拨: '撥', 择: '擇',
   挚: '摯', 挤: '擠', 挥: '揮', 挪: '挪', 损: '損', 换: '換', 据: '據', 挂: '掛', 挡: '擋', 挣: '掙',
@@ -339,13 +345,21 @@ const S2T_CHAR_MAP: Record<string, string> = {
 
 export function toTraditionalChinese(text: string): string {
   if (!text || !CJK_RE.test(text)) return text
+  const preserved: string[] = []
   let out = text
   for (const [src, dst] of TW_PHRASES) {
-    if (out.includes(src)) out = out.replaceAll(src, dst)
+    if (out.includes(src)) {
+      const idx = preserved.length
+      preserved.push(dst)
+      out = out.replaceAll(src, `\uE000${idx}\uE001`)
+    }
   }
   let res = ''
   for (const ch of out) {
     res += S2T_CHAR_MAP[ch] ?? ch
+  }
+  if (preserved.length > 0) {
+    res = res.replace(/\uE000(\d+)\uE001/g, (_, idx) => preserved[Number(idx)] ?? '')
   }
   return res
 }

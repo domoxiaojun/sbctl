@@ -436,7 +436,11 @@ func (h *AgentHub) resetNode(nodeID string, registered bool) {
 }
 
 func (h *AgentHub) LiveFrameWithAnnotator(nodeIDs []string, annotate func(M)) []byte {
-	key := strings.Join(nodeIDs, ",")
+	return h.LiveFrameForUserWithAnnotator(nodeIDs, "", annotate)
+}
+
+func (h *AgentHub) LiveFrameForUserWithAnnotator(nodeIDs []string, userID string, annotate func(M)) []byte {
+	key := strings.Join(nodeIDs, ",") + "|u:" + userID
 	nowTime := time.Now()
 	h.mu.RLock()
 	seq := h.liveSeq
@@ -448,7 +452,7 @@ func (h *AgentHub) LiveFrameWithAnnotator(nodeIDs []string, annotate func(M)) []
 	}
 	h.mu.RUnlock()
 
-	snap := h.LiveSnapshot(nodeIDs)
+	snap := h.LiveSnapshotForUser(nodeIDs, userID)
 	if annotate != nil {
 		annotate(snap)
 	}
@@ -751,6 +755,11 @@ func (h *AgentHub) ObservedConfigEvent(nodeID string) (int64, string, string, bo
 }
 
 func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
+	return h.LiveSnapshotForUser(nodeIDs, "")
+}
+
+func (h *AgentHub) LiveSnapshotForUser(nodeIDs []string, userID string) M {
+	userID = strings.TrimSpace(userID)
 	type copiedNodeState struct {
 		id            string
 		sampledAt     time.Time
@@ -831,9 +840,45 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 		} else {
 			up, down, act = 0, 0, 0
 		}
+		var userNodeUp, userNodeDown int64
+		userNodeAct := 0
+		if fresh {
+			if userID == "" && st.targets != nil {
+				targets = append(targets, st.targets)
+			}
+			for j := range st.activeItems {
+				item := &st.activeItems[j]
+				if userID != "" && strings.TrimSpace(item.User) != userID {
+					continue
+				}
+				var upBps, downBps int64
+				if st.rateValid {
+					if rate, ok := st.connRates[item.ID]; ok {
+						upBps, downBps = rate[0], rate[1]
+					}
+				}
+				var total uint64
+				if pair, ok := st.prevConnBytes[item.ID]; ok {
+					total = pair[0] + pair[1]
+				}
+				if userID != "" {
+					userNodeUp += upBps
+					userNodeDown += downBps
+					userNodeAct++
+				}
+				candidates = append(candidates, activeCandidate{id, item, upBps, downBps, total})
+			}
+		}
+		if userID != "" {
+			up, down, act = userNodeUp, userNodeDown, userNodeAct
+		}
 		totalUp += up
 		totalDown += down
 		totalActive += act
+		nodeHistory := st.history
+		if userID != "" {
+			nodeHistory = []LivePoint{}
+		}
 		nodes = append(nodes, M{
 			"node_id":            id,
 			"sampled_at":         st.sampledAt.UTC().Format(time.RFC3339Nano),
@@ -845,33 +890,14 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 			"active_connections": act,
 			"inbounds":           inbounds,
 			"outbounds":          outbounds,
-			"history":            st.history,
+			"history":            nodeHistory,
 		})
-		if fresh {
-			if st.targets != nil {
-				targets = append(targets, st.targets)
-			}
-			for j := range st.activeItems {
-				item := &st.activeItems[j]
-				var upBps, downBps int64
-				if st.rateValid {
-					if rate, ok := st.connRates[item.ID]; ok {
-						upBps, downBps = rate[0], rate[1]
-					}
-				}
-				var total uint64
-				if pair, ok := st.prevConnBytes[item.ID]; ok {
-					total = pair[0] + pair[1]
-				}
-				candidates = append(candidates, activeCandidate{id, item, upBps, downBps, total})
-			}
-		}
-		if len(nodeIDs) == 1 {
+		if len(nodeIDs) == 1 && userID == "" {
 			mergedHistory = append([]LivePoint(nil), st.history...)
 		}
 	}
 
-	if len(nodeIDs) > 1 {
+	if len(nodeIDs) > 1 && userID == "" {
 		// Nodes report independently with slight clock/network jitter (1-10s).
 		// Aggregate onto a uniform 5-second grid using a bounded 10-second carry-forward
 		// per node so a single node arriving 0.3s late never causes false cliff drops
@@ -1007,6 +1033,41 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 	if !latestSample.IsZero() {
 		sampledAt = latestSample.UTC().Format(time.RFC3339Nano)
 	}
+	var rankings M
+	if userID != "" {
+		domGroups, ipGroups := map[string]*targetTotals{}, map[string]*targetTotals{}
+		domConns, ipConns := 0, 0
+		for _, cand := range candidates {
+			item := cand.item
+			if dom := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(item.Domain), ".")); dom != "" {
+				domConns++
+				addTargets(domGroups, []liveTarget{{
+					Name: dom, Active: 1, Up: cand.upBps, Down: cand.downBps,
+					Upload: item.Upload, Download: item.Download,
+				}}, true)
+			}
+			if dst := strings.TrimSpace(item.DestinationIP); dst != "" {
+				ipConns++
+				addTargets(ipGroups, []liveTarget{{
+					Name: dst, Active: 1, Up: cand.upBps, Down: cand.downBps,
+					Upload: item.Upload, Download: item.Download,
+				}}, true)
+			}
+		}
+		rankings = M{
+			"sampled_nodes":          freshNodes,
+			"rate_nodes":             rateNodes,
+			"truncated_nodes":        0,
+			"domain_truncated_nodes": 0,
+			"ip_truncated_nodes":     0,
+			"domain_connections":     domConns,
+			"ip_connections":         ipConns,
+			"domains":                rankedTargets(domGroups),
+			"destination_ips":        rankedTargets(ipGroups),
+		}
+	} else {
+		rankings = mergeLiveRanks(targets)
+	}
 	return M{
 		"as_of":               asOf.Format(time.RFC3339Nano),
 		"sampled_at":          sampledAt,
@@ -1019,7 +1080,7 @@ func (h *AgentHub) LiveSnapshot(nodeIDs []string) M {
 		"nodes":               nodes,
 		"history":             mergedHistory,
 		"active_items":        activeItems,
-		"rankings":            mergeLiveRanks(targets),
+		"rankings":            rankings,
 	}
 }
 

@@ -1,17 +1,16 @@
-import { useState, type FormEvent } from 'react'
-import { Alert, Button, Modal } from 'antd'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, Button, Input as AntInput, Modal, Popconfirm } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, LogOut, ShieldCheck, ShieldOff } from 'lucide-react'
 import { QRCodeSVG } from 'qrcode.react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { DataState, KeyValue, StaleErrorBanner } from '@/components/business/common'
 import { AgentAccessCard } from '@/components/business/agent-access-card'
 import { SettingsHeader } from '@/components/business/settings-system'
 import { StatusBadge } from '@/components/business/status'
-import { copyText, formatTime } from '@/lib/format'
+import { copyText, formatTime, generateIdempotencyKey } from '@/lib/format'
 
 export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recoveryCodes: string[] | null; setRecoveryCodes: (codes: string[] | null) => void }) {
   const client = useQueryClient()
@@ -34,8 +33,18 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
   const [disableCode, setDisableCode] = useState('')
   const [totpNotice, setTotpNotice] = useState('')
 
+  useEffect(() => {
+    if (!recoveryCodes || recoveryCodes.length === 0) return
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault()
+      e.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [recoveryCodes])
+
   const changePwd = useMutation({
-    mutationFn: () => api.changePassword({ current_password: curPwd, new_password: newPwd }, crypto.randomUUID()),
+    mutationFn: () => api.changePassword({ current_password: curPwd, new_password: newPwd }, generateIdempotencyKey()),
     onSuccess: async res => {
       setCurPwd('')
       setNewPwd('')
@@ -45,7 +54,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
     },
   })
   const revokeOthers = useMutation({
-    mutationFn: () => api.revokeOtherSessions(crypto.randomUUID()),
+    mutationFn: () => api.revokeOtherSessions(generateIdempotencyKey()),
     onSuccess: async res => {
       setRevokeNotice(`已注销 ${res.revoked_sessions} 个其他活动会话。`)
       setConfirmRevoke(false)
@@ -54,7 +63,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
   })
   const setupTotp = useMutation({
     gcTime: 0,
-    mutationFn: () => api.setupTotp({ current_password: totpPassword }, crypto.randomUUID()),
+    mutationFn: () => api.setupTotp({ current_password: totpPassword }, generateIdempotencyKey()),
     onSuccess: res => {
       setTotpSetup(res)
       setTotpPassword('')
@@ -64,7 +73,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
   })
   const enableTotp = useMutation({
     gcTime: 0,
-    mutationFn: () => api.enableTotp({ code: totpCode.trim() }, crypto.randomUUID()),
+    mutationFn: () => api.enableTotp({ code: totpCode.replace(/\s+/g, '') }, generateIdempotencyKey()),
     onSuccess: async res => {
       setRecoveryCodes(res.recovery_codes)
       setTotpSetup(null)
@@ -75,7 +84,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
     },
   })
   const disableTotp = useMutation({
-    mutationFn: () => api.disableTotp({ current_password: disablePwd, code: disableCode.trim() }, crypto.randomUUID()),
+    mutationFn: () => api.disableTotp({ current_password: disablePwd, code: disableCode.replace(/\s+/g, '') }, generateIdempotencyKey()),
     onSuccess: async () => {
       setDisablePwd('')
       setDisableCode('')
@@ -121,11 +130,11 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
             setConfirmRevoke(true)
           }}>注销其他会话</Button>
           {revokeNotice && <Alert type="success" role="status" title={revokeNotice} showIcon />}
-          <form onSubmit={submitPassword} className="space-y-3 border-t pt-4">
-            <div className="field"><Label htmlFor="sec-cur-pwd">当前密码</Label><Input id="sec-cur-pwd" type="password" autoComplete="current-password" required value={curPwd} onChange={event => setCurPwd(event.target.value)} /></div>
+          <form data-allow-password-manager="true" onSubmit={submitPassword} className="space-y-3 border-t pt-4">
+            <div className="field"><Label htmlFor="sec-cur-pwd">当前密码</Label><AntInput.Password id="sec-cur-pwd" autoComplete="current-password" required value={curPwd} onChange={event => setCurPwd(event.target.value)} /></div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="field"><Label htmlFor="sec-new-pwd">新密码（至少 12 位）</Label><Input id="sec-new-pwd" type="password" autoComplete="new-password" required minLength={12} value={newPwd} onChange={event => setNewPwd(event.target.value)} /></div>
-              <div className="field"><Label htmlFor="sec-confirm-pwd">确认新密码</Label><Input id="sec-confirm-pwd" type="password" autoComplete="new-password" required minLength={12} value={confirmPwd} onChange={event => setConfirmPwd(event.target.value)} /></div>
+              <div className="field"><Label htmlFor="sec-new-pwd">新密码（至少 12 位）</Label><AntInput.Password id="sec-new-pwd" autoComplete="new-password" required minLength={12} value={newPwd} onChange={event => setNewPwd(event.target.value)} /></div>
+              <div className="field"><Label htmlFor="sec-confirm-pwd">确认新密码</Label><AntInput.Password id="sec-confirm-pwd" autoComplete="new-password" required minLength={12} value={confirmPwd} onChange={event => setConfirmPwd(event.target.value)} /></div>
             </div>
             {(pwdError || changePwd.error) && <Alert type="error" title={pwdError || changePwd.error?.message} showIcon />}
             {pwdNotice && <Alert type="success" role="status" title={pwdNotice} showIcon />}
@@ -161,14 +170,14 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
                 <Button size="small" icon={<Copy size={13} />} onClick={() => { void copyText(totpSetup.secret).then(ok => setCopiedSecret(ok ? '已复制密钥' : '请手动复制')) }}>{copiedSecret || '复制密钥'}</Button>
               </div>
             </div>
-            <form onSubmit={event => { event.preventDefault(); if (!locked) enableTotp.mutate() }} className="space-y-3">
-              <div className="field"><Label htmlFor="totp-verify-code">验证器 6 位动态码</Label><Input id="totp-verify-code" className="max-w-56" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" value={totpCode} onChange={event => setTotpCode(event.target.value)} /></div>
+            <form data-allow-password-manager="true" onSubmit={event => { event.preventDefault(); if (!locked) enableTotp.mutate() }} className="space-y-3">
+              <div className="field"><Label htmlFor="totp-verify-code">验证器 6 位动态码</Label><AntInput id="totp-verify-code" className="max-w-56" inputMode="numeric" autoComplete="one-time-code" required pattern="[0-9]{6}" value={totpCode} onChange={event => setTotpCode(event.target.value.replace(/\s+/g, ''))} /></div>
               {enableTotp.error && <Alert type="error" title={enableTotp.error.message} showIcon />}
               <div className="flex flex-wrap gap-2"><Button htmlType="submit" type="primary" loading={enableTotp.isPending} disabled={locked}>验证并开启两步验证</Button>
                 <Button disabled={enableTotp.isPending} onClick={cancelSetup}>取消</Button></div>
             </form>
-          </div> : <form onSubmit={event => { event.preventDefault(); if (!locked) setupTotp.mutate() }} className="space-y-3">
-            <div className="field"><Label htmlFor="totp-setup-pwd">确认当前密码以生成绑定密钥</Label><Input id="totp-setup-pwd" type="password" autoComplete="current-password" required value={totpPassword} onChange={event => setTotpPassword(event.target.value)} /></div>
+          </div> : <form data-allow-password-manager="true" onSubmit={event => { event.preventDefault(); if (!locked) setupTotp.mutate() }} className="space-y-3">
+            <div className="field"><Label htmlFor="totp-setup-pwd">确认当前密码以生成绑定密钥</Label><AntInput.Password id="totp-setup-pwd" autoComplete="current-password" required value={totpPassword} onChange={event => setTotpPassword(event.target.value)} /></div>
             {setupTotp.error && <Alert type="error" title={setupTotp.error.message} showIcon />}
             <Button htmlType="submit" type="primary" icon={<ShieldCheck size={15} />} loading={setupTotp.isPending} disabled={locked}>生成 TOTP 绑定二维码</Button>
           </form> : <>
@@ -176,14 +185,24 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
               <KeyValue label="剩余恢复码">{sec.recovery_remaining} 个</KeyValue>
               {sec.updated_at && <KeyValue label="最近变更">{formatTime(sec.updated_at, true)}</KeyValue>}
             </dl>
-            <form onSubmit={event => { event.preventDefault(); if (!locked) disableTotp.mutate() }} className="space-y-3 border-t pt-4">
+            <form data-allow-password-manager="true" onSubmit={event => event.preventDefault()} className="space-y-3 border-t pt-4">
               <p className="text-xs text-muted-foreground">停用或换绑设备时，请验证当前密码与动态码（或恢复码）。</p>
               <div className="grid gap-3 sm:grid-cols-2">
-                <div className="field"><Label htmlFor="totp-disable-pwd">当前密码</Label><Input id="totp-disable-pwd" type="password" autoComplete="current-password" required value={disablePwd} onChange={event => setDisablePwd(event.target.value)} /></div>
-                <div className="field"><Label htmlFor="totp-disable-code">动态码 / 恢复码</Label><Input id="totp-disable-code" required autoComplete="one-time-code" placeholder="6 位动态码或恢复码" value={disableCode} onChange={event => setDisableCode(event.target.value)} /></div>
+                <div className="field"><Label htmlFor="totp-disable-pwd">当前密码</Label><AntInput.Password id="totp-disable-pwd" autoComplete="current-password" required value={disablePwd} onChange={event => setDisablePwd(event.target.value)} /></div>
+                <div className="field"><Label htmlFor="totp-disable-code">动态码 / 恢复码</Label><AntInput id="totp-disable-code" required autoComplete="one-time-code" placeholder="6 位动态码或恢复码" value={disableCode} onChange={event => setDisableCode(event.target.value.replace(/\s+/g, ''))} /></div>
               </div>
               {disableTotp.error && <Alert type="error" title={disableTotp.error.message} showIcon />}
-              <Button htmlType="submit" danger icon={<ShieldOff size={15} />} loading={disableTotp.isPending} disabled={locked}>停用两步验证</Button>
+              <Popconfirm
+                title="确认停用两步验证 (TOTP)？"
+                description="停用后管理员登录将不再要求动态验证码，并清除现有一次性恢复码。"
+                okText="确认停用"
+                okButtonProps={{ danger: true }}
+                cancelText="取消"
+                disabled={locked || !disablePwd || !disableCode.trim()}
+                onConfirm={() => { if (!locked) disableTotp.mutate() }}
+              >
+                <Button danger icon={<ShieldOff size={15} />} loading={disableTotp.isPending} disabled={locked || !disablePwd || !disableCode.trim()}>停用两步验证</Button>
+              </Popconfirm>
             </form>
           </>}
         </div>

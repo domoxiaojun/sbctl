@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button as AntButton, Checkbox as AntCheckbox, Modal, Popconfirm, Progress, Segmented, Select, Space, Tag } from 'antd'
 import { CheckCircle2, Download, Layers, LoaderCircle, XCircle } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
 import { Textarea } from '@/components/ui/textarea'
 import { generateIdempotencyKey } from '@/lib/format'
+import { fetchAllNodes } from '@/lib/grants'
 import { useI18n } from '@/lib/i18n'
 import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
@@ -29,9 +30,13 @@ const SECTION_OPTIONS: { value: Section; label: string }[] = [
   { value: 'ntp', label: 'NTP (ntp)' },
 ]
 
-function parseSectionJSON(text: string): { value?: Record<string, unknown>; error?: string } {
+function parseSectionJSON(text: string, section: Section): { value?: Record<string, unknown> | unknown[]; error?: string } {
   try {
     const parsed: unknown = JSON.parse(text)
+    if (section === 'endpoints') {
+      if (Array.isArray(parsed)) return { value: parsed as unknown[] }
+      return { error: 'endpoints 片段请输入合法的 JSON 数组（例如 [] 或 [{"type":"wireguard",...}]）。' }
+    }
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
       return { value: parsed as Record<string, unknown> }
     }
@@ -42,7 +47,7 @@ function parseSectionJSON(text: string): { value?: Record<string, unknown>; erro
 }
 
 export function NodeBatchConfigModal({
-  nodes,
+  nodes: initialNodes,
   initialSelectedIds,
   open,
   onClose,
@@ -54,11 +59,18 @@ export function NodeBatchConfigModal({
 }) {
   const client = useQueryClient()
   const { m, t } = useI18n()
+  const allNodesQuery = useQuery({
+    queryKey: ['nodes', 'batch-config-all'],
+    queryFn: ({ signal }) => fetchAllNodes(signal),
+    enabled: open,
+    staleTime: 15_000,
+  })
+  const nodes = useMemo(() => (allNodesQuery.data && allNodesQuery.data.length > 0 ? allNodesQuery.data : initialNodes), [allNodesQuery.data, initialNodes])
   const [section, setSection] = useState<Section>('route')
   const [selectedIds, setSelectedIds] = useState<string[]>(() =>
-    initialSelectedIds && initialSelectedIds.length > 0 ? initialSelectedIds : nodes.map(n => n.id),
+    initialSelectedIds && initialSelectedIds.length > 0 ? initialSelectedIds : initialNodes.map(n => n.id),
   )
-  const [templateNodeId, setTemplateNodeId] = useState<string>(() => initialSelectedIds?.[0] ?? nodes[0]?.id ?? '')
+  const [templateNodeId, setTemplateNodeId] = useState<string>(() => initialSelectedIds?.[0] ?? initialNodes[0]?.id ?? '')
   const [loadingTemplate, setLoadingTemplate] = useState(false)
   const [jsonText, setJsonText] = useState('{\n  "auto_detect_interface": true\n}')
   const [running, setRunning] = useState(false)
@@ -66,7 +78,7 @@ export function NodeBatchConfigModal({
   const abortRef = useRef<AbortController | null>(null)
   useEffect(() => () => { abortRef.current?.abort() }, [])
 
-  const parsed = useMemo(() => parseSectionJSON(jsonText), [jsonText])
+  const parsed = useMemo(() => parseSectionJSON(jsonText, section), [jsonText, section])
   const targets = useMemo(() => nodes.filter(n => selectedIds.includes(n.id)), [nodes, selectedIds])
 
   const loadTemplate = async () => {
@@ -218,12 +230,19 @@ export function NodeBatchConfigModal({
         </p>
 
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <Segmented
-            value={section}
-            disabled={running}
-            onChange={v => setSection(v as Section)}
-            options={SECTION_OPTIONS}
-          />
+          <div className="mobile-scroll-x w-full sm:w-auto">
+            <Segmented
+              value={section}
+              disabled={running}
+              onChange={v => {
+                const next = v as Section
+                setSection(next)
+                if (next === 'endpoints' && jsonText.trim().startsWith('{')) setJsonText('[]')
+                else if (next !== 'endpoints' && jsonText.trim() === '[]') setJsonText('{}')
+              }}
+              options={SECTION_OPTIONS}
+            />
+          </div>
           <Space size={6}>
             <Select
               size="small"

@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/icons'
 import '@/styles/atlas.css'
 import { formatRate, formatTime, operationNames } from '@/lib/format'
+import { restorePoint } from '@/lib/operations-attention'
 import { useI18n } from '@/lib/i18n'
 import { useTimezone } from '@/lib/timezone'
 
@@ -81,6 +82,7 @@ export default function Overview() {
   const { m, t } = useI18n()
   const { label: tzLabel } = useTimezone()
   const [wallboardOpen, setWallboardOpen] = useState(false)
+  const [showAllCosts, setShowAllCosts] = useState(false)
   const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: wallboardOpen ? false : 5_000 })
   const liveFeed = useQuery({
     queryKey: ['overview-live-arcs'],
@@ -150,6 +152,7 @@ export default function Overview() {
   const refresh = () => {
     void query.refetch()
     void liveFeed.refetch()
+    void nodesInventory.refetch()
     if (hasPending) void partial.refetch()
     if (hasDegraded) void attentionNodes.refetch()
     if (data) {
@@ -157,13 +160,20 @@ export default function Overview() {
       void costs.refetch()
     }
   }
+  const restoreStatus = health.data?.operational ? restorePoint(health.data.operational, health.dataUpdatedAt) : null
+  const hasBackupAttention = Boolean(
+    health.data?.operational && (
+      (restoreStatus && restoreStatus.state !== 'verified')
+      || health.data.operational.disk_available_bytes?.backup === 0
+    ),
+  )
 
   return <div className="atlas-overview">
     <div className="atlas-masthead">
       <div className="atlas-title">
         <h1>{m.overview.title}</h1>
         <span className="atlas-live-pill" aria-label="LIVE"><i aria-hidden="true" />LIVE · 5S</span>
-        {(hasPending || alerts.length > 0 || hasDegraded || health.data?.operational) && <a href="#overview-attention"><IconAlerts size={13} />{m.overview.attention}</a>}
+        {(hasPending || alerts.length > 0 || hasDegraded || hasBackupAttention) && <a href="#overview-attention"><IconAlerts size={13} />{m.overview.attention}</a>}
       </div>
       {data && <div className="atlas-snapshot">
         <span className="min-w-0 truncate">{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time><span className="hidden sm:inline"> · {tzLabel}</span></span>
@@ -258,8 +268,16 @@ export default function Overview() {
                   return <li key={alert.id}>
                     {alert.user_id ? (
                       <Link to="/users/$userId" params={{ userId: alert.user_id }} search={alert.category === 'subscription' || alert.category === 'subscription_leak' ? { user_view: 'access' } : {}} className={attentionLink}>{content}</Link>
-                    ) : alert.node_id && (alert.category === 'certificate' || alert.category === 'config_sync') ? (
-                      <Link to="/nodes/$nodeId" params={{ nodeId: alert.node_id }} search={{}} hash={alert.category === 'certificate' ? 'node-certificates' : 'node-sync'} className={attentionLink}>{content}</Link>
+                    ) : alert.node_id ? (
+                      <Link
+                        to="/nodes/$nodeId"
+                        params={{ nodeId: alert.node_id }}
+                        search={alert.category === 'node_operation' ? { node_view: 'tasks' } : alert.category === 'config_sync' ? { node_view: 'config' } : {}}
+                        hash={alert.category === 'certificate' ? 'node-certificates' : alert.category === 'config_sync' ? 'node-sync' : undefined}
+                        className={attentionLink}
+                      >
+                        {content}
+                      </Link>
                     ) : (
                       <Link to="/alerts" search={{ status: 'open', q: alert.id }} className={attentionLink}>{content}</Link>
                     )}
@@ -335,12 +353,17 @@ export default function Overview() {
             </div>
           )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {costs.data.nodes.slice(0, 6).map(item => (
+            {(showAllCosts ? costs.data.nodes : costs.data.nodes.slice(0, 6)).map(item => (
               <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-xl bg-muted/35 px-4 py-3 text-xs hover:bg-muted/65 transition-colors">
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-foreground" data-no-i18n="">{item.name}</div>
+                  <div className="flex items-center gap-1.5 font-medium text-foreground">
+                    <span className="truncate" data-no-i18n="">{item.name}</span>
+                    {!item.enabled && <span className="shrink-0 rounded bg-muted px-1.5 py-0 text-[10px] text-muted-foreground">已暂停</span>}
+                  </div>
                   <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
-                    {`已用 ${item.used_gib.toFixed(2)} GiB${item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}`}
+                    {item.completeness === 'unavailable'
+                      ? '用量未知（本周期暂无采样）'
+                      : `已用 ${item.used_gib.toFixed(2)} GiB${item.cost_per_gib > 0 ? ` · ${item.cost_per_gib.toFixed(3)} ${item.currency}/GiB` : ''}`}
                   </div>
                 </div>
                 <div className="shrink-0 text-right tabular-nums">
@@ -350,6 +373,13 @@ export default function Overview() {
               </Link>
             ))}
           </div>
+          {costs.data.nodes.length > 6 && (
+            <div className="flex justify-center pt-1">
+              <Button size="small" type="link" onClick={() => setShowAllCosts(v => !v)}>
+                {showAllCosts ? '收起费用明细' : `展开全部 ${costs.data.nodes.length} 台节点费用`}
+              </Button>
+            </div>
+          )}
         </section>
       )}
 

@@ -99,10 +99,13 @@ export function NodeRoutingEditor({
   const [actionMode, setActionMode] = useState<'outbound' | 'reject'>('outbound')
   const [targetOutbound, setTargetOutbound] = useState<string>(() => outboundTags.find(t => t !== 'direct' && t !== 'block') ?? outboundTags[0] ?? 'direct')
   const [builderOpen, setBuilderOpen] = useState(false)
+  const effectiveTargetOutbound = outboundTags.includes(targetOutbound)
+    ? targetOutbound
+    : (outboundTags.find(t => t !== 'direct' && t !== 'block') ?? outboundTags[0] ?? 'direct')
 
   const usersQuery = useQuery({
     queryKey: ['users', 'route-auth-user'],
-    queryFn: ({ signal }) => api.users({ page: 1, page_size: 50, archived: 'false' }, signal),
+    queryFn: ({ signal }) => api.users({ page: 1, page_size: 200, archived: 'false' }, signal),
     staleTime: 60_000,
   })
   const userOptions = useMemo(
@@ -136,7 +139,7 @@ export function NodeRoutingEditor({
     if (actionMode === 'reject') {
       rule.action = 'reject'
     } else {
-      rule.outbound = targetOutbound || outboundTags[0] || 'direct'
+      rule.outbound = effectiveTargetOutbound
     }
     updateRoute({ rules: [...rules, rule] })
     setMatchInput('')
@@ -389,7 +392,12 @@ export function NodeRoutingEditor({
         />
       </div>
 
-      <NodeRouteSimulator nodeId={view.node_id} userOptions={userOptions} />
+      <NodeRouteSimulator
+        nodeId={view.node_id}
+        userOptions={userOptions}
+        inboundOptions={inboundTags.map(t => ({ value: t, label: t }))}
+        dirty={dirty}
+      />
     </div>
   )
 }

@@ -11,8 +11,8 @@ import { waitNodeJob } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 
 type HistoryItem = Schema['NodeConfigHistoryItem']
-type SectionFilter = 'all' | 'inbounds' | 'route' | 'dns' | 'log' | 'ntp'
-type RollbackSection = 'route' | 'dns' | 'log' | 'ntp'
+type SectionFilter = 'all' | 'inbounds' | 'route' | 'dns' | 'endpoints' | 'certificate' | 'log' | 'ntp'
+type RollbackSection = 'route' | 'dns' | 'endpoints' | 'certificate' | 'log' | 'ntp'
 
 type DiffLine = {
   kind: 'same' | 'add' | 'del'
@@ -26,6 +26,8 @@ const SECTION_OPTIONS: { value: SectionFilter; label: string }[] = [
   { value: 'inbounds', label: '协议入口' },
   { value: 'route', label: '路由' },
   { value: 'dns', label: 'DNS' },
+  { value: 'endpoints', label: '端点 (WARP/TS)' },
+  { value: 'certificate', label: '证书' },
   { value: 'log', label: '日志' },
   { value: 'ntp', label: 'NTP' },
 ]
@@ -103,11 +105,15 @@ function sourceLabel(source: HistoryItem['source']) {
 }
 
 function isRollbackSection(s: SectionFilter): s is RollbackSection {
-  return s === 'route' || s === 'dns' || s === 'log' || s === 'ntp'
+  return s === 'route' || s === 'dns' || s === 'endpoints' || s === 'certificate' || s === 'log' || s === 'ntp'
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+function isValidSectionValue(sec: RollbackSection, v: unknown): boolean {
+  return sec === 'endpoints' ? Array.isArray(v) : isPlainObject(v)
 }
 
 export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
@@ -128,18 +134,18 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
   const baseItem = items.find(i => i.id === pickedBaseId) ?? items[1] ?? items[0] ?? null
 
   const rollbackSection = isRollbackSection(section) ? section : null
-  const rollbackContent = rollbackSection && baseItem && isPlainObject(baseItem.config?.[rollbackSection])
-    ? baseItem.config[rollbackSection] as Record<string, unknown>
+  const rollbackContent = rollbackSection && baseItem && isValidSectionValue(rollbackSection, baseItem.config?.[rollbackSection])
+    ? baseItem.config[rollbackSection]
     : null
   const rollbackSectionLabel = SECTION_OPTIONS.find(o => o.value === section)?.label ?? section
 
   const changedSafeSections = useMemo(() => {
     if (!baseItem || !targetItem || baseItem.id === targetItem.id) return [] as RollbackSection[]
-    const candidates: RollbackSection[] = ['route', 'dns', 'log', 'ntp']
+    const candidates: RollbackSection[] = ['route', 'dns', 'endpoints', 'certificate', 'log', 'ntp']
     return candidates.filter(sec => {
       const left = baseItem.config?.[sec]
       const right = targetItem.config?.[sec]
-      if (!isPlainObject(left)) return false
+      if (!isValidSectionValue(sec, left)) return false
       return JSON.stringify(left) !== JSON.stringify(right ?? null)
     })
   }, [baseItem, targetItem])
@@ -161,33 +167,13 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
       abortRef.current = ctrl
       for (const sec of list) {
         if (ctrl.signal.aborted) throw new DOMException('Aborted', 'AbortError')
-        const content = baseItem.config?.[sec]
-        if (!isPlainObject(content) && !Array.isArray(content)) continue
-        const cfg = await api.nodeConfig(nodeId, ctrl.signal)
-        const readAccepted = await api.submitNodeJob({
-          kind: 'config',
-          expected_version: cfg.version,
-          inspection_id: '',
-          draft: cfg.draft,
-        }, generateIdempotencyKey())
-        const readJob = await waitNodeJob(readAccepted.job_id, { signal: ctrl.signal })
-        const rawRes = readJob.result
-        const hashVal = rawRes && typeof rawRes === 'object' && 'hash' in rawRes && typeof (rawRes as { hash?: unknown }).hash === 'string'
-          ? (rawRes as { hash: string }).hash
-          : ''
-        if (!hashVal) throw new Error('无法读取节点当前配置基线哈希')
-        const applyAccepted = await api.submitNodeJob({
-          kind: 'config_change',
-          expected_version: cfg.version,
-          inspection_id: '',
-          draft: cfg.draft,
-          config_change: {
-            base_hash: hashVal,
-            section: sec,
-            content,
-          },
-        }, generateIdempotencyKey())
-        await waitNodeJob(applyAccepted.job_id, { signal: ctrl.signal })
+        const accepted = await api.rollbackNodeConfigHistory(
+          nodeId,
+          baseItem.id,
+          { section: sec },
+          generateIdempotencyKey(),
+        )
+        await waitNodeJob(accepted.job_id, { signal: ctrl.signal })
       }
       const labels = list.map(s => SECTION_OPTIONS.find(o => o.value === s)?.label ?? s).join(' / ')
       return { section: labels, eventSeq: baseItem.event_seq }
@@ -274,7 +260,7 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           <span>已归档最近 {items.length} 个配置快照（最多保留 20 份，密码 / UUID / 私钥均已在服务端脱敏）。</span>
         </div>
         <Space size={6} wrap>
-          {rollbackSection && rollbackContent && baseItem && targetItem && baseItem.id !== targetItem.id && (
+          {rollbackSection && Boolean(rollbackContent) && baseItem && targetItem && baseItem.id !== targetItem.id && (
             <Popconfirm
               title={`恢复基准快照 #${baseItem.event_seq} 的「${rollbackSectionLabel}」配置？`}
               description="将通过节点预检（sing-box check）并热重载生效；若预检失败节点将自动回滚。"

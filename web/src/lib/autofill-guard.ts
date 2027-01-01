@@ -1,6 +1,7 @@
 // Prevents browser password managers (Bitwarden, 1Password, LastPass, Proton Pass,
-// Dashlane) from misclassifying search boxes, Ant Design Select comboboxes, and
-// filter inputs as login/new-password fields while preserving real credential forms.
+// Dashlane) from misclassifying search boxes, Ant Design Select comboboxes, filter
+// inputs, and non-login API token / secret fields as login or new-password fields,
+// while strictly preserving real credential forms marked with data-allow-password-manager="true".
 
 const ALLOWED_AUTOCOMPLETE_TOKENS = new Set([
   'username',
@@ -20,7 +21,6 @@ const NON_TEXT_INPUT_TYPES = new Set([
   'image',
   'range',
   'color',
-  'password',
 ])
 
 function isComboboxInput(el: Element): boolean {
@@ -43,14 +43,20 @@ function shouldIgnoreForPasswordManagers(el: Element): el is HTMLInputElement | 
       return false
     }
   }
+  // Only allow password managers inside explicitly opted-in authentication/credential forms
+  // (login form, admin password change & TOTP forms). All other password-masked fields such as
+  // Telegram Bot Token, WebDAV/S3 secrets, MaxMind keys, and HMAC secrets are ignored so password
+  // managers never offer to autofill or overwrite the administrator's login password.
   if (el.closest('[data-allow-password-manager="true"]')) {
-    return false
-  }
-  const ac = (el.getAttribute('autocomplete') || '').trim().toLowerCase()
-  if (ac) {
-    for (const token of ac.split(/\s+/)) {
-      if (ALLOWED_AUTOCOMPLETE_TOKENS.has(token)) {
-        return false
+    if (el instanceof HTMLInputElement && (el.getAttribute('type') || '').toLowerCase() === 'password') {
+      return false
+    }
+    const ac = (el.getAttribute('autocomplete') || '').trim().toLowerCase()
+    if (ac) {
+      for (const token of ac.split(/\s+/)) {
+        if (ALLOWED_AUTOCOMPLETE_TOKENS.has(token)) {
+          return false
+        }
       }
     }
   }
@@ -74,7 +80,7 @@ function applyIgnoreAttributes(el: Element): void {
   if (el.getAttribute('data-form-type') !== 'other') {
     el.setAttribute('data-form-type', 'other')
   }
-  if (isComboboxInput(el) || !el.hasAttribute('autocomplete')) {
+  if (isComboboxInput(el) || !el.hasAttribute('autocomplete') || el.getAttribute('autocomplete') === 'new-password') {
     el.setAttribute('autocomplete', 'off')
   }
   if (isComboboxInput(el)) {

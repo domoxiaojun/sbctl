@@ -15,6 +15,17 @@ export default [
     rules: {
       ...reactHooks.configs.recommended.rules,
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
+      'no-restricted-properties': ['error', {
+        object: 'crypto',
+        property: 'randomUUID',
+        message: 'Use generateIdempotencyKey() from @/lib/format so non-HTTPS LAN sessions do not crash.',
+      }],
+    },
+  },
+  {
+    files: ['src/lib/format.ts'],
+    rules: {
+      'no-restricted-properties': 'off',
     },
   },
 ]

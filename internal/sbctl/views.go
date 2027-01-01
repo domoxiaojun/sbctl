@@ -122,8 +122,19 @@ func Paginate(rows []M, f Filters) M {
 		if status == "" {
 			status = str(r["state"])
 		}
-		if f.Status != "" && status != f.Status {
-			continue
+		if f.Status != "" {
+			if f.Status == "paused" {
+				if r["enabled"] == nil || boolean(r["enabled"]) {
+					continue
+				}
+			} else {
+				if r["enabled"] != nil && !boolean(r["enabled"]) && (f.Status == "online" || f.Status == "degraded" || f.Status == "offline") {
+					continue
+				}
+				if status != f.Status {
+					continue
+				}
+			}
 		}
 		if f.Region != "" && !strings.EqualFold(str(r["region"]), f.Region) {
 			matchedRegion := false
@@ -191,11 +202,35 @@ func Paginate(rows []M, f Filters) M {
 func PaginateUsers(rows []M, f Filters) M {
 	nowUTC := time.Now().UTC()
 	soonCutoff := nowUTC.Add(7 * 24 * time.Hour)
+	qLower := strings.ToLower(f.Q)
 	var expiring7d, expired, quotaWarning, quotaExceeded, ipExceeded int
 	scoped := make([]M, 0, len(rows))
 	for _, r := range rows {
 		if f.Archived != "all" && boolean(r["archived"]) != (f.Archived == "true") {
 			continue
+		}
+		if f.GroupID != "" && !contains(stringsOf(r["group_ids"]), f.GroupID) {
+			continue
+		}
+		if f.SubscriptionState != "" && str(r["subscription_state"]) != f.SubscriptionState {
+			continue
+		}
+		if f.Status != "" && str(r["status"]) != f.Status {
+			continue
+		}
+		if qLower != "" {
+			matched := false
+			for _, k := range []string{"id", "name", "display_name", "subject", "title", "note"} {
+				if v := str(r[k]); v != "" && strings.Contains(strings.ToLower(v), qLower) {
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				if strings.IndexByte(qLower, ' ') < 0 || !strings.Contains(strings.ToLower(strings.Join([]string{str(r["id"]), str(r["name"]), str(r["display_name"]), str(r["subject"]), str(r["title"]), str(r["note"])}, " ")), qLower) {
+					continue
+				}
+			}
 		}
 		var isExpiring7d, isExpired bool
 		if expStr := str(r["expires_at"]); expStr != "" {
@@ -221,12 +256,6 @@ func PaginateUsers(rows []M, f Filters) M {
 		isIPExceeded := maxIPs > 0 && onlineIPs > maxIPs
 		if isIPExceeded {
 			ipExceeded++
-		}
-		if f.GroupID != "" && !contains(stringsOf(r["group_ids"]), f.GroupID) {
-			continue
-		}
-		if f.SubscriptionState != "" && str(r["subscription_state"]) != f.SubscriptionState {
-			continue
 		}
 		if f.Attention != "" {
 			var ok bool
@@ -427,7 +456,7 @@ func (v Views) liveNodeIDsFor(filter []string) []string {
 	ids := []string{}
 	allowed := nodeIDSet(filter)
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
-		for _, row := range d.Rows("SELECT id FROM nodes ORDER BY id") {
+		for _, row := range d.Rows("SELECT id FROM nodes WHERE enabled=1 ORDER BY id") {
 			id := str(row["id"])
 			if len(allowed) > 0 && !allowed[id] {
 				continue
@@ -969,7 +998,7 @@ func (v Views) Overview() M {
 		nodeRows = d.Rows("SELECT n.id,n.region,n.location,n.revision,n.applied_revision,n.created_at,COALESCE(cs.state,'unknown') AS config_sync_state,NULLIF(cs.error_code,'') AS config_sync_error,COALESCE(a.state,'') AS agent_raw_state,a.last_seen AS agent_last_seen FROM nodes n LEFT JOIN node_config_snapshots cs ON cs.node_id=n.id LEFT JOIN agents a ON a.node_id=n.id WHERE n.enabled=1 ORDER BY n.id LIMIT 1001")
 		userCount = integer(d.Value("SELECT count(*) FROM users WHERE status='active'"))
 		pendingCount = integer(d.Value("SELECT count(*) FROM operations WHERE kind NOT IN ('retire_inbound','retire_node') AND state NOT IN ('completed','failed','superseded')"))
-		openAlerts = d.Rows("SELECT " + alertViewColumns + " FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 5")
+		openAlerts = d.Rows("SELECT " + alertViewColumns + " FROM alerts WHERE state='open' ORDER BY created_at DESC LIMIT 20")
 		opRows := d.Rows("SELECT o.*,COALESCE(s.state,'pending') AS subscription_state FROM operations o LEFT JOIN subscriptions s ON s.user_id=o.user_id WHERE o.kind NOT IN ('retire_inbound','retire_node') ORDER BY created_at DESC LIMIT 5")
 		if len(opRows) > 0 {
 			targets := map[string][]M{}

@@ -1,14 +1,15 @@
-import { useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Input as AntInput, Progress, Select, Space, Switch, Tag } from 'antd'
 import { Check, Copy, Cpu, HardDrive, MemoryStick, RefreshCw, ScrollText, ShieldCheck, Terminal } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 import { formatBytes, formatTime, formatUptime } from '@/lib/format'
+import { toast } from '@/lib/toast'
 
 function progressColor(pct: number): string {
-  if (pct >= 90) return '#ef4444'
+  if (pct >= 92) return '#ef4444'
   if (pct >= 75) return '#f59e0b'
   return '#10b981'
 }
@@ -29,25 +30,39 @@ function levelColor(level: string): string {
 }
 
 export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; active: boolean }) {
-  const [refreshTick, setRefreshTick] = useState(0)
+  const client = useQueryClient()
   const [logsExpanded, setLogsExpanded] = useState(false)
   const [logLevel, setLogLevel] = useState('')
   const [logQuery, setLogQuery] = useState('')
+  const [debouncedLogQuery, setDebouncedLogQuery] = useState('')
   const [logLimit, setLogLimit] = useState(200)
   const [autoTail, setAutoTail] = useState(false)
   const { copied, copy } = useCopyFeedback()
 
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedLogQuery(logQuery.trim()), 400)
+    return () => clearTimeout(timer)
+  }, [logQuery])
+
   const metricsQuery = useQuery({
-    queryKey: ['node-host-metrics', nodeId, refreshTick],
-    queryFn: ({ signal }) => api.nodeHostMetrics(nodeId, refreshTick > 0, signal),
+    queryKey: ['node-host-metrics', nodeId],
+    queryFn: ({ signal }) => api.nodeHostMetrics(nodeId, false, signal),
     enabled: active,
     refetchInterval: active ? 15_000 : false,
     staleTime: 10_000,
   })
 
+  const refreshMetricsMutation = useMutation({
+    mutationFn: () => api.nodeHostMetrics(nodeId, true),
+    onSuccess: data => {
+      client.setQueryData(['node-host-metrics', nodeId], data)
+    },
+    onError: err => toast.error(err.message),
+  })
+
   const logsQuery = useQuery({
-    queryKey: ['node-logs', nodeId, logLevel, logQuery, logLimit],
-    queryFn: ({ signal }) => api.nodeLogs(nodeId, { limit: logLimit, level: logLevel || undefined, q: logQuery.trim() || undefined }, signal),
+    queryKey: ['node-logs', nodeId, logLevel, debouncedLogQuery, logLimit],
+    queryFn: ({ signal }) => api.nodeLogs(nodeId, { limit: logLimit, level: logLevel || undefined, q: debouncedLogQuery || undefined }, signal),
     enabled: active && logsExpanded,
     refetchInterval: active && logsExpanded && autoTail ? 5_000 : false,
     staleTime: 3_000,
@@ -72,7 +87,7 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
               <span>服务器资源</span>
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              实时查看 CPU、内存、磁盘与 sing-box 进程占用（内存或磁盘超 92% 告警）。
+              实时查看 CPU、内存、磁盘与 sing-box 进程占用（内存/磁盘 ≥ 92% 或文件描述符 ≥ 85% 告警）。
             </p>
           </div>
           <Space size={8}>
@@ -84,8 +99,8 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
             <AntButton
               size="small"
               icon={<RefreshCw size={12} />}
-              loading={metricsQuery.isFetching}
-              onClick={() => setRefreshTick(t => t + 1)}
+              loading={metricsQuery.isFetching || refreshMetricsMutation.isPending}
+              onClick={() => refreshMetricsMutation.mutate()}
             >
               刷新
             </AntButton>

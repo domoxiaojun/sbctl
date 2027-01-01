@@ -25,6 +25,15 @@ function toLocalInput(iso?: string | null): string {
 function isRevisionConflict(err: unknown): boolean {
   return err instanceof ApiError && (err.status === 409 || err.code === 'STALE_REVISION' || err.code === 'CONFLICT')
 }
+function isLikelyAutoDisabled(user: User): boolean {
+  if (user.status !== 'disabled' || user.archived) return false
+  if (user.quota_state === 'exceeded') return true
+  if (user.expires_at) {
+    const ms = Date.parse(user.expires_at)
+    if (Number.isFinite(ms) && ms <= Date.now()) return true
+  }
+  return false
+}
 function useUserRefresh() {
   const client = useQueryClient()
   return async () => { await Promise.all(['users', 'user', 'user-audit', 'subscription', 'alerts', 'overview'].map(key => client.invalidateQueries({ queryKey: [key] }))) }
@@ -75,7 +84,7 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
     setQuotaResetDay(user.quota_reset_day ?? 0)
     setMaxOnlineIps(String(user.max_online_ips ?? 0))
     setIpLimitAction(user.ip_limit_action === 'disable' ? 'disable' : 'alert')
-    setAutoReenable(user.status === 'disabled' && !user.archived)
+    setAutoReenable(isLikelyAutoDisabled(user))
     setKey(generateIdempotencyKey())
     edit.reset()
     setOpen(true)
@@ -174,10 +183,21 @@ export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: (
   const mutation = useMutation({
     mutationFn: async () => {
       const unarchived = users.filter(u => !u.archived)
+      let archivedStepDone = false
       if (unarchived.length > 0) {
         await api.archiveUsers({ users: unarchived.map(u => ({ id: u.id, version: u.metadata_version, revision: u.revision })), archived: true }, archiveKey)
+        archivedStepDone = true
       }
-      return api.deleteUsers({ users: users.map(u => ({ id: u.id, version: u.archived ? u.metadata_version : u.metadata_version + 1, revision: u.revision })) }, key)
+      try {
+        return await api.deleteUsers({ users: users.map(u => ({ id: u.id, version: u.archived ? u.metadata_version : u.metadata_version + 1, revision: u.revision })) }, key)
+      } catch (err) {
+        if (archivedStepDone) {
+          void refresh()
+          const detail = err instanceof Error ? err.message : '未知错误'
+          throw new Error(`用户已完成归档但尚未彻底删除（${detail}）。请前往“已归档”视图重试永久删除。`, { cause: err })
+        }
+        throw err
+      }
     },
     onSuccess: async () => {
       setOpen(false)
@@ -193,7 +213,7 @@ export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: (
   return <><Button variant="outline" className="text-destructive" disabled={!ready} onClick={() => { setConfirmation(''); setArchiveKey(generateIdempotencyKey()); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>永久删除用户？</DialogTitle><DialogDescription>删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</DialogDescription></DialogHeader><ul className="max-h-48 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function ResetUserQuotaButton({ user }: { user: User }) {
-  const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), [autoReenable, setAutoReenable] = useState(true), refresh = useUserRefresh(), id = useId()
+  const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), [autoReenable, setAutoReenable] = useState(false), refresh = useUserRefresh(), id = useId()
   const hasLimit = user.quota_limit_bytes && user.quota_limit_bytes !== '0'
   const canAutoReenable = user.status === 'disabled' && !user.archived
   const mutation = useMutation({
@@ -212,7 +232,7 @@ export function ResetUserQuotaButton({ user }: { user: User }) {
       if (isRevisionConflict(err)) void refresh()
     },
   })
-  return <><Button variant="outline" size="sm" disabled={user.archived} onClick={() => { setReason(''); setAutoReenable(true); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><RotateCcw size={14} />重置已用流量</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置「{user.display_name}」的已用流量？</DialogTitle><DialogDescription>当前已用 {formatBytes(user.quota_used_bytes)}{hasLimit ? `（上限 ${formatBytes(user.quota_limit_bytes)}）` : ''}。重置后已用流量将从 0 重新计算，不影响历史统计。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置已用流量" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} /></div>{canAutoReenable && <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" /><span>重置后自动重新启用此用户（签发新密码与订阅链接）</span></label>}{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在重置…' : '确认重置'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button variant="outline" size="sm" disabled={user.archived} onClick={() => { setReason(''); setAutoReenable(canAutoReenable && user.quota_state === 'exceeded'); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><RotateCcw size={14} />重置已用流量</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置「{user.display_name}」的已用流量？</DialogTitle><DialogDescription>当前已用 {formatBytes(user.quota_used_bytes)}{hasLimit ? `（上限 ${formatBytes(user.quota_limit_bytes)}）` : ''}。重置后已用流量将从 0 重新计算，不影响历史统计。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置已用流量" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} /></div>{canAutoReenable && <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" /><span>重置后自动重新启用此用户（签发新密码与订阅链接）</span></label>}{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在重置…' : '确认重置'}</Button></DialogFooter></DialogContent></Dialog></>
 }
 export function ResetSubscriptionButton({ user, onResetStart }: { user: User; onResetStart?: () => void }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), refresh = useUserRefresh(), id = useId()

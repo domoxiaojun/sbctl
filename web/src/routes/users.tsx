@@ -1,4 +1,4 @@
-import { useCallback, useId, useMemo, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { Descriptions, Progress, Tag } from 'antd'
@@ -7,6 +7,7 @@ import { api } from '@/api/client'
 import type { Filters, User, UserAttentionFilter, UserSubStateFilter } from '@/api/types'
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataState, FilterBar, FilterSelect, KeyValue, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
+import { GroupManagerButton } from '@/components/business/node-group-manager'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { CreateUserButton, DisableUserButton, EnableUserButton } from '@/components/business/user-actions'
 import { BatchCreateUsersButton, BatchEditUsersButton } from '@/components/business/user-batch'
@@ -88,7 +89,7 @@ function AccessLink({ user, search }: { user: User; search: Filters }) {
     aria-label={'访问与交付：' + user.display_name}>访问与交付 <ChevronRight size={14} aria-hidden="true" /></Link>
 }
 
-function UserRecords({ items, search, stale, filterKey }: { items: User[]; search: Filters; stale: boolean; filterKey: string }) {
+function UserRecords({ items, search, stale, filterKey, evaluatedAt }: { items: User[]; search: Filters; stale: boolean; filterKey: string; evaluatedAt: number }) {
   const [selectionState, setSelectionState] = useState<{ scope: string; ids: string[] }>({ scope: filterKey, ids: [] })
   const selected = useMemo(() => selectionState.scope === filterKey ? selectionState.ids : [], [selectionState, filterKey])
   const setSelected = useCallback((next: string[] | ((prev: string[]) => string[])) => {
@@ -97,7 +98,6 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
       return { scope: filterKey, ids: typeof next === 'function' ? next(base) : next }
     })
   }, [filterKey])
-  const [evaluatedAt] = useState(Date.now)
   const compact = useCompactContainer()
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
   const groupMap = useMemo(() => new Map((groupsQuery.data ?? []).map(g => [g.id, g.name])), [groupsQuery.data])
@@ -191,9 +191,12 @@ function UserRecords({ items, search, stale, filterKey }: { items: User[]; searc
 
 export function UsersPage() {
   const { m } = useI18n()
+  const navigate = useNavigate()
+  const routeSearch = useSearch({ from: '/users' })
   const { filters: raw, update } = useFilters()
   const filters = listSearch(raw)
   const filterKey = JSON.stringify(filters)
+  const [mountNow] = useState(Date.now)
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000 })
   const query = useQuery({
     queryKey: ['users', filters],
@@ -201,6 +204,16 @@ export function UsersPage() {
     placeholderData: keepPreviousData,
     refetchInterval: q => q.state.data?.items.some(user => user.status === 'provisioning' || user.subscription_state === 'pending' || user.subscription_state === 'revoke_pending') ? 2000 : false,
   })
+  const evaluatedAt = Math.max(mountNow, query.dataUpdatedAt)
+  useEffect(() => {
+    if (routeSearch.action !== 'create') return
+    window.dispatchEvent(new CustomEvent('sbctl:open-create-user'))
+    void navigate({
+      to: '/users',
+      search: prev => ({ ...prev, action: undefined }),
+      replace: true,
+    })
+  }, [routeSearch.action, navigate])
   const hasExtraFilters = !!filters.group_id || !!filters.subscription_state || !!filters.attention
   const resetExtra = () => {
     void update({ group_id: undefined, subscription_state: undefined, attention: undefined, page: 1 })
@@ -219,7 +232,7 @@ export function UsersPage() {
   ]
   return <>
     <PageHeader title={m.users.title} description={m.users.description}
-      action={<div className="flex flex-wrap items-center gap-2"><BatchCreateUsersButton /><CreateUserButton /></div>} />
+      action={<div className="flex flex-wrap items-center gap-2"><GroupManagerButton /><BatchCreateUsersButton /><CreateUserButton /></div>} />
     {query.data && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     <section className="panel [&_.pagination]:flex-wrap" aria-label={m.users.title}>
       <FilterBar
@@ -307,7 +320,7 @@ export function UsersPage() {
       {!query.data ? (
         <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} />
       ) : <>
-        <UserRecords filterKey={filterKey} items={query.data.items} search={filters} stale={!!query.error} />
+        <UserRecords filterKey={filterKey} items={query.data.items} search={filters} stale={!!query.error} evaluatedAt={evaluatedAt} />
         <Pagination data={query.data} onChange={update} showPageSize />
       </>}
     </section>
@@ -462,7 +475,7 @@ export function UserDetail() {
         {view === 'overview' && <UserOverview key={user.id} user={user} stale={!!query.error} search={back} />}
         {view === 'traffic' && <EmbeddedUserTraffic key={user.id} userId={user.id} />}
         {view === 'access' && <UserAccessArea key={user.id} user={user} stale={!!query.error} onDelete={() =>
-          navigate({ to: '/users', search: { ...back, archived: back.archived ?? 'true' } })} />}
+          navigate({ to: '/users', search: back })} />}
         {view === 'audit' && <div className="grid items-stretch gap-4 lg:grid-cols-2"><UserAudit user={user} /><UserSubscriptionAccess userId={user.id} /></div>}
       </div>
     </>}

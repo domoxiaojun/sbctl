@@ -3,6 +3,7 @@ package sbctl
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -45,13 +46,23 @@ func (rt *apiRouter) registerTrafficRoutes() {
 		jsonResponse(w, 200, v.liveMinutes(r.URL.Query(), time.Now()))
 	})
 	rt.auth("GET /api/v1/traffic/live", func(w http.ResponseWriter, r *http.Request, a M) {
-		filterNodes := parseNodeFilter(r.URL.Query())
-		snap := c.hub().LiveSnapshot(v.liveNodeIDsFor(filterNodes))
+		q := r.URL.Query()
+		filterNodes := parseNodeFilter(q)
+		uid := strings.TrimSpace(q.Get("user_id"))
+		if uid != "" {
+			validIdentity(uid)
+		}
+		snap := c.hub().LiveSnapshotForUser(v.liveNodeIDsFor(filterNodes), uid)
 		c.geo().annotateLive(snap)
 		jsonResponse(w, 200, snap)
 	})
 	rt.auth("GET /api/v1/traffic/live/stream", func(w http.ResponseWriter, r *http.Request, a M) {
-		filterNodes := parseNodeFilter(r.URL.Query())
+		q := r.URL.Query()
+		filterNodes := parseNodeFilter(q)
+		uid := strings.TrimSpace(q.Get("user_id"))
+		if uid != "" {
+			validIdentity(uid)
+		}
 		flusher, ok := w.(http.Flusher)
 		if !ok {
 			fail("STREAM_UNSUPPORTED", "当前连接不支持流式响应", 503)
@@ -75,7 +86,7 @@ func (rt *apiRouter) registerTrafficRoutes() {
 			var payload []byte
 			if err := Attempt(func() {
 				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
-				payload = c.hub().LiveFrameWithAnnotator(nodeIDs, func(snap M) {
+				payload = c.hub().LiveFrameForUserWithAnnotator(nodeIDs, uid, func(snap M) {
 					c.geo().annotateLive(snap)
 				})
 			}); err != nil {

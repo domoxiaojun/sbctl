@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { Button as AntButton, Popover, Segmented, Tag } from 'antd'
+import { Button as AntButton, Pagination as AntPagination, Popover, Segmented, Tag } from 'antd'
 import {
   AlertTriangle, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, MapPin, Maximize2, Radar, Search, Server, ShieldAlert, ShieldBan,
@@ -10,7 +10,9 @@ import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { exactBytes, formatBytes, operationNames, totalBytes, usageChartScale } from '@/lib/format'
 import { parseDateTimeLocalInput } from '@/lib/timezone'
-import { calendarDate, connectionRankingCsv, downloadTrafficCsv, type TrafficFilters } from '@/lib/traffic'
+import { calendarDate, connectionRankingCsv, downloadTrafficCsv, parseSelectedNodes, type TrafficFilters } from '@/lib/traffic'
+import { toast } from '@/lib/toast'
+import { useIsMobile } from '@/hooks/use-mobile'
 import {
   averageBytes, bucketTime, dimensions, filterDimensions, metrics, metricValue,
   sharePercent, TRAFFIC_DIRECTION_HINT, type Dimension, type Metric,
@@ -43,7 +45,7 @@ import {
 import type { ConnectionBarPoint, TimelineAnnotation } from './analysis-chart'
 
 const ConnectionBarChart = lazy(() => import('./analysis-chart').then(m => ({ default: m.ConnectionBarChart })))
-const pageSize = 20
+const DEFAULT_PAGE_SIZE = 20
 
 type NodeRef = { id: string; name: string }
 type Props = { search: TrafficFilters; update: (next: TrafficFilters) => void; nodes?: NodeRef[]; users?: UserRef[] }
@@ -116,6 +118,7 @@ function ConnectionTrend({
 }
 
 export function TrafficConnections({ search, update, nodes = [], users = [] }: Props) {
+  const isMobile = useIsMobile()
   const [auditPolicyOpen, setAuditPolicyOpen] = useState(false)
   const [columnPrefs, setColumnPrefs] = useState<ConnColumnPrefs>(() => loadConnColumnPrefs())
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null)
@@ -125,6 +128,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   const [maxSourceIpLimit, setMaxSourceIpLimit] = useState(false)
   const [rankSearch, setRankSearch] = useState('')
   const [rankVisibleCount, setRankVisibleCount] = useState(50)
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+  const [exportingCsv, setExportingCsv] = useState(false)
   const [insightTab, setInsightTab] = useState<InsightTab>('trend')
   const [analysisCollapsed, setAnalysisCollapsed] = useState(false)
   const [viewMode, setViewMode] = useState<ConnectionViewMode>('table')
@@ -434,7 +439,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   const ipv6Bytes = BigInt(insights?.ipv6_bytes ?? '0')
   const ipTotal = ipv4Bytes + ipv6Bytes
   const ipv6Pct = sharePercent(ipv6Bytes, ipTotal)
-  const anomalyTotal = (insights?.blocked_connections ?? 0) + (insights?.sensitive_port_connections ?? 0) + (insights?.upload_heavy_connections ?? 0)
+  const anomalyTotal = insights?.anomaly_connections
+    ?? ((insights?.blocked_connections ?? 0) + (insights?.sensitive_port_connections ?? 0) + (insights?.upload_heavy_connections ?? 0))
 
   const handleSelectTrendBar = (pt: ConnectionBarPoint) => {
     const startMs = Date.parse(pt.stamp)
@@ -578,12 +584,21 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     },
   ]
 
-  const exportDetailCsv = () => {
-    if (!report) return
-    const link = document.createElement('a')
-    link.href = api.trafficConnectionsCsvUrl(filterParams)
-    link.download = `sbctl-connections-${calendarDate()}.csv`
-    link.click()
+  const exportDetailCsv = async () => {
+    if (!report || exportingCsv) return
+    setExportingCsv(true)
+    try {
+      const { truncated, limit } = await api.downloadTrafficConnectionsCsv(filterParams)
+      if (truncated) {
+        toast.warning(`连接记录超过上限，已导出前 ${(limit ?? 10_000).toLocaleString()} 条，请缩小时间或筛选范围以获取全量`)
+      } else {
+        toast.success('连接明细 CSV 已开始下载')
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : '导出 CSV 失败')
+    } finally {
+      setExportingCsv(false)
+    }
   }
 
   return (
@@ -1169,6 +1184,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                     gapNodes={report.history_gap_nodes}
                     rangeTo={effectiveMatrixTo}
                     activeNodeId={search.node}
+                    selectedNodes={parseSelectedNodes(search.node)}
                     activeFromTs={search.conn_from_ts}
                     activeToTs={search.conn_to_ts}
                     onSelectNode={nid => change({ node: search.node === nid ? undefined : nid })}
@@ -1211,8 +1227,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {viewMode === 'table' && <ConnectionColumnSettings prefs={columnPrefs} onChange={setColumnPrefs} />}
-                <Button type="button" size="sm" variant="outline" disabled={!report.items.length} onClick={exportDetailCsv}>
-                  <Download size={13} />导出 CSV
+                <Button type="button" size="sm" variant="outline" disabled={!report.items.length || exportingCsv} onClick={() => { void exportDetailCsv() }}>
+                  <Download size={13} />{exportingCsv ? '正在导出…' : '导出 CSV'}
                 </Button>
               </div>
             </div>
@@ -1329,11 +1345,6 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                {(report.total > pageSize || page > 1) && (
-                  <span className="tabular-nums font-medium text-foreground">
-                    第 {page} 页 · 共 {report.total.toLocaleString()} 条
-                  </span>
-                )}
                 {report.ip_geolocation && (
                   <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/85">
                     <Info size={11} className="shrink-0" aria-hidden />
@@ -1343,11 +1354,26 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                   </span>
                 )}
               </div>
-              {(report.total > pageSize || page > 1) && (
-                <div className="flex gap-2">
-                  <Button size="sm" variant="outline" disabled={page <= 1} onClick={() => update({ conn_page: page === 2 ? undefined : page - 1 })}>上一页</Button>
-                  <Button size="sm" variant="outline" disabled={page * pageSize >= report.total} onClick={() => update({ conn_page: page + 1 })}>下一页</Button>
-                </div>
+              {report.total > 0 && (
+                <AntPagination
+                  size="small"
+                  simple={isMobile}
+                  current={page}
+                  pageSize={pageSize}
+                  total={report.total}
+                  pageSizeOptions={[20, 50, 100]}
+                  showSizeChanger={!isMobile}
+                  showQuickJumper={!isMobile && report.total > pageSize * 5}
+                  showTotal={total => `共 ${total.toLocaleString()} 条`}
+                  onChange={(nextPage, nextSize) => {
+                    if (nextSize && nextSize !== pageSize) {
+                      setPageSize(nextSize)
+                      update({ conn_page: undefined })
+                    } else {
+                      update({ conn_page: nextPage <= 1 ? undefined : nextPage })
+                    }
+                  }}
+                />
               )}
             </div>
           </div>
@@ -1378,8 +1404,13 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
       />
       <ClientIPProfileDrawer
         ip={inspectedSourceIp}
+        node={search.node}
+        userId={search.user_id}
+        users={users}
         from={search.from}
         to={search.to}
+        fromTs={hasTimeSlice ? search.conn_from_ts : undefined}
+        toTs={hasTimeSlice ? search.conn_to_ts : undefined}
         nodeNames={nodeNames}
         onClose={() => setInspectedSourceIp(null)}
         onFilter={change}

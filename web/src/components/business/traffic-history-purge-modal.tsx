@@ -5,7 +5,7 @@ import { AlertTriangle, Database, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Input } from '@/components/ui/input'
-import { formatBytes } from '@/lib/format'
+import { formatBytes, generateIdempotencyKey } from '@/lib/format'
 import { calendarDate } from '@/lib/traffic'
 
 type NodeOption = { id: string; name: string }
@@ -24,27 +24,31 @@ function PurgeModalContent({
   onClose,
   nodes,
   defaultNode,
+  multiSelectedCount = 0,
 }: {
   onClose: () => void
   nodes: NodeOption[]
   defaultNode?: string
+  multiSelectedCount?: number
 }) {
   const { message } = App.useApp()
   const queryClient = useQueryClient()
   const [nowMs] = useState(() => Date.now())
-  const [node, setNode] = useState(defaultNode ?? '')
+  const [node, setNode] = useState(() => (multiSelectedCount > 1 ? '__unset__' : (defaultNode ?? '')))
   const [preset, setPreset] = useState<RangePreset>('30d')
   const [customBefore, setCustomBefore] = useState(() => calendarDate(nowMs - 14 * 86_400_000))
   const [scopes, setScopes] = useState<Scope[]>(['connections'])
   const [confirmed, setConfirmed] = useState(false)
 
+  const nodeChosen = node !== '__unset__'
+  const effectiveNode = nodeChosen ? node : ''
   const before = computeBefore(preset, customBefore, nowMs)
   const maxDate = calendarDate(nowMs + 86_400_000)
   const validCustom = preset !== 'custom' || /^\d{4}-\d{2}-\d{2}$/.test(customBefore)
   const summaryQuery = useQuery({
-    queryKey: ['traffic-history-summary', node, before],
-    queryFn: ({ signal }) => api.trafficHistorySummary({ node: node || undefined, before: before || undefined }, signal),
-    enabled: validCustom,
+    queryKey: ['traffic-history-summary', effectiveNode, before],
+    queryFn: ({ signal }) => api.trafficHistorySummary({ node: effectiveNode || undefined, before: before || undefined }, signal),
+    enabled: validCustom && nodeChosen,
     staleTime: 0,
   })
   const summary = summaryQuery.data
@@ -62,9 +66,9 @@ function PurgeModalContent({
       {
         scopes,
         before: before || undefined,
-        node: node || undefined,
+        node: effectiveNode || undefined,
       },
-      `purge-traffic-${crypto.randomUUID()}`,
+      `purge-traffic-${generateIdempotencyKey()}`,
     ),
     onSuccess: result => {
       const reclaimed = Math.max(0, result.traffic_db_bytes_before - result.traffic_db_bytes_after)
@@ -77,13 +81,22 @@ function PurgeModalContent({
       if (result.reset_ledger_nodes > 0) parts.push(`归零 ${result.reset_ledger_nodes} 台节点累计账本`)
       const reclaimedText = reclaimed > 0 ? `，已回收 ${formatBytes(String(reclaimed))}` : ''
       message.success(parts.length ? `清理完成：${parts.join('、')}${reclaimedText}` : '清理完成，当前范围内无待清理数据')
-      void queryClient.invalidateQueries({ queryKey: ['traffic'] })
-      void queryClient.invalidateQueries({ queryKey: ['traffic-catalog'] })
-      void queryClient.invalidateQueries({ queryKey: ['traffic-managed-users'] })
-      void queryClient.invalidateQueries({ queryKey: ['traffic-connections'] })
-      void queryClient.invalidateQueries({ queryKey: ['traffic-minutes'] })
-      void queryClient.invalidateQueries({ queryKey: ['traffic-history-summary'] })
-      void queryClient.invalidateQueries({ queryKey: ['nodes'] })
+      for (const key of [
+        'traffic',
+        'traffic-catalog',
+        'traffic-managed-users',
+        'traffic-managed-users-top',
+        'traffic-user-detail',
+        'traffic-user-targets',
+        'traffic-connections',
+        'traffic-live-minutes',
+        'traffic-live-pulse',
+        'client-ip-profile',
+        'traffic-history-summary',
+        'nodes',
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] })
+      }
       onClose()
     },
     onError: (err: Error) => {
@@ -91,7 +104,7 @@ function PurgeModalContent({
     },
   })
 
-  const canSubmit = scopes.length > 0 && validCustom && (!isHighRisk || confirmed) && !purgeMutation.isPending
+  const canSubmit = nodeChosen && scopes.length > 0 && validCustom && (!isHighRisk || confirmed) && !purgeMutation.isPending
 
   const scopeCards: Array<{
     key: Scope
@@ -131,12 +144,21 @@ function PurgeModalContent({
 
   return (
     <div className="space-y-4 pt-2">
+      {multiSelectedCount > 1 && (
+        <Alert
+          type="warning"
+          showIcon
+          title={`当前顶部筛选已多选 ${multiSelectedCount} 台节点`}
+          description="历史清理仅支持针对单台节点或全部节点执行，为防止误删全量历史，请在下方显式选择要清理的作用范围。"
+        />
+      )}
       <div className="space-y-3">
         <div className="space-y-1.5">
           <div className="text-xs font-medium text-muted-foreground">作用节点</div>
           <Select
             className="w-full"
-            value={node || '__all__'}
+            placeholder="请选择要清理的节点或全部节点…"
+            value={node === '__unset__' ? undefined : (node || '__all__')}
             onChange={v => {
               setNode(v === '__all__' ? '' : v)
               setConfirmed(false)
@@ -277,11 +299,13 @@ export function TrafficHistoryPurgeModal({
   onClose,
   nodes,
   defaultNode,
+  multiSelectedCount,
 }: {
   open: boolean
   onClose: () => void
   nodes: NodeOption[]
   defaultNode?: string
+  multiSelectedCount?: number
 }) {
   return (
     <Modal
@@ -297,7 +321,7 @@ export function TrafficHistoryPurgeModal({
       footer={null}
       destroyOnHidden
     >
-      {open && <PurgeModalContent onClose={onClose} nodes={nodes} defaultNode={defaultNode} />}
+      {open && <PurgeModalContent onClose={onClose} nodes={nodes} defaultNode={defaultNode} multiSelectedCount={multiSelectedCount} />}
     </Modal>
   )
 }

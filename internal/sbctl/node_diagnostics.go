@@ -937,7 +937,7 @@ func evaluateNodeResourceAlertsTx(d *DB, hub *AgentHub) {
 			continue
 		}
 		var problems []string
-		severity := "warning"
+		severity := "medium"
 		if m.MemTotalBytes > 0 && m.MemPercent >= 92 {
 			problems = append(problems, fmt.Sprintf("内存占用 %.1f%%（%s / %s）", m.MemPercent, formatHumanBytes(m.MemUsedBytes), formatHumanBytes(m.MemTotalBytes)))
 			if m.MemPercent >= 96 {

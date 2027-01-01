@@ -33,6 +33,7 @@ export function TrafficNodeHealthMatrix({
   gapNodes = [],
   rangeTo,
   activeNodeId,
+  selectedNodes,
   activeFromTs,
   activeToTs,
   onSelectNodeHour,
@@ -43,6 +44,7 @@ export function TrafficNodeHealthMatrix({
   gapNodes?: string[]
   rangeTo?: string
   activeNodeId?: string
+  selectedNodes?: string[]
   activeFromTs?: string
   activeToTs?: string
   onSelectNodeHour: (nodeId: string, fromIso: string, toIso: string) => void
@@ -53,6 +55,14 @@ export function TrafficNodeHealthMatrix({
   const [fallbackNow] = useState(Date.now)
   const gapSet = useMemo(() => new Set(gapNodes), [gapNodes])
   const nodeNameMap = useMemo(() => new Map(nodes.map(n => [n.id, n.name])), [nodes])
+  const selectedNodeSet = useMemo(() => {
+    const list = selectedNodes && selectedNodes.length > 0
+      ? selectedNodes
+      : activeNodeId
+        ? activeNodeId.split(',').map(s => s.trim()).filter(Boolean)
+        : []
+    return new Set(list)
+  }, [selectedNodes, activeNodeId])
 
   const model = useMemo(() => {
     const cells = nodeHourly ?? []
@@ -81,9 +91,12 @@ export function TrafficNodeHealthMatrix({
       if (b > maxCellBytes) maxCellBytes = b
     }
 
-    // Include both active nodes in cells and inventory nodes so silent/offline nodes show clearly.
-    const allIds = new Set<string>([...nodeTotals.keys(), ...nodes.map(n => n.id)])
+    // When the user filtered specific nodes at the top bar, show only those selected nodes so unselected nodes don't look offline.
+    const allIds = selectedNodeSet.size > 0
+      ? new Set<string>([...selectedNodeSet, ...nodeTotals.keys()])
+      : new Set<string>([...nodeTotals.keys(), ...nodes.map(n => n.id)])
     const sortedNodes = [...allIds]
+      .filter(id => selectedNodeSet.size === 0 || selectedNodeSet.has(id))
       .map(id => ({
         id,
         name: nodeNameMap.get(id) ?? id,
@@ -94,7 +107,7 @@ export function TrafficNodeHealthMatrix({
       .slice(0, 24)
 
     return { hourSlots, byNodeHour, sortedNodes, maxCellBytes: maxCellBytes > 0n ? maxCellBytes : 1n }
-  }, [nodeHourly, nodes, nodeNameMap, gapSet, rangeTo, fallbackNow, timeZone])
+  }, [nodeHourly, nodes, nodeNameMap, gapSet, rangeTo, fallbackNow, timeZone, selectedNodeSet])
 
   if (!model.sortedNodes.length) {
     return (
@@ -143,7 +156,7 @@ export function TrafficNodeHealthMatrix({
           </div>
 
           {model.sortedNodes.map(node => {
-            const isNodeSelected = activeNodeId === node.id
+            const isNodeSelected = selectedNodeSet.has(node.id)
             return (
               <div key={node.id} className="grid grid-cols-[132px_repeat(24,minmax(0,1fr))_68px] items-center gap-1">
                 <button
@@ -165,7 +178,7 @@ export function TrafficNodeHealthMatrix({
                     Number.isFinite(activeEndMs) &&
                     slot.slotMs >= activeStartMs &&
                     slot.slotMs < activeEndMs &&
-                    (!activeNodeId || activeNodeId === node.id)
+                    (selectedNodeSet.size === 0 || selectedNodeSet.has(node.id))
                   return (
                     <button
                       key={slot.iso}

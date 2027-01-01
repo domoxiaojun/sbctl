@@ -118,7 +118,7 @@ export function IpGeoSettingsCard() {
     auth_header?: string
     clear_auth_header?: boolean
     auto_update?: boolean
-    update_interval_days?: number
+    update_interval_days?: number | null
   }>({})
 
   const invalidateGeoConsumers = async () => {
@@ -203,15 +203,30 @@ export function IpGeoSettingsCard() {
   const china4Url = draft.china_ipv4_url ?? u.china_ipv4_url
   const china6Url = draft.china_ipv6_url ?? u.china_ipv6_url
   const autoUpdate = draft.auto_update ?? u.auto_update
-  const intervalDays = draft.update_interval_days ?? u.update_interval_days
-  const hasUnsavedChanges = Object.keys(draft).length > 0
+  const intervalDays: number | null = draft.update_interval_days !== undefined ? draft.update_interval_days : u.update_interval_days
+  const effectiveIntervalDays = intervalDays && intervalDays >= 1 ? intervalDays : 7
+  const hasUnsavedChanges =
+    preset !== u.preset ||
+    maxmindEdition !== u.maxmind_edition ||
+    maxmindAccountId !== u.maxmind_account_id ||
+    Boolean(draft.maxmind_license_key) ||
+    Boolean(draft.clear_maxmind_key) ||
+    worldUrl !== u.world_url ||
+    asnUrl !== u.asn_url ||
+    china4Url !== u.china_ipv4_url ||
+    china6Url !== u.china_ipv6_url ||
+    Boolean(draft.auth_header) ||
+    Boolean(draft.clear_auth_header) ||
+    autoUpdate !== u.auto_update ||
+    effectiveIntervalDays !== u.update_interval_days
+  const geoBusy = reloadMutation.isPending || saveConfigMutation.isPending || updateNowMutation.isPending
 
   const buildPayload = (base: Schema['IPGeoUpdaterConfig']): Schema['IPGeoUpdaterConfigInput'] => {
     const payload: Schema['IPGeoUpdaterConfigInput'] = {
       preset: draft.preset ?? base.preset,
       maxmind_edition: draft.maxmind_edition ?? base.maxmind_edition,
       auto_update: draft.auto_update ?? base.auto_update,
-      update_interval_days: draft.update_interval_days ?? base.update_interval_days,
+      update_interval_days: (draft.update_interval_days && draft.update_interval_days >= 1) ? draft.update_interval_days : base.update_interval_days,
     }
     if (draft.maxmind_account_id !== undefined) payload.maxmind_account_id = draft.maxmind_account_id
     if (draft.maxmind_license_key) payload.maxmind_license_key = draft.maxmind_license_key
@@ -249,6 +264,7 @@ export function IpGeoSettingsCard() {
             <Button
               size="small"
               icon={<IconRefresh size={13} />}
+              disabled={geoBusy}
               loading={reloadMutation.isPending}
               onClick={() => reloadMutation.mutate()}
             >
@@ -258,10 +274,11 @@ export function IpGeoSettingsCard() {
               size="small"
               type="primary"
               icon={<IconDownload size={13} />}
+              disabled={geoBusy}
               loading={updateNowMutation.isPending}
               onClick={() => updateNowMutation.mutate()}
             >
-              一键更新离线库
+              {hasUnsavedChanges ? '保存并更新离线库' : '一键更新离线库'}
             </Button>
           </Space>
         }
@@ -347,8 +364,9 @@ export function IpGeoSettingsCard() {
                     min={1}
                     max={30}
                     style={{ width: 60 }}
+                    disabled={geoBusy}
                     value={intervalDays}
-                    onChange={val => setDraft(d => ({ ...d, update_interval_days: Number(val) || 7 }))}
+                    onChange={val => setDraft(d => ({ ...d, update_interval_days: val == null ? null : Number(val) }))}
                     aria-label="自动更新周期（天）"
                   />
                   天
@@ -358,6 +376,7 @@ export function IpGeoSettingsCard() {
                 size="small"
                 type={hasUnsavedChanges ? 'primary' : 'default'}
                 icon={<IconSave size={12} />}
+                disabled={geoBusy || !hasUnsavedChanges}
                 loading={saveConfigMutation.isPending}
                 onClick={() => saveConfigMutation.mutate(buildPayload(u))}
               >

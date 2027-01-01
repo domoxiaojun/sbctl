@@ -11,6 +11,7 @@ import { UserGrantsButton } from '@/components/business/user-grants'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
 import { grantableNodeEndpoints, useAllNodesForGrants } from '@/lib/grants'
 import { toast } from '@/lib/toast'
+import { generateIdempotencyKey } from '@/lib/format'
 
 function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
   user: User
@@ -23,7 +24,7 @@ function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
   const [activeUri, setActiveUri] = useState<string | null>(null)
   const fetchLinks = useMutation({
     gcTime: 0,
-    mutationFn: () => api.subscriptionLink(user.id, crypto.randomUUID()),
+    mutationFn: () => api.subscriptionLink(user.id, generateIdempotencyKey()),
   })
 
   if (user.archived || user.status !== 'active' || user.subscription_state !== 'published') return null
@@ -127,7 +128,7 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
 
   const quickRemoveEndpoint = useMutation({
     mutationFn: ({ nodeId, inboundId, tag }: { nodeId: string; inboundId: string; tag: string }) =>
-      api.updateInboundUsers(nodeId, inboundId, { remove_user_ids: [user.id], reason: `从用户详情移除协议 ${tag}` }, crypto.randomUUID()),
+      api.updateInboundUsers(nodeId, inboundId, { remove_user_ids: [user.id], reason: `从用户详情移除协议 ${tag}` }, generateIdempotencyKey()),
     onSuccess: async (_, vars) => {
       toast.success(`已撤销此用户对协议「${vars.tag}」的访问权限`)
       await Promise.all([

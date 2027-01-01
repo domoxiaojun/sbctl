@@ -665,9 +665,10 @@ func (w *Worker) checkAuditViolationAlerts() {
 		var blockedCount int64
 		var topTargets []string
 		readTrafficDB(w.Control.Settings.TrafficDB, func(d *DB) {
-			blockedCount = integer(d.Value("SELECT count(*) FROM connections WHERE started_at>=? AND (outbound_type IN ('block','reject') OR outbound IN ('block','reject'))", since))
+			const blockedCond = "(LOWER(COALESCE(outbound_type,'')) IN ('block','reject') OR LOWER(COALESCE(outbound,'')) IN ('block','reject'))"
+			blockedCount = integer(d.Value("SELECT count(*) FROM connections WHERE started_at>=? AND "+blockedCond, since))
 			if blockedCount >= int64(threshold) {
-				rows := d.Rows("SELECT COALESCE(NULLIF(domain,''), NULLIF(destination_ip,''), destination) AS tgt, count(*) AS cnt FROM connections WHERE started_at>=? AND (outbound_type IN ('block','reject') OR outbound IN ('block','reject')) GROUP BY tgt ORDER BY cnt DESC LIMIT 3", since)
+				rows := d.Rows("SELECT COALESCE(NULLIF(domain,''), NULLIF(destination_ip,''), destination) AS tgt, count(*) AS cnt FROM connections WHERE started_at>=? AND "+blockedCond+" GROUP BY tgt ORDER BY cnt DESC LIMIT 3", since)
 				for _, r := range rows {
 					if t := str(r["tgt"]); t != "" {
 						topTargets = append(topTargets, fmt.Sprintf("%s(%d次)", t, integer(r["cnt"])))

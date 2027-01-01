@@ -368,7 +368,7 @@ func (c *Control) NodeConfig(id string) M {
 	if subMode == "" || subMode == "auto" {
 		subMode = "dual_stack"
 	}
-	draft := NodeDraft{ID: str(row["id"]), Name: str(row["name"]), Region: str(row["region"]), Location: str(row["location"]), GroupID: str(row["group_id"]), GroupName: str(row["group_name"]), Connection: connection, Container: str(binding["container"]), ConfigDir: str(binding["config_dir"]), PublicHost: str(row["public_host"]), PublicIPv4: str(row["public_ipv4"]), PublicIPv6: str(row["public_ipv6"]), SubscriptionAddressMode: subMode}
+	draft := NodeDraft{ID: str(row["id"]), Name: str(row["name"]), Region: str(row["region"]), Location: str(row["location"]), GroupID: str(row["group_id"]), GroupName: str(row["group_name"]), Connection: connection, Container: str(binding["container"]), ConfigDir: str(binding["config_dir"]), PublicHost: str(row["public_host"]), PublicIPv4: str(row["public_ipv4"]), PublicIPv6: str(row["public_ipv6"]), SubscriptionAddressMode: subMode, ServerName: str(binding["server_name"])}
 	if draft.ConfigDir == "" {
 		draft.ConfigDir = "/etc/sing-box"
 	}

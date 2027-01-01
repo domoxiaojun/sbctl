@@ -42,9 +42,13 @@ function parsePortTokens(raw: string): number[] {
 
 function AuditPolicyEditor({
   data,
+  lastJobs,
+  onSavedJobs,
   onClose,
 }: {
   data: Schema['TrafficAuditPolicyView']
+  lastJobs: Schema['TrafficAuditJobReceipt'][] | null
+  onSavedJobs: (jobs: Schema['TrafficAuditJobReceipt'][] | null) => void
   onClose: () => void
 }) {
   const client = useQueryClient()
@@ -74,7 +78,6 @@ function AuditPolicyEditor({
     data.nodes.map(n => n.node_id),
   )
   const [nodeSearch, setNodeSearch] = useState('')
-  const [lastJobs, setLastJobs] = useState<Schema['TrafficAuditJobReceipt'][] | null>(null)
 
   const allSensChecked = selectedSensPorts.length === ALL_SENSITIVE_PORTS.length
   const anySensChecked = selectedSensPorts.length > 0
@@ -128,10 +131,14 @@ function AuditPolicyEditor({
     },
     onSuccess: (res, mode) => {
       client.setQueryData(['audit-policy'], res)
-      setLastJobs(res.submitted_jobs ?? null)
+      onSavedJobs(res.submitted_jobs ?? null)
       if (mode === 'sync') {
         const queued = (res.submitted_jobs ?? []).filter(j => j.status === 'queued').length
-        toast.success(`审计规则已保存，已向 ${queued} 台服务端节点推送 sing-box 路由热更新`)
+        if (queued > 0) {
+          toast.success(`审计规则已保存，已向 ${queued} 台服务端节点推送 sing-box 路由热更新`)
+        } else {
+          toast.warning('审计规则已保存，但所选节点暂无可立即推送的配置快照（已记录待同步状态）')
+        }
       } else {
         toast.success('全局审计屏蔽策略已保存（尚未推送节点）')
       }
@@ -275,6 +282,7 @@ function AuditPolicyEditor({
               const n = Number(token)
               return Number.isInteger(n) && n >= 1 && n <= 65535
             }}
+            invalidHint="端口需为 1–65535 的整数"
           />
           <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/15 px-3 py-2">
             <span className="inline-flex items-center gap-1.5 text-foreground">
@@ -458,17 +466,23 @@ export function TrafficAuditPolicyModal({
   open: boolean
   onClose: () => void
 }) {
+  const [lastJobs, setLastJobs] = useState<Schema['TrafficAuditJobReceipt'][] | null>(null)
   const query = useQuery({
     queryKey: ['audit-policy'],
     queryFn: ({ signal }) => api.auditPolicy(signal),
     enabled: open,
+    refetchInterval: q => (open && q.state.data?.nodes.some(n => n.sync_state === 'pending') ? 3_000 : false),
   })
   const data = query.data
+  const handleClose = () => {
+    setLastJobs(null)
+    onClose()
+  }
 
   return (
     <Modal
       open={open}
-      onCancel={onClose}
+      onCancel={handleClose}
       width={780}
       footer={null}
       destroyOnHidden
@@ -485,7 +499,13 @@ export function TrafficAuditPolicyModal({
           <DataState loading={query.isPending} error={query.error} retry={() => { void query.refetch() }} />
         </div>
       ) : (
-        <AuditPolicyEditor key={data.policy_hash + ':' + data.nodes.length} data={data} onClose={onClose} />
+        <AuditPolicyEditor
+          key={data.policy_hash + ':' + data.nodes.length}
+          data={data}
+          lastJobs={lastJobs}
+          onSavedJobs={setLastJobs}
+          onClose={handleClose}
+        />
       )}
     </Modal>
   )

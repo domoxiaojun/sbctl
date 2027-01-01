@@ -5,7 +5,7 @@ import { Check, Copy, RefreshCw, Save, Zap } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from '@/components/business/common'
-import { copyText, formatTime } from '@/lib/format'
+import { copyText, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 const regionOptions = [
@@ -66,7 +66,7 @@ export function ClusterJoinPanel() {
 
   const saveMutation = useMutation({
     mutationFn: (overrides?: Partial<Schema['ClusterJoinSettingsInput']>) =>
-      api.saveClusterJoinSettings(buildPayload(overrides), crypto.randomUUID()),
+      api.saveClusterJoinSettings(buildPayload(overrides), generateIdempotencyKey()),
     onSuccess: (res, overrides) => {
       setEnabledDraft(null)
       setGroupDraft(null)

@@ -361,6 +361,9 @@ func (c *Control) CreateUser(actor, key string, req CreateUser, imported M) M {
 		}
 		t := token(48)
 		d.Exec("INSERT INTO subscriptions VALUES (?,?,?,?,?,0)", uid, hash([]byte(t)), c.Vault.Encrypt(t), 1, "pending")
+		if req.ExpiresAt != nil && *req.ExpiresAt != "" {
+			reconcileUserExpiryAlert(d, uid, req.DisplayName, "provisioning", *req.ExpiresAt, time.Now().UTC())
+		}
 		id := operation(d, "create_user", uid, req.DisplayName, nodeIDs, 10)
 		result = M{"operation_id": id}
 		c.remember(d, actor, key, "/users", req, result, 202, false)
@@ -520,7 +523,7 @@ func reconcileUserExpiryAlert(d *DB, userID, displayName, status, expiresAtRaw s
 	if name == "" {
 		name = userID
 	}
-	alert(d, dedupeKey, "用户账号即将到期", fmt.Sprintf("用户「%s」将在 %s后到期（%s），请提前续期以免自动停用", name, remLabel, exp.UTC().Format("2006-01-02 15:04 UTC")), "medium", nil)
+	alert(d, dedupeKey, "用户账号即将到期", fmt.Sprintf("用户「%s」将在 %s后到期（%s），请提前续期以免自动停用", name, remLabel, exp.In(trafficZone).Format("2006-01-02 15:04 UTC+8")), "medium", nil)
 }
 
 // tryAutoReenableUserTx re-enables a disabled, non-archived user inside an
@@ -675,6 +678,7 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		d.Exec("UPDATE subscriptions SET token_hash=?,token_ciphertext=?,generation=generation+1,state='pending' WHERE user_id=?", hash([]byte(t)), c.Vault.Encrypt(t), user)
 		d.Exec("UPDATE users SET status='provisioning',revision=revision+1 WHERE id=?", user)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+user)
+		reconcileUserExpiryAlert(d, user, str(u["display_name"]), "provisioning", str(u["expires_at"]), time.Now().UTC())
 		id := operation(d, "enable_user", user, str(u["display_name"]), nodeIDs, 10)
 		result = M{"operation_id": id}
 		c.remember(d, actor, key, path, req, result, 202, false)

@@ -6,6 +6,7 @@ import { api } from '@/api/client'
 import type { Node, Schema, User } from '@/api/types'
 import { toast } from '@/lib/toast'
 import { DataState } from './common'
+import { generateIdempotencyKey } from '@/lib/format'
 
 type ProtocolItem = Schema['ProtocolItem']
 
@@ -35,7 +36,7 @@ export function InboundUsersModal({
   const client = useQueryClient()
   const [searchText, setSearchText] = useState('')
   const [reason, setReason] = useState('')
-  const [idemKey, setIdemKey] = useState(() => crypto.randomUUID())
+  const [idemKey, setIdemKey] = useState(() => generateIdempotencyKey())
   const [quickOpen, setQuickOpen] = useState(false)
   const [quickName, setQuickName] = useState('')
   const [quickQuotaGb, setQuickQuotaGb] = useState<number | null>(null)
@@ -51,7 +52,7 @@ export function InboundUsersModal({
         group_ids: [],
         endpoints: [{ node_id: node.id, inbound_id: item!.inbound_id! }],
         quota_limit_bytes: quotaBytes,
-      }, crypto.randomUUID())
+      }, generateIdempotencyKey())
     },
     onSuccess: async res => {
       const name = quickName.trim()
@@ -157,7 +158,7 @@ export function InboundUsersModal({
       else next.set(uid, checked)
       return next
     })
-    setIdemKey(crypto.randomUUID())
+    setIdemKey(generateIdempotencyKey())
     mutation.reset()
   }
 
@@ -168,7 +169,7 @@ export function InboundUsersModal({
       else next.delete(u.id)
     }
     setToggled(next)
-    setIdemKey(crypto.randomUUID())
+    setIdemKey(generateIdempotencyKey())
     mutation.reset()
   }
 
@@ -178,7 +179,7 @@ export function InboundUsersModal({
       next.set(uid, false)
     }
     setToggled(next)
-    setIdemKey(crypto.randomUUID())
+    setIdemKey(generateIdempotencyKey())
     mutation.reset()
   }
 
@@ -374,7 +375,7 @@ export function InboundUsersModal({
             placeholder={`默认：在协议 ${item.tag} 调整授权用户`}
             value={reason}
             disabled={mutation.isPending}
-            onChange={e => { setReason(e.target.value); setIdemKey(crypto.randomUUID()) }}
+            onChange={e => { setReason(e.target.value); setIdemKey(generateIdempotencyKey()) }}
           />
         </div>
 

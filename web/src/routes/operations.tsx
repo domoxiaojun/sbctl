@@ -9,7 +9,7 @@ import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilt
 import { OperationProgress } from '@/components/business/operation-progress'
 import { StatusBadge } from '@/components/business/status'
 import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
-import { formatTime, operationNames } from '@/lib/format'
+import { formatTime, operationNames, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
 
@@ -106,7 +106,7 @@ export function OperationDetail() {
     refetchInterval: q => opPollInterval([q.state.data?.state]),
   })
   const retryMutation = useMutation({
-    mutationFn: () => api.retryOperation(operationId, crypto.randomUUID()),
+    mutationFn: () => api.retryOperation(operationId, generateIdempotencyKey()),
     onSuccess: async res => {
       toast.success(`已立即重新下发 ${res.retried_targets} 台未完成节点`)
       await Promise.all([

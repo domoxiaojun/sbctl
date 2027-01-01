@@ -110,7 +110,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
       protocol: String(snippet.object.type || kind),
       description: `入站模板 · ${tag}:${port}`,
       config: snippet.object,
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async res => {
       setTemplateName('')
       toast.success(`已保存协议模板「${res.item.name}」`)
@@ -139,6 +139,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
     if (meta) {
       setTag(meta.defaultTag)
       setPort(meta.defaultPort)
+      if (!meta.needsCert) setTlsMode('files')
     }
   }
 
@@ -177,7 +178,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
       toast.error('监听地址不能为空（如 :: 或 0.0.0.0）')
       return
     }
-    if (!selectedTemplateJson && tlsMode === 'acme' && !sni.trim()) {
+    if (!selectedTemplateJson && option.needsCert && tlsMode === 'acme' && !sni.trim()) {
       toast.error('使用 ACME 自动签发证书时必须填写有效的域名 (SNI)')
       return
     }
@@ -213,6 +214,13 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
         </div>
         <p>当节点上尚未存在该类协议时，可在此调用主控后端生成真实 X25519 / Blake3 密钥的标准 <code>inbound</code> JSON，写入节点 <code>config.json</code> 并重载后，主控将在 5 秒内自动发现并接管用户授权。</p>
       </div>
+
+      {selectedTemplateJson && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-primary/35 bg-primary/[0.06] px-3 py-2 text-xs">
+          <span className="text-foreground">当前正在使用模板 JSON 片段（下方表单修改仅在切回表单模式后生效）。</span>
+          <AntButton size="small" onClick={() => setSelectedTemplateJson(null)}>恢复表单编辑</AntButton>
+        </div>
+      )}
 
       {inboundTemplates.length > 0 && (
         <div className="space-y-1.5 rounded-lg border bg-muted/10 p-2.5">

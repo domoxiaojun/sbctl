@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Empty, Input as AntInput, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd'
-import { Activity, Globe, Plus, RefreshCw, Send, Trash2, Upload } from 'lucide-react'
+import { Activity, Edit3, Globe, Plus, RefreshCw, Send, Trash2, Upload } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
+import { fetchAllNodes } from '@/lib/grants'
 import { toast } from '@/lib/toast'
 
 type ExternalOutboundItem = Schema['ExternalOutboundItem']
@@ -21,7 +22,7 @@ function probeBadge(item: ExternalOutboundItem) {
   return <Tag color="error" className="!m-0" title={item.last_probe_error || undefined}>不可达</Tag>
 }
 
-export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
+export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem[] }) {
   const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [importOpen, setImportOpen] = useState(false)
@@ -31,6 +32,17 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
   const [pushTarget, setPushTarget] = useState<ExternalOutboundItem | null>(null)
   const [pushNodeIds, setPushNodeIds] = useState<string[]>([])
   const [pushTagOverride, setPushTagOverride] = useState('')
+  const [editTarget, setEditTarget] = useState<ExternalOutboundItem | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editTag, setEditTag] = useState('')
+  const [editRemark, setEditRemark] = useState('')
+
+  const allNodesQuery = useQuery({
+    queryKey: ['nodes', 'external-outbounds-all'],
+    queryFn: ({ signal }) => fetchAllNodes(signal),
+    staleTime: 30_000,
+  })
+  const nodes = useMemo(() => (allNodesQuery.data && allNodesQuery.data.length > 0 ? allNodesQuery.data : initialNodes), [allNodesQuery.data, initialNodes])
 
   const listQuery = useQuery({
     queryKey: ['external-outbounds'],
@@ -53,10 +65,15 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
   const importMutation = useMutation({
     mutationFn: () => api.createExternalOutbounds(
       parsed ? { items: parsed.items.map(it => ({ name: it.name, tag: it.tag, remark: remark.trim(), outbound: it.outbound })) } : { raw: rawText, remark: remark.trim() },
-      crypto.randomUUID(),
+      generateIdempotencyKey(),
     ),
     onSuccess: async res => {
-      toast.success(`已成功导入 ${res.count} 个外部落地节点`)
+      const skippedCount = res.skipped?.length ?? 0
+      if (skippedCount > 0) {
+        toast.warning(`已导入 ${res.count} 个外部落地节点，跳过 ${skippedCount} 条无效或重复项`)
+      } else {
+        toast.success(`已成功导入 ${res.count} 个外部落地节点`)
+      }
       setImportOpen(false)
       setRawText('')
       setRemark('')
@@ -79,14 +96,32 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
     mutationFn: () => api.probeAllExternalOutbounds(),
     onSuccess: async res => {
       const okCount = res.items.filter(i => i.last_probe_status === 'ok').length
-      toast.success(`批量探测完成：${okCount} / ${res.total} 个节点可达`)
+      const udpSkipped = res.items.filter(i => i.last_probe_status === 'udp_skipped').length
+      toast.success(`批量探测完成：${okCount} / ${res.total} 个可达${udpSkipped > 0 ? `（${udpSkipped} 个 UDP 协议跳过 TCP 探测）` : ''}`)
+      await client.invalidateQueries({ queryKey: ['external-outbounds'] })
+    },
+    onError: err => toast.error(err.message),
+  })
+
+  const updateMutation = useMutation({
+    mutationFn: () => {
+      if (!editTarget) throw new Error('未选择节点')
+      return api.updateExternalOutbound(
+        editTarget.id,
+        { name: editName.trim(), tag: editTag.trim(), remark: editRemark.trim() },
+        generateIdempotencyKey(),
+      )
+    },
+    onSuccess: async () => {
+      toast.success('外部落地节点信息已更新')
+      setEditTarget(null)
       await client.invalidateQueries({ queryKey: ['external-outbounds'] })
     },
     onError: err => toast.error(err.message),
   })
 
   const deleteMutation = useMutation({
-    mutationFn: (id: string) => api.deleteExternalOutbound(id, crypto.randomUUID()),
+    mutationFn: (id: string) => api.deleteExternalOutbound(id, generateIdempotencyKey()),
     onSuccess: async () => {
       toast.success('已从外部落地池删除')
       await client.invalidateQueries({ queryKey: ['external-outbounds'] })
@@ -100,7 +135,7 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
       return api.pushExternalOutbound(
         pushTarget.id,
         { node_ids: pushNodeIds, ...(pushTagOverride.trim() ? { tag: pushTagOverride.trim() } : {}) },
-        crypto.randomUUID(),
+        generateIdempotencyKey(),
       )
     },
     onSuccess: res => {
@@ -177,7 +212,11 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
         <div className="rounded-lg border py-10">
           <Empty
             image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="外部落地池为空。点击「导入外部节点」，可直接粘贴分享链接、Base64 订阅、Clash YAML 或 sing-box JSON。"
+            description={
+              (listQuery.data?.total ?? 0) > 0 && search.trim()
+                ? `没有匹配「${search.trim()}」的外部落地节点`
+                : '外部落地池为空。点击「导入外部节点」，可直接粘贴分享链接、Base64 订阅、Clash YAML 或 sing-box JSON。'
+            }
           />
         </div>
       ) : (
@@ -253,6 +292,18 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
                   >
                     推送到节点
                   </AntButton>
+                  <AntButton
+                    size="small"
+                    type="text"
+                    icon={<Edit3 size={12} />}
+                    aria-label={`编辑 ${it.name}`}
+                    onClick={() => {
+                      setEditTarget(it)
+                      setEditName(it.name)
+                      setEditTag(it.tag)
+                      setEditRemark(it.remark || '')
+                    }}
+                  />
                   <Popconfirm
                     title={`删除外部落地节点「${it.name}」？`}
                     description="不会影响已推送至各节点配置中的出站，仅从全局落地池移除。"
@@ -361,10 +412,19 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
                 placeholder="选择 1 台或多台在线受管节点"
                 value={pushNodeIds}
                 onChange={setPushNodeIds}
-                options={nodes.map(n => ({
-                  value: n.id,
-                  label: `${n.name} (${n.region || n.id})${n.status === 'online' ? '' : ' [离线]'}`,
-                }))}
+                options={nodes.map(n => {
+                  const tag = !n.enabled
+                    ? ' [已暂停]'
+                    : n.agent_state !== 'online'
+                      ? ' [Agent 离线]'
+                      : n.status === 'degraded'
+                        ? ' [需关注]'
+                        : ''
+                  return {
+                    value: n.id,
+                    label: `${n.name} (${n.region || n.id})${tag}`,
+                  }
+                })}
               />
             </div>
             <div className="space-y-1">
@@ -373,6 +433,32 @@ export function ExternalOutboundsView({ nodes }: { nodes: NodeItem[] }) {
             </div>
           </div>
         )}
+      </Modal>
+
+      <Modal
+        open={!!editTarget}
+        title={editTarget ? `编辑外部落地节点：${editTarget.name}` : '编辑外部落地节点'}
+        onCancel={() => setEditTarget(null)}
+        okText="保存修改"
+        cancelText="取消"
+        confirmLoading={updateMutation.isPending}
+        okButtonProps={{ disabled: !editName.trim() || !editTag.trim() }}
+        onOk={() => updateMutation.mutate()}
+      >
+        <div className="space-y-3 pt-1 text-xs">
+          <div className="space-y-1">
+            <div className="text-muted-foreground">显示名称</div>
+            <AntInput value={editName} onChange={e => setEditName(e.target.value)} placeholder="例如：美国住宅落地 01" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-muted-foreground">默认出站标签 (tag)</div>
+            <AntInput value={editTag} onChange={e => setEditTag(e.target.value)} placeholder="us-home-01" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-muted-foreground">备注（可选）</div>
+            <AntInput value={editRemark} onChange={e => setEditRemark(e.target.value)} placeholder="记录供应商/到期日/用途" />
+          </div>
+        </div>
       </Modal>
     </section>
   )

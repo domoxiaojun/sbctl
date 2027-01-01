@@ -7,7 +7,7 @@ import type { Node, Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { KeyValue } from '@/components/business/common'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 
 type LedgerStatus = Schema['NodeLedgerStatus']
 type PendingLedger = Schema['PendingLedgerReplacement']
@@ -42,7 +42,7 @@ export function LedgerRecovery({ node, ledger, readError, showDetails, onViewSta
           </dl>
           <AntButton disabled={!!readError || replace.isPending} onClick={() => {
             replace.reset()
-            setIntent({ snapshot: pending, key: crypto.randomUUID() })
+            setIntent({ snapshot: pending, key: generateIdempotencyKey() })
           }}>核对并确认续记</AntButton>
         </>}
         {!showDetails && <AntButton onClick={onViewStatus}>前往运行状态确认</AntButton>}

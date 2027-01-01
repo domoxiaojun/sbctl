@@ -11,6 +11,7 @@ const USER_SUB_STATES = ['published', 'pending', 'revoked', 'revoke_pending'] as
 const USER_ATTENTIONS = ['expiring_7d', 'expired', 'quota_warning', 'quota_exceeded', 'ip_exceeded', 'unlimited', 'limited'] as const
 const OPS_VIEWS = ['operations', 'audit'] as const
 const SETTINGS_VIEWS = ['health', 'backup', 'notifications', 'security', 'preferences'] as const
+const PAGE_ACTIONS = ['create'] as const
 
 function allowed<T extends string>(value: unknown, choices: readonly T[]): T | undefined {
   return choices.find(choice => choice === value)
@@ -22,6 +23,7 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
   user_view?: (typeof USER_VIEWS)[number]
   ops_view?: (typeof OPS_VIEWS)[number]
   settings_view?: (typeof SETTINGS_VIEWS)[number]
+  action?: (typeof PAGE_ACTIONS)[number]
 } {
   const page = Number(raw.page), size = Number(raw.page_size)
   return {
@@ -41,6 +43,7 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
     user_view: allowed(raw.user_view, USER_VIEWS),
     ops_view: allowed(raw.ops_view, OPS_VIEWS),
     settings_view: allowed(raw.settings_view, SETTINGS_VIEWS),
+    action: allowed(raw.action, PAGE_ACTIONS),
   }
 }
 const root = createRootRoute({

@@ -1,32 +1,60 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { Button as AntButton, Input as AntInput, InputNumber, Select, Tag } from 'antd'
+import { Alert, Button as AntButton, Input as AntInput, InputNumber, Select, Tag } from 'antd'
 import { FlaskConical } from 'lucide-react'
 import { api } from '@/api/client'
+import { normalizeIpLiteral } from '@/lib/ip-geo'
 import { toast } from '@/lib/toast'
 import { IPGeoBadge } from './ip-geo-badge'
+
+function parseSimTarget(raw: string): { ip?: string; domain?: string; inlinePort?: number } {
+  let s = raw.trim()
+  if (!s) return {}
+  // Strip optional scheme and path (e.g. https://claude.ai/chat -> claude.ai)
+  s = s.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '').split('/')[0].trim()
+  const directIp = normalizeIpLiteral(s)
+  if (directIp) {
+    const portMatch = s.startsWith('[') ? /\]:(\d+)$/.exec(s) : /^[^:]+:(\d+)$/.exec(s)
+    return { ip: directIp, ...(portMatch ? { inlinePort: Number(portMatch[1]) } : {}) }
+  }
+  const hostPort = /^([^:]+):(\d+)$/.exec(s)
+  if (hostPort) {
+    return { domain: hostPort[1], inlinePort: Number(hostPort[2]) }
+  }
+  return { domain: s }
+}
 
 export function NodeRouteSimulator({
   nodeId,
   userOptions,
+  inboundOptions = [],
+  dirty = false,
 }: {
   nodeId: string
   userOptions: Array<{ value: string; label: string }>
+  inboundOptions?: Array<{ value: string; label: string }>
+  dirty?: boolean
 }) {
   const [simTarget, setSimTarget] = useState('')
   const [simPort, setSimPort] = useState<number>(443)
   const [simNetwork, setSimNetwork] = useState<'tcp' | 'udp'>('tcp')
   const [simAuthUser, setSimAuthUser] = useState<string>('')
+  const [simInbound, setSimInbound] = useState<string>('')
+  const [simProtocol, setSimProtocol] = useState<string>('')
+  const [lastQueriedTarget, setLastQueriedTarget] = useState('')
 
   const simulateMutation = useMutation({
     mutationFn: () => {
-      const trimmed = simTarget.trim()
-      const looksLikeIP = /^[0-9.]+$/.test(trimmed) || trimmed.includes(':')
+      const parsed = parseSimTarget(simTarget)
+      const effectivePort = parsed.inlinePort && parsed.inlinePort <= 65535 ? parsed.inlinePort : simPort
+      setLastQueriedTarget(parsed.ip || parsed.domain || '')
       return api.simulateNodeRoute(nodeId, {
-        ...(trimmed ? (looksLikeIP ? { ip: trimmed } : { domain: trimmed }) : {}),
-        ...(simPort > 0 ? { port: simPort } : {}),
+        ...(parsed.ip ? { ip: parsed.ip } : parsed.domain ? { domain: parsed.domain } : {}),
+        ...(effectivePort > 0 ? { port: effectivePort } : {}),
         network: simNetwork,
         ...(simAuthUser.trim() ? { auth_user: simAuthUser.trim() } : {}),
+        ...(simInbound.trim() ? { inbound: simInbound.trim() } : {}),
+        ...(simProtocol.trim() ? { protocol: simProtocol.trim() } : {}),
       })
     },
     onError: err => toast.error(err.message),
@@ -41,24 +69,56 @@ export function NodeRouteSimulator({
         </div>
         <span className="text-xs text-muted-foreground">按当前已同步快照顺序演算规则命中、出站去向与审计封禁</span>
       </div>
-      <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_180px_100px_90px_auto] items-center">
+      {dirty && (
+        <Alert
+          type="warning"
+          showIcon
+          title="上方存在未保存的分流草稿，当前模拟器仍按节点「已保存快照」演算（保存并生效后再测试新规则）。"
+        />
+      )}
+      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_160px_140px_120px_90px_86px_auto] items-center">
         <AntInput
           size="small"
           aria-label="模拟目标域名或 IP"
-          placeholder="输入域名或 IP，例如 claude.ai、1.1.1.1"
+          placeholder="域名或 IP，如 claude.ai、1.1.1.1"
           value={simTarget}
           onChange={e => setSimTarget(e.target.value)}
-          onPressEnter={() => { if (simTarget.trim() || simAuthUser.trim()) simulateMutation.mutate() }}
+          onPressEnter={() => { if (simTarget.trim() || simAuthUser.trim() || simProtocol) simulateMutation.mutate() }}
         />
         <Select
           size="small"
           allowClear
           showSearch
           aria-label="模拟用户身份"
-          placeholder="用户 auth_user（可选）"
+          placeholder="用户 auth_user"
           value={simAuthUser || undefined}
           onChange={v => setSimAuthUser(v ?? '')}
           options={userOptions}
+        />
+        <Select
+          size="small"
+          allowClear
+          showSearch
+          aria-label="模拟入站标签"
+          placeholder="入站 inbound"
+          value={simInbound || undefined}
+          onChange={v => setSimInbound(v ?? '')}
+          options={inboundOptions}
+        />
+        <Select
+          size="small"
+          allowClear
+          aria-label="模拟探测协议"
+          placeholder="协议 protocol"
+          value={simProtocol || undefined}
+          onChange={v => setSimProtocol(v ?? '')}
+          options={[
+            { value: 'tls', label: 'TLS' },
+            { value: 'http', label: 'HTTP' },
+            { value: 'quic', label: 'QUIC' },
+            { value: 'dns', label: 'DNS' },
+            { value: 'bittorrent', label: 'BitTorrent' },
+          ]}
         />
         <InputNumber size="small" aria-label="模拟目标端口" min={0} max={65535} style={{ width: '100%' }} value={simPort} onChange={v => setSimPort(Number(v) || 0)} />
         <Select
@@ -73,7 +133,7 @@ export function NodeRouteSimulator({
           type="primary"
           icon={<FlaskConical size={12} />}
           loading={simulateMutation.isPending}
-          disabled={!simTarget.trim() && simPort <= 0 && !simAuthUser.trim()}
+          disabled={!simTarget.trim() && simPort <= 0 && !simAuthUser.trim() && !simInbound && !simProtocol}
           onClick={() => simulateMutation.mutate()}
         >
           模拟命中
@@ -93,7 +153,7 @@ export function NodeRouteSimulator({
               <span className="text-muted-foreground">走默认出口 final={simulateMutation.data.final_outbound}</span>
             )}
             <span className="text-muted-foreground">· {simulateMutation.data.reason}</span>
-            {simulateMutation.data.ip_geo && <IPGeoBadge ip={simTarget.trim()} geo={simulateMutation.data.ip_geo} />}
+            {simulateMutation.data.ip_geo && lastQueriedTarget && <IPGeoBadge ip={lastQueriedTarget} geo={simulateMutation.data.ip_geo} />}
           </div>
           {simulateMutation.data.warnings.length > 0 && (
             <p className="text-[11px] text-amber-600 dark:text-amber-400">{simulateMutation.data.warnings.join('；')}</p>

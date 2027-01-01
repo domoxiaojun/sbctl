@@ -176,8 +176,13 @@ export function trafficCsv(report: Schema['TrafficReport'], scope: TrafficFilter
 function csvDocument(rows: (string | number)[][]) {
  return '\uFEFF' + rows.map(row => row.map(csvSafeCell).join(',')).join('\r\n') + '\r\n'
 }
-export function connectionRankingCsv(report: Schema['TrafficConnectionReport'], dimension: Dimension, metric: Metric) {
- const rows = report.summary[dimension] ?? []
+export function connectionRankingCsv(
+ report: Schema['TrafficConnectionReport'],
+ dimension: Dimension,
+ metric: Metric,
+ overrideRows?: Schema['TrafficConnectionSummary'][],
+) {
+ const rows = overrideRows ?? report.summary[dimension] ?? []
  const includeGeo = dimension === 'source_ips' || dimension === 'destination_ips'
  const header = includeGeo
   ? ['排名', '维度', '值', '归属地', '运营商/ASN', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']

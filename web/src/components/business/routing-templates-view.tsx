@@ -5,7 +5,7 @@ import { Copy, Edit3, Eye, History, Plus, RefreshCw, RotateCcw, Route, Send, Sli
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState } from '@/components/business/common'
-import { generateIdempotencyKey } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 import { emptyTemplate, type NodeBindingView, type RoutingTemplate } from './routing-template-defaults'
 import { TemplateEditorModal } from './routing-template-editor-modal'
@@ -32,7 +32,7 @@ export function RoutingTemplatesView() {
 
   const rollbackTpl = useMutation({
     mutationFn: ({ id, revisionId }: { id: string; revisionId: string }) =>
-      api.rollbackRoutingTemplate(id, revisionId, crypto.randomUUID()),
+      api.rollbackRoutingTemplate(id, revisionId, generateIdempotencyKey()),
     onSuccess: async data => {
       client.setQueryData(['routing-templates'], data)
       await client.invalidateQueries({ queryKey: ['routing-template-history', historyTemplate?.id] })
@@ -50,7 +50,7 @@ export function RoutingTemplatesView() {
   })
 
   const saveTpl = useMutation({
-    mutationFn: (tpl: RoutingTemplate) => api.saveRoutingTemplate(tpl, crypto.randomUUID()),
+    mutationFn: (tpl: RoutingTemplate) => api.saveRoutingTemplate(tpl, generateIdempotencyKey()),
     onSuccess: data => {
       client.setQueryData(['routing-templates'], data)
       setEditingTemplate(null)
@@ -60,7 +60,7 @@ export function RoutingTemplatesView() {
   })
 
   const deleteTpl = useMutation({
-    mutationFn: (id: string) => api.deleteRoutingTemplate(id, crypto.randomUUID()),
+    mutationFn: (id: string) => api.deleteRoutingTemplate(id, generateIdempotencyKey()),
     onSuccess: data => {
       client.setQueryData(['routing-templates'], data)
       toast.success('模板已删除')
@@ -70,7 +70,7 @@ export function RoutingTemplatesView() {
 
   const saveBinding = useMutation({
     mutationFn: ({ nodeId, input }: { nodeId: string; input: Schema['NodeRoutingBindingInput'] }) =>
-      api.updateNodeRoutingBinding(nodeId, input, crypto.randomUUID()),
+      api.updateNodeRoutingBinding(nodeId, input, generateIdempotencyKey()),
     onSuccess: data => {
       client.setQueryData(['routing-templates'], data)
       setEditingNode(null)
@@ -171,14 +171,16 @@ export function RoutingTemplatesView() {
                     size="small"
                     type="text"
                     icon={<Copy size={13} />}
-                    onClick={() =>
+                    onClick={() => {
+                      const cloned = structuredClone(tpl)
                       setEditingTemplate({
-                        ...structuredClone(tpl),
+                        ...cloned,
                         id: '',
                         name: `${tpl.name} (副本)`,
                         builtin: false,
+                        rules: cloned.rules.map(r => ({ ...r, id: generateIdempotencyKey().slice(0, 12) })),
                       })
-                    }
+                    }}
                   >
                     复制
                   </AntButton>
@@ -216,7 +218,7 @@ export function RoutingTemplatesView() {
               查看每台节点应用的分流模板，支持单节点映射出站槽位、关闭单条规则或追加节点专属规则。
             </p>
           </div>
-          <Space>
+          <Space wrap>
             <AntButton icon={<RefreshCw size={13} />} loading={query.isFetching} onClick={() => { void query.refetch() }}>
               刷新
             </AntButton>
@@ -359,15 +361,21 @@ export function RoutingTemplatesView() {
                     description="回滚后将生成新的修订记录，需要点击同步才会下发至节点。"
                     okText="回滚"
                     cancelText="取消"
+                    disabled={idx === 0}
                     onConfirm={() => rollbackTpl.mutate({ id: historyTemplate!.id, revisionId: rev.revision_id })}
                   >
-                    <AntButton size="small" icon={<RotateCcw size={12} />} loading={rollbackTpl.isPending}>
-                      回滚到此版
+                    <AntButton
+                      size="small"
+                      icon={<RotateCcw size={12} />}
+                      disabled={idx === 0}
+                      loading={rollbackTpl.isPending && rollbackTpl.variables?.revisionId === rev.revision_id}
+                    >
+                      {idx === 0 ? '当前版本' : '回滚到此版'}
                     </AntButton>
                   </Popconfirm>
                 </div>
-                <div className="text-muted-foreground">
-                  {rev.saved_at} · 操作人 {rev.saved_by} · {rev.rule_count} 条规则 / {rev.set_count} 个规则集
+                <div className="text-muted-foreground tabular-nums">
+                  {formatTime(rev.saved_at, true)} · 操作人 {rev.saved_by} · {rev.rule_count} 条规则 / {rev.set_count} 个规则集
                   {rev.note ? ` · ${rev.note}` : ''}
                 </div>
               </div>
@@ -417,7 +425,7 @@ export function RoutingTemplatesView() {
                 {item.added_rules.length > 0 && (
                   <div className="space-y-1">
                     {item.added_rules.map((r, i) => (
-                      <div key={i} className="rounded bg-emerald-500/10 px-2 py-1 font-mono text-[11px] text-emerald-400">
+                      <div key={i} className="rounded bg-emerald-500/12 px-2 py-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
                         + {r}
                       </div>
                     ))}
@@ -426,7 +434,7 @@ export function RoutingTemplatesView() {
                 {item.removed_rules.length > 0 && (
                   <div className="space-y-1">
                     {item.removed_rules.map((r, i) => (
-                      <div key={i} className="rounded bg-rose-500/10 px-2 py-1 font-mono text-[11px] text-rose-400">
+                      <div key={i} className="rounded bg-rose-500/12 px-2 py-1 font-mono text-[11px] text-rose-700 dark:text-rose-300">
                         - {r}
                       </div>
                     ))}

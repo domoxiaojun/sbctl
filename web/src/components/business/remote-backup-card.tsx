@@ -90,7 +90,23 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
     onError: err => toast.error(err.message),
   })
 
-  const busy = saveMutation.isPending || syncMutation.isPending
+  const busy = saveMutation.isPending || syncMutation.isPending || pullMutation.isPending
+  const isDirty =
+    provider !== data.provider ||
+    autoPush !== data.auto_push ||
+    useNotifTg !== data.use_notification_telegram ||
+    tgChatId.trim() !== (data.telegram_chat_id ?? '').trim() ||
+    Boolean(tgToken.trim()) ||
+    webdavUrl.trim() !== (data.webdav_url ?? '').trim() ||
+    webdavUser.trim() !== (data.webdav_username ?? '').trim() ||
+    Boolean(webdavPass) ||
+    s3Endpoint.trim() !== (data.s3_endpoint ?? '').trim() ||
+    (s3Region.trim() || 'auto') !== (data.s3_region || 'auto') ||
+    s3Bucket.trim() !== (data.s3_bucket ?? '').trim() ||
+    s3Prefix.trim() !== (data.s3_prefix || 'sbctl-backups/').trim() ||
+    s3AccessKey.trim() !== (data.s3_access_key ?? '').trim() ||
+    Boolean(s3SecretKey) ||
+    keepRemote !== data.keep_remote
 
   return (
     <section className="panel mt-4" aria-label="异地容灾自动备份">
@@ -103,7 +119,8 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
               size="small"
               icon={<CloudUpload size={13} />}
               loading={syncMutation.isPending}
-              disabled={busy || !data.enabled}
+              disabled={busy || !data.enabled || isDirty}
+              title={isDirty ? '存在未保存修改，请先保存异地配置后再推送' : undefined}
               onClick={() => { setSyncResult(null); syncMutation.mutate() }}
             >
               立即推送最新快照
@@ -116,7 +133,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
               disabled={busy}
               onClick={() => saveMutation.mutate()}
             >
-              保存异地配置
+              {isDirty ? '保存异地变更' : '保存异地配置'}
             </Button>
           </Space>
         }
@@ -221,6 +238,10 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
           </div>
         )}
 
+        {isDirty && (
+          <Alert type="info" showIcon title="异地备份配置有未保存修改，请点击右上角「保存异地变更」生效。" />
+        )}
+
         {data.last_sync_at && (
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
             <span>最近推送：</span>
@@ -280,14 +301,15 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
                     <div className="min-w-0">
                       <code className="text-xs font-medium text-foreground">{item.name}</code>
                       <div className="text-[11px] text-muted-foreground tabular-nums">
-                        {formatBytes(String(item.size_bytes))}{item.modified_at ? ` · ${item.modified_at}` : ''}
+                        {formatBytes(String(item.size_bytes))}
+                        {item.modified_at ? ` · ${Number.isFinite(Date.parse(item.modified_at)) ? formatTime(item.modified_at, true) : item.modified_at}` : ''}
                       </div>
                     </div>
                     <Space size={6}>
                       <Button
                         size="small"
                         icon={<CloudDownload size={12} />}
-                        disabled={pullMutation.isPending}
+                        disabled={busy}
                         loading={pullMutation.isPending && pullMutation.variables?.fileName === item.file_name && !pullMutation.variables?.verify}
                         onClick={() => { setPullResult(null); pullMutation.mutate({ fileName: item.file_name, verify: false }) }}
                       >
@@ -298,7 +320,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
                         type="primary"
                         ghost
                         icon={<ShieldCheck size={12} />}
-                        disabled={pullMutation.isPending}
+                        disabled={busy}
                         loading={pullMutation.isPending && pullMutation.variables?.fileName === item.file_name && !!pullMutation.variables?.verify}
                         onClick={() => { setPullResult(null); pullMutation.mutate({ fileName: item.file_name, verify: true }) }}
                       >

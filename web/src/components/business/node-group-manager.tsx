@@ -14,7 +14,7 @@ import { generateIdempotencyKey } from '@/lib/format'
 import { fetchAllNodes } from '@/lib/grants'
 import { toast } from '@/lib/toast'
 
-export function GroupManagerButton({ nodes }: { nodes: Node[] }) {
+export function GroupManagerButton({ nodes = [] }: { nodes?: Node[] }) {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const [groupId, setGroupId] = useState('')

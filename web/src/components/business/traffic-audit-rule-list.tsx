@@ -12,23 +12,34 @@ export function EditableRuleList({
   items,
   onChange,
   validate,
+  invalidHint,
 }: {
   title: string
   placeholder: string
   items: string[]
   onChange: (next: string[]) => void
   validate?: (token: string) => boolean
+  invalidHint?: string
 }) {
   const [inputVal, setInputVal] = useState('')
   const [selected, setSelected] = useState<string[]>([])
+  const [errorMsg, setErrorMsg] = useState('')
   const validSelected = selected.filter(item => items.includes(item))
   const allChecked = items.length > 0 && validSelected.length === items.length
   const indeterminate = validSelected.length > 0 && validSelected.length < items.length
 
   const addItems = () => {
-    const tokens = parseRuleTokens(inputVal).filter(t => !validate || validate(t))
-    if (!tokens.length) return
-    const next = [...new Set([...items, ...tokens])]
+    const rawTokens = parseRuleTokens(inputVal)
+    const validTokens = validate ? rawTokens.filter(validate) : rawTokens
+    const invalidTokens = validate ? rawTokens.filter(t => !validate(t)) : []
+    if (invalidTokens.length > 0) {
+      const sample = invalidTokens.slice(0, 3).join('、')
+      setErrorMsg(`已忽略无效条目：${sample}${invalidTokens.length > 3 ? ` 等 ${invalidTokens.length} 项` : ''}${invalidHint ? `（${invalidHint}）` : ''}`)
+    } else {
+      setErrorMsg('')
+    }
+    if (!validTokens.length) return
+    const next = [...new Set([...items, ...validTokens])]
     onChange(next)
     setInputVal('')
   }
@@ -74,7 +85,10 @@ export function EditableRuleList({
           size="small"
           placeholder={placeholder}
           value={inputVal}
-          onChange={e => setInputVal(e.target.value)}
+          onChange={e => {
+            setInputVal(e.target.value)
+            if (errorMsg) setErrorMsg('')
+          }}
           onPressEnter={e => {
             e.preventDefault()
             addItems()
@@ -84,6 +98,7 @@ export function EditableRuleList({
           添加
         </Button>
       </div>
+      {errorMsg && <p role="alert" className="text-[11px] text-destructive">{errorMsg}</p>}
 
       {items.length > 0 ? (
         <div className="flex max-h-24 flex-wrap gap-1.5 overflow-auto pt-0.5">

@@ -441,7 +441,7 @@ export function TrafficLedger({ search, update }: {
                       size="small"
                       type="text"
                       icon={<RotateCcw size={13} />}
-                      onClick={() => change({ q: undefined, node: undefined, protocol: undefined, outbound: undefined, activity: undefined, local_user: undefined, from: undefined, to: undefined, sort: undefined })}
+                      onClick={() => change({ q: undefined, node: undefined, protocol: undefined, outbound: undefined, activity: undefined, local_user: undefined, from: undefined, to: undefined, sort: undefined, granularity: undefined })}
                     >
                       重置筛选
                     </Button>

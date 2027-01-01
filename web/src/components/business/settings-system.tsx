@@ -61,7 +61,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   const retentionMutation = useMutation({
     mutationFn: (days: number) => api.updateStorageRetention({ connection_retention_days: days }, generateIdempotencyKey()),
     onSuccess: async res => {
-      setSelectedRetention(res.connection_retention_days)
+      setSelectedRetention(null)
       setStorageNotice(`已将连接明细留存期更新为 ${res.connection_retention_days} 天，清理 ${res.deleted_connections.toLocaleString()} 条过期记录（traffic.db：${formatBytes(String(res.traffic_db_bytes_before))} → ${formatBytes(String(res.traffic_db_bytes_after))}）。`)
       toast.success(`连接留存期已更新为 ${res.connection_retention_days} 天`)
       await client.invalidateQueries({ queryKey: ['system-health'] })
@@ -85,11 +85,12 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   const effectiveKeep = policyKeep ?? currentPolicy.keep_count
   const [policyNotice, setPolicyNotice] = useState('')
   const [verifyNotice, setVerifyNotice] = useState('')
+  const [showAllBackups, setShowAllBackups] = useState(false)
   const policyMutation = useMutation({
     mutationFn: (vars: Schema['BackupPolicyInput']) => api.updateBackupPolicy(vars, generateIdempotencyKey()),
     onSuccess: async res => {
-      setPolicyInterval(res.interval_hours)
-      setPolicyKeep(res.keep_count)
+      setPolicyInterval(null)
+      setPolicyKeep(null)
       const label = res.interval_hours === 0 ? '已关闭自动备份' : res.interval_hours === 12 ? '每 12 小时' : res.interval_hours === 24 ? '每天一次' : '每周一次'
       setPolicyNotice(`已保存备份策略：${label}，保留最近 ${res.keep_count} 份快照。`)
       toast.success('备份策略已保存')
@@ -98,10 +99,10 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     onError: err => toast.error(err.message),
   })
   const verifyMutation = useMutation({
-    mutationFn: () => api.verifyBackup({}, generateIdempotencyKey()),
+    mutationFn: (snapshot?: string) => api.verifyBackup(snapshot ? { snapshot } : {}, generateIdempotencyKey()),
     onSuccess: async res => {
       setVerifyNotice(`已完成隔离恢复验证：快照 ${res.snapshot}（耗时 ${res.duration_millis} ms${res.created_new ? '，已自动新建快照' : ''}），主控双库校验通过。`)
-      toast.success('隔离恢复验证通过')
+      toast.success(`隔离恢复验证通过（${res.snapshot}）`)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['system-health'] }),
         client.invalidateQueries({ queryKey: ['overview'] }),
@@ -132,7 +133,19 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   const operational = h?.operational
   const available = operational?.disk_available_bytes?.backup
   const expired = pending && !canRetryBackup(pending.startedAt, Math.max(health.dataUpdatedAt, health.errorUpdatedAt))
-  const locked = !h || !!health.error || health.isPaused || !adminId || available === 0 || !!expired
+  // Split lock so a full backup disk only blocks creating new backups and never blocks adjusting retention/deleting old snapshots.
+  const baseLocked = !h || !!health.error || health.isPaused || !adminId
+  const backupCreateLocked = baseLocked || available === 0 || !!expired
+  const retentionPresetValues = [7, 30, 60, 90, 180]
+  const retentionOptions = (retentionPresetValues.includes(effectiveRetention)
+    ? retentionPresetValues
+    : [...retentionPresetValues, effectiveRetention].sort((a, b) => a - b)
+  ).map(d => ({ label: `${d} 天`, value: d }))
+  const keepPresetValues = [3, 7, 14, 30]
+  const keepOptions = (keepPresetValues.includes(effectiveKeep)
+    ? keepPresetValues
+    : [...keepPresetValues, effectiveKeep].sort((a, b) => a - b)
+  ).map(n => ({ label: `${n} 份`, value: n }))
   const receipt = backup.data
   const listed = receipt && h?.backups.find(item => item.path === receipt.directory)
   const checked = listed?.incomplete === false && !health.error && !health.isPaused
@@ -242,15 +255,9 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                 size="small"
                 aria-label="连接明细留存天数"
                 disabled={storageBusy}
-                value={[7, 30, 60, 90, 180].includes(effectiveRetention) ? effectiveRetention : 90}
+                value={effectiveRetention}
                 onChange={v => { setSelectedRetention(Number(v)); setStorageNotice('') }}
-                options={[
-                  { label: '7 天', value: 7 },
-                  { label: '30 天', value: 30 },
-                  { label: '60 天', value: 60 },
-                  { label: '90 天', value: 90 },
-                  { label: '180 天', value: 180 },
-                ]}
+                options={retentionOptions}
               />
               {effectiveRetention < currentRetention ? (
                 <Popconfirm
@@ -304,8 +311,8 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
     </>}
     </> : <><section className="panel" aria-label="主控一致性备份">
       <SettingsHeader title="数据备份" description="打包当前系统配置与流量数据快照。"
-        action={<Button type="primary" size="small" icon={<IconDownload size={14} />} disabled={locked || busy} loading={busy}
-          onClick={() => { if (!locked && !busy) backup.mutate() }}>
+        action={<Button type="primary" size="small" icon={<IconDownload size={14} />} disabled={backupCreateLocked || busy} loading={busy}
+          onClick={() => { if (!backupCreateLocked && !busy) backup.mutate() }}>
           {busy ? '正在核对备份…' : pending ? '重试原备份请求' : '立即创建备份'}
         </Button>} />
       {startupError}
@@ -346,7 +353,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
               size="small"
               type="primary"
               loading={policyMutation.isPending}
-              disabled={locked || policyMutation.isPending || (effectiveInterval === currentPolicy.interval_hours && effectiveKeep === currentPolicy.keep_count)}
+              disabled={baseLocked || policyMutation.isPending || (effectiveInterval === currentPolicy.interval_hours && effectiveKeep === currentPolicy.keep_count)}
               onClick={() => { setPolicyNotice(''); policyMutation.mutate({ interval_hours: effectiveInterval, keep_count: effectiveKeep }) }}
             >
               保存策略
@@ -358,7 +365,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
               <Segmented
                 size="small"
                 aria-label="自动备份执行周期"
-                disabled={locked || policyMutation.isPending}
+                disabled={baseLocked || policyMutation.isPending}
                 value={effectiveInterval}
                 onChange={v => { setPolicyInterval(Number(v) as 0 | 12 | 24 | 168); setPolicyNotice('') }}
                 options={[
@@ -374,15 +381,10 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
               <Segmented
                 size="small"
                 aria-label="备份保留份数"
-                disabled={locked || policyMutation.isPending}
-                value={[3, 7, 14, 30].includes(effectiveKeep) ? effectiveKeep : 14}
+                disabled={baseLocked || policyMutation.isPending}
+                value={effectiveKeep}
                 onChange={v => { setPolicyKeep(Number(v)); setPolicyNotice('') }}
-                options={[
-                  { label: '3 份', value: 3 },
-                  { label: '7 份', value: 7 },
-                  { label: '14 份', value: 14 },
-                  { label: '30 份', value: 30 },
-                ]}
+                options={keepOptions}
               />
             </div>
           </div>
@@ -406,11 +408,11 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
             <Button
               size="small"
               icon={<IconShield size={13} />}
-              loading={verifyMutation.isPending}
-              disabled={locked || busy || verifyMutation.isPending}
-              onClick={() => { setVerifyNotice(''); verifyMutation.mutate() }}
+              loading={verifyMutation.isPending && !verifyMutation.variables}
+              disabled={baseLocked || busy || verifyMutation.isPending}
+              onClick={() => { setVerifyNotice(''); verifyMutation.mutate(undefined) }}
             >
-              {verifyMutation.isPending ? '正在验证…' : '验证恢复点'}
+              {verifyMutation.isPending && !verifyMutation.variables ? '正在验证…' : '验证恢复点'}
             </Button>
           </div>
           {restore.state === 'verified' || restore.state === 'old' ? <div className="space-y-1 text-xs">
@@ -425,27 +427,59 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
             size="small"
             ghost
             className="mt-1"
-            items={[{
-              key: 'verify-guide',
-              label: <span className="text-xs font-medium text-primary">手动命令行验证方式</span>,
-              children: <div className="space-y-1 text-xs leading-5">
-                <p>如需在宿主机命令行或异地环境手动验证，可执行：</p>
-                <code className="my-1 block break-all rounded bg-muted px-2 py-1">sudo bash /opt/sbctl/backup-docker.sh --verify</code>
-                <p>该脚本会新建快照并在隔离目录还原检查双库，完成后刷新本页核对校验时间。</p>
-              </div>,
-            }]}
+            items={[
+              {
+                key: 'verify-guide',
+                label: <span className="text-xs font-medium text-primary">手动命令行验证方式</span>,
+                children: <div className="space-y-1 text-xs leading-5">
+                  <p>如需在宿主机命令行或异地环境手动验证，可执行：</p>
+                  <code className="my-1 block break-all rounded bg-muted px-2 py-1">sudo bash /opt/sbctl/backup-docker.sh --verify</code>
+                  <p>该脚本会新建快照并在隔离目录还原检查双库，完成后刷新本页核对校验时间。</p>
+                </div>,
+              },
+              {
+                key: 'restore-guide',
+                label: <span className="text-xs font-medium text-primary">灾备恢复指引（sbctl restore）</span>,
+                children: <div className="space-y-1.5 text-xs leading-5 text-muted-foreground">
+                  <p>1. 停止当前主控服务（例如 <code>docker compose stop api worker</code>），确保已另行备好 <code>master.key</code>。</p>
+                  <p>2. 解压目标 <code>.tar.gz</code> 快照并校验后，在宿主机或临时容器内执行还原：</p>
+                  <code className="my-1 block break-all rounded bg-muted px-2 py-1 text-foreground">sbctl restore --from /path/to/snapshot_dir --to /var/lib/sbctl --master-key-file /path/to/master.key</code>
+                  <p>3. 重新启动主控并检查 <code>/readyz</code>、节点列表与用户订阅发布状态。</p>
+                </div>,
+              },
+            ]}
           />
         </section>
         {h.backups.length === 0 ? <p className="py-2 text-sm text-muted-foreground">未读取到备份记录。若已有备份，请核对目录挂载、权限和主密钥。</p> : <>
-          <p className="text-xs text-muted-foreground">最近 {Math.min(10, h.backups.length)} 份 · 可恢复性以完整校验和隔离演练为准。</p>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span>
+              {showAllBackups || h.backups.length <= 10
+                ? `共 ${h.backups.length} 份本地快照 · 可恢复性以完整校验和隔离演练为准。`
+                : `显示最近 10 份（共 ${h.backups.length} 份）· 可恢复性以完整校验和隔离演练为准。`}
+            </span>
+            {h.backups.length > 10 && (
+              <Button size="small" type="link" className="!px-0 !h-auto text-xs" onClick={() => setShowAllBackups(v => !v)}>
+                {showAllBackups ? '仅看最近 10 份' : `展开全部 (${h.backups.length} 份)`}
+              </Button>
+            )}
+          </div>
           <ul className="divide-y rounded-md border">
-            {h.backups.slice(0, 10).map(item => <li key={item.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
+            {(showAllBackups ? h.backups : h.backups.slice(0, 10)).map(item => <li key={item.name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
               <div className="min-w-0">
                 <strong className="break-all font-mono text-foreground">{item.name}</strong>
                 <p className="mt-1 text-muted-foreground">审计序 #{item.audit_sequence} · v{item.version} · {formatBytes(String(item.size_bytes))} · {formatTime(item.created_at, true)}</p>
                 {item.incomplete && <p className="mt-1 font-medium text-destructive">文件不完整，无法恢复</p>}
               </div>
-              <Space size={6} className="shrink-0">
+              <Space size={6} wrap className="shrink-0">
+                <Button
+                  size="small"
+                  icon={<IconShield size={12} />}
+                  disabled={item.incomplete || baseLocked || busy || verifyMutation.isPending}
+                  loading={verifyMutation.isPending && verifyMutation.variables === item.name}
+                  onClick={() => { setVerifyNotice(''); verifyMutation.mutate(item.name) }}
+                >
+                  验证
+                </Button>
                 <Button
                   size="small"
                   icon={<IconDownload size={12} />}
@@ -466,6 +500,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                     size="small"
                     danger
                     icon={<IconTrash size={12} />}
+                    disabled={baseLocked || busy}
                     loading={deleteBackupMutation.isPending && deleteBackupMutation.variables === item.name}
                   >
                     删除

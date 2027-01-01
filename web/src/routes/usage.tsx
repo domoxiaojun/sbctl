@@ -31,7 +31,7 @@ type PrimaryTab = 'ledger' | 'realtime' | 'connections'
 
 async function trafficNodes(signal: AbortSignal) {
   const nodes = await fetchAllNodes(signal, { sort: 'name' })
-  return nodes.map(({ id, name, region }) => ({ id, name, region }))
+  return nodes.map(({ id, name, region, enabled }) => ({ id, name, region, enabled }))
 }
 
 async function trafficUsers(signal: AbortSignal) {
@@ -89,6 +89,22 @@ export default function UsagePage() {
     queryFn: ({ signal }) => trafficUsers(signal),
     staleTime: 60_000,
   })
+  const missingSelectedUser = Boolean(
+    search.user_id && userInventory.data && !userInventory.data.some(u => u.id === search.user_id),
+  )
+  const fallbackUserQuery = useQuery({
+    queryKey: ['user', search.user_id ?? ''],
+    queryFn: ({ signal }) => api.user(search.user_id!, signal),
+    enabled: missingSelectedUser,
+    staleTime: 60_000,
+  })
+  const mergedUsers = (() => {
+    const base = userInventory.data ?? []
+    if (!search.user_id || base.some(u => u.id === search.user_id)) return base
+    const extra = fallbackUserQuery.data
+    if (!extra) return base
+    return [{ id: extra.id, display_name: extra.display_name, status: extra.status }, ...base]
+  })()
 
   const dated = view === 'ledger' || view === 'connections' || view === 'managed-users'
   const error = dated ? trafficViewDateError(search.from, search.to, view === 'ledger' && search.user_id ? 'managed-users' : view) : ''
@@ -156,11 +172,16 @@ export default function UsagePage() {
             }}
           />
           <TrafficUserSelector
-            users={userInventory.data ?? []}
+            users={mergedUsers}
             userId={search.user_id}
             onChange={user_id => {
               if (user_id !== search.user_id) {
-                update({ user_id, conn_from_ts: undefined, conn_to_ts: undefined })
+                update({
+                  user_id,
+                  ...(user_id && view === 'managed-users' ? { traffic_view: 'ledger' } : {}),
+                  conn_from_ts: undefined,
+                  conn_to_ts: undefined,
+                })
               }
             }}
           />
@@ -200,7 +221,7 @@ export default function UsagePage() {
         />
         {dated ? (
           <TrafficDatePicker
-            mode={view === 'ledger' && search.user_id ? 'managed-users' : view}
+            mode={view === 'ledger' && search.user_id ? 'user-scope' : view}
             from={search.from}
             to={search.to}
             onChange={dates => update({ from: dates.from || undefined, to: dates.to || undefined, conn_from_ts: undefined, conn_to_ts: undefined })}
@@ -249,11 +270,11 @@ export default function UsagePage() {
 
         {view === 'live' && (
           <TrafficLivePanel
-            key={search.node ?? ''}
+            key={`${search.node ?? ''}|${search.user_id ?? ''}`}
             node={search.node}
             userId={search.user_id}
             nodes={inventory.data ?? []}
-            users={userInventory.data ?? []}
+            users={mergedUsers}
             search={search}
             update={update}
             onDrill={drill}
@@ -276,14 +297,19 @@ export default function UsagePage() {
             <TrafficMinutes node={search.node} search={search} update={update} />
           </>
         )}
-        {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} users={userInventory.data ?? []} />}
+        {view === 'connections' && !error && <TrafficConnections search={search} update={update} nodes={inventory.data ?? []} users={mergedUsers} />}
         {view === 'managed-users' && !error && (
-          <ManagedUserTraffic
-            node={search.node}
-            from={search.from}
-            to={search.to}
-            onSelectUser={user_id => update({ user_id, traffic_view: 'ledger' })}
-          />
+          search.user_id ? (
+            <TrafficUserScopeView userId={search.user_id} search={search} nodes={inventory.data ?? []} update={update} />
+          ) : (
+            <ManagedUserTraffic
+              node={search.node}
+              from={search.from}
+              to={search.to}
+              onSelectUser={user_id => update({ user_id, traffic_view: 'ledger' })}
+              onBackToLedger={() => update({ traffic_view: 'ledger' })}
+            />
+          )
         )}
         {view === 'ledger' && !error && (
           search.user_id
@@ -297,6 +323,7 @@ export default function UsagePage() {
         onClose={() => setPurgeOpen(false)}
         nodes={inventory.data ?? []}
         defaultNode={defaultPurgeNode}
+        multiSelectedCount={selectedNodeIds.length}
       />
     </div>
   )

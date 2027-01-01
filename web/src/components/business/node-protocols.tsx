@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input'
 import { Button } from '@/components/ui/button'
 import { DataTable, type DisplayColumn } from './data-table'
 import { FilterSelect, Pagination } from './common'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { useNodeCommand } from '@/lib/node-jobs'
 import { toast } from '@/lib/toast'
 import { InboundUsersModal } from './inbound-users-modal'
@@ -21,13 +21,13 @@ const itemKey = (i: Item) => i.inbound_id ?? i.tag
 
 export function NodeProtocols({ node }: { node: Node }) {
   const client = useQueryClient()
-  const [q, setQ] = useState(''), [protocol, setProtocol] = useState('all'), [selectedPage, setPage] = useState(1), [key, setKey] = useState(() => crypto.randomUUID())
+  const [q, setQ] = useState(''), [protocol, setProtocol] = useState('all'), [selectedPage, setPage] = useState(1), [key, setKey] = useState(() => generateIdempotencyKey())
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [editor, setEditor] = useState<{ config: Schema['NodeConfiguration']; action: Schema['ProtocolChange']['action']; item?: Item } | null>(null)
   const [usersModalItem, setUsersModalItem] = useState<Item | null>(null)
   const config = useQuery({ queryKey: ['node-config', node.id], queryFn: ({ signal }) => api.nodeConfig(node.id, signal) }), { submit, job, busy, unreadId } = useNodeCommand(node.id)
   const probeMutation = useMutation({
-    mutationFn: () => api.probeNodeEndpoints(node.id, crypto.randomUUID()),
+    mutationFn: () => api.probeNodeEndpoints(node.id, generateIdempotencyKey()),
     onSuccess: async res => {
       const reachable = res.entries.filter(e => e.status === 'ok' && e.reachable).length
       const tcpTotal = res.entries.filter(e => e.status !== 'udp_skipped').length
@@ -47,7 +47,7 @@ export function NodeProtocols({ node }: { node: Node }) {
   })
   const quickRemoveUser = useMutation({
     mutationFn: ({ inboundId, userId, tag }: { inboundId: string; userId: string; tag: string }) =>
-      api.updateInboundUsers(node.id, inboundId, { remove_user_ids: [userId], reason: `从协议 ${tag} 移除授权用户` }, crypto.randomUUID()),
+      api.updateInboundUsers(node.id, inboundId, { remove_user_ids: [userId], reason: `从协议 ${tag} 移除授权用户` }, generateIdempotencyKey()),
     onSuccess: async (_, vars) => {
       toast.success(`已从协议「${vars.tag}」移除该用户`)
       await Promise.all([
@@ -94,7 +94,7 @@ export function NodeProtocols({ node }: { node: Node }) {
     editor.config.protocol_catalog?.hash !== catalog?.hash)
   const loadProtocols = () => submit.mutate(
     { key, input: { kind: 'protocols', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } },
-    { onSuccess: () => setKey(crypto.randomUUID()) },
+    { onSuccess: () => setKey(generateIdempotencyKey()) },
   )
   const probeEntries = node.endpoint_probe?.entries ?? []
   const matchProbe = (i: Item) => probeEntries.find(e => (i.inbound_id && e.inbound_id === i.inbound_id) || e.tag === i.tag)
@@ -138,7 +138,7 @@ export function NodeProtocols({ node }: { node: Node }) {
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant={catalog ? 'outline' : 'default'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />{unreadId ? '状态待确认' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
           <Button size="sm" variant="outline" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={14} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
-          <Button size="sm" variant="outline" disabled={!config.data || busy || !current.some(i => i.managed)} onClick={() => submit.mutate({ key, input: { kind: 'verify_inbounds', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } }, { onSuccess: () => setKey(crypto.randomUUID()) })}>连通性检测</Button>
+          <Button size="sm" variant="outline" disabled={!config.data || busy || !current.some(i => i.managed)} onClick={() => submit.mutate({ key, input: { kind: 'verify_inbounds', draft: config.data!.draft, expected_version: config.data!.version, inspection_id: '' } }, { onSuccess: () => setKey(generateIdempotencyKey()) })}>连通性检测</Button>
           <Button size="sm" variant={catalog ? 'default' : 'outline'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={14} />新增协议入口</Button>
         </div>
       </div>

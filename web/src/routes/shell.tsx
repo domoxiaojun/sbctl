@@ -7,8 +7,8 @@ import {
   IconMenu, IconMoon, IconNodes, IconOperations, IconOverview, IconSearch,
   IconSettings, IconSun, IconTraffic, IconUsers,
 } from '@/components/ui/icons'
-import { api, ApiError } from '@/api/client'
-import type { Node, Operation, User } from '@/api/types'
+import { api, ApiError, setSessionRefreshedListener } from '@/api/client'
+import type { Node, Operation, Schema, User } from '@/api/types'
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
 import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
@@ -18,6 +18,7 @@ import { clearPendingBackup } from '@/lib/backup-request'
 import { clearPendingRequest } from '@/lib/pending-request'
 import { clearAllNodeJobs } from '@/lib/node-jobs'
 import { useTimezone } from '@/lib/timezone'
+import { toast } from '@/lib/toast'
 import { useIsMobile } from '@/hooks/use-mobile'
 
 const CommandPalette = lazy(() => import('@/components/business/command-palette'))
@@ -58,8 +59,10 @@ function Brand() {
 }
 
 function Login({ notice, onClearNotice }: { notice?: string; onClearNotice?: () => void }) {
-  const { m } = useI18n()
+  const { locale, setLocale, m } = useI18n()
+  const { theme, setTheme } = useTheme()
   const [name, setName] = useState(''), [password, setPassword] = useState(''), [totpRequired, setTotpRequired] = useState(false), [totpCode, setTotpCode] = useState(''), client = useQueryClient()
+  const currentLocaleShort = LOCALE_OPTIONS.find(o => o.value === locale)?.short ?? '简'
   const login = useMutation({
     mutationFn: () => api.login({ login_name: name, password, ...(totpCode.trim() ? { totp_code: totpCode.trim() } : {}) }),
     onSuccess: session => {
@@ -77,15 +80,52 @@ function Login({ notice, onClearNotice }: { notice?: string; onClearNotice?: () 
   })
   return <div className="login-page">
     <main className="login-panel">
-      <Brand />
+      <div className="flex items-center justify-between gap-2">
+        <Brand />
+        <div className="flex items-center gap-1">
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              selectedKeys: [locale],
+              items: LOCALE_OPTIONS.map(opt => ({
+                key: opt.value,
+                label: <span data-no-i18n="">{opt.label}</span>,
+                onClick: () => setLocale(opt.value),
+              })),
+            }}
+          >
+            <button type="button" className="dock-icon-btn" aria-label={m.app.language} title={m.app.language}>
+              <IconGlobe size={15} />
+              <span className="text-xs font-medium" data-no-i18n="">{currentLocaleShort}</span>
+            </button>
+          </Dropdown>
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{
+              selectedKeys: [theme],
+              items: [
+                { key: 'system', icon: <IconDesktop size={15} />, label: m.settings.themeSystem, onClick: () => setTheme('system') },
+                { key: 'light', icon: <IconSun size={15} />, label: m.settings.themeLight, onClick: () => setTheme('light') },
+                { key: 'dark', icon: <IconMoon size={15} />, label: m.settings.themeDark, onClick: () => setTheme('dark') },
+              ],
+            }}
+          >
+            <button type="button" className="dock-icon-btn" aria-label={m.app.theme} title={m.app.theme}>
+              {theme === 'system' ? <IconDesktop size={16} /> : theme === 'dark' ? <IconMoon size={16} /> : <IconSun size={16} />}
+            </button>
+          </Dropdown>
+        </div>
+      </div>
       <div className="login-heading"><h1>{m.login.title}</h1><p>{m.login.subtitle}</p></div>
       {notice && <Alert showIcon type="warning" title={notice} className="mb-5" />}
-      <form onSubmit={e => { e.preventDefault(); login.mutate() }} className="space-y-5">
-        <div className="field"><label htmlFor="login-name">{m.login.username}</label><Input size="large" required autoComplete="username" id="login-name" placeholder={m.login.usernamePlaceholder} value={name} onChange={e => setName(e.target.value)} /></div>
+      <form data-allow-password-manager="true" onSubmit={e => { e.preventDefault(); login.mutate() }} className="space-y-5">
+        <div className="field"><label htmlFor="login-name">{m.login.username}</label><Input size="large" required autoComplete="username" id="login-name" placeholder={m.login.usernamePlaceholder} value={name} onChange={e => { setName(e.target.value); if (totpRequired) { setTotpRequired(false); setTotpCode('') } }} /></div>
         <div className="field"><label htmlFor="password">{m.login.password}</label><Input.Password size="large" required id="password" autoComplete="current-password" placeholder={m.login.passwordPlaceholder} value={password} onChange={e => setPassword(e.target.value)} /></div>
         {totpRequired && <div className="field">
           <label htmlFor="totp-code">{m.login.totp}</label>
-          <Input size="large" required id="totp-code" autoComplete="one-time-code" placeholder={m.login.totpPlaceholder} value={totpCode} onChange={e => setTotpCode(e.target.value)} />
+          <Input size="large" required id="totp-code" autoComplete="one-time-code" placeholder={m.login.totpPlaceholder} value={totpCode} onChange={e => setTotpCode(e.target.value.replace(/\s+/g, ''))} />
           <p className="text-xs text-muted-foreground">{m.login.totpHint}</p>
         </div>}
         {login.error && <p role="alert" className="field-error">{login.error.message}</p>}
@@ -96,19 +136,24 @@ function Login({ notice, onClearNotice }: { notice?: string; onClearNotice?: () 
 }
 
 function Breadcrumb({ pathname }: { pathname: string }) {
-  const { m } = useI18n()
+  const { locale, m } = useI18n()
+  const isMobile = useIsMobile()
   const active = activeRoute(pathname)
   const matches = useRouterState({ select: state => state.matches })
   const params = matches.at(-1)?.params as { nodeId?: string; userId?: string; operationId?: string } | undefined
   const { nodeId, userId, operationId } = params ?? {}
   const node = useQuery<Node>({ queryKey: ['node', nodeId], queryFn: skipToken, enabled: false })
+  const nodeConfig = useQuery<Schema['NodeConfiguration']>({ queryKey: ['node-config', nodeId], queryFn: skipToken, enabled: false })
   const user = useQuery<User>({ queryKey: ['user', userId], queryFn: skipToken, enabled: false })
   const operation = useQuery<Operation>({ queryKey: ['operation', operationId], queryFn: skipToken, enabled: false })
+  if (isMobile) return null
   const create = pathname === '/nodes/new'
   const setup = !!nodeId && pathname.endsWith('/setup')
-  const objectName = create ? m.nodes.addNode : nodeId ? node.data?.name ?? nodeId : userId ? user.data?.display_name ?? userId : operationId ? operation.data?.subject ?? operationId : undefined
+  const nodeLabel = node.data?.name ?? nodeConfig.data?.draft?.name ?? nodeId
+  const objectName = create ? m.nodes.addNode : nodeId ? nodeLabel : userId ? user.data?.display_name ?? userId : operationId ? operation.data?.subject ?? operationId : undefined
   if (!objectName) return null
-  const [currentLabel, parentLabel] = setup ? ['Setup', objectName] : [objectName, undefined]
+  const setupLabel = locale === 'en-US' ? 'Setup' : '接入引导'
+  const [currentLabel, parentLabel] = setup ? [setupLabel, objectName] : [objectName, undefined]
   return <div className="console-subbar">
     <nav className="console-breadcrumb" aria-label="当前位置"><ol>
       {active && <li><Link to={active.to} activeOptions={{ exact: true }} search={old => ({
@@ -124,8 +169,8 @@ function Breadcrumb({ pathname }: { pathname: string }) {
 
 type AccountProps = { displayName: string; onLogout: () => void; loggingOut: boolean; logoutError: Error | null }
 
-function MobileDrawerNav({ pathname, onNavigate, account }: {
-  pathname: string; onNavigate?: () => void; account: AccountProps
+function MobileDrawerNav({ pathname, onNavigate, account, openAlertCount }: {
+  pathname: string; onNavigate?: () => void; account: AccountProps; openAlertCount: number
 }) {
   const { locale, m } = useI18n()
   const active = activeRoute(pathname)
@@ -150,7 +195,13 @@ function MobileDrawerNav({ pathname, onNavigate, account }: {
               onClick={event => {
                 if (!event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey && event.button === 0) onNavigate?.()
               }}>
-              <item.icon size={17} weight={selected ? 'duotone' : 'regular'} /><span>{m.nav[item.key]}</span>
+              <item.icon size={17} weight={selected ? 'duotone' : 'regular'} />
+              <span className="flex-1">{m.nav[item.key]}</span>
+              {item.key === 'alerts' && openAlertCount > 0 && (
+                <span className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums">
+                  {openAlertCount > 99 ? '99+' : openAlertCount}
+                </span>
+              )}
             </Link>
           </li>
         })}</ul>
@@ -179,6 +230,13 @@ function ConsoleLayout(account: AccountProps) {
   const { theme, resolvedTheme, setTheme } = useTheme()
   const { label: tzLabel } = useTimezone()
   const [offline, setOffline] = useState(() => !navigator.onLine)
+  const alertPulse = useQuery({
+    queryKey: ['overview'],
+    queryFn: ({ signal }) => api.overview(signal),
+    staleTime: 30_000,
+    refetchInterval: 60_000,
+  })
+  const openAlertCount = alertPulse.data?.alerts.length ?? 0
   const themeTooltip = theme === 'system'
     ? `${m.app.theme}：${m.settings.themeSystem}（${resolvedTheme === 'dark' ? m.settings.themeDark : m.settings.themeLight}）`
     : `${m.app.theme}：${theme === 'dark' ? m.settings.themeDark : m.settings.themeLight}`
@@ -242,6 +300,11 @@ function ConsoleLayout(account: AccountProps) {
                 >
                   <item.icon size={15} weight={selected ? 'duotone' : 'regular'} />
                   <span>{m.nav[item.key]}</span>
+                  {item.key === 'alerts' && openAlertCount > 0 && (
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
+                      {openAlertCount > 99 ? '99+' : openAlertCount}
+                    </span>
+                  )}
                 </Link>
               )
             })}
@@ -325,7 +388,7 @@ function ConsoleLayout(account: AccountProps) {
             return (
             <div className="dock-account-chip">
               <span className="console-account-monogram" aria-hidden="true" data-no-i18n="">{monogram}</span>
-              <span className="hide-small max-w-20 truncate" data-no-i18n="">{shownName}</span>
+              <span className="hide-small hide-tablet max-w-20 truncate" data-no-i18n="">{shownName}</span>
               <Tooltip title={m.app.logout}>
                 <button
                   type="button"
@@ -352,7 +415,7 @@ function ConsoleLayout(account: AccountProps) {
         if (navigateFromMenu.current) document.getElementById('main-content')?.focus({ preventScroll: true })
         else menuTrigger.current?.focus({ preventScroll: true })
       }}>
-      <MobileDrawerNav pathname={pathname} account={account} onNavigate={() => {
+      <MobileDrawerNav pathname={pathname} account={account} openAlertCount={openAlertCount} onNavigate={() => {
         navigateFromMenu.current = true
         setMenuOpen(false)
       }} />
@@ -401,13 +464,20 @@ function ConsoleLayout(account: AccountProps) {
           <button
             ref={menuTrigger}
             type="button"
-            className="mobile-tab-item"
+            className="mobile-tab-item relative"
             data-selected={menuOpen || inMoreSection || undefined}
             aria-label={m.app.openNav}
             aria-expanded={menuOpen}
             onClick={() => { navigateFromMenu.current = false; setMenuOpen(true) }}
           >
-            <IconMenu size={20} />
+            <span className="relative inline-flex">
+              <IconMenu size={20} />
+              {openAlertCount > 0 && (
+                <span className="absolute -right-2 -top-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold leading-none text-white tabular-nums">
+                  {openAlertCount > 99 ? '99+' : openAlertCount}
+                </span>
+              )}
+            </span>
             <span>{moreLabel}</span>
           </button>
         </nav>
@@ -421,7 +491,29 @@ export default function Shell() {
   const client = useQueryClient()
   const [expiredNotice, setExpiredNotice] = useState('')
   const session = useQuery({ queryKey: ['session'], queryFn: ({ signal }) => api.session(signal), retry: false, staleTime: 60_000 })
-  const logout = useMutation({ mutationFn: () => api.logout(), onSuccess: async () => { setExpiredNotice(''); await client.cancelQueries(); client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' }); client.getMutationCache().clear(); clearSessionWorkspaceState(); client.setQueryData(['session'], null) } })
+  const logout = useMutation({
+    onMutate: async () => {
+      await client.cancelQueries()
+    },
+    mutationFn: () => api.logout(),
+    onSuccess: async () => {
+      setExpiredNotice('')
+      await client.cancelQueries()
+      client.removeQueries({ predicate: query => query.queryKey[0] !== 'session' })
+      client.getMutationCache().clear()
+      clearSessionWorkspaceState()
+      client.setQueryData(['session'], null)
+    },
+    onError: err => {
+      toast.error(err instanceof Error ? err.message : '退出登录失败，请稍后重试')
+    },
+  })
+  useEffect(() => {
+    setSessionRefreshedListener(next => {
+      client.setQueryData(['session'], next)
+    })
+    return () => setSessionRefreshedListener(null)
+  }, [client])
   useEffect(() => {
     const expired = () => {
       setExpiredNotice(m.login.expired)

@@ -7,41 +7,59 @@ import {
 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { copyText, formatAxisTime, formatBytes, totalBytes } from '@/lib/format'
+import { copyText, extractDateTimeParts, formatAxisTime, formatBytes, formatSliceRange, totalBytes } from '@/lib/format'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource } from '@/lib/ip-geo'
 import { identifyService, serviceToneClass, type ServiceMatch } from '@/lib/service-intel'
 import { sharePercent } from '@/lib/connection-analysis'
+import { useTimezone } from '@/lib/timezone'
 import { toast } from '@/lib/toast'
 import type { TrafficFilters } from '@/lib/traffic'
+import type { UserRef } from './traffic-context'
 import { DataState } from './common'
 import { useIsMobile } from '@/hooks/use-mobile'
 
 export function ClientIPProfileDrawer({
   ip,
+  node,
+  userId,
+  users = [],
   from,
   to,
+  fromTs,
+  toTs,
   nodeNames,
   onClose,
   onFilter,
   onInspectConnection,
 }: {
   ip: string | null
+  node?: string
+  userId?: string
+  users?: UserRef[]
   from?: string
   to?: string
+  fromTs?: string
+  toTs?: string
   nodeNames: Map<string, string>
   onClose: () => void
   onFilter: (patch: TrafficFilters) => void
   onInspectConnection?: (row: Schema['TrafficConnection']) => void
 }) {
   const isMobile = useIsMobile()
+  const { timeZone, label: tzLabel } = useTimezone()
+  const userNameMap = useMemo(() => new Map(users.map(u => [u.id, u.display_name || u.id])), [users])
   const query = useQuery({
-    queryKey: ['client-ip-profile', ip, from ?? '', to ?? ''],
+    queryKey: ['client-ip-profile', ip, node ?? '', userId ?? '', from ?? '', to ?? '', fromTs ?? '', toTs ?? ''],
     queryFn: ({ signal }) =>
       api.trafficConnections(
         {
           source_ip: ip!,
+          node: node || undefined,
+          user_id: userId || undefined,
           from,
           to,
+          from_ts: fromTs,
+          to_ts: toTs,
           summary_by: 'domains,nodes',
           rank_by: 'bytes',
           trend_by: 'hour',
@@ -87,14 +105,20 @@ export function ClientIPProfileDrawer({
     }
     const apps = [...appMap.values()].sort((a, b) => (b.bytes > a.bytes ? 1 : b.bytes < a.bytes ? -1 : b.conns - a.conns)).slice(0, 6)
 
-    // Build 24h rhythm vector from activity_heatmap using bigint arithmetic to prevent float precision loss.
+    // Build 24h rhythm vector from activity_heatmap using bigint arithmetic, converted into the active display timezone.
     const rhythm = Array.from({ length: 24 }, () => 0n)
     for (const cell of report.activity_heatmap ?? []) {
       if (cell.hour >= 0 && cell.hour < 24) {
-        try {
-          rhythm[cell.hour] += BigInt(cell.bytes || '0')
-        } catch {
-          // ignore malformed bytes
+        const hh = String(cell.hour).padStart(2, '0')
+        const ms = Date.parse(`${cell.day}T${hh}:00:00+08:00`)
+        const parts = Number.isFinite(ms) ? extractDateTimeParts(ms, timeZone) : null
+        const targetHour = parts ? Number(parts.hour) : cell.hour
+        if (targetHour >= 0 && targetHour < 24) {
+          try {
+            rhythm[targetHour] += BigInt(cell.bytes || '0')
+          } catch {
+            // ignore malformed bytes
+          }
         }
       }
     }
@@ -104,10 +128,11 @@ export function ClientIPProfileDrawer({
     const userIds = [...new Set(items.map(i => i.user_id).filter((u): u is string => Boolean(u)))]
     const nodeRows = (report.summary.nodes ?? []).slice(0, 6)
     const insights = report.audit_insights
-    const anomalies = (insights?.blocked_connections ?? 0) + (insights?.sensitive_port_connections ?? 0) + (insights?.upload_heavy_connections ?? 0)
+    const anomalies = insights?.anomaly_connections
+      ?? ((insights?.blocked_connections ?? 0) + (insights?.sensitive_port_connections ?? 0) + (insights?.upload_heavy_connections ?? 0))
 
     return { geo, up, down, tot, upPct, downPct, apps, rhythm, rhythmMax: rhythmMax > 0n ? rhythmMax : 1n, userIds, nodeRows, insights, anomalies, topItems }
-  }, [report, ip])
+  }, [report, ip, timeZone])
 
   const isV6 = Boolean(ip && ip.includes(':'))
 
@@ -137,7 +162,8 @@ export function ClientIPProfileDrawer({
             )}
           </div>
           <div className="text-[11px] font-normal text-muted-foreground">
-            发起客户端 360° 行为档案 · {from && to ? `${from} ~ ${to}` : '最近 24 小时'}
+            发起客户端 360° 行为档案 · {fromTs && toTs ? formatSliceRange(fromTs, toTs) : from && to ? `${from} ~ ${to}` : '最近 24 小时'}
+            {node ? ` · ${node.split(',').map(id => nodeNames.get(id.trim()) ?? id.trim()).join('、')}` : ''}
           </div>
         </div>
       }
@@ -189,7 +215,9 @@ export function ClientIPProfileDrawer({
               <div className="flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2 text-xs">
                 <span className="text-muted-foreground">关联账号：</span>
                 {profile.userIds.map(uid => (
-                  <Tag key={uid} color="blue" className="!m-0 font-mono text-[11px]">{uid}</Tag>
+                  <Tag key={uid} color="blue" className="!m-0 text-[11px]">
+                    {userNameMap.get(uid) ?? uid}
+                  </Tag>
                 ))}
               </div>
             )}
@@ -247,7 +275,7 @@ export function ClientIPProfileDrawer({
             <div className="flex items-center justify-between text-xs">
               <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
                 <Activity size={13} className="text-primary" />
-                24 小时活跃节律（UTC+8）
+                {`24 小时活跃节律（${tzLabel}）`}
               </span>
               <span className="text-[11px] text-muted-foreground">色块越亮代表该时段流量越集中</span>
             </div>

@@ -13,7 +13,8 @@ const coverageLabels = { complete: '完整', partial: '部分', unavailable: '�
 const bytes = (value: string | null) => value == null ? '未知' : formatBytes(value)
 
 export function NodeInterfaceTraffic({ nodeId, cycleTimezone, active = true }: { nodeId: string; cycleTimezone?: string; active?: boolean }) {
-  const [selected, setSelected] = useState('')
+  const [selectedState, setSelectedState] = useState<{ nodeId: string; iface: string }>({ nodeId, iface: '' })
+  const selected = selectedState.nodeId === nodeId ? selectedState.iface : ''
   const query = useQuery({ queryKey: ['host-interface', nodeId, selected], queryFn: ({ signal }) => api.hostInterface(nodeId, selected || undefined, signal), enabled: active, staleTime: 10_000, refetchInterval: 15_000 })
   const data = query.data
   const tzLabel = cycleTimezone || 'Asia/Singapore'
@@ -33,7 +34,7 @@ export function NodeInterfaceTraffic({ nodeId, cycleTimezone, active = true }: {
     {query.isPending || (!data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : data && <>
       {data.interfaces.length > 1 && (
         <div className="flex justify-end">
-          <FilterSelect label="查看 VPS 网卡" value={selected || '@active'} onChange={v => setSelected(v === '@active' ? '' : v)} options={[{ value: '@active', label: '当前上报接口' }, ...data.interfaces.map(name => ({ value: name, label: name }))]} />
+          <FilterSelect label="查看 VPS 网卡" value={selected || '@active'} onChange={v => setSelectedState({ nodeId, iface: v === '@active' ? '' : v })} options={[{ value: '@active', label: '当前上报接口' }, ...data.interfaces.map(name => ({ value: name, label: name }))]} />
         </div>
       )}
       {!data.selected_interface ? <p className="text-xs text-muted-foreground">在配套节点的 Compose 中指定 <code>SBCTL_TRAFFIC_INTERFACE</code> 可启用。留空或节点尚未上报时，网卡用量未知。</p> : <>

@@ -320,7 +320,7 @@ function LiveThroughputPanel({
   )
 }
 
-type LiveNodeRef = { id: string; name: string; region?: string }
+type LiveNodeRef = { id: string; name: string; region?: string; enabled?: boolean }
 type LiveProps = {
   node?: string
   userId?: string
@@ -750,8 +750,9 @@ function LiveRanksPanel({
 
 export function TrafficLivePanel({ node, userId, nodes = [], users = [], search, update, onDrill }: LiveProps) {
   const isMobile = useIsMobile()
-  const [stream, setStream] = useState<{ node?: string; data: Schema['LiveTraffic']; connected: boolean } | null>(null)
-  const streamData = stream?.node === node ? stream?.data : undefined
+  const scopeKey = `${node ?? ''}|${userId ?? ''}`
+  const [stream, setStream] = useState<{ scopeKey: string; data: Schema['LiveTraffic']; connected: boolean } | null>(null)
+  const streamData = stream?.scopeKey === scopeKey ? stream?.data : undefined
   const streamConnected = Boolean(streamData && stream?.connected)
   const [showActive, setShowActive] = useState(true)
   const [liveViewMode, setLiveViewMode] = useState<'table' | 'by_source'>('table')
@@ -766,15 +767,15 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
   const [hideDirect, setHideDirect] = useState(false)
   const [activeSort, setActiveSort] = useState<SortState<ActiveConnSortKey>>({ key: 'bps', dir: 'desc' })
   const handleActiveSort = (column: ActiveConnSortKey, defaultDir: SortDir) => setActiveSort(prev => toggleSort(prev, column, defaultDir))
-  const [frozen, setFrozen] = useState<{ node?: string; data: Schema['LiveTraffic'] } | null>(null)
+  const [frozen, setFrozen] = useState<{ scopeKey: string; data: Schema['LiveTraffic'] } | null>(null)
   const [visible, setVisible] = useState(() => typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
   const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
-  const [fallbackArmedFor, setFallbackArmedFor] = useState<{ node?: string; armed: boolean }>(() => ({
-    node,
+  const [fallbackArmedFor, setFallbackArmedFor] = useState<{ scopeKey: string; armed: boolean }>(() => ({
+    scopeKey,
     armed: typeof EventSource === 'undefined',
   }))
-  const fallbackArmed = typeof EventSource === 'undefined' || (fallbackArmedFor.node === node && fallbackArmedFor.armed)
-  const frozenData = frozen && frozen.node === node ? frozen.data : undefined
+  const fallbackArmed = typeof EventSource === 'undefined' || (fallbackArmedFor.scopeKey === scopeKey && fallbackArmedFor.armed)
+  const frozenData = frozen && frozen.scopeKey === scopeKey ? frozen.data : undefined
   const isFrozen = Boolean(frozenData)
   const markDisconnected = useCallback(() => setStream(previous => previous?.connected ? { ...previous, connected: false } : previous), [])
 
@@ -811,13 +812,16 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
 
   useEffect(() => {
     if (!visible || !online || isFrozen || typeof EventSource === 'undefined') return
-    const url = `/api/v1/traffic/live/stream${node ? `?node=${encodeURIComponent(node)}` : ''}`
+    const qs = new URLSearchParams()
+    if (node) qs.set('node', node)
+    if (userId) qs.set('user_id', userId)
+    const url = `/api/v1/traffic/live/stream${qs.toString() ? `?${qs.toString()}` : ''}`
     let closed = false
     let attempt = 0
     let es: EventSource | null = null
     let heartbeatTimeout: number | undefined
     let reconnectTimeout: number | undefined
-    const fallbackTimer = window.setTimeout(() => { if (!closed) setFallbackArmedFor({ node, armed: true }) }, 1_500)
+    const fallbackTimer = window.setTimeout(() => { if (!closed) setFallbackArmedFor({ scopeKey, armed: true }) }, 1_500)
 
     const closeStream = () => {
       window.clearTimeout(heartbeatTimeout)
@@ -830,7 +834,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
     const scheduleReconnect = () => {
       if (closed) return
       markDisconnected()
-      setFallbackArmedFor({ node, armed: true })
+      setFallbackArmedFor({ scopeKey, armed: true })
       const base = Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4))
       const delay = Math.round(base * (0.8 + Math.random() * 0.4))
       attempt++
@@ -862,8 +866,8 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
           attempt = 0
           window.clearTimeout(fallbackTimer)
           armTimeout(current)
-          setFallbackArmedFor({ node, armed: false })
-          setStream({ node, data: parsed, connected: true })
+          setFallbackArmedFor({ scopeKey, armed: false })
+          setStream({ scopeKey, data: parsed, connected: true })
         } catch {
           // ignore malformed frame
         }
@@ -882,11 +886,11 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       window.clearTimeout(reconnectTimeout)
       closeStream()
     }
-  }, [node, visible, online, isFrozen, markDisconnected])
+  }, [node, userId, scopeKey, visible, online, isFrozen, markDisconnected])
 
   const fallback = useQuery({
-    queryKey: ['traffic-live', node ?? ''],
-    queryFn: ({ signal }) => api.trafficLive(node, signal),
+    queryKey: ['traffic-live', node ?? '', userId ?? ''],
+    queryFn: ({ signal }) => api.trafficLive(node, signal, userId),
     enabled: visible && online && !isFrozen && fallbackArmed && !streamConnected,
     refetchInterval: 2_500,
   })
@@ -898,10 +902,13 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
   const wallboardRegions = useMemo<Region[]>(() => {
     const freshByNode = new Map((live?.nodes ?? []).map(n => [n.node_id, n.fresh]))
     const hasLiveNodes = freshByNode.size > 0
+    const selectedSet = node ? new Set(node.split(',').map(s => s.trim()).filter(Boolean)) : null
     const map = new Map<string, Region>()
     for (const n of nodes) {
+      if (n.enabled === false) continue
+      if (selectedSet && !selectedSet.has(n.id)) continue
       const code = (n.region || 'zz').trim().toLowerCase()
-      const isOnline = hasLiveNodes ? Boolean(freshByNode.get(n.id)) : true
+      const isOnline = hasLiveNodes ? Boolean(freshByNode.get(n.id)) : false
       const cur = map.get(code)
       if (cur) {
         cur.node_count++
@@ -911,7 +918,18 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       }
     }
     return [...map.values()]
-  }, [nodes, live?.nodes])
+  }, [nodes, node, live?.nodes])
+
+  const wallboardScopeLabel = useMemo(() => {
+    const parts: string[] = []
+    if (node) {
+      const ids = node.split(',').map(s => s.trim()).filter(Boolean)
+      if (ids.length === 1) parts.push(`节点：${nodeNames.get(ids[0]) ?? ids[0]}`)
+      else if (ids.length > 1) parts.push(`已选 ${ids.length} 台节点`)
+    }
+    if (activeUserName) parts.push(`用户：${activeUserName}`)
+    return parts.length ? parts.join(' · ') : undefined
+  }, [node, nodeNames, activeUserName])
 
   const activeSourceOptions = useMemo(() => {
     const raw = live?.active_items ?? []
@@ -1067,7 +1085,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 size="small"
                 type={frozenData ? 'primary' : 'default'}
                 icon={frozenData ? <Play size={13} /> : <Pause size={13} />}
-                onClick={() => setFrozen(frozenData ? null : latest ? { node, data: latest } : null)}
+                onClick={() => setFrozen(frozenData ? null : latest ? { scopeKey, data: latest } : null)}
               >
                 {frozenData ? '恢复刷新' : '暂停冻结'}
               </AntButton>
@@ -1128,7 +1146,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 <Tag color="blue" closable onClose={() => update({ user_id: undefined })} className="!m-0 text-[11px]">
                   <span className="inline-flex items-center gap-1">
                     <User size={11} />
-                    用户：{activeUserName}（总速率为节点聚合值）
+                    用户：{activeUserName}（实时速率与排行已按该用户聚合）
                   </span>
                 </Tag>
               )}
@@ -1425,7 +1443,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                             )}
                             {isL4Forward && <Tag color="orange" className="!m-0 shrink-0 text-[10px] leading-4">L4</Tag>}
                             {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
-                            <span className="shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100" onClick={e => e.stopPropagation()}>
+                            <span className="shrink-0 transition-opacity sm:opacity-0 sm:group-hover/row:opacity-100 sm:focus-within:opacity-100" onClick={e => e.stopPropagation()}>
                               <QuickBlockTrigger domain={item.domain} destinationIp={dstIp} destinationPort={item.destination_port} nodeId={item.node_id} />
                             </span>
                           </div>
@@ -1523,6 +1541,9 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       />
       <ClientIPProfileDrawer
         ip={inspectedSourceIp}
+        node={node}
+        userId={userId}
+        users={users}
         nodeNames={nodeNames}
         onClose={() => setInspectedSourceIp(null)}
         onFilter={handleDrawerFilter}
@@ -1540,6 +1561,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
         nodeNames={nodeNames}
         externalLive={live}
         externalConnected={streamConnected}
+        scopeLabel={wallboardScopeLabel}
       />
     </div>
   )

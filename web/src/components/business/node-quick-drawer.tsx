@@ -71,13 +71,31 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
           <div className="rounded-lg border bg-muted/15 p-3.5 space-y-1.5">
             <div className="flex items-center justify-between text-xs">
               <span className="font-medium">月度流量配额（每月 {billing.reset_day} 日重置 · {accountingModeNames[billing.accounting_mode]}）</span>
-              <strong className="tabular-nums">{billing.used_percent.toFixed(1)}%</strong>
+              {billing.completeness !== 'unavailable' && (
+                <strong className={`tabular-nums ${billing.state === 'exceeded' ? 'text-destructive' : billing.state === 'warning' ? 'text-warning' : ''}`}>
+                  {billing.used_percent.toFixed(1)}%
+                </strong>
+              )}
             </div>
-            <Progress percent={billingPct} size="small" showInfo={false} status={billing.state === 'exceeded' ? 'exception' : 'normal'} />
-            <div className="text-xs text-muted-foreground tabular-nums">
-              已用 {formatBytes(billing.used_bytes)} / {formatBytes(billing.quota_bytes)}
-              {billing.auto_drained && <Tag color="error" className="!ml-2 !m-0">已自动熔断</Tag>}
-            </div>
+            {billing.completeness === 'unavailable' ? (
+              <div className="text-xs text-muted-foreground">
+                用量未知（本周期暂无采样记录）
+                {billing.auto_drained && <Tag color="error" className="!ml-2 !m-0">已自动熔断</Tag>}
+              </div>
+            ) : (
+              <>
+                <Progress
+                  percent={billingPct}
+                  size="small"
+                  showInfo={false}
+                  strokeColor={billing.state === 'exceeded' ? 'var(--destructive)' : billing.state === 'warning' ? 'var(--warning)' : 'var(--primary)'}
+                />
+                <div className="text-xs text-muted-foreground tabular-nums">
+                  已用 {billing.completeness === 'partial' ? '≥' : ''}{formatBytes(billing.used_bytes)} / {formatBytes(billing.quota_bytes)}
+                  {billing.auto_drained && <Tag color="error" className="!ml-2 !m-0">已自动熔断</Tag>}
+                </div>
+              </>
+            )}
           </div>
         )}
 

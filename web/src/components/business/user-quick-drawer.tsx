@@ -12,7 +12,7 @@ import { DisableUserButton, EnableUserButton } from '@/components/business/user-
 import { UserGrantsButton } from '@/components/business/user-grants'
 import { EditUserButton, ResetUserQuotaButton, UserGroupNames } from '@/components/business/user-management'
 import { UserQuickExtendBar } from '@/components/business/user-quick-extend'
-import { copyText, formatBytes, formatTime } from '@/lib/format'
+import { copyText, formatBytes, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 import { useIsMobile } from '@/hooks/use-mobile'
 
@@ -23,7 +23,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
   const usageKnown = user.quota_state !== 'unknown'
   const quotaPct = Math.max(0, Math.min(user.quota_used_percent, 100))
   const copyPortal = useMutation({
-    mutationFn: () => api.subscriptionLink(user.id, crypto.randomUUID()),
+    mutationFn: () => api.subscriptionLink(user.id, generateIdempotencyKey()),
     onSuccess: async res => {
       const target = res.portal_url || res.adaptive_url || res.url
       const ok = await copyText(target)

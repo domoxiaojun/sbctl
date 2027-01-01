@@ -5,8 +5,11 @@ import { BookmarkPlus, Check, Copy, Globe, KeyRound, Send, Upload } from 'lucide
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { fetchAllNodes } from '@/lib/grants'
+import { waitNodeJob } from '@/lib/node-jobs'
 import { buildOutboundSnippet, type OutboundBuilderKind } from '@/lib/protocol-snippet'
 import { toast } from '@/lib/toast'
+import { generateIdempotencyKey } from '@/lib/format'
 
 export function NodeOutboundBuilder({
   nodeId,
@@ -39,6 +42,7 @@ export function NodeOutboundBuilder({
   const [obPass, setObPass] = useState('')
   const [obUuid, setObUuid] = useState('')
   const [obSni, setObSni] = useState('')
+  const [obSsMethod, setObSsMethod] = useState('2022-blake3-aes-128-gcm')
   const [obRealityPub, setObRealityPub] = useState('')
   const [obRealitySid, setObRealitySid] = useState('')
   const [obWgPriv, setObWgPriv] = useState('')
@@ -68,17 +72,26 @@ export function NodeOutboundBuilder({
   })
 
   const pushFromPoolMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       if (!poolSelectedId) throw new Error('请选择外部节点')
-      return api.pushExternalOutbound(
+      const res = await api.pushExternalOutbound(
         poolSelectedId,
         { node_ids: [nodeId], ...(poolTagOverride.trim() ? { tag: poolTagOverride.trim() } : {}) },
-        crypto.randomUUID(),
+        generateIdempotencyKey(),
       )
+      if (res.submitted.length > 0 && res.submitted[0].job_id) {
+        await waitNodeJob(res.submitted[0].job_id)
+      }
+      return res
     },
-    onSuccess: res => {
+    onSuccess: async res => {
       if (res.submitted.length > 0) {
-        toast.success(`已提交出站「${res.tag}」下发任务，请稍候点击「重新读取」查看最新出站列表`)
+        toast.success(`出站「${res.tag}」已下发并通过节点预检重载`)
+        await Promise.all([
+          client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
+          client.invalidateQueries({ queryKey: ['node', nodeId] }),
+          client.invalidateQueries({ queryKey: ['node-jobs', nodeId] }),
+        ])
       } else if (res.skipped.length > 0) {
         toast.error(res.skipped[0].error)
       }
@@ -88,7 +101,7 @@ export function NodeOutboundBuilder({
 
   const nodesQuery = useQuery({
     queryKey: ['nodes', 'relay-targets'],
-    queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 100 }, signal),
+    queryFn: ({ signal }) => fetchAllNodes(signal),
     staleTime: 30_000,
   })
   const templatesQuery = useQuery({
@@ -102,11 +115,11 @@ export function NodeOutboundBuilder({
   )
   const relayOptions = useMemo(() => {
     const opts: Array<{ value: string; label: string; node: Schema['Node']; ep: NonNullable<Schema['Node']['managed_endpoints']>[number] }> = []
-    for (const n of nodesQuery.data?.items ?? []) {
+    for (const n of nodesQuery.data ?? []) {
       if (n.id === nodeId || n.enabled === false) continue
       for (const ep of n.managed_endpoints ?? []) {
         if (ep.retiring) continue
-        if (!['vless', 'shadowsocks', 'hysteria2'].includes(ep.protocol)) continue
+        if (!['vless', 'shadowsocks', 'hysteria2', 'anytls', 'tuic', 'trojan'].includes(ep.protocol)) continue
         opts.push({
           value: `${n.id}::${ep.inbound_id}`,
           label: `${n.name} (${n.region}) · ${ep.protocol.toUpperCase()} ${ep.server}:${ep.port}`,
@@ -127,25 +140,33 @@ export function NodeOutboundBuilder({
     onError: err => toast.error(err.message),
   })
 
+  const selectedRelay = useMemo(
+    () => relayOptions.find(o => o.value === relayTarget) ?? null,
+    [relayOptions, relayTarget],
+  )
+
   const generatedOutbound = useMemo(() => {
-    if (builderMode === 'relay' && relayTarget) {
-      const hit = relayOptions.find(o => o.value === relayTarget)
-      if (hit) {
-        const mappedKind: OutboundBuilderKind =
-          hit.ep.protocol === 'vless' ? 'vless_reality' : hit.ep.protocol === 'hysteria2' ? 'hysteria2' : 'shadowsocks'
-        return buildOutboundSnippet({
-          kind: mappedKind,
-          tag: obTag.trim() || `relay-${hit.node.id}`,
-          server: hit.ep.server,
-          port: hit.ep.port,
-          sni: hit.ep.sni || hit.ep.server,
-          uuid: obUuid,
-          password: obPass,
-          realityPublicKey: obRealityPub,
-          realityShortId: obRealitySid,
-          detour: obDetour,
-        })
-      }
+    if (builderMode === 'relay' && selectedRelay) {
+      const proto = selectedRelay.ep.protocol
+      const mappedKind: OutboundBuilderKind =
+        proto === 'vless'
+          ? 'vless_reality'
+          : proto === 'hysteria2' || proto === 'tuic' || proto === 'anytls' || proto === 'trojan'
+            ? proto
+            : 'shadowsocks'
+      return buildOutboundSnippet({
+        kind: mappedKind,
+        tag: obTag.trim() || `relay-${selectedRelay.node.id}`,
+        server: selectedRelay.ep.server,
+        port: selectedRelay.ep.port,
+        sni: selectedRelay.ep.sni || selectedRelay.ep.server,
+        uuid: obUuid,
+        password: obPass,
+        ssMethod: obSsMethod,
+        realityPublicKey: obRealityPub,
+        realityShortId: obRealitySid,
+        detour: obDetour,
+      })
     }
     return buildOutboundSnippet({
       kind: obKind,
@@ -156,6 +177,7 @@ export function NodeOutboundBuilder({
       password: obPass,
       uuid: obUuid,
       sni: obSni,
+      ssMethod: obSsMethod,
       realityPublicKey: obRealityPub,
       realityShortId: obRealitySid,
       wgPrivateKey: obWgPriv,
@@ -163,7 +185,7 @@ export function NodeOutboundBuilder({
       members: obMembers,
       detour: obDetour,
     })
-  }, [builderMode, relayTarget, relayOptions, obKind, obTag, obServer, obPort, obUser, obPass, obUuid, obSni, obRealityPub, obRealitySid, obWgPriv, obWgPeerPub, obMembers, obDetour])
+  }, [builderMode, selectedRelay, obKind, obTag, obServer, obPort, obUser, obPass, obUuid, obSni, obSsMethod, obRealityPub, obRealitySid, obWgPriv, obWgPeerPub, obMembers, obDetour])
 
   const saveObTplMutation = useMutation({
     mutationFn: () => api.saveProtocolTemplate({
@@ -172,7 +194,7 @@ export function NodeOutboundBuilder({
       protocol: String(generatedOutbound.object.type || obKind),
       description: `出站落地模板 · ${obTag}`,
       config: generatedOutbound.object,
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async res => {
       setObTplName('')
       toast.success(`已保存出站模板「${res.item.name}」`)
@@ -184,17 +206,19 @@ export function NodeOutboundBuilder({
   return (
     <div className="space-y-3 rounded-lg border bg-background p-3.5 text-xs">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Segmented
-          size="small"
-          value={builderMode}
-          onChange={v => setBuilderMode(v as 'import' | 'pool' | 'relay' | 'external')}
-          options={[
-            { label: '粘贴链接 / Clash / sing-box', value: 'import' },
-            { label: '从全局外部节点池引入', value: 'pool' },
-            { label: '面板节点中转', value: 'relay' },
-            { label: '手动填写出站', value: 'external' },
-          ]}
-        />
+        <div className="mobile-scroll-x w-full sm:w-auto">
+          <Segmented
+            size="small"
+            value={builderMode}
+            onChange={v => setBuilderMode(v as 'import' | 'pool' | 'relay' | 'external')}
+            options={[
+              { label: '粘贴链接 / Clash / sing-box', value: 'import' },
+              { label: '从全局外部节点池引入', value: 'pool' },
+              { label: '面板节点中转', value: 'relay' },
+              { label: '手动填写出站', value: 'external' },
+            ]}
+          />
+        </div>
         {outboundTemplates.length > 0 && (
           <Space size={4} wrap>
             <span className="text-[11px] text-muted-foreground">出站模板：</span>
@@ -289,8 +313,10 @@ export function NodeOutboundBuilder({
                         if (importAlsoSavePool) {
                           void api.createExternalOutbounds(
                             { items: [{ name: chosen.name, tag: chosen.tag, outbound: chosen.outbound }] },
-                            crypto.randomUUID(),
-                          ).then(() => client.invalidateQueries({ queryKey: ['external-outbounds'] })).catch(() => undefined)
+                            generateIdempotencyKey(),
+                          )
+                            .then(() => client.invalidateQueries({ queryKey: ['external-outbounds'] }))
+                            .catch(err => toast.warning(`已下发至节点，但同步保存到外部节点池失败：${err instanceof Error ? err.message : '请稍后重试'}`))
                         }
                         onPushOutbound(chosen.tag, chosen.outbound)
                       }}
@@ -350,11 +376,19 @@ export function NodeOutboundBuilder({
       ) : builderMode === 'relay' ? (
         <div className="grid gap-2.5 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <div className="mb-1 text-[11px] text-muted-foreground">目标落地托管节点与入口（自动填充服务器/端口/SNI）</div>
+            <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+              <span>目标落地托管节点与入口（自动填充服务器/端口/SNI）</span>
+              {nodesQuery.error && (
+                <button type="button" onClick={() => { void nodesQuery.refetch() }} className="text-destructive hover:underline">
+                  节点加载失败，点击重试
+                </button>
+              )}
+            </div>
             <Select
               size="small"
               className="w-full"
-              placeholder={relayOptions.length ? '选择本面板另一台节点的协议入口' : '暂无其他可用的落地托管节点，可切换至「自定义外部落地」'}
+              loading={nodesQuery.isPending}
+              placeholder={relayOptions.length ? '选择本面板另一台节点的协议入口' : '暂无其他可用的落地托管节点，可切换至「手动填写出站」'}
               value={relayTarget || undefined}
               onChange={v => {
                 setRelayTarget(v)
@@ -380,14 +414,51 @@ export function NodeOutboundBuilder({
               options={outboundTags.map(t => ({ value: t, label: t }))}
             />
           </div>
-          <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">凭据 UUID / 密码（填入目标节点任一有效用户凭据）</div>
-            <AntInput size="small" value={obPass || obUuid} onChange={e => { setObPass(e.target.value); setObUuid(e.target.value) }} placeholder="粘贴目标落地节点的 UUID 或密码" />
-          </div>
-          <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">Reality 公钥（仅 VLESS Reality 需填）</div>
-            <AntInput size="small" value={obRealityPub} onChange={e => setObRealityPub(e.target.value)} placeholder="可选 public_key" />
-          </div>
+          {selectedRelay?.ep.protocol === 'tuic' ? (
+            <>
+              <div>
+                <div className="mb-1 text-[11px] text-muted-foreground">TUIC UUID（目标节点用户 UUID）</div>
+                <AntInput size="small" value={obUuid} onChange={e => setObUuid(e.target.value)} placeholder="粘贴用户 UUID" />
+              </div>
+              <div>
+                <div className="mb-1 text-[11px] text-muted-foreground">TUIC 密码</div>
+                <AntInput size="small" value={obPass} onChange={e => setObPass(e.target.value)} placeholder="粘贴用户密码" />
+              </div>
+            </>
+          ) : (
+            <div>
+              <div className="mb-1 text-[11px] text-muted-foreground">凭据 UUID / 密码（填入目标节点任一有效用户凭据）</div>
+              <AntInput size="small" value={obPass || obUuid} onChange={e => { setObPass(e.target.value); setObUuid(e.target.value) }} placeholder="粘贴目标落地节点的 UUID 或密码" />
+            </div>
+          )}
+          {selectedRelay?.ep.protocol === 'shadowsocks' && (
+            <div>
+              <div className="mb-1 text-[11px] text-muted-foreground">Shadowsocks 加密套件</div>
+              <Select
+                size="small"
+                className="w-full"
+                value={obSsMethod}
+                onChange={setObSsMethod}
+                options={[
+                  { value: '2022-blake3-aes-128-gcm', label: '2022-blake3-aes-128-gcm' },
+                  { value: '2022-blake3-aes-256-gcm', label: '2022-blake3-aes-256-gcm' },
+                  { value: '2022-blake3-chacha20-poly1305', label: '2022-blake3-chacha20-poly1305' },
+                  { value: 'aes-256-gcm', label: 'aes-256-gcm' },
+                  { value: 'aes-128-gcm', label: 'aes-128-gcm' },
+                  { value: 'chacha20-ietf-poly1305', label: 'chacha20-ietf-poly1305' },
+                ]}
+              />
+            </div>
+          )}
+          {(!selectedRelay || selectedRelay.ep.protocol === 'vless') && (
+            <div>
+              <div className="mb-1 text-[11px] text-muted-foreground">Reality 公钥 / ShortID（VLESS Reality 必填）</div>
+              <Space.Compact size="small" className="w-full">
+                <AntInput value={obRealityPub} onChange={e => setObRealityPub(e.target.value)} placeholder="public_key" />
+                <AntInput value={obRealitySid} onChange={e => setObRealitySid(e.target.value)} placeholder="short_id" style={{ width: 110 }} />
+              </Space.Compact>
+            </div>
+          )}
         </div>
       ) : (
         <div className="grid gap-2.5 sm:grid-cols-3">
@@ -503,6 +574,25 @@ export function NodeOutboundBuilder({
                 <div>
                   <div className="mb-1 text-[11px] text-muted-foreground">{obKind === 'ssh' ? '密码（可选）' : '密码'}</div>
                   <AntInput size="small" value={obPass} onChange={e => setObPass(e.target.value)} placeholder="输入连接密码" />
+                </div>
+              )}
+              {obKind === 'shadowsocks' && (
+                <div>
+                  <div className="mb-1 text-[11px] text-muted-foreground">加密套件</div>
+                  <Select
+                    size="small"
+                    className="w-full"
+                    value={obSsMethod}
+                    onChange={setObSsMethod}
+                    options={[
+                      { value: '2022-blake3-aes-128-gcm', label: '2022-blake3-aes-128-gcm' },
+                      { value: '2022-blake3-aes-256-gcm', label: '2022-blake3-aes-256-gcm' },
+                      { value: '2022-blake3-chacha20-poly1305', label: '2022-blake3-chacha20-poly1305' },
+                      { value: 'aes-256-gcm', label: 'aes-256-gcm' },
+                      { value: 'aes-128-gcm', label: 'aes-128-gcm' },
+                      { value: 'chacha20-ietf-poly1305', label: 'chacha20-ietf-poly1305' },
+                    ]}
+                  />
                 </div>
               )}
               {obKind !== 'ssh' && obKind !== 'shadowsocks' && (

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Alert, Button, Checkbox, Modal } from 'antd'
+import { Alert, Button, Checkbox, Modal, Segmented } from 'antd'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { ArrowUpRight, Bell, Check, Info, RefreshCw } from 'lucide-react'
@@ -7,7 +7,7 @@ import type { Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 const severities = {
@@ -44,6 +44,7 @@ function AlertTargetAction({ alert }: { alert: Schema['Alert'] }) {
       : alert.category === 'config_sync'
         ? 'node-sync'
         : undefined
+    const nodeView = alert.category === 'config_sync' ? 'config' as const : undefined
     const label = alert.category === 'certificate'
       ? '检查节点证书'
       : alert.category === 'config_sync'
@@ -59,11 +60,40 @@ function AlertTargetAction({ alert }: { alert: Schema['Alert'] }) {
       <Link
         to="/nodes/$nodeId"
         params={{ nodeId: alert.node_id }}
-        search={{}}
+        search={nodeView ? { node_view: nodeView } : {}}
         hash={hash}
         className="inline-flex items-center gap-1 text-primary hover:underline"
       >
         {label}<ArrowUpRight size={12} />
+      </Link>
+    )
+  }
+  const cat = (alert.category || '').toLowerCase()
+  if (cat.includes('backup') || cat.includes('restore')) {
+    return (
+      <Link to="/settings" search={{ settings_view: 'backup' }} className="inline-flex items-center gap-1 text-primary hover:underline">
+        检查备份与恢复<ArrowUpRight size={12} />
+      </Link>
+    )
+  }
+  if (cat.includes('audit') || cat.includes('block') || cat.includes('traffic')) {
+    return (
+      <Link to="/usage" search={{ traffic_view: 'connections' }} className="inline-flex items-center gap-1 text-primary hover:underline">
+        查看连接审计<ArrowUpRight size={12} />
+      </Link>
+    )
+  }
+  if (cat.includes('webhook') || cat.includes('notif') || cat.includes('telegram')) {
+    return (
+      <Link to="/settings" search={{ settings_view: 'notifications' }} className="inline-flex items-center gap-1 text-primary hover:underline">
+        检查通知通道<ArrowUpRight size={12} />
+      </Link>
+    )
+  }
+  if (cat.includes('ip_geo') || cat.includes('geo') || cat.includes('upgrade') || cat.includes('worker') || cat.includes('storage') || cat.includes('disk')) {
+    return (
+      <Link to="/settings" search={{ settings_view: 'health' }} className="inline-flex items-center gap-1 text-primary hover:underline">
+        检查系统状态<ArrowUpRight size={12} />
       </Link>
     )
   }
@@ -74,23 +104,34 @@ export function AlertsCenter() {
   const { filters, update } = useFilters(), client = useQueryClient()
   const selectionScope = JSON.stringify([filters.q, filters.status, filters.region, filters.page, filters.page_size])
   const [selection, setSelection] = useState({ scope: selectionScope, ids: [] as string[] })
+  const [severityFilter, setSeverityFilter] = useState<'all' | 'high' | 'medium' | 'info'>('all')
   const [showAckAll, setShowAckAll] = useState(false)
   const [notice, setNotice] = useState('')
   if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, ids: [] })
   const selectedIds = selection.scope === selectionScope ? selection.ids : []
   const setSelectedIds = (ids: string[]) => setSelection({ scope: selectionScope, ids })
-  const query = useQuery({ queryKey: ['alerts', filters], queryFn: ({ signal }) => api.alerts(filters, signal), placeholderData: keepPreviousData })
-  const items = query.data?.items ?? []
+  const query = useQuery({
+    queryKey: ['alerts', filters],
+    queryFn: ({ signal }) => api.alerts(filters, signal),
+    placeholderData: keepPreviousData,
+    refetchInterval: 15_000,
+  })
+  const rawItems = query.data?.items ?? []
+  const items = severityFilter === 'all' ? rawItems : rawItems.filter(a => a.severity === severityFilter)
   const openItems = items.filter(alert => alert.state === 'open')
   const chosenOpenIds = openItems.filter(alert => selectedIds.includes(alert.id)).map(alert => alert.id)
   const wholePage = chosenOpenIds.length > 0 && chosenOpenIds.length === openItems.length
   const globalScope = !filters.q && !filters.region && (!filters.status || filters.status === 'open')
+  const overviewCache = client.getQueryData<Schema['Overview']>(['overview'])
+  const canAckAll = filters.status === 'open'
+    ? (query.data?.total ?? 0) > 0
+    : (overviewCache ? overviewCache.alerts.length > 0 : (query.data?.total ?? 0) > 0)
 
   const invalidateAlerts = async () => {
     await Promise.all(['alerts', 'overview', 'system-health'].map(key => client.invalidateQueries({ queryKey: [key] })))
   }
   const ack = useMutation({
-    mutationFn: (id: string) => api.acknowledge(id, crypto.randomUUID()),
+    mutationFn: (id: string) => api.acknowledge(id, generateIdempotencyKey()),
     onSuccess: async res => {
       const msg = res.state === 'acknowledged' ? '已确认这条告警。' : '这条告警状态已变化，请以最新状态为准。'
       setNotice(msg)
@@ -99,7 +140,7 @@ export function AlertsCenter() {
     },
   })
   const ackBatch = useMutation({
-    mutationFn: (vars: { alert_ids?: string[]; ack_all?: boolean }) => api.acknowledgeAlertsBatch({ ...vars, reason: vars.ack_all ? '批量确认全部未处理告警' : '批量确认所选告警' }, crypto.randomUUID()),
+    mutationFn: (vars: { alert_ids?: string[]; ack_all?: boolean }) => api.acknowledgeAlertsBatch({ ...vars, reason: vars.ack_all ? '批量确认全部未处理告警' : '批量确认所选告警' }, generateIdempotencyKey()),
     onSuccess: async res => {
       const msg = res.acknowledged > 0 ? `已确认 ${res.acknowledged} 条告警。` : '没有需要确认的告警。'
       setNotice(msg)
@@ -133,8 +174,23 @@ export function AlertsCenter() {
           onChange={event => setSelectedIds(event.target.checked ? openItems.map(alert => alert.id) : [])}>
           {wholePage ? '取消本页选择' : '全选本页待处理'}
         </Checkbox>
+        <Segmented
+          size="small"
+          aria-label="按本页严重度筛选"
+          value={severityFilter}
+          onChange={v => {
+            setSeverityFilter(v as 'all' | 'high' | 'medium' | 'info')
+            setSelectedIds([])
+          }}
+          options={[
+            { label: `全部 (${rawItems.length})`, value: 'all' },
+            { label: `高危 (${rawItems.filter(a => a.severity === 'high').length})`, value: 'high' },
+            { label: `关注 (${rawItems.filter(a => a.severity === 'medium').length})`, value: 'medium' },
+            { label: `提示 (${rawItems.filter(a => a.severity === 'info').length})`, value: 'info' },
+          ]}
+        />
         {chosenOpenIds.length > 0 && <Button disabled={locked} onClick={() => batch('selected')} icon={<Check size={14} />}>批量确认 ({chosenOpenIds.length})</Button>}
-        {globalScope && <Button type="text" className="ml-auto" disabled={locked || (filters.status === 'open' ? !query.data.total : !openItems.length)} onClick={() => {
+        {globalScope && <Button type="text" className="ml-auto" disabled={locked || !canAckAll} onClick={() => {
           setNotice('')
           ackBatch.reset()
           setShowAckAll(true)

@@ -203,10 +203,19 @@ export function ConnectionFilterBar({
   const activeUserName = search.user_id
     ? (users.find(u => u.id === search.user_id)?.display_name || search.user_id)
     : undefined
+  const nodeNameMap = useMemo(() => new Map(nodes.map(n => [n.id, n.name])), [nodes])
+  const formatFilterValue = (d: (typeof filterDimensions)[FilterDimension], rawVal?: string) => {
+    if (!rawVal) return ''
+    if (d.key === 'node') {
+      return rawVal.split(',').map(id => id.trim()).filter(Boolean).map(id => nodeNameMap.get(id) ?? id).join('、')
+    }
+    return rawVal
+  }
 
+  const localFilters = activeFilters.filter(d => d.key !== 'node')
   const hasTimeSlice = Boolean(search.conn_from_ts && search.conn_to_ts)
-  const hasAuditChips = Boolean(
-    search.user_id ||
+  const hasLocalAuditChips = Boolean(
+    localFilters.length > 0 ||
     hasTimeSlice ||
     search.conn_q ||
     search.conn_min_bytes ||
@@ -215,12 +224,11 @@ export function ConnectionFilterBar({
     search.conn_port_group ||
     search.conn_exclude_direct,
   )
-  const hasAnyChip = activeFilters.length > 0 || hasAuditChips
+  const hasAnyChip = activeFilters.length > 0 || hasLocalAuditChips || Boolean(search.user_id)
 
-  const clearAll = () => {
+  const clearLocalFilters = () => {
     onChange({
-      ...Object.fromEntries(activeFilters.map(d => [d.key, undefined])),
-      user_id: undefined,
+      ...Object.fromEntries(localFilters.map(d => [d.key, undefined])),
       conn_from_ts: undefined,
       conn_to_ts: undefined,
       conn_q: undefined,
@@ -434,18 +442,20 @@ export function ConnectionFilterBar({
           {activeFilters.map(d => (
             <FilterToken
               key={d.key}
-              label={`${d.label}：${search[d.key]}`}
+              label={`${d.label}：${formatFilterValue(d, search[d.key])}`}
               onRemove={() => onChange({ [d.key]: undefined })}
             />
           ))}
-          <button
-            type="button"
-            onClick={clearAll}
-            className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-primary"
-          >
-            <RotateCcw size={11} />
-            清除全部
-          </button>
+          {hasLocalAuditChips && (
+            <button
+              type="button"
+              onClick={clearLocalFilters}
+              className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-primary"
+            >
+              <RotateCcw size={11} />
+              清除连接筛选
+            </button>
+          )}
         </div>
       )}
     </div>

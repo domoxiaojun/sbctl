@@ -1,3 +1,4 @@
+import { generateIdempotencyKey } from './format'
 export type ScratchProtocolKind =
   | 'vless_reality'
   | 'vless_tls'
@@ -80,7 +81,7 @@ export const SCRATCH_PROTOCOL_OPTIONS: { value: ScratchProtocolKind; label: stri
 export function buildScratchInboundSnippet(params: ScratchProtocolParams): { json: string; object: Record<string, unknown>; publicKey?: string; notes: string[] } {
   const tag = params.tag.trim() || 'custom-in'
   const listen = params.listen.trim() || '::'
-  const port = Math.min(65535, Math.max(1, Math.trunc(params.port || 443)))
+  const port = Number.isInteger(params.port) && params.port >= 1 && params.port <= 65535 ? params.port : 0
   const notes: string[] = []
   let inbound: Record<string, unknown>
   let publicKey: string | undefined
@@ -121,7 +122,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
       }
       publicKey = params.overrideKeys?.public_key || undefined
       const shortId = params.overrideKeys?.short_id || toHex(randomBytes(8))
-      const uuid = params.overrideKeys?.uuid || crypto.randomUUID()
+      const uuid = params.overrideKeys?.uuid || generateIdempotencyKey()
       const server = params.handshakeServer.trim() || 'www.microsoft.com'
       const handshakePort = Math.min(65535, Math.max(1, Math.trunc(params.handshakePort || 443)))
       inbound = {
@@ -168,7 +169,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen_port: port,
         ...(params.upMbps > 0 ? { up_mbps: params.upMbps } : {}),
         ...(params.downMbps > 0 ? { down_mbps: params.downMbps } : {}),
-        users: [{ name: 'local_user', password: randomPassword(24) }],
+        users: [{ name: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
         tls: buildTlsObject(['h3']),
       }
       notes.push(params.tlsMode === 'acme' ? acmeHint : '请确认证书与私钥路径已只读挂载到 sing-box 容器内；重启后主控自动发现并纳入托管，即可直接分发给用户。')
@@ -181,7 +182,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         listen,
         listen_port: port,
         congestion_control: 'bbr',
-        users: [{ name: 'local_user', uuid: crypto.randomUUID(), password: randomPassword(24) }],
+        users: [{ name: 'local_user', uuid: params.overrideKeys?.uuid?.trim() || generateIdempotencyKey(), password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
         tls: buildTlsObject(['h3']),
       }
       notes.push(params.tlsMode === 'acme' ? acmeHint : 'TUIC v5 使用 UDP 监听，请放行宿主机对应 UDP 端口。')
@@ -193,7 +194,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         tag,
         listen,
         listen_port: port,
-        users: [{ name: 'local_user', password: randomPassword(24) }],
+        users: [{ name: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
         tls: buildTlsObject(),
       }
       if (params.tlsMode === 'acme') notes.push(acmeHint)
@@ -205,7 +206,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         tag,
         listen,
         listen_port: port,
-        users: [{ name: 'local_user', password: randomPassword(24) }],
+        users: [{ name: 'local_user', password: params.overrideKeys?.password?.trim() || randomPassword(24) }],
         tls: buildTlsObject(),
       }
       if (params.tlsMode === 'acme') notes.push(acmeHint)
@@ -217,7 +218,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         tag,
         listen,
         listen_port: port,
-        users: [{ name: 'local_user', uuid: crypto.randomUUID(), alterId: 0 }],
+        users: [{ name: 'local_user', uuid: params.overrideKeys?.uuid?.trim() || generateIdempotencyKey(), alterId: 0 }],
         transport: { type: 'ws', path: params.wsPath.trim() || '/ws' },
         ...(params.tlsMode === 'acme' || (params.certPath.trim() && params.keyPath.trim())
           ? { tls: buildTlsObject() }
@@ -232,7 +233,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
         tag,
         listen,
         listen_port: port,
-        users: [{ name: 'local_user', uuid: params.overrideKeys?.uuid?.trim() || crypto.randomUUID() }],
+        users: [{ name: 'local_user', uuid: params.overrideKeys?.uuid?.trim() || generateIdempotencyKey() }],
         transport: { type: 'ws', path: params.wsPath.trim() || '/vless' },
         tls: buildTlsObject(['h2', 'http/1.1']),
       }

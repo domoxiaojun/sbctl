@@ -8,7 +8,7 @@ import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { StaleErrorBanner } from '@/components/business/common'
 import { StatusBadge } from '@/components/business/status'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 
 type LedgerStatus = Schema['NodeLedgerStatus']
 type CertificateEntry = Schema['NodeTLSCheckEntry']
@@ -33,7 +33,7 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
   const { copiedKey, copy } = useCopyFeedback()
   const [guideOpen, setGuideOpen] = useState(false)
   const check = useMutation({
-    mutationFn: () => api.checkNodeTls(node.id, crypto.randomUUID()),
+    mutationFn: () => api.checkNodeTls(node.id, generateIdempotencyKey()),
     onSuccess: async () => {
       await Promise.all([['node-ledger', node.id], ['alerts'], ['overview']].map(queryKey => client.invalidateQueries({ queryKey })))
     },

@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import { Collapse } from 'antd'
 import { ArrowLeftRight, LoaderCircle, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, Trash2, Users } from 'lucide-react'
+import { toast } from '@/lib/toast'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Button } from '@/components/ui/button'
@@ -12,7 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DataState, FilterSelect } from './common'
 import { RestartNodeButton } from './node-tasks'
 import { NodeUpgradeButton } from './node-upgrade-modal'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { nodeCheck } from '@/lib/node-check'
 import { nodeListSearch } from '@/lib/node-view'
 import {
@@ -47,9 +48,9 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
   const enabled = currentNode?.enabled ?? true
   const [intent, setIntent] = useState<NodeIntent | null>(null)
   const [jobId, setJobId] = useState(''), [draft, setDraft] = useState<Draft | null>(null), [billing, setBilling] = useState<Billing>(defaultBilling)
-  const [metadataKey, setMetadataKey] = useState(() => crypto.randomUUID()), [agentRegistration, setAgentRegistration] = useState<Schema['AgentRegistration'] | null>(null)
-  const [reconcileOpen, setReconcileOpen] = useState(false), [reconcileReason, setReconcileReason] = useState(''), [reconcileKey, setReconcileKey] = useState(() => crypto.randomUUID()), [reconcileNotice, setReconcileNotice] = useState<Schema['GrantReconcileResult'] | null>(null)
-  const [routesOpen, setRoutesOpen] = useState(false), [routeDrafts, setRouteDrafts] = useState<Schema['NodeRouteItem'][] | null>(null), [routesKey, setRoutesKey] = useState(() => crypto.randomUUID())
+  const [metadataKey, setMetadataKey] = useState(() => generateIdempotencyKey()), [agentRegistration, setAgentRegistration] = useState<Schema['AgentRegistration'] | null>(null)
+  const [reconcileOpen, setReconcileOpen] = useState(false), [reconcileReason, setReconcileReason] = useState(''), [reconcileKey, setReconcileKey] = useState(() => generateIdempotencyKey()), [reconcileNotice, setReconcileNotice] = useState<Schema['GrantReconcileResult'] | null>(null)
+  const [routesOpen, setRoutesOpen] = useState(false), [routeDrafts, setRouteDrafts] = useState<Schema['NodeRouteItem'][] | null>(null), [routesKey, setRoutesKey] = useState(() => generateIdempotencyKey())
   // Saving replaces every override. Only a successful read for this opening may
   // seed a draft; neither an old cached response nor a failed read means [].
   const routesQuery = useQuery({
@@ -63,21 +64,22 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
   })
   const editRoutes = (next: Schema['NodeRouteItem'][]) => {
     setRouteDrafts(next)
-    setRoutesKey(crypto.randomUUID())
+    setRoutesKey(generateIdempotencyKey())
   }
   const loadRoutes = async () => {
     setRouteDrafts(null)
     const snapshot = await routesQuery.refetch()
     if (snapshot.isSuccess && !snapshot.isFetching) editRoutes(snapshot.data.routes)
   }
-  const [lifecycleReason, setLifecycleReason] = useState(''), [reconcileOnEnable, setReconcileOnEnable] = useState(true), [lifecycleKey, setLifecycleKey] = useState(() => crypto.randomUUID())
-  const [deleteReason, setDeleteReason] = useState(''), [deleteConfirm, setDeleteConfirm] = useState(''), [forceOffline, setForceOffline] = useState(false), [deleteKey, setDeleteKey] = useState(() => crypto.randomUUID())
+  const [lifecycleReason, setLifecycleReason] = useState(''), [reconcileOnEnable, setReconcileOnEnable] = useState(true), [lifecycleKey, setLifecycleKey] = useState(() => generateIdempotencyKey())
+  const [deleteReason, setDeleteReason] = useState(''), [deleteConfirm, setDeleteConfirm] = useState(''), [forceOffline, setForceOffline] = useState(false), [deleteKey, setDeleteKey] = useState(() => generateIdempotencyKey())
   const job = useNodeJob(jobId)
-  const check = useMutation({ mutationFn: () => api.submitNodeJob({ kind: 'check', draft: config.data!.draft, inspection_id: '', expected_version: config.data!.version }, crypto.randomUUID()), onSuccess: r => { setJobId(r.job_id); void client.invalidateQueries({ queryKey: ['node-jobs', nodeId] }) } })
+  const check = useMutation({ mutationFn: () => api.submitNodeJob({ kind: 'check', draft: config.data!.draft, inspection_id: '', expected_version: config.data!.version }, generateIdempotencyKey()), onSuccess: r => { setJobId(r.job_id); void client.invalidateQueries({ queryKey: ['node-jobs', nodeId] }) } })
   const save = useMutation({
     mutationFn: ({ version }: NodeIntent) => api.updateNodeMetadata(nodeId, { draft: draft!, version, billing }, metadataKey),
     onSuccess: async () => {
       setIntent(null)
+      toast.success('节点信息与配额设置已保存')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
         client.invalidateQueries({ queryKey: ['node', nodeId] }),
@@ -97,6 +99,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
     mutationFn: (routes: Schema['NodeRouteItem'][]) => api.saveNodeRoutes(nodeId, { routes }, routesKey),
     onSuccess: async () => {
       setRoutesOpen(false)
+      toast.success('节点订阅线路已保存')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node-routes', nodeId] }),
         client.invalidateQueries({ queryKey: ['users'] }),
@@ -108,8 +111,9 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
     mutationFn: ({ enabled, version }: NodeIntent) => enabled
       ? api.disableNode(nodeId, { version, reason: lifecycleReason.trim() || '管理员暂停节点维护' }, lifecycleKey)
       : api.enableNode(nodeId, { version, reason: lifecycleReason.trim() || '节点恢复上线启用', reconcile_grants: reconcileOnEnable }, lifecycleKey),
-    onSuccess: async () => {
+    onSuccess: async (_, vars) => {
       setIntent(null)
+      toast.success(vars.enabled ? '节点已暂停维护' : '节点已恢复启用')
       await Promise.all([
         client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
         client.invalidateQueries({ queryKey: ['node', nodeId] }),
@@ -121,13 +125,14 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
     mutationFn: ({ version }: NodeIntent) => api.deleteNode(nodeId, { version, reason: deleteReason.trim() || '下线并移除节点', force_offline: forceOffline }, deleteKey),
     onSuccess: async () => {
       setIntent(null)
+      toast.success('节点已移除')
       client.removeQueries({ queryKey: ['node', nodeId], exact: true })
       client.removeQueries({ queryKey: ['node-config', nodeId], exact: true })
       await Promise.all(['nodes', 'groups', 'operations', 'overview', 'alerts'].map(k => client.invalidateQueries({ queryKey: [k] })))
       await navigate({ to: '/nodes', search: listSearch })
     },
   })
-  const registerAgent = useMutation({ mutationFn: () => api.agentRegistration(nodeId, crypto.randomUUID()), onSuccess: result => setAgentRegistration(result) })
+  const registerAgent = useMutation({ mutationFn: () => api.agentRegistration(nodeId, generateIdempotencyKey()), onSuccess: result => setAgentRegistration(result) })
   useEffect(() => { if (job.data && ['completed', 'failed'].includes(job.data.state)) void client.invalidateQueries({ queryKey: ['node-config', nodeId] }) }, [job.data, client, nodeId])
   if (config.isPending || config.error) return <DataState loading={config.isPending} error={config.error} retry={() => config.refetch()} />
   const binding = asRecord(config.data.binding), last = asRecord(config.data.last_check), busy = check.isPending || ['queued', 'running'].includes(job.data?.state ?? '')
@@ -149,7 +154,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         <p className="mt-0.5 text-xs text-muted-foreground">修改基础信息、月流量配额、订阅路由或执行容器维护。</p>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="节点与订阅设置">
-        <Button size="sm" variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(crypto.randomUUID()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
+        <Button size="sm" variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(generateIdempotencyKey()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
         <Button size="sm" variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />订阅路由</Button>
         <Button size="sm" onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
       </div>
@@ -185,15 +190,15 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         <div className="flex flex-wrap items-center gap-2">
           <span id="node-maintenance-actions" className="text-xs font-medium text-muted-foreground mr-1">运维操作</span>
           <Button size="sm" variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" size={14} /> : <RefreshCw size={14} />}检查节点</Button>
-          <Button size="sm" variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(crypto.randomUUID()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步用户权限</Button>
+          <Button size="sm" variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(generateIdempotencyKey()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步用户权限</Button>
           <Button size="sm" variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '生成中…' : '重新生成注册码'}</Button>
           {currentNode && <NodeUpgradeButton node={currentNode} image={text(binding.image) || undefined} configDir={config.data.draft.config_dir} />}
           <RestartNodeButton config={config.data} />
         </div>
         <div className="flex flex-wrap items-center gap-2" aria-label="节点停用与移除">
           <Link to="/nodes/$nodeId" params={{ nodeId }} search={{ ...listSearch, node_view: 'tasks' }} className="text-xs text-primary hover:underline mr-1">管理任务</Link>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setLifecycleReason(''); setReconcileOnEnable(true); setLifecycleKey(crypto.randomUUID()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停节点' : '恢复启用'}</Button>
-          {!enabled && <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason(''); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(crypto.randomUUID()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setLifecycleReason(''); setReconcileOnEnable(true); setLifecycleKey(generateIdempotencyKey()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停节点' : '恢复启用'}</Button>
+          {!enabled && <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason(''); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(generateIdempotencyKey()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
         </div>
       </div>
       {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '本次未创建授权任务，请核对分组成员和可授权入口。'}</p></div>}
@@ -228,9 +233,9 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
           <div className="grid gap-4 sm:grid-cols-2">
             {([['name', '节点名称'], ['region', '地区代码'], ['location', '位置'], ['group_id', '节点组 ID'], ['group_name', '节点组名称']] as const).map(([key, label]) => {
               const readOnly = multiGroup && (key === 'group_id' || key === 'group_name')
-              return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个分组，请在节点列表页「分组编排」中调整组成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(crypto.randomUUID()) }} required />
+              return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个分组，请在节点列表页「分组编排」中调整组成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(generateIdempotencyKey()) }} required />
             })}
-            <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="可选；VPS 更换出口公网 IP 时可同步更新（若开启了 Agent 来源白名单需同步放行）。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(crypto.randomUUID()) }} />
+            <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="可选；VPS 更换出口公网 IP 时可同步更新（若开启了 Agent 来源白名单需同步放行）。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(generateIdempotencyKey()) }} />
           </div>
           <div className="space-y-3 rounded-xl border p-4">
             <div>
@@ -238,22 +243,22 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
               <p className="text-xs text-muted-foreground mt-1">支持同时维护主域名、IPv4 与 IPv6 地址；切换为 IPv4/IPv6 拆条或单栈接入时自动保留 TLS SNI，且复用同一用户凭据与流量统计。</p>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field name="edit-public-host" label="公网主域名 / 地址" value={draft.public_host} placeholder="hk.example.com" hint="双栈模式默认使用的连接地址，也可作为 TLS 域名参考。" onChange={value => { setDraft(d => d ? { ...d, public_host: value } : d); setMetadataKey(crypto.randomUUID()) }} />
+              <Field name="edit-public-host" label="公网主域名 / 地址" value={draft.public_host} placeholder="hk.example.com" hint="双栈模式默认使用的连接地址，也可作为 TLS 域名参考。" onChange={value => { setDraft(d => d ? { ...d, public_host: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
               <div className="field">
                 <Label>订阅地址模式</Label>
                 <FilterSelect
                   label="选择订阅地址模式"
                   value={draft.subscription_address_mode || 'dual_stack'}
-                  onChange={value => { setDraft(d => d ? { ...d, subscription_address_mode: value as Draft['subscription_address_mode'] } : d); setMetadataKey(crypto.randomUUID()) }}
+                  onChange={value => { setDraft(d => d ? { ...d, subscription_address_mode: value as Draft['subscription_address_mode'] } : d); setMetadataKey(generateIdempotencyKey()) }}
                   options={[...subscriptionAddressModeOptions]}
                 />
                 <p className="text-xs text-muted-foreground leading-5">中转覆盖（订阅路由）仍优先生效。</p>
               </div>
-              <Field name="edit-public-ipv4" label="节点 IPv4 地址 / v4 域名" value={draft.public_ipv4 ?? ''} placeholder="203.0.113.10 或 v4.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv4: value } : d); setMetadataKey(crypto.randomUUID()) }} />
-              <Field name="edit-public-ipv6" label="节点 IPv6 地址 / v6 域名" value={draft.public_ipv6 ?? ''} placeholder="2001:db8::1 或 v6.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv6: value } : d); setMetadataKey(crypto.randomUUID()) }} />
+              <Field name="edit-public-ipv4" label="节点 IPv4 地址 / v4 域名" value={draft.public_ipv4 ?? ''} placeholder="203.0.113.10 或 v4.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv4: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
+              <Field name="edit-public-ipv6" label="节点 IPv6 地址 / v6 域名" value={draft.public_ipv6 ?? ''} placeholder="2001:db8::1 或 v6.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv6: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
             </div>
           </div>
-          <BillingEditor key={nodeId + String(intent?.version)} billing={billing} onChange={b => { setBilling(b); setMetadataKey(crypto.randomUUID()) }} />
+          <BillingEditor key={nodeId + String(intent?.version)} billing={billing} onChange={b => { setBilling(b); setMetadataKey(generateIdempotencyKey()) }} />
           {staleNotice}
           {save.error && <p role="alert" className="field-error">{save.error.message}</p>}
           <DialogFooter><Button type="button" variant="outline" disabled={save.isPending} onClick={cancel}>取消</Button><Button type="submit" disabled={stale || save.isPending}>保存信息</Button></DialogFooter>
@@ -264,7 +269,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
       <DialogContent>
         <DialogHeader><DialogTitle>同步分组用户授权？</DialogTitle><DialogDescription>为分组「{config.data.draft.group_name || config.data.draft.group_id}」中尚未获取此节点权限的活跃用户自动补发密码并更新订阅，不影响已有连接。</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); reconcile.mutate() }}>
-          <Field name="reconcile-reason" label="备注（可选）" placeholder="默认：同步分组用户节点授权" value={reconcileReason} onChange={v => { setReconcileReason(v); setReconcileKey(crypto.randomUUID()) }} />
+          <Field name="reconcile-reason" label="备注（可选）" placeholder="默认：同步分组用户节点授权" value={reconcileReason} onChange={v => { setReconcileReason(v); setReconcileKey(generateIdempotencyKey()) }} />
           {reconcile.error && <p role="alert" className="field-error">{reconcile.error.message}</p>}
           <DialogFooter><Button type="button" variant="outline" disabled={reconcile.isPending} onClick={() => setReconcileOpen(false)}>取消</Button><Button type="submit" disabled={reconcile.isPending}>{reconcile.isPending && <LoaderCircle className="animate-spin" />}确认同步</Button></DialogFooter>
         </form>
@@ -277,8 +282,8 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
           <DialogDescription>{pausing ? '暂停后将从所有用户订阅中移除此节点，并清理该节点上的用户权限（离线节点在恢复后自动清理，历史流量保留）。' : '恢复后节点重新可用，可自动为同分组活跃用户补发权限。'}</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (intent?.kind === 'lifecycle' && !stale && !toggleLifecycle.isPending) toggleLifecycle.mutate(intent) }}>
-          <Field name="lifecycle-reason" label={pausing ? '暂停原因' : '恢复原因'} placeholder={pausing ? '可选，默认：管理员暂停节点维护' : '可选，默认：节点恢复上线启用'} value={lifecycleReason} onChange={v => { setLifecycleReason(v); setLifecycleKey(crypto.randomUUID()) }} />
-          {!pausing && <label htmlFor="reconcile-on-enable" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="reconcile-on-enable" checked={reconcileOnEnable} onCheckedChange={v => { setReconcileOnEnable(v === true); setLifecycleKey(crypto.randomUUID()) }} className="mt-1" /><span>恢复后立即为同分组活跃用户同步授权</span></label>}
+          <Field name="lifecycle-reason" label={pausing ? '暂停原因' : '恢复原因'} placeholder={pausing ? '可选，默认：管理员暂停节点维护' : '可选，默认：节点恢复上线启用'} value={lifecycleReason} onChange={v => { setLifecycleReason(v); setLifecycleKey(generateIdempotencyKey()) }} />
+          {!pausing && <label htmlFor="reconcile-on-enable" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="reconcile-on-enable" checked={reconcileOnEnable} onCheckedChange={v => { setReconcileOnEnable(v === true); setLifecycleKey(generateIdempotencyKey()) }} className="mt-1" /><span>恢复后立即为同分组活跃用户同步授权</span></label>}
           {staleNotice}
           {toggleLifecycle.error && <p role="alert" className="field-error">{toggleLifecycle.error.message}</p>}
           <DialogFooter><Button type="button" variant="outline" disabled={toggleLifecycle.isPending} onClick={cancel}>取消</Button><Button type="submit" variant={pausing ? 'destructive' : 'default'} disabled={stale || toggleLifecycle.isPending}>{toggleLifecycle.isPending && <LoaderCircle className="animate-spin" />}{pausing ? '确认暂停节点' : '确认恢复启用'}</Button></DialogFooter>
@@ -289,9 +294,9 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
       <DialogContent>
         <DialogHeader><DialogTitle>移除已暂停节点「{intent?.name}」？</DialogTitle><DialogDescription>移除后无法恢复，将清理节点绑定与任务记录，历史流量与月账单保留。</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (intent?.kind === 'delete' && !stale && !removeNode.isPending && deleteConfirm === '删除') removeNode.mutate(intent) }}>
-          <Field name="delete-reason" label="移除原因（可选）" placeholder="默认：下线并移除节点" value={deleteReason} onChange={v => { setDeleteReason(v); setDeleteKey(crypto.randomUUID()) }} />
+          <Field name="delete-reason" label="移除原因（可选）" placeholder="默认：下线并移除节点" value={deleteReason} onChange={v => { setDeleteReason(v); setDeleteKey(generateIdempotencyKey()) }} />
           <Field name="delete-confirm" label="输入“删除”确认" required value={deleteConfirm} onChange={setDeleteConfirm} placeholder="删除" />
-          <label htmlFor="force-offline-delete" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="force-offline-delete" checked={forceOffline} onCheckedChange={v => { setForceOffline(v === true); setDeleteKey(crypto.randomUUID()) }} className="mt-1" /><span>VPS 已永久销毁，强制移除离线节点</span></label>
+          <label htmlFor="force-offline-delete" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="force-offline-delete" checked={forceOffline} onCheckedChange={v => { setForceOffline(v === true); setDeleteKey(generateIdempotencyKey()) }} className="mt-1" /><span>VPS 已永久销毁，强制移除离线节点</span></label>
           {staleNotice}
           {removeNode.error && <p role="alert" className="field-error">{removeNode.error.message}</p>}
           <DialogFooter><Button type="button" variant="outline" disabled={removeNode.isPending} onClick={cancel}>取消</Button><Button type="submit" variant="destructive" disabled={stale || removeNode.isPending || deleteConfirm !== '删除'}>{removeNode.isPending && <LoaderCircle className="animate-spin" />}确认移除</Button></DialogFooter>

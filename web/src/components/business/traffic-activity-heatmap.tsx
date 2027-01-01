@@ -2,13 +2,14 @@ import { useMemo, useState } from 'react'
 import { Segmented } from 'antd'
 import { Flame, Moon } from 'lucide-react'
 import type { Schema } from '@/api/types'
-import { formatBytes } from '@/lib/format'
+import { extractDateTimeParts, formatBytes } from '@/lib/format'
+import { useTimezone } from '@/lib/timezone'
 
 const weekdayCN = ['日', '一', '二', '三', '四', '五', '六']
 
 function dayLabel(day: string): string {
-  const dt = new Date(`${day}T00:00:00+08:00`)
-  const wd = Number.isFinite(dt.getTime()) ? weekdayCN[new Date(dt.getTime() + 8 * 3_600_000).getUTCDay()] : ''
+  const dt = new Date(`${day}T12:00:00Z`)
+  const wd = Number.isFinite(dt.getTime()) ? weekdayCN[dt.getUTCDay()] : ''
   return `${day.slice(5).replace('-', '/')} (${wd})`
 }
 
@@ -44,6 +45,14 @@ function heatCellStyle(ratio: number, active: boolean): { background: string; bo
   return { background: 'var(--chart-1)', borderColor: 'color-mix(in srgb, var(--primary) 80%, #ffffff)' }
 }
 
+type LocalHeatCell = {
+  day: string
+  hour: number
+  startMs: number
+  bytes: bigint
+  connections: number
+}
+
 export function TrafficActivityHeatmap({
   cells,
   activeFromTs,
@@ -55,30 +64,49 @@ export function TrafficActivityHeatmap({
   activeToTs?: string
   onSelectHour: (fromIso: string, toIso: string) => void
 }) {
+  const { timeZone, label: tzLabel } = useTimezone()
   const [metric, setMetric] = useState<'bytes' | 'connections'>('bytes')
-  const [hovered, setHovered] = useState<Schema['TrafficHeatmapCell'] | null>(null)
+  const [hovered, setHovered] = useState<LocalHeatCell | null>(null)
 
   const model = useMemo(() => {
     const list = cells ?? []
     if (!list.length) return null
     const daySet = new Set<string>()
-    const byKey = new Map<string, Schema['TrafficHeatmapCell']>()
+    const byKey = new Map<string, LocalHeatCell>()
+
+    // Backend buckets are in UTC+8; project each 1-hour slot into the active display timezone.
+    for (const c of list) {
+      const hh = String(c.hour).padStart(2, '0')
+      const startMs = Date.parse(`${c.day}T${hh}:00:00+08:00`)
+      if (!Number.isFinite(startMs)) continue
+      const parts = extractDateTimeParts(startMs, timeZone)
+      const localDay = parts ? `${parts.year}-${parts.month}-${parts.day}` : c.day
+      const localHour = parts ? Number(parts.hour) : c.hour
+      const key = `${localDay}#${localHour}`
+      const b = parseBigSafe(c.bytes)
+      daySet.add(localDay)
+      const existing = byKey.get(key)
+      if (existing) {
+        existing.bytes += b
+        existing.connections += c.connections
+      } else {
+        byKey.set(key, { day: localDay, hour: localHour, startMs, bytes: b, connections: c.connections })
+      }
+    }
+
     let maxBytes = 0n
     let maxConns = 0
-    let peakCell: Schema['TrafficHeatmapCell'] | null = null
+    let peakCell: LocalHeatCell | null = null
     let peakVal = 0n
     let totalBytes = 0n
     let nightBytes = 0n
 
-    for (const c of list) {
-      daySet.add(c.day)
-      byKey.set(`${c.day}#${c.hour}`, c)
-      const b = parseBigSafe(c.bytes)
-      totalBytes += b
-      if (c.hour >= 0 && c.hour < 6) nightBytes += b
-      if (b > maxBytes) maxBytes = b
+    for (const c of byKey.values()) {
+      totalBytes += c.bytes
+      if (c.hour >= 0 && c.hour < 6) nightBytes += c.bytes
+      if (c.bytes > maxBytes) maxBytes = c.bytes
       if (c.connections > maxConns) maxConns = c.connections
-      const v = metric === 'bytes' ? b : BigInt(Math.max(0, c.connections))
+      const v = metric === 'bytes' ? c.bytes : BigInt(Math.max(0, c.connections))
       if (v > peakVal) {
         peakVal = v
         peakCell = c
@@ -95,7 +123,7 @@ export function TrafficActivityHeatmap({
       peakCell,
       nightPct,
     }
-  }, [cells, metric])
+  }, [cells, metric, timeZone])
 
   if (!model) {
     return (
@@ -107,11 +135,8 @@ export function TrafficActivityHeatmap({
 
   const hours = Array.from({ length: 24 }, (_, i) => i)
 
-  const handleClickCell = (day: string, hour: number) => {
-    const hh = String(hour).padStart(2, '0')
-    const startMs = Date.parse(`${day}T${hh}:00:00+08:00`)
-    if (!Number.isFinite(startMs)) return
-    onSelectHour(new Date(startMs).toISOString(), new Date(startMs + 3_600_000).toISOString())
+  const handleClickCell = (cell: LocalHeatCell) => {
+    onSelectHour(new Date(cell.startMs).toISOString(), new Date(cell.startMs + 3_600_000).toISOString())
   }
 
   const activeStartMs = activeFromTs ? Date.parse(activeFromTs) : NaN
@@ -126,7 +151,7 @@ export function TrafficActivityHeatmap({
               <strong className="font-mono text-foreground tabular-nums">
                 {`${hovered.day} ${String(hovered.hour).padStart(2, '0')}:00 ~ ${String((hovered.hour + 1) % 24).padStart(2, '0')}:00`}
               </strong>
-              <span className="font-semibold text-primary tabular-nums">{formatBytes(hovered.bytes)}</span>
+              <span className="font-semibold text-primary tabular-nums">{formatBytes(hovered.bytes.toString())}</span>
               <span className="text-muted-foreground tabular-nums">{hovered.connections.toLocaleString()} 条连接</span>
               <span className="text-[11px] text-muted-foreground">· 点击锁定 / 再次点击解除切片</span>
             </>
@@ -140,7 +165,7 @@ export function TrafficActivityHeatmap({
                     {`${model.peakCell.day.slice(5)} ${String(model.peakCell.hour).padStart(2, '0')}:00`}
                   </strong>
                   <span className="text-primary tabular-nums">
-                    ({metric === 'bytes' ? formatBytes(model.peakCell.bytes) : `${model.peakCell.connections.toLocaleString()} 条`})
+                    ({metric === 'bytes' ? formatBytes(model.peakCell.bytes.toString()) : `${model.peakCell.connections.toLocaleString()} 条`})
                   </span>
                 </span>
               )}
@@ -186,22 +211,27 @@ export function TrafficActivityHeatmap({
                 const rawRatio = !cell
                   ? 0
                   : metric === 'bytes'
-                    ? bigRatio(parseBigSafe(cell.bytes), model.maxBytes)
+                    ? bigRatio(cell.bytes, model.maxBytes)
                     : cell.connections / model.maxConns
                 const ratio = rawRatio > 0 ? Math.max(0.08, Math.pow(rawRatio, 0.72)) : 0
-                const cellStartMs = Date.parse(`${day}T${String(hour).padStart(2, '0')}:00:00+08:00`)
-                const isActive = Number.isFinite(activeStartMs) && Number.isFinite(activeEndMs) && cellStartMs >= activeStartMs && cellStartMs < activeEndMs
+                const isActive = Boolean(
+                  cell &&
+                  Number.isFinite(activeStartMs) &&
+                  Number.isFinite(activeEndMs) &&
+                  cell.startMs >= activeStartMs &&
+                  cell.startMs < activeEndMs,
+                )
                 const st = heatCellStyle(ratio, isActive)
                 return (
                   <button
                     key={hour}
                     type="button"
                     disabled={!cell}
-                    onClick={() => cell && handleClickCell(day, hour)}
+                    onClick={() => cell && handleClickCell(cell)}
                     onMouseEnter={() => setHovered(cell ?? null)}
                     onMouseLeave={() => setHovered(null)}
-                    aria-label={`${day} ${String(hour).padStart(2, '0')}:00 ${cell ? formatBytes(cell.bytes) : '无记录'}`}
-                    title={cell ? `${day} ${String(hour).padStart(2, '0')}:00 · ${formatBytes(cell.bytes)} · ${cell.connections} 条连接` : `${day} ${String(hour).padStart(2, '0')}:00 无记录`}
+                    aria-label={`${day} ${String(hour).padStart(2, '0')}:00 ${cell ? formatBytes(cell.bytes.toString()) : '无记录'}`}
+                    title={cell ? `${day} ${String(hour).padStart(2, '0')}:00 · ${formatBytes(cell.bytes.toString())} · ${cell.connections} 条连接` : `${day} ${String(hour).padStart(2, '0')}:00 无记录`}
                     style={{ background: st.background, borderColor: st.borderColor }}
                     className={`h-6 w-full rounded-[5px] border transition-transform duration-150 ${
                       cell ? 'cursor-pointer hover:z-10 hover:scale-115' : 'cursor-default opacity-60'
@@ -214,7 +244,7 @@ export function TrafficActivityHeatmap({
 
           {/* Legend */}
           <div className="flex items-center justify-between pt-1.5 text-[10.5px] text-muted-foreground">
-            <span>UTC+8 · 点击任意色块可直接锁定该小时连接明细</span>
+            <span>{`${tzLabel} · 点击任意色块可直接锁定该小时连接明细`}</span>
             <div className="flex items-center gap-1">
               <span>少</span>
               {[0, 0.15, 0.35, 0.62, 0.95].map((lv, idx) => (

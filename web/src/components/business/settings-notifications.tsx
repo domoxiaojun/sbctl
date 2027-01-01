@@ -25,7 +25,19 @@ const HOUR_OPTIONS = Array.from({ length: 24 }, (_, h) => ({
   label: `${String(h).padStart(2, '0')}:00`,
 }))
 
-function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettings'] }) {
+function sameEvents(a: Schema['NotificationEventPreferences'], b: Schema['NotificationEventPreferences']): boolean {
+  return a.alerts === b.alerts && a.failover === b.failover && a.backups === b.backups && a.upgrades === b.upgrades && a.digest === b.digest
+}
+
+function AlertChannelCard({
+  data,
+  externalBusy,
+  onBusyChange,
+}: {
+  data: Schema['NotificationSettings']
+  externalBusy: boolean
+  onBusyChange: (busy: boolean) => void
+}) {
   const client = useQueryClient()
   const [enabled, setEnabled] = useState(data.enabled)
   const [format, setFormat] = useState<Schema['NotificationSettings']['format']>(data.format)
@@ -38,12 +50,11 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
   const [events, setEvents] = useState<Schema['NotificationEventPreferences']>(data.notify_events ?? DEFAULT_EVENTS)
   const [digestHour, setDigestHour] = useState<number>(data.digest_hour ?? 9)
   const [telegramBotEnabled, setTelegramBotEnabled] = useState<boolean>(data.telegram_bot_enabled ?? false)
-  const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
-  const [nodeOrder, setNodeOrder] = useState<NodeOrder>(data.subscription_node_order ?? 'default')
   const [saveNotice, setSaveNotice] = useState('')
   const [testResult, setTestResult] = useState<Schema['NotificationTestResult'] | null>(null)
 
   const saveAlertMutation = useMutation({
+    onMutate: () => onBusyChange(true),
     mutationFn: () => api.saveNotificationSettings({
       enabled,
       format,
@@ -53,7 +64,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       notify_events: events,
       digest_hour: digestHour,
       telegram_bot_enabled: telegramBotEnabled,
-      // Preserve server baseline for subscription card so unsaved right-card edits are never accidentally committed.
+      // Always read the freshest server baseline for the right card so independent saves never overwrite each other.
       subscription_naming: data.subscription_naming,
       subscription_node_order: data.subscription_node_order ?? 'default',
     }, generateIdempotencyKey()),
@@ -72,48 +83,25 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       setSaveNotice('告警推送通道设置已保存。')
       toast.success('告警推送通道设置已保存')
       setTestResult(null)
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['notification-settings'] }),
-        client.invalidateQueries({ queryKey: ['system-health'] }),
-      ])
+      client.setQueryData(['notification-settings'], saved)
+      await client.invalidateQueries({ queryKey: ['system-health'] })
     },
+    onSettled: () => onBusyChange(false),
   })
-
-  const saveSubMutation = useMutation({
-    mutationFn: () => api.saveNotificationSettings({
-      // Preserve server baseline for alert channel card so unsaved left-card edits are never accidentally committed.
-      enabled: data.enabled,
-      format: data.format,
-      chat_id: data.chat_id,
-      notify_events: data.notify_events ?? DEFAULT_EVENTS,
-      digest_hour: data.digest_hour ?? 9,
-      telegram_bot_enabled: data.telegram_bot_enabled ?? false,
-      subscription_naming: naming,
-      subscription_node_order: nodeOrder,
-    }, generateIdempotencyKey()),
-    onSuccess: async saved => {
-      setNaming(saved.subscription_naming)
-      setNodeOrder(saved.subscription_node_order ?? 'default')
-      setSaveNotice('订阅节点命名与排序设置已保存，活跃用户的节点列表订阅已在后台自动刷新。')
-      toast.success('订阅节点列表设置已保存')
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['notification-settings'] }),
-        client.invalidateQueries({ queryKey: ['system-health'] }),
-      ])
-    },
-  })
-  const saveMutation = saveAlertMutation
 
   const testMutation = useMutation({
+    onMutate: () => onBusyChange(true),
     mutationFn: () => api.testNotificationSettings(generateIdempotencyKey()),
     onSuccess: res => {
       setTestResult(res)
       if (res.delivered) toast.success(res.message)
       else toast.warning(res.message)
     },
+    onSettled: () => onBusyChange(false),
   })
 
   const digestMutation = useMutation({
+    onMutate: () => onBusyChange(true),
     mutationFn: () => api.sendNotificationDigest(generateIdempotencyKey()),
     onSuccess: async res => {
       setTestResult(res)
@@ -121,6 +109,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
       else toast.warning(res.message)
       await client.invalidateQueries({ queryKey: ['notification-settings'] })
     },
+    onSettled: () => onBusyChange(false),
   })
 
   const urlPlaceholder = format === 'telegram'
@@ -132,18 +121,25 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
         : 'https://example.com/webhook/sbctl'
 
   const sourceLabel = data.source === 'panel' ? '控制台加密保存' : data.source === 'config' ? '来自配置文件' : '尚未配置'
-  const busy = saveMutation.isPending || testMutation.isPending || digestMutation.isPending
-  const canTest = data.enabled && data.has_url && !urlInput.trim() && !botTokenInput.trim() && !clearUrl
-  const subSettingsChanged = naming !== data.subscription_naming || nodeOrder !== (data.subscription_node_order ?? 'default')
+  const busy = externalBusy || saveAlertMutation.isPending || testMutation.isPending || digestMutation.isPending
+  const alertDirty =
+    enabled !== data.enabled ||
+    format !== data.format ||
+    chatId.trim() !== (data.chat_id ?? '').trim() ||
+    !sameEvents(events, data.notify_events ?? DEFAULT_EVENTS) ||
+    digestHour !== (data.digest_hour ?? 9) ||
+    telegramBotEnabled !== (data.telegram_bot_enabled ?? false) ||
+    Boolean(urlInput.trim() || botTokenInput.trim() || clearUrl || secretInput || clearSecret)
+  const canTest = data.enabled && data.has_url && !alertDirty
 
-  return <div className="grid items-stretch gap-5 xl:grid-cols-2">
+  return (
     <section className="panel flex flex-col" aria-label="告警推送通道">
       <SettingsHeader
         title="告警推送通道"
         description="节点离线、证书临期、入口不可达等告警实时推送，凭据均加密存储。"
         action={<Tag color={data.enabled ? 'success' : 'default'} className="!m-0 whitespace-nowrap">{data.enabled ? '已开启' : '未开启'} · {sourceLabel}</Tag>}
       />
-      <form className="flex-1 space-y-4 p-5 sm:p-6" onSubmit={e => { e.preventDefault(); setSaveNotice(''); saveMutation.mutate() }}>
+      <form className="flex-1 space-y-4 p-5 sm:p-6" onSubmit={e => { e.preventDefault(); setSaveNotice(''); saveAlertMutation.mutate() }}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3.5 py-2.5">
           <div>
             <div className="text-sm font-medium">启用告警推送</div>
@@ -283,7 +279,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           </div>
           <AntInput.Password
             id="notif-secret"
-            autoComplete="new-password"
+            autoComplete="off"
             disabled={busy || clearSecret}
             placeholder={data.has_secret && !clearSecret ? '留空保持已保存密钥' : '可选，发送时附加 X-Sbctl-Signature 请求头'}
             value={secretInput}
@@ -291,31 +287,75 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           />
         </div>
 
-        {saveMutation.error && <Alert type="error" showIcon title={saveMutation.error.message} />}
+        {saveAlertMutation.error && <Alert type="error" showIcon title={saveAlertMutation.error.message} />}
         {saveNotice && <Alert type="success" role="status" showIcon title={saveNotice} />}
         {(testMutation.error || digestMutation.error) && <Alert type="error" showIcon title={(testMutation.error ?? digestMutation.error)?.message} />}
         {testResult && <Alert type={testResult.delivered ? 'success' : 'warning'} role="status" showIcon title={testResult.message} />}
 
         <Space wrap>
-          <Button htmlType="submit" type="primary" loading={saveMutation.isPending} disabled={busy}>保存配置</Button>
+          <Button htmlType="submit" type="primary" loading={saveAlertMutation.isPending} disabled={busy}>保存配置</Button>
           <Button
             icon={<Send size={14} />}
             loading={testMutation.isPending}
             disabled={busy || !canTest}
-            title={!canTest ? '请先启用并保存配置后再发送测试通知' : undefined}
+            title={!canTest ? (alertDirty ? '当前通道存在未保存修改，请先点击「保存配置」后再发送测试' : '请先启用并保存推送地址后再发送测试通知') : undefined}
             onClick={() => { setTestResult(null); testMutation.reset(); testMutation.mutate() }}
           >发送测试通知</Button>
           <Button
             icon={<CalendarClock size={14} />}
             loading={digestMutation.isPending}
             disabled={busy || !canTest}
-            title={!canTest ? '请先启用并保存配置后再推送简报' : undefined}
+            title={!canTest ? (alertDirty ? '当前通道存在未保存修改，请先点击「保存配置」后再推送简报' : '请先启用并保存推送地址后再推送简报') : undefined}
             onClick={() => { setTestResult(null); digestMutation.reset(); digestMutation.mutate() }}
           >立即推送运维简报</Button>
         </Space>
       </form>
     </section>
+  )
+}
 
+function SubscriptionNodelistCard({
+  data,
+  externalBusy,
+  onBusyChange,
+}: {
+  data: Schema['NotificationSettings']
+  externalBusy: boolean
+  onBusyChange: (busy: boolean) => void
+}) {
+  const client = useQueryClient()
+  const [naming, setNaming] = useState<Schema['NotificationSettings']['subscription_naming']>(data.subscription_naming)
+  const [nodeOrder, setNodeOrder] = useState<NodeOrder>(data.subscription_node_order ?? 'default')
+  const [subNotice, setSubNotice] = useState('')
+
+  const saveSubMutation = useMutation({
+    onMutate: () => onBusyChange(true),
+    mutationFn: () => api.saveNotificationSettings({
+      // Preserve freshest server baseline for alert channel card so independent saves never overwrite each other.
+      enabled: data.enabled,
+      format: data.format,
+      chat_id: data.chat_id,
+      notify_events: data.notify_events ?? DEFAULT_EVENTS,
+      digest_hour: data.digest_hour ?? 9,
+      telegram_bot_enabled: data.telegram_bot_enabled ?? false,
+      subscription_naming: naming,
+      subscription_node_order: nodeOrder,
+    }, generateIdempotencyKey()),
+    onSuccess: async saved => {
+      setNaming(saved.subscription_naming)
+      setNodeOrder(saved.subscription_node_order ?? 'default')
+      setSubNotice('订阅节点命名与排序设置已保存，活跃用户的节点列表订阅已在后台自动刷新。')
+      toast.success('订阅节点列表设置已保存')
+      client.setQueryData(['notification-settings'], saved)
+      await client.invalidateQueries({ queryKey: ['system-health'] })
+    },
+    onSettled: () => onBusyChange(false),
+  })
+
+  const busy = externalBusy || saveSubMutation.isPending
+  const subSettingsChanged = naming !== data.subscription_naming || nodeOrder !== (data.subscription_node_order ?? 'default')
+
+  return (
     <section className="panel flex flex-col" aria-label="订阅节点命名方式">
       <SettingsHeader
         title="订阅节点列表设置（Nodelist）"
@@ -328,7 +368,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
             block
             disabled={busy}
             value={naming}
-            onChange={v => { setNaming(v as Schema['NotificationSettings']['subscription_naming']); setSaveNotice('') }}
+            onChange={v => { setNaming(v as Schema['NotificationSettings']['subscription_naming']); setSubNotice('') }}
             options={[
               { label: '按节点 ID（兼容默认）', value: 'node_id' },
               { label: '按友好节点名称', value: 'node_name' },
@@ -351,7 +391,7 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
             aria-label="订阅节点排序"
             disabled={busy}
             value={nodeOrder}
-            onChange={v => { setNodeOrder(v as NodeOrder); setSaveNotice('') }}
+            onChange={v => { setNodeOrder(v as NodeOrder); setSubNotice('') }}
             options={[
               { label: '默认顺序', value: 'default' },
               { label: '按地区分组', value: 'region' },
@@ -365,20 +405,27 @@ function NotificationSettingsEditor({ data }: { data: Schema['NotificationSettin
           更改并保存后，系统将自动重新生成所有活跃用户的纯节点列表订阅（<code>mihomo.yaml</code> / <code>surge.conf</code> / <code>sing-box.json</code> / <code>v2ray.txt</code>）。
         </p>
 
-        <Button type="primary" loading={saveSubMutation.isPending} disabled={busy || saveSubMutation.isPending || !subSettingsChanged} onClick={() => { setSaveNotice(''); saveSubMutation.mutate() }}>
+        {saveSubMutation.error && <Alert type="error" showIcon title={saveSubMutation.error.message} />}
+        {subNotice && <Alert type="success" role="status" showIcon title={subNotice} />}
+
+        <Button type="primary" loading={saveSubMutation.isPending} disabled={busy || !subSettingsChanged} onClick={() => { setSubNotice(''); saveSubMutation.mutate() }}>
           应用订阅设置
         </Button>
         {data.updated_at && <p className="text-xs text-muted-foreground">最近保存：{formatTime(data.updated_at, true)}</p>}
       </div>
     </section>
-  </div>
+  )
 }
 
 export function NotificationSettingsPanel() {
+  const [sharedBusy, setSharedBusy] = useState(false)
   const query = useQuery({ queryKey: ['notification-settings'], queryFn: ({ signal }) => api.notificationSettings(signal) })
   if (!query.data) return <section className="panel"><DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /></section>
   return <>
     {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <NotificationSettingsEditor key={query.data.updated_at || 'initial'} data={query.data} />
+    <div className="grid items-stretch gap-5 xl:grid-cols-2">
+      <AlertChannelCard data={query.data} externalBusy={sharedBusy} onBusyChange={setSharedBusy} />
+      <SubscriptionNodelistCard data={query.data} externalBusy={sharedBusy} onBusyChange={setSharedBusy} />
+    </div>
   </>
 }

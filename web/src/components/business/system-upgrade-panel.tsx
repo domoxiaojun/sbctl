@@ -220,14 +220,23 @@ export function SystemUpgradePanel() {
             </Button>
           </div>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2.5">
-            <label className="inline-flex items-center gap-2 cursor-pointer">
-              <Switch size="small" checked={effectiveEnabled} onChange={setEnabledDraft} />
+            <label className={`inline-flex items-center gap-2 ${data?.updater_configured ? 'cursor-pointer' : 'cursor-not-allowed opacity-65'}`}>
+              <Switch
+                size="small"
+                checked={effectiveEnabled}
+                disabled={!data?.updater_configured}
+                onChange={setEnabledDraft}
+              />
               <span className="text-foreground">启用自动升级</span>
+              {data && !data.updater_configured && (
+                <span className="text-[11px] text-muted-foreground">（需先配置下方回环 Updater）</span>
+              )}
             </label>
-            <div className="inline-flex items-center gap-2">
+            <div className={`inline-flex items-center gap-2 ${!effectiveEnabled ? 'opacity-60' : ''}`}>
               <span className="text-muted-foreground">检查间隔</span>
               <Segmented
                 size="small"
+                disabled={!effectiveEnabled}
                 value={effectiveInterval}
                 onChange={v => setIntervalDraft(Number(v) as 6 | 12 | 24 | 168)}
                 options={[

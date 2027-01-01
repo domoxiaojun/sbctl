@@ -4614,6 +4614,7 @@ export interface components {
             sensitive_port_bytes: string;
             blocked_connections: number;
             blocked_bytes: string;
+            anomaly_connections?: number;
             large_connections: number;
             large_bytes: string;
             long_connections: number;
@@ -4933,6 +4934,7 @@ export interface components {
             used_bytes: string;
             used_gib: number;
             cost_per_gib: number;
+            completeness?: string;
             renew_at: string;
             auto_renew: boolean;
             renew_remind_days: number;
@@ -7366,6 +7368,8 @@ export interface operations {
                 /** @description 按节点 ID 筛选实时速率与活跃连接 */
                 node?: string;
                 nodes?: string;
+                /** @description 按单个受管用户 ID 过滤实时速率、活跃连接与热点排行 */
+                user_id?: string;
             };
             header?: never;
             path?: never;
@@ -7458,6 +7462,8 @@ export interface operations {
                 /** @description 返回窗口的结束时间（不含），按 UTC 分钟对齐 */
                 to?: string;
                 nodes?: string;
+                /** @description 按单个受管用户 ID 过滤实时速率、活跃连接与热点排行 */
+                user_id?: string;
             };
             header?: never;
             path?: never;
@@ -8419,6 +8425,8 @@ export interface operations {
                 /** @description 按用户名或用户 ID 模糊搜索 */
                 q?: string;
                 nodes?: string;
+                /** @description 按单个受管用户 ID 过滤实时速率、活跃连接与热点排行 */
+                user_id?: string;
             };
             header?: never;
             path?: never;

@@ -15,6 +15,7 @@ import { SubscriptionPreviewModal } from '@/components/business/subscription-pre
 import { SubscriptionPublications } from '@/components/business/subscription-publications'
 import { ResetSubscriptionButton } from '@/components/business/user-management'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { generateIdempotencyKey } from '@/lib/format'
 
 function encodeBase64Utf8(value: string): string {
   const bytes = new TextEncoder().encode(value)
@@ -120,7 +121,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
   const [links, setLinks] = useState<Schema['SubscriptionLink'] | null>(null)
   const reveal = useMutation({
     gcTime: 0,
-    mutationFn: () => api.subscriptionLink(user.id, crypto.randomUUID()),
+    mutationFn: () => api.subscriptionLink(user.id, generateIdempotencyKey()),
     onSuccess: result => setLinks(result),
   })
   const canReveal = !user.archived && user.status === 'active' && user.subscription_state === 'published'
@@ -166,7 +167,7 @@ function RevealLinks({ user }: { user: User }) {
   const client = useQueryClient()
   const reveal = useMutation({
     gcTime: 0,
-    mutationFn: () => api.subscriptionLink(user.id, crypto.randomUUID()),
+    mutationFn: () => api.subscriptionLink(user.id, generateIdempotencyKey()),
     onSuccess: result => {
       setLinks(result)
       reveal.reset()

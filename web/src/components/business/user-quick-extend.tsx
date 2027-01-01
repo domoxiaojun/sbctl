@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Button as AntButton, Popconfirm } from 'antd'
+import { Button as AntButton, Checkbox as AntCheckbox, Popconfirm } from 'antd'
 import { CalendarPlus, DatabaseZap } from 'lucide-react'
 import { api } from '@/api/client'
 import type { User } from '@/api/types'
@@ -26,9 +26,25 @@ function computeAddedQuotaBytes(currentLimit: string, addGib: number): string {
   return (cur + add).toString()
 }
 
+function defaultQuickReenable(user: User): boolean {
+  if (user.status !== 'disabled' || user.archived) return false
+  if (user.quota_state === 'exceeded') return true
+  if (user.expires_at) {
+    const ms = Date.parse(user.expires_at)
+    if (Number.isFinite(ms) && ms <= Date.now()) return true
+  }
+  return false
+}
+
 export function UserQuickExtendBar({ user, compact = false }: { user: User; compact?: boolean }) {
   const client = useQueryClient()
   const [anchorMs, setAnchorMs] = useState(() => Date.now())
+  const [reenableState, setReenableState] = useState<{ userId: string; value: boolean }>(() => ({
+    userId: user.id,
+    value: defaultQuickReenable(user),
+  }))
+  const autoReenable = reenableState.userId === user.id ? reenableState.value : defaultQuickReenable(user)
+  const canAutoReenable = user.status === 'disabled' && !user.archived
 
   const mutation = useMutation({
     mutationFn: async (opts: { expiresAt?: string; quotaLimitBytes?: string; label: string }) => {
@@ -43,7 +59,7 @@ export function UserQuickExtendBar({ user, compact = false }: { user: User; comp
         quota_reset_day: user.quota_reset_day ?? 0,
         max_online_ips: user.max_online_ips ?? 0,
         ip_limit_action: user.ip_limit_action ?? 'alert',
-        auto_reenable: user.status === 'disabled' && !user.archived,
+        ...(canAutoReenable && autoReenable ? { auto_reenable: true } : {}),
       }, generateIdempotencyKey())
       return { res, label: opts.label }
     },
@@ -86,7 +102,7 @@ export function UserQuickExtendBar({ user, compact = false }: { user: User; comp
           <Popconfirm
             key={opt.days}
             title={`确认给「${user.display_name}」续期 ${opt.label}？`}
-            description={`新到期时间：${formatTime(nextIso, true)}${user.status === 'disabled' ? '（若满足条件将自动恢复启用）' : ''}`}
+            description={`新到期时间：${formatTime(nextIso, true)}${canAutoReenable ? (autoReenable ? '（满足条件将自动恢复启用）' : '（保持禁用状态，如需启用请勾选自动恢复）') : ''}`}
             okText="确认续期"
             cancelText="取消"
             onOpenChange={refreshAnchor}
@@ -108,7 +124,7 @@ export function UserQuickExtendBar({ user, compact = false }: { user: User; comp
             title={`确认给「${user.display_name}」增加 ${opt.label} 配额？`}
             description={isUnlimited
               ? `当前为不限流量，将改为有限配额 ${formatBytes(nextBytes)}。`
-              : `新配额上限：${formatBytes(nextBytes)}${user.status === 'disabled' ? '（若满足条件将自动恢复启用）' : ''}`}
+              : `新配额上限：${formatBytes(nextBytes)}${canAutoReenable ? (autoReenable ? '（满足条件将自动恢复启用）' : '（保持禁用状态，如需启用请勾选自动恢复）') : ''}`}
             okText="确认增加"
             cancelText="取消"
             onConfirm={() => mutation.mutate({ quotaLimitBytes: nextBytes, label: `增额 ${opt.label}` })}
@@ -117,6 +133,16 @@ export function UserQuickExtendBar({ user, compact = false }: { user: User; comp
           </Popconfirm>
         )
       })}
+      {canAutoReenable && (
+        <AntCheckbox
+          className="!ml-1 text-xs"
+          checked={autoReenable}
+          disabled={mutation.isPending}
+          onChange={e => setReenableState({ userId: user.id, value: e.target.checked })}
+        >
+          <span className="text-xs text-muted-foreground">续期/加包后自动恢复启用</span>
+        </AntCheckbox>
+      )}
     </div>
   )
 }

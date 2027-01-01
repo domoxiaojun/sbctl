@@ -13,6 +13,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { NodeBatchConfigModal } from './node-batch-config-modal'
 import { StatusBadge } from './status'
+import { generateIdempotencyKey } from '@/lib/format'
 
 type Kind = 'check' | 'restart'
 type Job = Schema['NodeJob']
@@ -132,7 +133,7 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
   }, [busy, run, client])
   const start = (kind: Kind) => {
     if (blocked) return
-    const id = crypto.randomUUID()
+    const id = generateIdempotencyKey()
     const record = (nodeId: string, result: Partial<Row>) => client.setQueryData<Run | null>(runKey, old => old?.id === id ? { ...old, rows: old.rows.map(r => r.id === nodeId ? { ...r, ...result } : r) } : old)
     client.setQueryData<Run>(runKey, { id, kind, rows: chosen.map(n => ({ id: n.id, name: n.name })) })
     // Queue with bounded concurrency (max 4 in-flight) to avoid saturating the controller or browser connections.
@@ -148,7 +149,7 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
             throw new Error('读取的配置与所选节点不符或版本无效，未提交任务。')
           }
           sent = true
-          record(n.id, { jobId: acceptedNodeJob(await api.submitNodeJob({ kind, draft: config.draft, inspection_id: '', expected_version: config.version }, crypto.randomUUID())) })
+          record(n.id, { jobId: acceptedNodeJob(await api.submitNodeJob({ kind, draft: config.draft, inspection_id: '', expected_version: config.version }, generateIdempotencyKey())) })
         } catch (error) {
           // A write that never answered may still have been saved; say so rather than invite a second restart.
           record(n.id, sent && uncertainNodeWrite(error) ? { uncertain: true }
@@ -167,7 +168,7 @@ export function NodeBatch({ nodes, scope, children, returnSearch }: { nodes: Nod
       while (cursor < chosen.length) {
         const target = chosen[cursor++]
         try {
-          await api.probeNodeEndpoints(target.id, crypto.randomUUID())
+          await api.probeNodeEndpoints(target.id, generateIdempotencyKey())
           ok++
         } catch {
           // Non-fatal; continue probing remaining nodes.

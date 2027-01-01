@@ -319,6 +319,7 @@ type auditInsightAccumulator struct {
 	sensBytes   fastByteCounter
 	blockCnt    int64
 	blockBytes  fastByteCounter
+	anomalyCnt  int64
 	largeCnt    int64
 	largeBytes  fastByteCounter
 	longCnt     int64
@@ -364,17 +365,23 @@ func (a *auditInsightAccumulator) observe(inboundType, network, sourceIP, domain
 			addRowBytesTo(&a.ipv4Bytes, rowU, rowBig)
 		}
 	}
-	if up > down && rowBytesAtLeast(rowU, rowBig, auditUploadHeavyMinBytes) {
+	isUpHeavy := up > down && rowBytesAtLeast(rowU, rowBig, auditUploadHeavyMinBytes)
+	if isUpHeavy {
 		a.upHeavyCnt++
 		addRowBytesTo(&a.upHeavyByte, rowU, rowBig)
 	}
-	if sensitivePorts[destPort] {
+	isSens := sensitivePorts[destPort]
+	if isSens {
 		a.sensCnt++
 		addRowBytesTo(&a.sensBytes, rowU, rowBig)
 	}
-	if isBlockedOutbound(outboundType, outbound) {
+	isBlocked := isBlockedOutbound(outboundType, outbound)
+	if isBlocked {
 		a.blockCnt++
 		addRowBytesTo(&a.blockBytes, rowU, rowBig)
+	}
+	if isUpHeavy || isSens || isBlocked {
+		a.anomalyCnt++
 	}
 	if rowBytesAtLeast(rowU, rowBig, auditLargeConnBytes) {
 		a.largeCnt++
@@ -404,6 +411,7 @@ func (a *auditInsightAccumulator) result() M {
 		"sensitive_port_bytes":       a.sensBytes.String(),
 		"blocked_connections":        a.blockCnt,
 		"blocked_bytes":              a.blockBytes.String(),
+		"anomaly_connections":        a.anomalyCnt,
 		"large_connections":          a.largeCnt,
 		"large_bytes":                a.largeBytes.String(),
 		"long_connections":           a.longCnt,
@@ -1895,7 +1903,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 				queryArgs = f.bounds(f.start, f.end)
 			} else {
 				querySQL = "SELECT " + connectionSelectCols + connectionRange + f.conditions + " ORDER BY " + f.orderBy + " LIMIT ?"
-				queryArgs = append(f.bounds(f.start, f.end), maxConnectionCSVRows)
+				queryArgs = append(f.bounds(f.start, f.end), maxConnectionCSVRows+1)
 			}
 			dbRows, err := d.conn.QueryContext(context.Background(), querySQL, queryArgs...)
 			check(err)
@@ -1926,6 +1934,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 				return a
 			}
 
+			truncated := false
 			rows = make([]scannedConnectionRow, 0, 256)
 			var r scannedConnectionRow
 			for dbRows.Next() {
@@ -1952,12 +1961,17 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 						continue
 					}
 				}
-				rows = append(rows, r)
 				if len(rows) >= maxConnectionCSVRows {
+					truncated = true
 					break
 				}
+				rows = append(rows, r)
 			}
 			check(dbRows.Err())
+			if truncated {
+				w.Header().Set("X-Export-Truncated", "true")
+				w.Header().Set("X-Export-Limit", strconv.Itoa(maxConnectionCSVRows))
+			}
 		})
 	}
 
@@ -1967,7 +1981,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	_, _ = w.Write([]byte("\xef\xbb\xbf"))
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
-		"建立时间", "结束时间", "持续秒数", "节点", "节点 ID", "入站标签", "入站协议", "传输层",
+		"建立时间", "结束时间", "持续秒数", "连接 ID", "归属用户", "节点", "节点 ID", "入站标签", "入站协议", "传输层",
 		"来源 IP", "来源归属地", "来源运营商/ASN", "目标域名", "目标 IP", "目标归属地", "目标运营商/ASN", "目标端口", "端口服务",
 		"出站标签", "出站类型", "路由规则", "上传字节", "下载字节", "合计字节",
 	})
@@ -2021,6 +2035,8 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 			csvSafeCell(r.startedAt),
 			csvSafeCell(r.closedAt),
 			durStr,
+			csvSafeCell(r.connectionID),
+			csvSafeCell(r.userID),
 			csvSafeCell(nname),
 			csvSafeCell(r.nodeID),
 			csvSafeCell(r.inboundTag),

@@ -9,13 +9,15 @@ export function knownCount(value: number | null | undefined): value is number {
 export const restorePointHours = 24
 const staleSyncMs = 5 * 60 * 1000
 
+const clockDriftToleranceMs = 60_000
+
 export type RestorePoint = { state: 'unknown' | 'unverified' } | { state: 'verified' | 'old'; verifiedAt: string; backupAt: string }
 export function restorePoint(health: OperationalHealth | undefined, asOf: number): RestorePoint {
   if (health?.restore_state === 'unverified') return { state: 'unverified' }
   const verifiedAt = health?.last_restore_verified_at, backupAt = health?.last_restore_backup_at
   if (health?.restore_state !== 'verified' || !verifiedAt || !backupAt) return { state: 'unknown' }
   const verification = Date.parse(verifiedAt), backup = Date.parse(backupAt)
-  if (![asOf, verification, backup].every(Number.isFinite) || backup > verification || verification > asOf) return { state: 'unknown' }
+  if (![asOf, verification, backup].every(Number.isFinite) || backup > verification + clockDriftToleranceMs || verification > asOf + clockDriftToleranceMs) return { state: 'unknown' }
   return { state: asOf - backup > restorePointHours * 3600_000 ? 'old' : 'verified', verifiedAt, backupAt }
 }
 

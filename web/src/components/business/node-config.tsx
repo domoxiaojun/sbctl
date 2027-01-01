@@ -9,7 +9,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { NodeConfigDiff } from './node-config-diff'
 import { NodeRoutingEditor } from './node-routing-editor'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 
 type View = Schema['NodeConfigView']
 type Section = Schema['ConfigChange']['section']
@@ -22,7 +22,7 @@ const sections: [Section, string][] = [
   ['ntp', 'NTP'],
 ]
 
-const SECTION_SNIPPETS: Partial<Record<Section, { label: string; value: Record<string, unknown> }[]>> = {
+const SECTION_SNIPPETS: Partial<Record<Section, { label: string; value: Record<string, unknown> | Record<string, unknown>[] }[]>> = {
   dns: [
     {
       label: '+ DoH 防泄漏 + IPv4 优先',
@@ -38,31 +38,35 @@ const SECTION_SNIPPETS: Partial<Record<Section, { label: string; value: Record<s
   endpoints: [
     {
       label: '+ Cloudflare WARP (WireGuard 端点)',
-      value: {
-        type: 'wireguard',
-        tag: 'warp-ep',
-        address: ['172.16.0.2/32', '2606:4700:110:8a36:df92:102a:9602:fa18/128'],
-        private_key: '<WARP_PRIVATE_KEY>',
-        peers: [
-          {
-            address: 'engage.cloudflareclient.com',
-            port: 2408,
-            public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
-            allowed_ips: ['0.0.0.0/0', '::/0'],
-          },
-        ],
-        mtu: 1280,
-      },
+      value: [
+        {
+          type: 'wireguard',
+          tag: 'warp-ep',
+          address: ['172.16.0.2/32', '2606:4700:110:8a36:df92:102a:9602:fa18/128'],
+          private_key: '<WARP_PRIVATE_KEY>',
+          peers: [
+            {
+              address: 'engage.cloudflareclient.com',
+              port: 2408,
+              public_key: 'bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=',
+              allowed_ips: ['0.0.0.0/0', '::/0'],
+            },
+          ],
+          mtu: 1280,
+        },
+      ],
     },
     {
       label: '+ Tailscale 原生端点',
-      value: {
-        type: 'tailscale',
-        tag: 'ts-ep',
-        state_directory: '/var/lib/sing-box/tailscale',
-        auth_key: '<TS_AUTH_KEY>',
-        hostname: 'sbctl-node',
-      },
+      value: [
+        {
+          type: 'tailscale',
+          tag: 'ts-ep',
+          state_directory: '/var/lib/sing-box/tailscale',
+          auth_key: '<TS_AUTH_KEY>',
+          hostname: 'sbctl-node',
+        },
+      ],
     },
   ],
   ntp: [
@@ -103,10 +107,17 @@ async function runNodeJob(input: Schema['NodeJobInput'], key: string, signal?: A
   }
   throw new ApiError('TIMEOUT', '等待节点任务超时，请在「管理任务」中查看结果。')
 }
-function parseSection(text: string): { value?: Record<string, unknown>; problem?: string } {
+function parseSection(text: string, section: Section): { value?: Record<string, unknown> | unknown[]; problem?: string } {
   try {
     const value: unknown = JSON.parse(text)
-    return value && typeof value === 'object' && !Array.isArray(value) ? { value: value as Record<string, unknown> } : { problem: '需要一个 JSON 对象，例如 {}。' }
+    if (section === 'endpoints') {
+      return Array.isArray(value)
+        ? { value: value as unknown[] }
+        : { problem: 'endpoints 片段需要一个 JSON 数组，例如 [] 或 [{"type":"wireguard",...}]。' }
+    }
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? { value: value as Record<string, unknown> }
+      : { problem: '需要一个 JSON 对象，例如 {}。' }
   } catch (error) { return { problem: `JSON 格式无效：${error instanceof Error ? error.message : '无法解析'}` } }
 }
 
@@ -133,7 +144,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
       const current = await config.refetch({ throwOnError: true })
       if (!current.data || signal?.aborted) throw new DOMException('Aborted', 'AbortError')
       const { draft, version } = current.data
-      const job = await runNodeJob({ kind: 'config', draft, expected_version: version, inspection_id: '' }, crypto.randomUUID(), signal)
+      const job = await runNodeJob({ kind: 'config', draft, expected_version: version, inspection_id: '' }, generateIdempotencyKey(), signal)
       const next = job.result as View | null
       if (!next || next.node_id !== nodeId || !next.hash || !next.sections || !Array.isArray(next.inbound_tags) || !Array.isArray(next.outbounds)) {
         throw new Error('配置回执不完整或与当前节点不符，请重新读取。')
@@ -164,7 +175,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     gcTime: 0,
     mutationFn: (change: Schema['OutboundChange']) => {
       if (!snapshot || !config.data || stale) throw new Error('节点配置已变化，请重新读取。')
-      return runNodeJob({ kind: 'outbound_change', outbound_change: change, draft: config.data.draft, expected_version: snapshot.version, inspection_id: '' }, crypto.randomUUID(), abortRef.current?.signal)
+      return runNodeJob({ kind: 'outbound_change', outbound_change: change, draft: config.data.draft, expected_version: snapshot.version, inspection_id: '' }, generateIdempotencyKey(), abortRef.current?.signal)
     },
     onSuccess: (_job, change) => {
       setSnapshot(null)
@@ -175,8 +186,8 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
     onError: refresh,
   })
   const label = sections.find(([id]) => id === section)![1], busy = read.isPending || save.isPending || outboundMutation.isPending
-  const original = view ? pretty(view.sections[section]) : '', text = drafts[section] ?? original, parsed = parseSection(text)
-  const changed = (id: Section) => { if (!view || drafts[id] === undefined) return false; const draft = parseSection(drafts[id]); return !draft.value || JSON.stringify(draft.value) !== JSON.stringify(view.sections[id]) }
+  const original = view ? pretty(view.sections[section] ?? (section === 'endpoints' ? [] : {})) : '', text = drafts[section] ?? original, parsed = parseSection(text, section)
+  const changed = (id: Section) => { if (!view || drafts[id] === undefined) return false; const draft = parseSection(drafts[id], id); return !draft.value || JSON.stringify(draft.value) !== JSON.stringify(view.sections[id] ?? (id === 'endpoints' ? [] : {})) }
   const dirty = changed(section), error = config.error ?? read.error ?? (open ? null : save.error ?? outboundMutation.error)
   return <section className="panel p-5 sm:p-6 space-y-4" aria-labelledby="node-config-heading">
     <div className="flex flex-wrap items-start justify-between gap-3">
@@ -215,7 +226,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
         ) : (
           <NodeRoutingEditor
             view={view}
-            routeValue={parseSection(drafts.route ?? pretty(view.sections.route)).value ?? view.sections.route}
+            routeValue={(parseSection(drafts.route ?? pretty(view.sections.route), 'route').value as Record<string, unknown> | undefined) ?? view.sections.route}
             onChangeRoute={nextRoute => {
               setSaved('')
               setSection('route')
@@ -224,7 +235,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
             onSaveRequest={() => {
               setSection('route')
               save.reset()
-              setKey(crypto.randomUUID())
+              setKey(generateIdempotencyKey())
               setOpen(true)
             }}
             onPushOutbound={(tag, outbound) => {
@@ -270,7 +281,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
           </div>
           <Textarea aria-label={`${label}配置 JSON`} aria-invalid={!!parsed.problem} className="font-mono text-xs min-h-72" spellCheck={false} value={text} onChange={e => { setSaved(''); setDrafts(old => ({ ...old, [section]: e.target.value })) }} />
           {parsed.problem && <p role="alert" className="field-error">{parsed.problem}</p>}
-          <div className="flex flex-wrap gap-2"><Button disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(crypto.randomUUID()); setOpen(true) }}>保存并重启</Button><Button variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
+          <div className="flex flex-wrap gap-2"><Button disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(generateIdempotencyKey()); setOpen(true) }}>保存并重启</Button><Button variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
           <p className="text-xs text-muted-foreground break-all">读取于 {formatTime(view.checked_at, true)} · 可引用入口：{view.inbound_tags.join('、') || '无'} · 出站：{view.outbounds.map(o => `${o.tag || '未命名'}（${o.type}）`).join('、') || '无'}。每次仅保存当前标签页。</p>
         </>}
       </>

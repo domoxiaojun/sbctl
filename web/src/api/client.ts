@@ -8,9 +8,15 @@ let csrfToken = ''
 let csrfOwner = ''
 let csrfRefreshPromise: Promise<Schema['Session']> | null = null
 let lastExpiredAt = 0
+let logoutInFlight = false
+let sessionRefreshedListener: ((session: Schema['Session']) => void) | null = null
+
+export function setSessionRefreshedListener(fn: ((session: Schema['Session']) => void) | null) {
+  sessionRefreshedListener = fn
+}
 
 function emitSessionExpired() {
-  if (typeof window === 'undefined') return
+  if (typeof window === 'undefined' || logoutInFlight) return
   const now = Date.now()
   if (now - lastExpiredAt < 50) return
   lastExpiredAt = now
@@ -116,11 +122,13 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
     // active until the response body has actually been consumed.
     if (response.status === 204 && path === '/session' && method === 'DELETE') return undefined as T
     if (!response.headers.get('content-type')?.includes('application/json')) {
-      throw new ApiError('API_UNAVAILABLE', '管理 API 尚未接入或暂不可用，请检查服务连接。', response.status)
+      const statusHint = response.status ? ` (HTTP ${response.status})` : ''
+      throw new ApiError('API_UNAVAILABLE', `管理 API 返回非 JSON 响应${statusHint}，请检查反代或服务状态。`, response.status)
     }
     result = await response.json()
     if (!result || typeof result !== 'object') {
-      throw new ApiError('API_UNAVAILABLE', '管理 API 返回异常响应，请检查反代或服务状态。', response.status)
+      const statusHint = response.status ? ` (HTTP ${response.status})` : ''
+      throw new ApiError('API_UNAVAILABLE', `管理 API 返回异常响应${statusHint}，请检查反代或服务状态。`, response.status)
     }
   } catch (error) {
     if (composed.isTimeout() || (error instanceof Error && error.name === 'TimeoutError')) {
@@ -178,15 +186,26 @@ export const api = {
     const session = await request<Schema['Session']>('/session', 'GET', undefined, undefined, signal)
     csrfOwner = session.admin_id
     csrfToken = session.csrf_token
+    sessionRefreshedListener?.(session)
     return session
   },
   login: async (body: Schema['Login']) => {
+    logoutInFlight = false
     const session = await request<Schema['Session']>('/session', 'POST', body)
     csrfOwner = session.admin_id
     csrfToken = session.csrf_token
     return session
   },
-  logout: async () => { await request<void>('/session', 'DELETE'); csrfOwner = ''; csrfToken = '' },
+  logout: async () => {
+    logoutInFlight = true
+    try {
+      await request<void>('/session', 'DELETE')
+      csrfOwner = ''
+      csrfToken = ''
+    } finally {
+      setTimeout(() => { logoutInFlight = false }, 500)
+    }
+  },
   sessionSecurity: (signal?: AbortSignal) => request<Schema['AdminSecurity']>('/session/security', 'GET', undefined, undefined, signal),
   changePassword: (body: Schema['ChangePasswordInput'], key: string) => request<Schema['ChangePasswordResult']>('/session/password', 'POST', body, key),
   revokeOtherSessions: (key: string) => request<Schema['RevokeOtherSessionsResult']>('/session/revoke-others', 'POST', undefined, key),
@@ -210,40 +229,27 @@ export const api = {
   saveFailoverPolicy: (body: Schema['NodeFailoverPolicyInput'], key: string) => request<Schema['NodeFailoverPolicy']>('/settings/failover', 'POST', body, key),
   clearNodeFailover: (nodeId: string, key: string) => request<Schema['ClearNodeFailoverResult']>(`/nodes/${encodeURIComponent(nodeId)}/failover/clear`, 'POST', {}, key),
   downloadBackup: async (name: string, signal?: AbortSignal) => {
-    const composed = composeSignal(180_000, signal)
-    let res: Response
+    // Verify the session is still valid before triggering native streaming download,
+    // avoiding buffering huge .tar.gz archives in browser JS memory or saving a 401 JSON body.
     try {
-      res = await transport(new Request(new URL(`/api/v1/system/backup/${encodeURIComponent(name)}/download`, location.origin), {
-        method: 'GET',
-        credentials: 'same-origin',
-        cache: 'no-store',
-        signal: composed.signal,
-      }))
-      if (res.status === 401) {
+      await api.session(signal)
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        csrfOwner = ''
+        csrfToken = ''
         emitSessionExpired()
         throw new ApiError('UNAUTHORIZED', '登录状态已失效，请重新登录后再下载备份。', 401)
       }
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({})) as { code?: string; message?: string }
-        throw new ApiError(data.code ?? 'DOWNLOAD_FAILED', data.message ?? '下载备份压缩包失败', res.status)
-      }
-      const blob = await res.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = `${name}.tar.gz`
-      document.body.appendChild(a)
-      a.click()
-      a.remove()
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-    } catch (err) {
-      if (composed.isTimeout()) {
-        throw new ApiError('REQUEST_TIMEOUT', '下载备份超时，请检查网络或磁盘读取状态后重试。', 408)
-      }
       throw err
-    } finally {
-      composed.cleanup()
     }
+    const url = new URL(`/api/v1/system/backup/${encodeURIComponent(name)}/download`, location.origin).toString()
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${name}.tar.gz`
+    a.rel = 'noopener'
+    document.body.appendChild(a)
+    a.click()
+    a.remove()
   },
   updateStorageRetention: (body: Schema['StorageRetentionInput'], key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/retention', 'POST', body, key),
   compactStorage: (key: string) => request<Schema['StorageMaintenanceResult']>('/system/storage/compact', 'POST', undefined, key),
@@ -308,12 +314,55 @@ export const api = {
   traffic: (f: TrafficFilters = {}, signal?: AbortSignal) => request<Schema['TrafficReport']>(`/traffic${query(f)}`, 'GET', undefined, undefined, signal),
   trafficHistorySummary: (f: { node?: string; before?: string } = {}, signal?: AbortSignal) => request<Schema['TrafficHistorySummary']>(`/traffic/history/summary${query(f)}`, 'GET', undefined, undefined, signal),
   purgeTrafficHistory: (body: Schema['TrafficHistoryPurgeInput'], key: string) => request<Schema['TrafficHistoryPurgeResult']>('/traffic/history/purge', 'POST', body, key),
-  trafficLive: (node?: string, signal?: AbortSignal) => request<Schema['LiveTraffic']>(`/traffic/live${query({ node })}`, 'GET', undefined, undefined, signal),
+  trafficLive: (node?: string, signal?: AbortSignal, userId?: string) => request<Schema['LiveTraffic']>(`/traffic/live${query({ node, user_id: userId })}`, 'GET', undefined, undefined, signal),
   hostInterface: (node: string, iface?: string, signal?: AbortSignal) => request<Schema['HostInterfaceReport']>(`/traffic/interface${query({ node, interface: iface })}`, 'GET', undefined, undefined, signal),
   trafficMinutes: (f: { node?: string; minutes: number; to?: string }, signal?: AbortSignal) => request<Schema['LiveMinuteReport']>(`/traffic/live/minutes${query(f)}`, 'GET', undefined, undefined, signal),
   managedUserTraffic: (f: { node?: string; from?: string; to?: string; q?: string } = {}, signal?: AbortSignal) => request<Schema['ManagedUserTrafficReport']>(`/traffic/managed-users${query(f)}`, 'GET', undefined, undefined, signal),
   trafficConnections: (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal) => request<Schema['TrafficConnectionReport']>(`/traffic/connections${query(f)}`, 'GET', undefined, undefined, signal),
   trafficConnectionsCsvUrl: (f: Record<string, string | number | undefined> = {}) => `/api/v1/traffic/connections/export.csv${query(f)}`,
+  downloadTrafficConnectionsCsv: async (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<{ truncated: boolean; limit: number }> => {
+    const composed = composeSignal(120_000, signal)
+    try {
+      const res = await transport(new Request(new URL(`/api/v1/traffic/connections/export.csv${query(f)}`, location.origin), {
+        method: 'GET',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: composed.signal,
+      }))
+      if (res.status === 401) {
+        csrfOwner = ''
+        csrfToken = ''
+        emitSessionExpired()
+        throw new ApiError('UNAUTHORIZED', '登录状态已失效，请重新登录后再导出明细。', 401)
+      }
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({})) as { code?: string; message?: string }
+        throw new ApiError(data.code ?? 'EXPORT_FAILED', data.message ?? `导出连接明细失败 (HTTP ${res.status})`, res.status)
+      }
+      const truncated = res.headers.get('x-export-truncated') === 'true'
+      const limit = Number(res.headers.get('x-export-limit')) || 10000
+      const disposition = res.headers.get('content-disposition') || ''
+      const match = /filename="([^"]+)"/.exec(disposition)
+      const filename = match?.[1] || `sbctl-connections-${Date.now()}.csv`
+      const blob = await res.blob()
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      return { truncated, limit }
+    } catch (err) {
+      if (composed.isTimeout()) {
+        throw new ApiError('REQUEST_TIMEOUT', '导出连接明细超时，请缩小查询范围后重试。', 408)
+      }
+      throw err
+    } finally {
+      composed.cleanup()
+    }
+  },
   ipGeoSettings: (signal?: AbortSignal) => request<Schema['IPGeoSettingsStatus']>('/settings/ip-geo', 'GET', undefined, undefined, signal),
   saveIpGeoConfig: (body: Schema['IPGeoUpdaterConfigInput'], key: string) => request<Schema['IPGeoSettingsStatus']>('/settings/ip-geo/config', 'POST', body, key),
   updateIpGeoNow: (key: string) => request<Schema['IPGeoUpdateResponse']>('/settings/ip-geo/update', 'POST', undefined, key),

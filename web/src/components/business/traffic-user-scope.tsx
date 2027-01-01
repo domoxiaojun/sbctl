@@ -8,8 +8,9 @@ import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { ChartContainer, ChartTooltip, type ChartConfig } from '@/components/ui/chart'
 import { exactBytes, formatBytes, formatTime, usageChartScale } from '@/lib/format'
+import { fetchAllNodes } from '@/lib/grants'
 import { sharePercent } from '@/lib/connection-analysis'
-import { formatSelectedNodes, hourlyAllowed, parseSelectedNodes, type TrafficFilters } from '@/lib/traffic'
+import { calendarDate, formatSelectedNodes, hourlyAllowed, parseSelectedNodes, type TrafficFilters } from '@/lib/traffic'
 import { DataState, StaleErrorBanner } from './common'
 import type { NodeRef } from './traffic-context'
 import { TrafficDatePicker } from './traffic-date-picker'
@@ -129,9 +130,12 @@ export function TrafficUserScopeView({
   headerExtra?: React.ReactNode
 }) {
   const [granularity, setGranularity] = useState<'day' | 'hour'>('day')
+  const [mountNow] = useState(() => Date.now())
   const canHourly = hourlyAllowed(search.from, search.to)
   const effectiveGran: 'day' | 'hour' = granularity === 'hour' && canHourly ? 'hour' : 'day'
   const selectedNodes = parseSelectedNodes(search.node)
+  const hourlyCutoffDay = calendarDate(mountNow - 14 * 86_400_000)
+  const hourlyOlderThanRetention = effectiveGran === 'hour' && Boolean(search.from && search.from < hourlyCutoffDay)
 
   const userQuery = useQuery({
     queryKey: ['user', userId],
@@ -393,6 +397,11 @@ export function TrafficUserScopeView({
               </div>
             </div>
             <div className="px-2 pt-3 pb-2 sm:px-4">
+              {hourlyOlderThanRetention && (
+                <p className="mb-2 rounded-lg border border-warning/35 bg-warning/10 px-3 py-1.5 text-xs text-warning">
+                  按小时明细仅留存最近 14 天（自 {hourlyCutoffDay} 起），更早日期请切换「按日」查看完整趋势。
+                </p>
+              )}
               <ChartContainer config={chartConfig} className="h-56 w-full aspect-auto sm:h-64">
                 <BarChart accessibilityLayer data={chartData} margin={{ left: 0, right: 12, top: 8, bottom: 2 }}>
                   <CartesianGrid vertical={false} strokeDasharray="3 4" />
@@ -543,10 +552,10 @@ export function EmbeddedUserTraffic({ userId }: { userId: string }) {
   const [filters, setFilters] = useState<TrafficFilters>({})
   const nodesQuery = useQuery({
     queryKey: ['nodes-for-user-traffic'],
-    queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 50 }, signal),
+    queryFn: ({ signal }) => fetchAllNodes(signal, { sort: 'name' }),
     staleTime: 60_000,
   })
-  const nodes: NodeRef[] = (nodesQuery.data?.items ?? []).map(n => ({ id: n.id, name: n.name }))
+  const nodes: NodeRef[] = (nodesQuery.data ?? []).map(n => ({ id: n.id, name: n.name }))
   const handleUpdate = (patch: TrafficFilters) => {
     const merged: TrafficFilters = { ...filters, ...patch }
     if (patch.traffic_view === 'connections' || patch.conn_domain) {
@@ -571,6 +580,7 @@ export function EmbeddedUserTraffic({ userId }: { userId: string }) {
       embedded
       headerExtra={(
         <TrafficDatePicker
+          mode="user-scope"
           from={filters.from}
           to={filters.to}
           onChange={range => handleUpdate(range)}

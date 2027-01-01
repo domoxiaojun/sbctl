@@ -4,7 +4,7 @@ import { Alert, Button as AntButton, Input as AntInput, InputNumber, Modal, Popc
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { formatBytes } from '@/lib/format'
+import { formatBytes, generateIdempotencyKey } from '@/lib/format'
 import { gibToQuotaBytes, quotaBytesToGib } from '@/lib/quota'
 import { formatDateTimeLocalInput } from '@/lib/timezone'
 import { toast } from '@/lib/toast'
@@ -63,7 +63,7 @@ export function UserPlanPresetBar({
       quota_limit_bytes: gibToQuotaBytes(quotaGib),
       quota_reset_day: Math.max(0, Math.min(31, Math.trunc(quotaResetDay || 0))),
       note_template: noteTemplate.trim(),
-    }, crypto.randomUUID()),
+    }, generateIdempotencyKey()),
     onSuccess: async saved => {
       toast.success(`已保存套餐模板「${saved.name}」`)
       resetEditor()

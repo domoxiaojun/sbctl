@@ -11,7 +11,12 @@ import { Label } from '@/components/ui/label'
 import { generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
-async function runBounded<T>(items: T[], concurrency: number, fn: (item: T) => Promise<void>): Promise<{ ok: number; failed: string[] }> {
+async function runBounded<T>(
+  items: T[],
+  concurrency: number,
+  label: (item: T) => string,
+  fn: (item: T) => Promise<void>,
+): Promise<{ ok: number; failed: string[] }> {
   let cursor = 0
   let ok = 0
   const failed: string[] = []
@@ -22,12 +27,18 @@ async function runBounded<T>(items: T[], concurrency: number, fn: (item: T) => P
         await fn(item)
         ok++
       } catch (err) {
-        failed.push(err instanceof Error ? err.message : '执行失败')
+        const msg = err instanceof Error ? err.message : '执行失败'
+        failed.push(`${label(item)}（${msg}）`)
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()))
   return { ok, failed }
+}
+
+function summarizeFailures(failed: string[]): string {
+  const preview = failed.slice(0, 4).join('；')
+  return failed.length > 4 ? `${preview} 等共 ${failed.length} 位` : preview
 }
 
 export function BatchToggleUsersButton({
@@ -48,7 +59,7 @@ export function BatchToggleUsersButton({
   const mutation = useMutation({
     mutationFn: async () => {
       const text = reason.trim() || (isDisable ? '管理员批量停用' : '管理员批量重新启用')
-      return runBounded(eligible, 4, async u => {
+      return runBounded(eligible, 4, u => u.display_name, async u => {
         if (isDisable) {
           await api.disableUser(u.id, { revision: u.revision, reason: text }, generateIdempotencyKey())
         } else {
@@ -61,11 +72,11 @@ export function BatchToggleUsersButton({
       if (ok > 0 && failed.length === 0) {
         toast.success(isDisable ? `已提交停用 ${ok} 位用户` : `已提交重新启用 ${ok} 位用户`)
       } else if (ok > 0) {
-        toast.warning(`已处理 ${ok}/${eligible.length} 位用户，${failed.length} 位失败：${failed[0]}`)
+        toast.warning(`已处理 ${ok}/${eligible.length} 位，${failed.length} 位失败：${summarizeFailures(failed)}`)
       } else {
-        toast.error(failed[0] || '批量操作失败，请检查用户状态或配额/有效期')
+        toast.error(failed.length ? `批量操作失败：${summarizeFailures(failed)}` : '批量操作失败，请检查用户状态或配额/有效期')
       }
-      if (ok > 0) onDone?.()
+      if (ok > 0 && failed.length === 0) onDone?.()
       await Promise.all(['users', 'user', 'operations', 'overview', 'alerts'].map(k => client.invalidateQueries({ queryKey: [k] })))
     },
   })
@@ -128,16 +139,18 @@ export function BatchToggleUsersButton({
 export function BatchResetUsersQuotaButton({ users, onDone }: { users: User[]; onDone?: () => void }) {
   const [open, setOpen] = useState(false)
   const [reason, setReason] = useState('')
-  const [autoReenable, setAutoReenable] = useState(true)
+  const [autoReenable, setAutoReenable] = useState(false)
   const client = useQueryClient()
   const eligible = users.filter(u => !u.archived && u.quota_state !== 'unknown')
-  const hasDisabled = eligible.some(u => u.status === 'disabled')
+  const disabledEligible = eligible.filter(u => u.status === 'disabled')
+  const hasDisabled = disabledEligible.length > 0
+  const allDisabledQuotaExceeded = hasDisabled && disabledEligible.every(u => u.quota_state === 'exceeded')
 
   const mutation = useMutation({
     mutationFn: async () => {
       const text = reason.trim() || '管理员批量重置已用流量'
       let reenabled = 0
-      const res = await runBounded(eligible, 4, async u => {
+      const res = await runBounded(eligible, 4, u => u.display_name, async u => {
         const out = await api.resetUserQuota(u.id, {
           version: u.metadata_version,
           reason: text,
@@ -152,11 +165,11 @@ export function BatchResetUsersQuotaButton({ users, onDone }: { users: User[]; o
       if (ok > 0 && failed.length === 0) {
         toast.success(`已重置 ${ok} 位用户已用流量${reenabled > 0 ? `，并自动恢复启用 ${reenabled} 位` : ''}`)
       } else if (ok > 0) {
-        toast.warning(`已重置 ${ok}/${eligible.length} 位用户，${failed.length} 位失败：${failed[0]}`)
+        toast.warning(`已重置 ${ok}/${eligible.length} 位，${failed.length} 位失败：${summarizeFailures(failed)}`)
       } else {
-        toast.error(failed[0] || '批量重置失败，请稍后重试')
+        toast.error(failed.length ? `批量重置失败：${summarizeFailures(failed)}` : '批量重置失败，请稍后重试')
       }
-      if (ok > 0) onDone?.()
+      if (ok > 0 && failed.length === 0) onDone?.()
       await Promise.all(['users', 'user', 'operations', 'overview', 'alerts', 'subscription'].map(k => client.invalidateQueries({ queryKey: [k] })))
     },
   })
@@ -164,7 +177,7 @@ export function BatchResetUsersQuotaButton({ users, onDone }: { users: User[]; o
   if (!eligible.length) return null
 
   return <>
-    <Button size="sm" variant="outline" onClick={() => { setReason(''); setAutoReenable(true); mutation.reset(); setOpen(true) }}>
+    <Button size="sm" variant="outline" onClick={() => { setReason(''); setAutoReenable(allDisabledQuotaExceeded); mutation.reset(); setOpen(true) }}>
       <RotateCcw size={14} />批量重置流量 ({eligible.length})
     </Button>
     <Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}>

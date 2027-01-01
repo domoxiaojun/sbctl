@@ -25,6 +25,7 @@ export function NodeEndpointPicker({
   selectedGroups,
   selectedEndpoints,
   disabled,
+  disableGroupDetach = false,
   onChange,
   onNavigateAway,
 }: {
@@ -33,6 +34,7 @@ export function NodeEndpointPicker({
   selectedGroups: string[]
   selectedEndpoints: EndpointGrant[]
   disabled?: boolean
+  disableGroupDetach?: boolean
   onChange: (nextGroups: string[], nextEndpoints: EndpointGrant[]) => void
   onNavigateAway?: () => void
 }) {
@@ -108,6 +110,11 @@ export function NodeEndpointPicker({
       onChange(selectedGroups, next)
       return
     }
+    if (disableGroupDetach) {
+      const nextDirect = selectedEndpoints.filter(ep => ep.node_id !== node.id)
+      onChange(selectedGroups, normalizeEndpointGrants(nextDirect))
+      return
+    }
     const { nextGroups, baseDirect } = detachCoveringGroups(node.id)
     const nextDirect = baseDirect.filter(ep => ep.node_id !== node.id)
     onChange(nextGroups, normalizeEndpointGrants(nextDirect))
@@ -118,6 +125,19 @@ export function NodeEndpointPicker({
     if (check) {
       const next = normalizeEndpointGrants([...selectedEndpoints, { node_id: node.id, inbound_id: inboundId }])
       onChange(selectedGroups, next)
+      return
+    }
+    if (disableGroupDetach) {
+      const hadWildcard = selectedEndpoints.some(ep => ep.node_id === node.id && ep.inbound_id === '*')
+      const nextDirect = selectedEndpoints.filter(ep => !(ep.node_id === node.id && (ep.inbound_id === inboundId || ep.inbound_id === '*')))
+      if (hadWildcard) {
+        for (const ep of grantable) {
+          if (ep.inbound_id !== inboundId) {
+            nextDirect.push({ node_id: node.id, inbound_id: ep.inbound_id })
+          }
+        }
+      }
+      onChange(selectedGroups, normalizeEndpointGrants(nextDirect))
       return
     }
     const { nextGroups, baseDirect } = detachCoveringGroups(node.id)
@@ -194,6 +214,7 @@ export function NodeEndpointPicker({
             }
             const allChecked = grantable.length > 0 && checkedIds.size === grantable.length
             const partialChecked = checkedIds.size > 0 && checkedIds.size < grantable.length
+            const lockedByGroup = disableGroupDetach && coveredByGroup
             return (
               <div
                 key={node.id}
@@ -203,7 +224,7 @@ export function NodeEndpointPicker({
                   <AntCheckbox
                     checked={allChecked}
                     indeterminate={partialChecked}
-                    disabled={disabled || isPaused || grantable.length === 0}
+                    disabled={disabled || isPaused || grantable.length === 0 || lockedByGroup}
                     onChange={e => toggleNode(node, e.target.checked)}
                   >
                     <span className="inline-flex flex-wrap items-center gap-1.5 text-sm font-medium">
@@ -215,7 +236,9 @@ export function NodeEndpointPicker({
                   <Space size={4} wrap>
                     {isPaused && <Tag className="!m-0">已暂停</Tag>}
                     {!isPaused && node.status === 'offline' && <Tag color="warning" className="!m-0">离线</Tag>}
-                    {coveredByGroup && grantable.length > 0 && <Tag color="cyan" className="!m-0">随组授权</Tag>}
+                    {coveredByGroup && grantable.length > 0 && (
+                      <Tag color="cyan" className="!m-0">{disableGroupDetach ? '已在待移除节点组中' : '随组授权'}</Tag>
+                    )}
                     {!coveredByGroup && hasWildcard && grantable.length > 0 && <Tag color="blue" className="!m-0">整节点直选</Tag>}
                     {!coveredByGroup && !hasWildcard && checkedIds.size > 0 && (
                       <Tag color="geekblue" className="!m-0">已选 {checkedIds.size}/{grantable.length}</Tag>
@@ -231,7 +254,7 @@ export function NodeEndpointPicker({
                         <AntCheckbox
                           key={ep.inbound_id}
                           checked={isChecked}
-                          disabled={disabled || isPaused}
+                          disabled={disabled || isPaused || lockedByGroup}
                           onChange={e => toggleInbound(node, ep.inbound_id, e.target.checked)}
                         >
                           <span className="inline-flex items-center gap-1 text-xs">

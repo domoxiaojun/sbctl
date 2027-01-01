@@ -224,8 +224,16 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 					agg.download.Add(agg.download, down)
 				}
 				// Also include cross-day spans fully contained inside the selected date window so totals match ManagedUserTraffic.
+				spanFromDay := bucketKeys[0]
+				if len(spanFromDay) > 10 {
+					spanFromDay = spanFromDay[:10]
+				}
+				spanToDay := bucketKeys[len(bucketKeys)-1]
+				if len(spanToDay) > 10 {
+					spanToDay = spanToDay[:10]
+				}
 				spanSQL := "SELECT node_id,upload,download FROM managed_usage_spans WHERE user_id=? AND day_from>=? AND day_to<=?"
-				spanArgs := []any{userID, bucketKeys[0], bucketKeys[len(bucketKeys)-1]}
+				spanArgs := []any{userID, spanFromDay, spanToDay}
 				if nodeClause != "" {
 					spanSQL += " AND " + nodeClause
 					spanArgs = append(spanArgs, nodeArgs...)
@@ -279,8 +287,16 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 					agg.download.Add(agg.download, down)
 				}
 				// Also include cross-day spans fully contained inside the selected date window so totals match ManagedUserTraffic.
+				spanFromDay := bucketKeys[0]
+				if len(spanFromDay) > 10 {
+					spanFromDay = spanFromDay[:10]
+				}
+				spanToDay := bucketKeys[len(bucketKeys)-1]
+				if len(spanToDay) > 10 {
+					spanToDay = spanToDay[:10]
+				}
 				spanSQL := "SELECT node_id,upload,download FROM managed_usage_spans WHERE user_id=? AND day_from>=? AND day_to<=?"
-				spanArgs := []any{userID, bucketKeys[0], bucketKeys[len(bucketKeys)-1]}
+				spanArgs := []any{userID, spanFromDay, spanToDay}
 				if nodeClause != "" {
 					spanSQL += " AND " + nodeClause
 					spanArgs = append(spanArgs, nodeArgs...)
@@ -541,10 +557,10 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 	conds := []string{"user_id=?", "started_at>=?", "started_at<?"}
 	args := []any{userID, fromStamp, toStamp}
 
-	if node := strings.TrimSpace(q.Get("node")); node != "" {
-		validIdentity(node)
-		conds = append(conds, "node_id=?")
-		args = append(args, node)
+	if filterNodes := parseNodeFilter(q); len(filterNodes) > 0 {
+		clause, nodeArgs := nodeSQLIn("node_id", filterNodes)
+		conds = append(conds, clause)
+		args = append(args, nodeArgs...)
 	}
 	if proto := strings.ToLower(strings.TrimSpace(q.Get("protocol"))); proto != "" {
 		conds = append(conds, "LOWER(inbound_type)=?")

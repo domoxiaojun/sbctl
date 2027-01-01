@@ -5,6 +5,7 @@ import { Check, Copy, FileCode2, Filter, LoaderCircle, RefreshCw } from 'lucide-
 import { api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 import { useCopyFeedback } from '@/hooks/use-copy-feedback'
+import { generateIdempotencyKey } from '@/lib/format'
 
 type SubFormat = NonNullable<Schema['SubscriptionPreviewInput']['format']>
 type StackOption = '' | NonNullable<Schema['SubscriptionPreviewInput']['stack']>
@@ -70,7 +71,7 @@ export function SubscriptionPreviewModal({
   const preview = useMutation({
     gcTime: 0,
     mutationFn: (payload: Schema['SubscriptionPreviewInput']) =>
-      api.previewSubscription(user.id, payload, crypto.randomUUID()),
+      api.previewSubscription(user.id, payload, generateIdempotencyKey()),
   })
 
   const buildPayload = (override?: Partial<Schema['SubscriptionPreviewInput']>): Schema['SubscriptionPreviewInput'] => ({

@@ -462,9 +462,9 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                     <Field name="enroll-public-ipv4" label="IPv4 地址 / 域名（可选）" value={draft.public_ipv4 ?? ''} onChange={v => update('public_ipv4', v)} placeholder="203.0.113.10" />
                     <Field name="enroll-public-ipv6" label="IPv6 地址 / 域名（可选）" value={draft.public_ipv6 ?? ''} onChange={v => update('public_ipv6', v)} placeholder="2001:db8::1" />
                     <div className="field"><Label>订阅地址模式</Label><FilterSelect label="选择订阅地址模式" value={draft.subscription_address_mode || 'dual_stack'} onChange={v => update('subscription_address_mode', v)} options={[...subscriptionAddressModeOptions]} /></div>
-                    <Field name="enroll-interface" label="公网网卡（可选）" value={trafficInterface} onChange={v => { setTrafficInterface(v); setSubmitKey(crypto.randomUUID()) }} placeholder="例如 ens3" hint="留空按协议入口统计流量" />
+                    <Field name="enroll-interface" label="公网网卡（可选）" value={trafficInterface} onChange={v => { setTrafficInterface(v); setSubmitKey(generateIdempotencyKey()) }} placeholder="例如 ens3" hint="留空按协议入口统计流量" />
                     <Field name="enroll-config-dir" label="配置目录" value={draft.config_dir} onChange={v => update('config_dir', v)} />
-                    <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrlTouched(true); setControlUrl(v); setSubmitKey(crypto.randomUUID()) }} />
+                    <Field name="enroll-control-url" label="主控访问地址" value={resolvedControlUrl} onChange={v => { setControlUrlTouched(true); setControlUrl(v); setSubmitKey(generateIdempotencyKey()) }} />
                   </div>
                 ),
               },
@@ -472,7 +472,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                 key: 'billing-settings',
                 label: '月配额与续费提醒（可选）',
                 children: (
-                  <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(crypto.randomUUID()) }} />
+                  <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(generateIdempotencyKey()) }} />
                 ),
               },
             ]}
@@ -481,7 +481,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
           <div className="flex justify-end border-t border-[var(--soft-border)] pt-5"><Button type="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>
         </form>}
         {enrolled && <EnrollmentProgress enrolled={enrolled} onAdopt={inspectionID => {
-          setMode('adopt'); setError(''); setConfirmed(false); setSubmitKey(crypto.randomUUID()); setInspectionId(inspectionID); setJobId(inspectionID); setStep(inspectionID ? 2 : 1)
+          setMode('adopt'); setError(''); setConfirmed(false); setSubmitKey(generateIdempotencyKey()); setInspectionId(inspectionID); setJobId(inspectionID); setStep(inspectionID ? 2 : 1)
         }} />}
 
         <OnboardingHelp />
@@ -535,15 +535,15 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                 <Field name="node-group-name" label="节点组名称" value={draft.group_name} onChange={v => update('group_name', v)} required placeholder="香港" />
               </div>
             </div>
-            <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(crypto.randomUUID()) }} />
+            <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(generateIdempotencyKey()) }} />
             <div className="notice"><p>{text(inspected.impact)}</p></div>
             <label htmlFor="confirm-adoption" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="confirm-adoption" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} className="mt-1" /><span>我确认接管此节点，并接受必要时的短暂重连。</span></label>
             {(error || submit.error) && <p role="alert" className="field-error">{error || submit.error?.message}</p>}
-            <div className="flex justify-between gap-3"><Button variant="outline" type="button" disabled={!!busy} onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>返回修改</Button><Button type="submit" disabled={!!busy || !confirmed || inspected.can_adopt !== true}>{submit.isPending && <LoaderCircle className="animate-spin" />}{edit ? '确认更新绑定' : '确认添加节点'}</Button></div>
+            <div className="flex justify-between gap-3"><Button variant="outline" type="button" disabled={!!busy} onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>返回修改</Button><Button type="submit" disabled={!!busy || !confirmed || inspected.can_adopt !== true}>{submit.isPending && <LoaderCircle className="animate-spin" />}{edit ? '确认更新绑定' : '确认添加节点'}</Button></div>
           </form>}
-          {inspection.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>返回修改连接</Button>}
+          {inspection.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>返回修改连接</Button>}
         </div>}
-        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={currentNodeSearch} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(crypto.randomUUID()) }}>重新检查配置</Button>}</section>}
+        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={currentNodeSearch} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>重新检查配置</Button>}</section>}
       </>
     )}
   </>

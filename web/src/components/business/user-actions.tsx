@@ -49,6 +49,8 @@ export function CreateUserButton() {
   const [expiresLocal, setExpiresLocal] = useState('')
   const [quotaGib, setQuotaGib] = useState('0')
   const [quotaResetDay, setQuotaResetDay] = useState(0)
+  const [maxOnlineIps, setMaxOnlineIps] = useState('0')
+  const [ipLimitAction, setIpLimitAction] = useState<'alert' | 'disable'>('alert')
   const [errors, setErrors] = useState<CreateFormErrors>({})
   const fetchedForRef = useRef('')
   const client = useQueryClient()
@@ -68,6 +70,8 @@ export function CreateUserButton() {
       setExpiresLocal('')
       setQuotaGib('0')
       setQuotaResetDay(0)
+      setMaxOnlineIps('0')
+      setIpLimitAction('alert')
       setErrors({})
       setOpen(true)
     }
@@ -103,6 +107,8 @@ export function CreateUserButton() {
     setExpiresLocal('')
     setQuotaGib('0')
     setQuotaResetDay(0)
+    setMaxOnlineIps('0')
+    setIpLimitAction('alert')
     setErrors({})
   }
   const closeDialog = () => {
@@ -114,10 +120,11 @@ export function CreateUserButton() {
     mutation.reset()
     fetchLinks.reset()
   }
-  const mutation = useMutation({ mutationFn: async (data: { display_name: string; note: string; group_ids: string[]; endpoints: EndpointGrant[]; expires_local: string; quota_gib: string; quota_reset_day: number }) => {
+  const mutation = useMutation({ mutationFn: async (data: { display_name: string; note: string; group_ids: string[]; endpoints: EndpointGrant[]; expires_local: string; quota_gib: string; quota_reset_day: number; max_online_ips: number; ip_limit_action: 'alert' | 'disable' }) => {
     const expires_at = parseDateTimeLocalInput(data.expires_local)
     const quota_limit_bytes = gibToQuotaBytes(data.quota_gib)
     const quota_reset_day = Math.max(0, Math.min(31, Math.trunc(data.quota_reset_day || 0)))
+    const max_online_ips = Math.max(0, Math.min(1000, Math.trunc(data.max_online_ips || 0)))
     return submitUserRequest('create_user', key => api.createUser({
       display_name: data.display_name.trim(),
       note: data.note,
@@ -126,6 +133,7 @@ export function CreateUserButton() {
       ...(expires_at ? { expires_at } : {}),
       ...(quota_limit_bytes !== '0' ? { quota_limit_bytes } : {}),
       ...(quota_reset_day > 0 ? { quota_reset_day } : {}),
+      ...(max_online_ips > 0 ? { max_online_ips, ip_limit_action: data.ip_limit_action } : {}),
     }, key))
   }, onSuccess: async result => {
     setCreatedOpId(result.operation_id)
@@ -143,10 +151,21 @@ export function CreateUserButton() {
     const nextErrors = validateCreateForm({ display_name: displayName, note, group_ids: selectedGroupIds, endpoints })
     setErrors(nextErrors)
     if (Object.keys(nextErrors).length > 0) return
-    mutation.mutate({ display_name: displayName, note, group_ids: selectedGroupIds, endpoints, expires_local: expiresLocal, quota_gib: quotaGib, quota_reset_day: quotaResetDay })
+    mutation.mutate({
+      display_name: displayName,
+      note,
+      group_ids: selectedGroupIds,
+      endpoints,
+      expires_local: expiresLocal,
+      quota_gib: quotaGib,
+      quota_reset_day: quotaResetDay,
+      max_online_ips: Math.max(0, Math.min(1000, Number.parseInt(maxOnlineIps || '0', 10) || 0)),
+      ip_limit_action: ipLimitAction,
+    })
   }
   const totalTargets = op?.targets.length ?? 0
   const verifiedTargets = op?.targets.filter(t => t.state === 'verified').length ?? 0
+  const problemTargets = op?.targets.filter(t => t.state === 'failed' || t.state === 'unreachable' || t.state === 'revoke_blocked') ?? []
   return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; resetForm(); mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className={createdOpId ? 'sm:max-w-2xl' : 'sm:max-w-2xl max-h-[90vh] overflow-y-auto'} showCloseButton={!mutation.isPending}>
     {createdOpId ? <>
       <DialogHeader>
@@ -165,6 +184,20 @@ export function CreateUserButton() {
             </div>
             <Progress percent={Math.round(100 * verifiedTargets / totalTargets)} showInfo={false} size={['100%', 6]} strokeColor={op.state === 'failed' ? 'var(--destructive)' : verifiedTargets === totalTargets ? 'var(--success)' : 'var(--primary)'} />
           </div>}
+          {problemTargets.length > 0 && (
+            <div className="rounded-lg border border-warning/35 bg-warning/10 p-3 text-xs space-y-1.5">
+              <div className="font-medium text-warning">有 {problemTargets.length} 个节点尚未生效</div>
+              <ul className="space-y-1 text-muted-foreground">
+                {problemTargets.slice(0, 6).map(t => (
+                  <li key={t.node_id} className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-foreground">{t.name || t.node_id}</span>
+                    <span className="truncate">{t.message || (t.state === 'unreachable' ? '节点暂不可达，上线后自动补发' : t.state)}</span>
+                  </li>
+                ))}
+                {problemTargets.length > 6 && <li>等共 {problemTargets.length} 台节点，请查看操作详情</li>}
+              </ul>
+            </div>
+          )}
           {!opDone && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在同步节点凭证并生成订阅链接…</p>}
           {fetchLinks.isPending && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
           {fetchLinks.error && <p role="alert" className="field-error">{fetchLinks.error.message}</p>}
@@ -175,6 +208,12 @@ export function CreateUserButton() {
               {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
               <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
               {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
+              {(links.singbox_profile_url || links.singbox_url) && (
+                <SubscriptionLinkCard
+                  format="sing-box 订阅"
+                  url={links.singbox_profile_url || links.singbox_url!}
+                />
+              )}
             </div>
             <SubscriptionExtras links={links} userName={op?.subject ?? '订阅'} compact />
           </div>}
@@ -235,6 +274,32 @@ export function CreateUserButton() {
           </div>
         </div>
         <QuotaResetDayField id="user-quota-reset-day" value={quotaResetDay} onChange={setQuotaResetDay} />
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="field">
+            <Label htmlFor="user-max-ips">并发在线 IP 上限 <span className="text-muted-foreground font-normal">0 不限</span></Label>
+            <Input
+              id="user-max-ips"
+              type="number"
+              min="0"
+              max="1000"
+              step="1"
+              value={maxOnlineIps}
+              onChange={e => setMaxOnlineIps(e.target.value)}
+            />
+          </div>
+          <div className="field">
+            <Label htmlFor="user-ip-action">IP 超限处置策略</Label>
+            <select
+              id="user-ip-action"
+              className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs"
+              value={ipLimitAction}
+              onChange={e => setIpLimitAction(e.target.value === 'disable' ? 'disable' : 'alert')}
+            >
+              <option value="alert">仅触发告警（保留访问）</option>
+              <option value="disable">自动停用并吊销订阅</option>
+            </select>
+          </div>
+        </div>
         <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" value={note} onChange={e => { setNote(e.target.value); if (errors.note) setErrors(prev => ({ ...prev, note: undefined })) }} /><p className="field-error" role="alert">{errors.note}</p></div>
         {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
         {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}

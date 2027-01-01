@@ -20,7 +20,7 @@ type EndpointGrant = Schema['EndpointGrant']
 
 const MODE_DESC: Record<Mode, string> = {
   add: '在每位所选用户现有权限基础上追加下方节点组与协议入口，保留其原有权限。',
-  remove: '从每位所选用户现有权限中移除下方节点组或直授节点/协议；移除后将无任何权限的用户会自动跳过。',
+  remove: '从每位所选用户现有权限中移除下方节点组或具体节点/协议（含随组展开拆解）；移除后将无任何权限的用户会自动跳过。',
   replace: '将每位所选用户的授权统一替换为下方节点组与协议入口（谨慎使用）。',
 }
 
@@ -161,6 +161,7 @@ function BatchGrantsDialogBody({
             groups={groupsQuery.data ?? []}
             selectedGroups={groupIDs}
             selectedEndpoints={endpoints}
+            disableGroupDetach={mode === 'remove'}
             onChange={(nextGroups, nextEndpoints) => {
               setFormError('')
               setGroupIDs(nextGroups)

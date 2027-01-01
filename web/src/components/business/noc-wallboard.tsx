@@ -6,7 +6,7 @@ import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { Globe } from '@/components/atlas/globe'
 import { buildLiveGlobeArcs } from '@/components/atlas/globe-arcs'
-import { defaultView, type Region, type View } from '@/components/atlas/regions'
+import { defaultView, regionView, type Region, type View } from '@/components/atlas/regions'
 import { formatBytes, formatFullClockDateTime, formatRate } from '@/lib/format'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral } from '@/lib/ip-geo'
 import { buildLiveChartSeries, formatCompactAxisRate } from '@/lib/live-chart'
@@ -30,6 +30,7 @@ export function NocWallboard({
   externalLive,
   externalConnected,
   initialLive,
+  scopeLabel,
 }: {
   open: boolean
   onClose: () => void
@@ -41,6 +42,8 @@ export function NocWallboard({
   externalConnected?: boolean
   /** Instant first-frame snapshot while dedicated SSE is connecting. */
   initialLive?: Schema['LiveTraffic']
+  /** Optional scope label when opened from a filtered view (e.g. single node or user). */
+  scopeLabel?: string
 }) {
   const gradId = useId().replace(/:/g, '')
   const { timeZone, label: tzLabel } = useTimezone()
@@ -54,7 +57,21 @@ export function NocWallboard({
     onCloseRef.current = onClose
   }, [onClose])
 
+  const effectiveSelectedRegion = regions.some(r => r.id === selectedRegion)
+    ? selectedRegion
+    : (regions[0]?.id ?? selectedRegion)
+
   const useExternalStream = externalLive !== undefined || externalConnected !== undefined
+
+  // Lock background page scroll while the wallboard overlay is open.
+  useEffect(() => {
+    if (!open) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = prevOverflow
+    }
+  }, [open])
 
   // Request browser native fullscreen when opened, decoupled from `onClose` identity so parent polling
   // never exits fullscreen unexpectedly. Also sync when the user leaves fullscreen via browser chrome / Esc.
@@ -117,6 +134,8 @@ export function NocWallboard({
     return () => {
       closed = true
       es.close()
+      setStreamData(null)
+      setConnected(false)
     }
   }, [open, useExternalStream])
 
@@ -127,8 +146,8 @@ export function NocWallboard({
     refetchInterval: 2_500,
   })
 
-  const live = useExternalStream ? externalLive : (streamData ?? fallbackQuery.data ?? initialLive)
-  const isStreamLive = useExternalStream ? !!externalConnected : connected
+  const live = useExternalStream ? externalLive : ((open ? streamData : null) ?? fallbackQuery.data ?? initialLive)
+  const isStreamLive = useExternalStream ? !!externalConnected : (open && connected)
 
   const arcs = useMemo(() => buildLiveGlobeArcs(live, nodeRegions, 18), [live, nodeRegions])
 
@@ -170,23 +189,30 @@ export function NocWallboard({
         map.set(ip, { ip, bps, bytes, conns: 1, geo: item.source_geo })
       }
     }
-    return [...map.values()]
-      .sort((a, b) => (b.bps - a.bps) || (b.bytes > a.bytes ? 1 : b.bytes < a.bytes ? -1 : a.ip.localeCompare(b.ip)))
-      .slice(0, 6)
+    return {
+      total: map.size,
+      rows: [...map.values()]
+        .sort((a, b) => (b.bps - a.bps) || (b.bytes > a.bytes ? 1 : b.bytes < a.bytes ? -1 : a.ip.localeCompare(b.ip)))
+        .slice(0, 6),
+    }
   }, [live?.active_items])
 
   const topDomains = useMemo(() => {
     return [...(live?.rankings?.domains ?? [])]
-      .sort((a, b) => (b.upload_bps + b.download_bps) - (a.upload_bps + a.download_bps))
+      .sort((a, b) => (b.upload_bps + b.download_bps) - (a.upload_bps + a.download_bps) || b.active_connections - a.active_connections)
       .slice(0, 6)
   }, [live?.rankings?.domains])
 
-  const topNodes = useMemo(() => {
-    return [...(live?.nodes ?? [])]
+  const nodePulse = useMemo(() => {
+    const freshList = [...(live?.nodes ?? [])]
       .filter(n => n.fresh)
-      .sort((a, b) => (b.upload_bps + b.download_bps) - (a.upload_bps + a.download_bps))
-      .slice(0, 8)
+      .sort((a, b) => (b.upload_bps + b.download_bps) - (a.upload_bps + a.download_bps) || b.active_connections - a.active_connections)
+    return {
+      total: freshList.length,
+      rows: freshList.slice(0, 8),
+    }
   }, [live?.nodes])
+  const topNodes = nodePulse.rows
 
   if (!open) return null
 
@@ -215,7 +241,9 @@ export function NocWallboard({
                 {isStreamLive ? 'LIVE' : 'POLL'}
               </span>
             </div>
-            <div className="hidden text-[11px] text-slate-400 sm:block">全网实时流量态势与 3D 地理脉冲大屏</div>
+            <div className="hidden text-[11px] text-slate-400 sm:block">
+              {scopeLabel ? `实时流量态势 · ${scopeLabel}` : '全网实时流量态势与 3D 地理脉冲大屏'}
+            </div>
           </div>
         </div>
 
@@ -255,8 +283,8 @@ export function NocWallboard({
 
       {/* Main 2-Column Command Stage */}
       <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)] lg:overflow-hidden">
-        {/* Mobile compact KPI strip (visible only on phones) */}
-        <div className="grid grid-cols-3 gap-2 sm:hidden tabular-nums">
+        {/* Compact KPI strip for phones & narrow tablets (<768px) to match header md:block */}
+        <div className="grid grid-cols-3 gap-2 md:hidden tabular-nums">
           <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
             <div className="text-[10px] text-slate-400">下载</div>
             <div className="mt-0.5 font-mono text-xs font-semibold text-cyan-300">{formatRate(live?.download_bps ?? 0)}</div>
@@ -285,9 +313,16 @@ export function NocWallboard({
               </span>
             </div>
             <div className="relative min-h-0 flex-1">
+              <button
+                type="button"
+                onClick={() => setView(defaultView)}
+                className="absolute bottom-3 right-3 z-10 rounded-lg border border-slate-700/80 bg-[#071124]/85 px-2.5 py-1 text-[11px] text-slate-300 backdrop-blur-md hover:border-cyan-400/50 hover:text-white"
+              >
+                重置视角
+              </button>
               <Globe
                 regions={regions}
-                selectedId={selectedRegion}
+                selectedId={effectiveSelectedRegion}
                 view={view}
                 arcs={arcs}
                 forceTheme="dark"
@@ -295,7 +330,13 @@ export function NocWallboard({
                   lon: ((prev.lon + dx + 540) % 360) - 180,
                   lat: Math.max(-75, Math.min(75, prev.lat + dy)),
                 }))}
-                onSelect={id => setSelectedRegion(id)}
+                onSelect={id => {
+                  setSelectedRegion(id)
+                  const target = regionView(id)
+                  if (target) {
+                    setView({ lon: target.lon, lat: Math.max(-60, Math.min(60, target.lat)) })
+                  }
+                }}
               />
             </div>
           </div>
@@ -349,10 +390,14 @@ export function NocWallboard({
                 <Laptop size={13} className="text-cyan-400" />
                 实时活跃发起端 Top
               </span>
-              <span className="text-[10.5px] text-slate-400">{topSources.length} 个终端</span>
+              <span className="text-[10.5px] text-slate-400 tabular-nums">
+                {topSources.total > topSources.rows.length
+                  ? `共 ${topSources.total} 个 · Top ${topSources.rows.length}`
+                  : `${topSources.total} 个终端`}
+              </span>
             </div>
             <ol className="space-y-2">
-              {topSources.length > 0 ? topSources.map((row, idx) => {
+              {topSources.rows.length > 0 ? topSources.rows.map((row, idx) => {
                 const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : '离线库未命中'
                 return (
                   <li key={row.ip} className="rounded-xl border border-slate-800/80 bg-slate-900/50 px-2.5 py-2 text-xs">
@@ -415,10 +460,14 @@ export function NocWallboard({
                 <Server size={13} className="text-indigo-400" />
                 节点实时脉搏
               </span>
-              <span className="text-[10.5px] text-slate-400">{topNodes.length} 台在线</span>
+              <span className="text-[10.5px] text-slate-400 tabular-nums">
+                {nodePulse.total > topNodes.length
+                  ? `共 ${nodePulse.total} 台在线 · Top ${topNodes.length}`
+                  : `${nodePulse.total} 台在线`}
+              </span>
             </div>
             <ul className="space-y-2">
-              {topNodes.map(n => {
+              {topNodes.length > 0 ? topNodes.map(n => {
                 const rate = n.upload_bps + n.download_bps
                 const pct = Math.max(4, Math.min(100, Math.round((rate / maxNodeBps) * 100)))
                 return (
@@ -434,7 +483,7 @@ export function NocWallboard({
                     </div>
                   </li>
                 )
-              })}
+              }) : <li className="py-4 text-center text-xs text-slate-500">暂无在线上报节点</li>}
             </ul>
           </section>
         </div>

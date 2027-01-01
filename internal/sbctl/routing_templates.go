@@ -272,6 +272,14 @@ func defaultRoutingTemplates() []RoutingTemplate {
 					UpdateInterval: "1d",
 				},
 				{
+					Tag:            "geosite-google-gemini",
+					Type:           "remote",
+					Format:         "binary",
+					URL:            "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-google-gemini.srs",
+					DownloadDetour: "direct",
+					UpdateInterval: "1d",
+				},
+				{
 					Tag:            "geosite-netflix",
 					Type:           "remote",
 					Format:         "binary",
@@ -286,7 +294,7 @@ func defaultRoutingTemplates() []RoutingTemplate {
 					Name:      "AI 平台走解锁落地",
 					Enabled:   true,
 					MatchType: "rule_set",
-					Values:    []string{"geosite-openai", "geosite-anthropic"},
+					Values:    []string{"geosite-openai", "geosite-anthropic", "geosite-google-gemini"},
 					Action:    "route",
 					Outbound:  "{{unlock}}",
 				},
@@ -858,7 +866,9 @@ func (c *Control) RoutingTemplatesOverview() M {
 			plan := compileNodeRoutingPlan(templates, b)
 			applied := loadRoutingNodeApplied(d, nodeID)
 			syncState := "unbound"
-			if len(b.TemplateIDs) > 0 || len(b.CustomRules) > 0 || b.FinalOutbound != "" {
+			hasDesired := len(b.TemplateIDs) > 0 || len(b.CustomRules) > 0 || b.FinalOutbound != ""
+			hasStaleApplied := applied != nil && (len(applied.RuleHashes) > 0 || len(applied.RuleSetTags) > 0)
+			if hasDesired || hasStaleApplied {
 				if applied != nil && applied.CompiledHash == plan.Hash {
 					syncState = "synced"
 				} else {
@@ -1290,7 +1300,9 @@ func (c *Control) PreviewRoutingSync(in RoutingSyncInput) M {
 			for _, r := range rows {
 				nid := str(r["id"])
 				b := bindings[nid]
-				if len(b.TemplateIDs) > 0 || len(b.CustomRules) > 0 {
+				prevApplied := loadRoutingNodeApplied(d, nid)
+				hasResidual := prevApplied != nil && (len(prevApplied.RuleHashes) > 0 || len(prevApplied.RuleSetTags) > 0)
+				if len(b.TemplateIDs) > 0 || len(b.CustomRules) > 0 || b.FinalOutbound != "" || hasResidual {
 					targetIDs = append(targetIDs, nid)
 				}
 			}

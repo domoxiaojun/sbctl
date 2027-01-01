@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.32.4",
+    "version": "0.33.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -2847,6 +2847,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "按单个受管用户 ID 过滤实时速率、活跃连接与热点排行"
           }
         ],
         "responses": {
@@ -2946,6 +2955,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "按单个受管用户 ID 过滤实时速率、活跃连接与热点排行"
           }
         ],
         "responses": {
@@ -4492,6 +4510,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "user_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "按单个受管用户 ID 过滤实时速率、活跃连接与热点排行"
           }
         ],
         "responses": {
@@ -17240,6 +17267,10 @@
             "type": "string",
             "pattern": "^[0-9]+$"
           },
+          "anomaly_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
           "large_connections": {
             "type": "integer",
             "minimum": 0
@@ -18624,6 +18655,9 @@
           "cost_per_gib": {
             "type": "number",
             "minimum": 0
+          },
+          "completeness": {
+            "type": "string"
           },
           "renew_at": {
             "type": "string"

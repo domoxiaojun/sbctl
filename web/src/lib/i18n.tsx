@@ -7,7 +7,7 @@ export type Locale = 'zh-CN' | 'zh-TW' | 'en-US'
 export const LOCALE_OPTIONS: ReadonlyArray<{ value: Locale; label: string; short: string }> = [
   { value: 'zh-CN', label: '简体中文', short: '简' },
   { value: 'zh-TW', label: '繁體中文', short: '繁' },
-  { value: 'en-US', label: 'English', short: 'EN' },
+  { value: 'en-US', label: 'English (Beta)', short: 'EN' },
 ]
 
 const STORAGE_KEY = 'sbctl-locale'

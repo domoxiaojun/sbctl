@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Input, Switch, Tag } from 'antd'
+import { Alert, Button, Input, Popconfirm, Switch, Tag } from 'antd'
 import { Network, Save, ShieldCheck } from 'lucide-react'
 import { api } from '@/api/client'
 import { SettingsHeader } from '@/components/business/settings-system'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 export function AgentAccessCard() {
@@ -37,7 +37,7 @@ export function AgentAccessCard() {
         allow_any_ip: effectiveAllowAny,
         auto_allow_registered_nodes: effectiveAuto,
         extra_cidrs,
-      }, crypto.randomUUID())
+      }, generateIdempotencyKey())
     },
     onSuccess: async res => {
       toast.success('Agent 访问控制已热更新生效，无需重启主控')
@@ -49,22 +49,47 @@ export function AgentAccessCard() {
     onError: err => toast.error(err.message),
   })
 
+  const switchingToStrict = Boolean(data?.allow_any_ip && !effectiveAllowAny)
+
   return (
     <section className="panel mt-4" aria-label="Agent 访问控制">
       <SettingsHeader
         title="Agent 访问控制与来源白名单"
         description="默认凭节点高熵 Token 鉴权直连，免维护 IP 白名单；如需额外按来源 IP 限制可在此随时切换。"
         action={
-          <Button
-            size="small"
-            type="primary"
-            icon={<Save size={13} />}
-            loading={saveMutation.isPending}
-            disabled={!dirty}
-            onClick={() => saveMutation.mutate()}
-          >
-            保存并生效
-          </Button>
+          switchingToStrict ? (
+            <Popconfirm
+              title="确认切换为严格 IP 白名单模式？"
+              description="未出现在下方白名单（或未勾选自动放行）的节点 Agent 将立即被主控拒绝连接并离线。请确认所有在线节点出口 IP 均已覆盖。"
+              okText="确认切换并生效"
+              okButtonProps={{ danger: true }}
+              cancelText="取消"
+              disabled={!dirty || saveMutation.isPending}
+              onConfirm={() => saveMutation.mutate()}
+            >
+              <Button
+                size="small"
+                type="primary"
+                danger
+                icon={<Save size={13} />}
+                loading={saveMutation.isPending}
+                disabled={!dirty}
+              >
+                保存并生效
+              </Button>
+            </Popconfirm>
+          ) : (
+            <Button
+              size="small"
+              type="primary"
+              icon={<Save size={13} />}
+              loading={saveMutation.isPending}
+              disabled={!dirty}
+              onClick={() => saveMutation.mutate()}
+            >
+              保存并生效
+            </Button>
+          )
         }
       />
       <div className="space-y-4 p-4 sm:p-5 text-xs">

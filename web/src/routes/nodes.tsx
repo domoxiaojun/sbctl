@@ -30,7 +30,7 @@ import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilt
 import { DataTable, type DisplayColumn } from '@/components/business/data-table'
 import { DataFreshness, StatusBadge } from '@/components/business/status'
 import { WorkspaceTabs } from '@/components/business/workspace-tabs'
-import { accountingModeNames, formatBytes, formatRate, formatTime } from '@/lib/format'
+import { accountingModeNames, formatBytes, formatRate, formatTime, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { nodeListSearch } from '@/lib/node-view'
 import { toast } from '@/lib/toast'
@@ -138,7 +138,7 @@ export function NodesPage() {
       resetScroll: false,
     })
   }
-  const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: 5_000 })
+  const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: viewMode === 'directory' ? 5_000 : false })
   const overviewQuery = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
   const nodes = useMemo(() => query.data?.items ?? [], [query.data?.items])
   const regionOptions = useMemo(() => {
@@ -161,7 +161,7 @@ export function NodesPage() {
     return nodes.filter(n => isUnknownRegionCode(n.region)).length
   }, [overviewQuery.data?.regions, nodes])
   const detectRegions = useMutation({
-    mutationFn: () => api.autoDetectNodeRegions(crypto.randomUUID()),
+    mutationFn: () => api.autoDetectNodeRegions(generateIdempotencyKey()),
     onSuccess: async res => {
       if (res.updated_count > 0) {
         toast.success(`已自动识别 ${res.updated_count} 台节点的地区${res.remaining_count > 0 ? `（仍有 ${res.remaining_count} 台需手动指定）` : ''}`)
@@ -173,6 +173,7 @@ export function NodesPage() {
       await Promise.all([
         client.invalidateQueries({ queryKey: ['nodes'] }),
         client.invalidateQueries({ queryKey: ['overview'] }),
+        client.invalidateQueries({ queryKey: ['overview-node-regions'] }),
       ])
     },
     onError: error => toast.error(error.message),
@@ -203,7 +204,7 @@ export function NodesPage() {
           ]}
         />
       </div>
-      {nodes.length > 0 && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />{m.nodes.batchConfig}</Button>}
+      {(nodes.length > 0 || (overviewQuery.data?.node_count ?? 0) > 0) && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />{m.nodes.batchConfig}</Button>}
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />{m.nodes.addNode}</Link>
     </div>} />
@@ -237,7 +238,7 @@ export function NodesPage() {
       />
     )}
     <section className="panel node-directory overflow-hidden" aria-label={m.nodes.viewDirectory}>
-      <FilterBar placeholder={m.nodes.searchPlaceholder} filters={filters} onChange={update} statuses={[['online', m.status.online], ['degraded', m.status.degraded], ['offline', m.overview.offline]]} regions={regionOptions.length ? regionOptions : true} sort={true} />
+      <FilterBar placeholder={m.nodes.searchPlaceholder} filters={filters} onChange={update} statuses={[['online', m.status.online], ['degraded', m.status.degraded], ['offline', m.overview.offline], ['paused', m.status.paused]]} regions={regionOptions.length ? regionOptions : true} sort={true} />
       <NodeBatch nodes={nodes} scope={JSON.stringify(filters)} returnSearch={listSearch}>
         {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
           {!compact ? (
@@ -315,7 +316,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
   const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: view === 'status' ? 10_000 : false })
   const clearFailover = useMutation({
-    mutationFn: () => api.clearNodeFailover(nodeId, crypto.randomUUID()),
+    mutationFn: () => api.clearNodeFailover(nodeId, generateIdempotencyKey()),
     onSuccess: async res => {
       toast.success(`已将节点放回订阅（刷新 ${res.refreshed_users} 位用户）`)
       await Promise.all([
@@ -327,7 +328,7 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
     onError: error => toast.error(error.message),
   })
   const probe = useMutation({
-    mutationFn: () => api.probeNodeEndpoints(nodeId, crypto.randomUUID()),
+    mutationFn: () => api.probeNodeEndpoints(nodeId, generateIdempotencyKey()),
     onSuccess: async res => {
       const reachable = res.entries.filter(e => e.status === 'ok' && e.reachable).length
       const tcpTotal = res.entries.filter(e => e.status !== 'udp_skipped').length

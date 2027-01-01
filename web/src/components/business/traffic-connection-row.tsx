@@ -152,7 +152,7 @@ export function ConnectionRow({
               {svc?.sensitive && appMatch && <Tag color="error" className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
               {!blocked && (
                 <span
-                  className="shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100"
+                  className="shrink-0 transition-opacity sm:opacity-0 sm:group-hover/row:opacity-100 sm:focus-within:opacity-100"
                   onClick={e => e.stopPropagation()}
                 >
                   <QuickBlockTrigger domain={row.domain} destinationIp={dstIp} destinationPort={row.destination_port} nodeId={row.node_id} />

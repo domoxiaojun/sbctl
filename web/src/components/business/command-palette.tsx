@@ -12,6 +12,9 @@ import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { useTheme } from '@/lib/theme'
 import { toast } from '@/lib/toast'
+import { generateIdempotencyKey } from '@/lib/format'
+import { fetchAllNodes } from '@/lib/grants'
+import { submitBackup } from '@/lib/backup-request'
 
 type PaletteItem = {
   id: string
@@ -33,8 +36,10 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   const client = useQueryClient()
   const { theme, resolvedTheme, setTheme } = useTheme()
   const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
   const session = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false })
 
   useEffect(() => {
@@ -43,15 +48,20 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     return () => window.clearTimeout(timer)
   }, [open])
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
   const nodesQuery = useQuery({
-    queryKey: ['command-palette-nodes'],
-    queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 50 }, signal),
+    queryKey: ['command-palette-nodes', debouncedSearch],
+    queryFn: ({ signal }) => api.nodes({ page: 1, page_size: 50, ...(debouncedSearch ? { q: debouncedSearch } : {}) }, signal),
     enabled: open,
     staleTime: 30_000,
   })
   const usersQuery = useQuery({
-    queryKey: ['command-palette-users'],
-    queryFn: ({ signal }) => api.users({ page: 1, page_size: 50, archived: 'false' }, signal),
+    queryKey: ['command-palette-users', debouncedSearch],
+    queryFn: ({ signal }) => api.users({ page: 1, page_size: 50, archived: 'false', ...(debouncedSearch ? { q: debouncedSearch } : {}) }, signal),
     enabled: open,
     staleTime: 30_000,
   })
@@ -72,44 +82,52 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     const items: PaletteItem[] = [
       { id: 'nav-overview', group: '快速跳转', keywords: '总览 overview dashboard 首页', label: <span className="flex items-center gap-2"><IconOverview size={15} />总览</span>, meta: <span className="text-xs text-muted-foreground">工作台</span>, onSelect: run(() => { void navigate({ to: '/', search: {} }) }) },
       { id: 'nav-nodes', group: '快速跳转', keywords: '节点与协议 nodes servers 节点列表', label: <span className="flex items-center gap-2"><IconNodes size={15} />节点与协议</span>, meta: <span className="text-xs text-muted-foreground">节点目录</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: {} }) }) },
+      { id: 'nav-routing', group: '快速跳转', keywords: '分流模板 routing rules 规则 策略组', label: <span className="flex items-center gap-2"><IconNodes size={15} />分流模板</span>, meta: <span className="text-xs text-muted-foreground">节点路由</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: { nodes_view: 'routing' } }) }) },
+      { id: 'nav-outbounds', group: '快速跳转', keywords: '外部落地池 outbounds 中转 链式代理', label: <span className="flex items-center gap-2"><IconNodes size={15} />外部落地池</span>, meta: <span className="text-xs text-muted-foreground">节点出站</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: { nodes_view: 'outbounds' } }) }) },
       { id: 'nav-users', group: '快速跳转', keywords: '用户与授权 users subscriptions 订阅', label: <span className="flex items-center gap-2"><IconUsers size={15} />用户与授权</span>, meta: <span className="text-xs text-muted-foreground">用户管理</span>, onSelect: run(() => { void navigate({ to: '/users', search: {} }) }) },
       { id: 'nav-usage-live', group: '快速跳转', keywords: '流量统计 实时速率 traffic live usage', label: <span className="flex items-center gap-2"><IconTraffic size={15} />流量统计 · 实时速率</span>, meta: <span className="text-xs text-muted-foreground">实时监控</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'live' } }) }) },
       { id: 'nav-usage-ledger', group: '快速跳转', keywords: '流量统计 用量账本 ledger 历史统计', label: <span className="flex items-center gap-2"><IconPulse size={15} />流量统计 · 用量账本</span>, meta: <span className="text-xs text-muted-foreground">统计报表</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'ledger' } }) }) },
+      { id: 'nav-usage-connections', group: '快速跳转', keywords: '历史连接 连接审计 connections ip 域名 封禁', label: <span className="flex items-center gap-2"><IconTraffic size={15} />流量统计 · 历史连接审计</span>, meta: <span className="text-xs text-muted-foreground">连接审计</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'connections' } }) }) },
       { id: 'nav-alerts', group: '快速跳转', keywords: '告警中心 alerts 异常', label: <span className="flex items-center gap-2"><IconAlerts size={15} />告警中心</span>, meta: <span className="text-xs text-muted-foreground">运维</span>, onSelect: run(() => { void navigate({ to: '/alerts', search: {} }) }) },
-      { id: 'nav-operations', group: '快速跳转', keywords: '操作记录 operations audit 任务进度', label: <span className="flex items-center gap-2"><IconOperations size={15} />操作记录</span>, meta: <span className="text-xs text-muted-foreground">运维</span>, onSelect: run(() => { void navigate({ to: '/operations', search: {} }) }) },
+      { id: 'nav-operations', group: '快速跳转', keywords: '操作记录 operations 任务进度', label: <span className="flex items-center gap-2"><IconOperations size={15} />操作记录</span>, meta: <span className="text-xs text-muted-foreground">运维</span>, onSelect: run(() => { void navigate({ to: '/operations', search: {} }) }) },
+      { id: 'nav-audit-log', group: '快速跳转', keywords: '审计日志 audit log 安全记录', label: <span className="flex items-center gap-2"><IconOperations size={15} />全局审计日志</span>, meta: <span className="text-xs text-muted-foreground">安全审计</span>, onSelect: run(() => { void navigate({ to: '/operations', search: { ops_view: 'audit' } }) }) },
       { id: 'nav-notifications', group: '快速跳转', keywords: '通知与订阅 telegram webhook bark slack 命名', label: <span className="flex items-center gap-2"><IconAlerts size={15} />通知与订阅设置</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'notifications' } }) }) },
       { id: 'nav-backup', group: '快速跳转', keywords: '备份与恢复 backup', label: <span className="flex items-center gap-2"><IconDownload size={15} />备份与恢复</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'backup' } }) }) },
       { id: 'nav-security', group: '快速跳转', keywords: '账号安全 totp 密码 security', label: <span className="flex items-center gap-2"><IconShield size={15} />账号安全与两步验证</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'security' } }) }) },
       { id: 'nav-health', group: '快速跳转', keywords: '系统运行状态 health settings', label: <span className="flex items-center gap-2"><IconSettings size={15} />系统运行状态</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'health' } }) }) },
       { id: 'act-add-user', group: '常用操作', keywords: '添加用户 新建用户 create user 订阅', label: <span className="flex items-center gap-2"><IconUserPlus size={15} />添加新用户</span>, meta: <span className="text-xs text-muted-foreground">快捷创建</span>, onSelect: run(() => {
-        void navigate({ to: '/users', search: {} }).then(() => {
-          window.setTimeout(() => window.dispatchEvent(new Event('sbctl:open-create-user')), 60)
-        })
+        void navigate({ to: '/users', search: { action: 'create' } })
       }) },
       { id: 'act-add-node', group: '常用操作', keywords: '添加节点 新建节点 enroll node', label: <span className="flex items-center gap-2"><IconPlus size={15} />添加新节点</span>, meta: <span className="text-xs text-muted-foreground">接入引导</span>, onSelect: run(() => { void navigate({ to: '/nodes/new', search: {} }) }) },
       { id: 'act-probe-all', group: '常用操作', keywords: '全节点延迟巡检 测延迟 probe latency 节点测速', label: <span className="flex items-center gap-2"><IconPulse size={15} />巡检全部在线节点延迟</span>, meta: <span className="text-xs text-muted-foreground">在线节点</span>, onSelect: run(() => {
-        const onlineNodes = (nodesQuery.data?.items ?? []).filter(n => n.enabled !== false && n.status !== 'offline')
-        if (!onlineNodes.length) { toast.info('当前没有可巡检的在线节点'); return }
-        toast.info(`已开始对 ${onlineNodes.length} 台在线节点执行延迟巡检…`)
-        void Promise.allSettled(onlineNodes.map(n => api.probeNodeEndpoints(n.id, crypto.randomUUID()))).then(async results => {
-          const ok = results.filter(r => r.status === 'fulfilled').length
-          await Promise.all([client.invalidateQueries({ queryKey: ['nodes'] }), ...onlineNodes.map(n => client.invalidateQueries({ queryKey: ['node', n.id] }))])
-          if (ok === onlineNodes.length) toast.success(`已完成全部 ${ok} 台节点延迟巡检`)
-          else toast.warning(`完成 ${ok}/${onlineNodes.length} 台节点延迟巡检`)
-        })
+        void fetchAllNodes().then(allNodes => {
+          const onlineNodes = allNodes.filter(n => n.enabled !== false && n.status !== 'offline')
+          if (!onlineNodes.length) { toast.info('当前没有可巡检的在线节点'); return }
+          toast.info(`已开始对 ${onlineNodes.length} 台在线节点执行延迟巡检…`)
+          void Promise.allSettled(onlineNodes.map(n => api.probeNodeEndpoints(n.id, generateIdempotencyKey()))).then(async results => {
+            const ok = results.filter(r => r.status === 'fulfilled').length
+            await Promise.all([client.invalidateQueries({ queryKey: ['nodes'] }), ...onlineNodes.map(n => client.invalidateQueries({ queryKey: ['node', n.id] }))])
+            if (ok === onlineNodes.length) toast.success(`已完成全部 ${ok} 台节点延迟巡检`)
+            else toast.warning(`完成 ${ok}/${onlineNodes.length} 台节点延迟巡检`)
+          })
+        }).catch(err => toast.error(err instanceof Error ? err.message : '拉取节点清单失败'))
       }) },
       { id: 'act-backup-now', group: '常用操作', keywords: '立即创建备份 backup 快照', label: <span className="flex items-center gap-2"><IconDownload size={15} />创建主控一致性备份</span>, meta: <span className="text-xs text-muted-foreground">备份</span>, onSelect: run(() => {
         const adminId = session.data?.admin_id
         if (!adminId) { void navigate({ to: '/settings', search: { settings_view: 'backup' } }); return }
+        if (client.isMutating({ mutationKey: ['system-backup', adminId] }) > 0) {
+          toast.info('备份任务已在执行中，请稍候…')
+          return
+        }
         toast.info('正在创建主控一致性备份…')
-        void api.triggerBackup(crypto.randomUUID(), adminId).then(async () => {
+        void submitBackup(adminId, null).then(async () => {
           toast.success('主控一致性备份创建完成')
           await client.invalidateQueries({ queryKey: ['system-health'] })
         }).catch(err => toast.error(err instanceof Error ? err.message : '备份创建失败'))
       }) },
       { id: 'act-verify-backup', group: '常用操作', keywords: '验证恢复点 隔离恢复 verify backup', label: <span className="flex items-center gap-2"><IconShield size={15} />验证主控恢复点</span>, meta: <span className="text-xs text-muted-foreground">隔离校验</span>, onSelect: run(() => {
         toast.info('正在执行主控隔离恢复验证…')
-        void api.verifyBackup({}, crypto.randomUUID()).then(async res => {
+        void api.verifyBackup({}, generateIdempotencyKey()).then(async res => {
           toast.success(`隔离恢复验证通过（${res.snapshot}，${res.duration_millis} ms）`)
           await Promise.all([client.invalidateQueries({ queryKey: ['system-health'] }), client.invalidateQueries({ queryKey: ['overview'] })])
         }).catch(err => toast.error(err instanceof Error ? err.message : '隔离恢复验证失败'))
@@ -154,6 +172,10 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
   }, [allItems, search])
 
   const safeIndex = filtered.length > 0 ? Math.min(activeIndex, filtered.length - 1) : 0
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>('[data-selected="true"]')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [safeIndex, open])
   const grouped = useMemo(() => {
     const map = new Map<string, Array<{ item: PaletteItem; index: number }>>()
     filtered.forEach((item, index) => {
@@ -206,7 +228,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
         />
         <kbd className="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">ESC</kbd>
       </div>
-      <div id="command-palette-list" role="listbox" className="max-h-96 overflow-y-auto p-2">
+      <div ref={listRef} id="command-palette-list" role="listbox" className="max-h-96 overflow-y-auto p-2">
         {filtered.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">没有找到匹配的页面、节点或用户</div>
         ) : grouped.map(([group, entries]) => (

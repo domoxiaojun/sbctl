@@ -416,11 +416,12 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
   const [quotaGib, setQuotaGib] = useState('0')
   const [setResetDay, setSetResetDay] = useState(false)
   const [quotaResetDay, setQuotaResetDay] = useState(0)
-  const [autoReenable, setAutoReenable] = useState(true)
+  const [autoReenable, setAutoReenable] = useState(false)
   const [reason, setReason] = useState('管理员批量调整有效期与流量配额')
   const [key, setKey] = useState(() => generateIdempotencyKey())
   const client = useQueryClient()
-  const hasDisabled = users.some(u => u.status === 'disabled' && !u.archived)
+  const disabledUsers = users.filter(u => u.status === 'disabled' && !u.archived)
+  const hasDisabled = disabledUsers.length > 0
   const mutation = useMutation({
     mutationFn: () => api.batchEditUsers({
       user_ids: users.map(u => u.id),
@@ -450,7 +451,9 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
       setQuotaGib('0')
       setSetResetDay(false)
       setQuotaResetDay(0)
-      setAutoReenable(true)
+      const nowMs = Date.now()
+      const allAuto = hasDisabled && disabledUsers.every(u => u.quota_state === 'exceeded' || (u.expires_at ? Date.parse(u.expires_at) <= nowMs : false))
+      setAutoReenable(allAuto)
       setReason('管理员批量调整有效期与流量配额')
       setKey(generateIdempotencyKey())
       mutation.reset()
@@ -467,16 +470,16 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); mutation.mutate() }}>
           <div className="rounded-lg border p-3.5 space-y-2">
             <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-              <Checkbox checked={setExpires} onCheckedChange={v => { setSetExpires(v === true); setPermanent(false); setKey(crypto.randomUUID()) }} />
+              <Checkbox checked={setExpires} onCheckedChange={v => { setSetExpires(v === true); setPermanent(false); setKey(generateIdempotencyKey()) }} />
               <span>统一调整到期时间</span>
             </label>
             {setExpires && (
               <div className="field pt-1">
                 <Label htmlFor="batch-edit-exp">到期时间</Label>
-                <DateTimeField id="batch-edit-exp" disabled={permanent} value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(crypto.randomUUID()) }} />
-                {!permanent && <ExpiryQuickChips value={expiresLocal} onChange={next => { if (!next) { setPermanent(true); setExpiresLocal('') } else { setExpiresLocal(next) } setKey(crypto.randomUUID()) }} />}
+                <DateTimeField id="batch-edit-exp" disabled={permanent} value={expiresLocal} onChange={next => { setExpiresLocal(next); setKey(generateIdempotencyKey()) }} />
+                {!permanent && <ExpiryQuickChips value={expiresLocal} onChange={next => { if (!next) { setPermanent(true); setExpiresLocal('') } else { setExpiresLocal(next) } setKey(generateIdempotencyKey()) }} />}
                 <label className="flex items-center gap-2 text-sm cursor-pointer">
-                  <Checkbox checked={permanent} onCheckedChange={v => { setPermanent(v === true); setKey(crypto.randomUUID()) }} />
+                  <Checkbox checked={permanent} onCheckedChange={v => { setPermanent(v === true); setKey(generateIdempotencyKey()) }} />
                   清除所选用户的到期时间，设为永久有效
                 </label>
               </div>
@@ -484,37 +487,37 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
           </div>
           <div className="rounded-lg border p-3.5 space-y-2">
             <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-              <Checkbox checked={setQuota} onCheckedChange={v => { setSetQuota(v === true); setKey(crypto.randomUUID()) }} />
+              <Checkbox checked={setQuota} onCheckedChange={v => { setSetQuota(v === true); setKey(generateIdempotencyKey()) }} />
               <span>统一调整流量配额 (GiB)</span>
             </label>
             {setQuota && (
               <div className="field pt-1">
                 <Label htmlFor="batch-edit-quota">配额上限（0 表示不限流量）</Label>
-                <Input id="batch-edit-quota" required type="number" min="0" step="any" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(crypto.randomUUID()) }} />
-                <QuotaQuickChips value={quotaGib} onChange={next => { setQuotaGib(next); setKey(crypto.randomUUID()) }} />
+                <Input id="batch-edit-quota" required type="number" min="0" step="any" value={quotaGib} onChange={e => { setQuotaGib(e.target.value); setKey(generateIdempotencyKey()) }} />
+                <QuotaQuickChips value={quotaGib} onChange={next => { setQuotaGib(next); setKey(generateIdempotencyKey()) }} />
               </div>
             )}
           </div>
           <div className="rounded-lg border p-3.5 space-y-2">
             <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
-              <Checkbox checked={setResetDay} onCheckedChange={v => { setSetResetDay(v === true); setKey(crypto.randomUUID()) }} />
+              <Checkbox checked={setResetDay} onCheckedChange={v => { setSetResetDay(v === true); setKey(generateIdempotencyKey()) }} />
               <span>统一调整每月流量自动重置日</span>
             </label>
             {setResetDay && (
               <div className="pt-1">
-                <QuotaResetDayField id="batch-edit-reset-day" value={quotaResetDay} onChange={next => { setQuotaResetDay(next); setKey(crypto.randomUUID()) }} />
+                <QuotaResetDayField id="batch-edit-reset-day" value={quotaResetDay} onChange={next => { setQuotaResetDay(next); setKey(generateIdempotencyKey()) }} />
               </div>
             )}
           </div>
           {hasDisabled && (
             <label className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer">
-              <Checkbox checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(crypto.randomUUID()) }} className="mt-1" />
+              <Checkbox checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" />
               <span>保存后自动重新启用所选已禁用且满足有效期/配额条件的用户</span>
             </label>
           )}
           <div className="field">
             <Label htmlFor="batch-edit-reason">调整原因</Label>
-            <Input id="batch-edit-reason" maxLength={256} value={reason} onChange={e => { setReason(e.target.value); setKey(crypto.randomUUID()) }} />
+            <Input id="batch-edit-reason" maxLength={256} value={reason} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} />
           </div>
           {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
           <DialogFooter>

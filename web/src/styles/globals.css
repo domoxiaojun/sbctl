@@ -201,6 +201,12 @@
     .dock-nav-link { padding: 0 8px; gap: 5px; font-size: 12.5px; }
     .dock-search-btn kbd { display: none; }
   }
+  @media (max-width: 1080px) {
+    .dock-nav-link { padding: 0 7px; gap: 4px; font-size: 12px; }
+    .dock-search-btn span { display: none; }
+    .dock-search-btn { padding: 0 8px; }
+    .hide-tablet { display: none; }
+  }
   .dock-nav-link > * { position: relative; z-index: 1; }
   .dock-nav-link:hover { color: var(--foreground); }
   .dock-nav-link[data-selected=true] { color: var(--foreground); font-weight: 600; }

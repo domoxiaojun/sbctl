@@ -1031,13 +1031,70 @@ func (c *Control) BatchUpdateGrants(actor, key string, req BatchUserGrantsInput)
 				for _, gid := range req.GroupIDs {
 					rmGroupSet[gid] = true
 				}
-				for _, gid := range curGroups {
-					if !rmGroupSet[gid] {
-						nextGroups = append(nextGroups, gid)
+				rmNodeSet := map[string]bool{}
+				for _, ep := range req.Endpoints {
+					if ep.NodeID != "" {
+						rmNodeSet[ep.NodeID] = true
 					}
 				}
+				expandedDirect := append([]EndpointGrant{}, curDirect...)
+				for _, gid := range curGroups {
+					if rmGroupSet[gid] {
+						continue
+					}
+					if len(rmNodeSet) > 0 {
+						// Check if this retained group covers any node targeted by endpoint removal;
+						// if so, materialize the group into explicit wildcard node grants so endpoint
+						// subtraction works cleanly without losing access on unaffected group nodes.
+						groupNodes := d.Rows("SELECT node_id FROM group_nodes WHERE group_id=?", gid)
+						coversRemoved := false
+						for _, gn := range groupNodes {
+							if rmNodeSet[str(gn["node_id"])] {
+								coversRemoved = true
+								break
+							}
+						}
+						if coversRemoved {
+							for _, gn := range groupNodes {
+								nid := str(gn["node_id"])
+								if nid != "" {
+									expandedDirect = append(expandedDirect, EndpointGrant{NodeID: nid, InboundID: "*"})
+								}
+							}
+							continue
+						}
+					}
+					nextGroups = append(nextGroups, gid)
+				}
 				nextGroups = unique(nextGroups)
-				nextDirect = subtractEndpointGrants(curDirect, req.Endpoints)
+
+				// If removing specific inbounds on a node that currently has a wildcard "*" grant,
+				// expand "*" into that node's active inbounds before subtracting.
+				rmExactByNode := map[string]bool{}
+				rmWildcardByNode := map[string]bool{}
+				for _, ep := range req.Endpoints {
+					if ep.InboundID == "*" {
+						rmWildcardByNode[ep.NodeID] = true
+					} else if ep.NodeID != "" {
+						rmExactByNode[ep.NodeID] = true
+					}
+				}
+				materialized := make([]EndpointGrant, 0, len(expandedDirect))
+				for _, ep := range normalizeEndpointGrants(expandedDirect) {
+					if ep.InboundID == "*" && rmExactByNode[ep.NodeID] && !rmWildcardByNode[ep.NodeID] {
+						nRow := d.One("SELECT endpoints_json FROM nodes WHERE id=?", ep.NodeID)
+						if nRow != nil {
+							for _, nodeEp := range decodeEndpoints(nRow["endpoints_json"]) {
+								if nodeEp.InboundID != "" {
+									materialized = append(materialized, EndpointGrant{NodeID: ep.NodeID, InboundID: nodeEp.InboundID})
+								}
+							}
+							continue
+						}
+					}
+					materialized = append(materialized, ep)
+				}
+				nextDirect = subtractEndpointGrants(materialized, req.Endpoints)
 				if len(nextGroups) == 0 && len(nextDirect) == 0 {
 					skipped = append(skipped, M{
 						"user_id":      uid,

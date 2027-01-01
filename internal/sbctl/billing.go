@@ -156,16 +156,23 @@ func monthlyEquivalentCost(cost float64, cycle string) float64 {
 }
 
 func daysUntilRenew(renewAt string, nowTime time.Time) (int, bool) {
+	return daysUntilRenewIn(renewAt, nowTime, trafficZone)
+}
+
+func daysUntilRenewIn(renewAt string, nowTime time.Time, loc *time.Location) (int, bool) {
 	renewAt = strings.TrimSpace(renewAt)
 	if renewAt == "" {
 		return 0, false
 	}
-	target, err := time.ParseInLocation(time.DateOnly, renewAt, trafficZone)
+	if loc == nil {
+		loc = trafficZone
+	}
+	target, err := time.ParseInLocation(time.DateOnly, renewAt, loc)
 	if err != nil {
 		return 0, false
 	}
-	local := nowTime.In(trafficZone)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, trafficZone)
+	local := nowTime.In(loc)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
 	return int(target.Sub(today).Hours() / 24), true
 }
 
@@ -714,7 +721,7 @@ func computeCycleBillingViewWithBatch(s Settings, nodeID string, cfg NodeBilling
 		"state":                   state,
 		"completeness":            completeness,
 	}
-	if days, ok := daysUntilRenew(cfg.RenewAt, nowTime); ok {
+	if days, ok := daysUntilRenewIn(cfg.RenewAt, nowTime, loc); ok {
 		out["days_until_renew"] = days
 	}
 	return out
@@ -773,13 +780,18 @@ func (v Views) FleetCostSummary(nowTime time.Time) M {
 			"used_bytes":              usedBytes.String(),
 			"used_gib":                usedGiB,
 			"cost_per_gib":            costPerGiB,
+			"completeness":            str(b["completeness"]),
 			"renew_at":                renewAt,
 			"auto_renew":              boolean(b["auto_renew"]),
 			"renew_remind_days":       int(integer(b["renew_remind_days"])),
 		}
-		if days, ok := daysUntilRenew(renewAt, nowTime); ok {
+		nodeLoc, locErr := cachedLocation(str(b["cycle_timezone"]))
+		if locErr != nil {
+			nodeLoc = trafficZone
+		}
+		if days, ok := daysUntilRenewIn(renewAt, nowTime, nodeLoc); ok {
 			item["days_until_renew"] = days
-			if days <= 30 {
+			if enabled && days <= 30 {
 				upcoming = append(upcoming, item)
 			}
 		}
@@ -830,7 +842,11 @@ func reconcileNodeRenewalAlertsTx(d *DB, nowTime time.Time) {
 			resolveAlert(d, key)
 			continue
 		}
-		days, valid := daysUntilRenew(cfg.RenewAt, nowTime)
+		nodeLoc, locErr := cachedLocation(cfg.CycleTimezone)
+		if locErr != nil {
+			nodeLoc = trafficZone
+		}
+		days, valid := daysUntilRenewIn(cfg.RenewAt, nowTime, nodeLoc)
 		if !valid || days > cfg.RenewRemindDays {
 			resolveAlert(d, key)
 			continue

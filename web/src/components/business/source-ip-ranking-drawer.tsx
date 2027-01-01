@@ -105,6 +105,7 @@ export function SourceIpRankingDrawer({
   }, [enrichedRows, family, query])
 
   const shownTotal = Math.max(totalCount, rawRows.length)
+  const hasDrawerFilter = Boolean(query.trim() || family !== 'all')
 
   return (
     <Drawer
@@ -132,16 +133,16 @@ export function SourceIpRankingDrawer({
           <AntButton
             size="small"
             icon={<Download size={13} />}
-            disabled={!report || !rawRows.length}
+            disabled={!report || !filteredRows.length}
             onClick={() => {
               if (!report) return
               downloadTrafficCsv(
-                connectionRankingCsv(report, 'source_ips', metric),
-                `sbctl-source-ips-full-${metric}.csv`,
+                connectionRankingCsv(report, 'source_ips', metric, hasDrawerFilter ? filteredRows : undefined),
+                `sbctl-source-ips-${hasDrawerFilter ? 'filtered' : 'full'}-${metric}.csv`,
               )
             }}
           >
-            导出全量 CSV
+            {hasDrawerFilter ? `导出当前 ${filteredRows.length} 项 CSV` : '导出全量 CSV'}
           </AntButton>
         </div>
       }
@@ -249,23 +250,34 @@ export function SourceIpRankingDrawer({
               ),
             },
             {
-              title: '总流量与占比',
+              title: `${metrics[metric]}与占比`,
               key: 'total',
-              width: 170,
+              width: 176,
               render: (_, row) => {
                 const rowVal = metricValue(row, metric)
                 const pct = sharePercent(rowVal, metricDenominator)
+                const primaryLabel = metric === 'connections'
+                  ? `${row.connections.toLocaleString()} 条`
+                  : formatBytes(rowVal.toString())
+                const primaryTitle = metric === 'connections'
+                  ? `${row.connections.toLocaleString()} 条连接（总流量 ${formatBytes(row.totalBytesBig.toString())}）`
+                  : exactBytes(rowVal.toString())
                 return (
                   <div className="space-y-1 tabular-nums">
                     <div className="flex items-baseline justify-between gap-2 text-xs">
-                      <span className="font-semibold text-foreground" title={exactBytes(row.totalBytesBig.toString())}>
-                        {formatBytes(row.totalBytesBig.toString())}
+                      <span className="font-semibold text-foreground" title={primaryTitle}>
+                        {primaryLabel}
                       </span>
                       <span className="text-[11px] text-muted-foreground">{pct}%</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--track-bg)]">
                       <div className="h-full rounded-full bg-primary/80" style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
                     </div>
+                    {metric !== 'bytes' && (
+                      <div className="text-[10.5px] text-muted-foreground">
+                        总流量 {formatBytes(row.totalBytesBig.toString())}
+                      </div>
+                    )}
                   </div>
                 )
               },

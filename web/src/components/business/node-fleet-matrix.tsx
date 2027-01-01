@@ -60,6 +60,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
     const maxAgent = agents.at(-1) ?? ''
 
     let online = 0
+    let enabledTotal = 0
     let agentOnline = 0
     let highLatency = 0
     let quotaWarn = 0
@@ -68,6 +69,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
     const latPool: number[] = []
 
     for (const n of allNodes) {
+      if (n.enabled) enabledTotal++
       if (n.enabled && n.status === 'online') online++
       if (n.agent_state === 'online') agentOnline++
       const avg = nodeAvgLatency(n)
@@ -91,7 +93,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
       kpi: {
         total: allNodes.length,
         online,
-        onlineRate: allNodes.length ? Math.round((online / allNodes.length) * 100) : 0,
+        onlineRate: enabledTotal ? Math.round((online / enabledTotal) * 100) : 0,
         agentOnline,
         fleetAvgMs,
         highLatency,
@@ -123,7 +125,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
     const map = new Map<string, { key: string; title: string; subtitle: string; nodes: Node[] }>()
     if (groupMode === 'region') {
       for (const n of filteredNodes) {
-        const key = n.region || 'unknown'
+        const key = (n.region || 'unknown').toLowerCase()
         const cur = map.get(key) ?? { key, title: n.location || key.toUpperCase(), subtitle: `地区代码 ${key}`, nodes: [] }
         cur.nodes.push(n)
         map.set(key, cur)
@@ -280,7 +282,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                                 <code>{node.id}</code> · {node.users_count} 位用户
                               </div>
                             </div>
-                            <StatusBadge status={!node.enabled ? 'paused' : node.status} />
+                            <StatusBadge status={!node.enabled ? 'paused' : node.status === 'offline' && node.agent_state === 'unregistered' ? 'unregistered' : node.status} />
                           </div>
 
                           <div className="mt-2.5 flex min-h-6 flex-wrap items-center gap-1.5">
@@ -300,19 +302,23 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                               <span>{node.active_connections} 连接</span>
                             </div>
                             {quotaConfigured && (
-                              <div>
-                                <div className="flex justify-between tabular-nums">
-                                  <span>月配额 {formatBytes(node.billing.used_bytes)} / {formatBytes(node.billing.quota_bytes)}</span>
-                                  <span>{node.billing.used_percent.toFixed(0)}%</span>
+                              node.billing.completeness === 'unavailable' ? (
+                                <div className="text-[11px] text-muted-foreground">月配额：用量未知</div>
+                              ) : (
+                                <div>
+                                  <div className="flex justify-between tabular-nums">
+                                    <span>月配额 {node.billing.completeness === 'partial' ? '≥' : ''}{formatBytes(node.billing.used_bytes)} / {formatBytes(node.billing.quota_bytes)}</span>
+                                    <span>{node.billing.used_percent.toFixed(0)}%</span>
+                                  </div>
+                                  <Progress
+                                    percent={Math.min(100, Math.max(0, node.billing.used_percent))}
+                                    size={['100%', 4]}
+                                    showInfo={false}
+                                    strokeColor={node.billing.state === 'exceeded' ? 'var(--destructive)' : node.billing.state === 'warning' ? 'var(--warning)' : 'var(--primary)'}
+                                    railColor="var(--muted)"
+                                  />
                                 </div>
-                                <Progress
-                                  percent={Math.min(100, Math.max(0, node.billing.used_percent))}
-                                  size={['100%', 4]}
-                                  showInfo={false}
-                                  strokeColor={node.billing.state === 'exceeded' ? 'var(--destructive)' : node.billing.state === 'warning' ? 'var(--warning)' : 'var(--primary)'}
-                                  railColor="var(--muted)"
-                                />
-                              </div>
+                              )
                             )}
                           </div>
                         </Link>

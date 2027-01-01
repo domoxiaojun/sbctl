@@ -1,8 +1,8 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import { Progress, Tag } from 'antd'
-import { ChevronDown, ChevronRight, Download, Search } from 'lucide-react'
+import { ArrowLeft, ChevronDown, ChevronRight, Download, Search } from 'lucide-react'
 import { api } from '@/api/client'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -13,21 +13,26 @@ import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
 
-type Props = { node?: string; from?: string; to?: string; onSelectUser?: (userId: string) => void }
+type Props = { node?: string; from?: string; to?: string; onSelectUser?: (userId: string) => void; onBackToLedger?: () => void }
 type UserSortKey = 'name' | 'upload' | 'download' | 'total'
 
 function Bytes({ value }: { value: string }) {
   return <span className="whitespace-nowrap tabular-nums" title={exactBytes(value)}>{formatBytes(value)}</span>
 }
 
-export function ManagedUserTraffic({ node, from, to, onSelectUser }: Props) {
+export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedger }: Props) {
   const [sort, setSort] = useState<SortState<UserSortKey>>({ key: 'total', dir: 'desc' })
   const [q, setQ] = useState('')
+  const [debouncedQ, setDebouncedQ] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
   const [quotaFilter, setQuotaFilter] = useState('all')
   const [expandedUserId, setExpandedUserId] = useState<string | null>(null)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(q.trim()), 300)
+    return () => window.clearTimeout(timer)
+  }, [q])
   const handleSort = (column: UserSortKey, defaultDir: SortDir) => setSort(prev => toggleSort(prev, column, defaultDir))
-  const params = { node, from, to, q: q.trim() || undefined }
+  const params = { node, from, to, q: debouncedQ || undefined }
   const query = useQuery({
     queryKey: ['traffic-managed-users', params],
     queryFn: ({ signal }) => api.managedUserTraffic(params, signal),
@@ -78,7 +83,14 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser }: Props) {
   return <section className="min-w-0 overflow-hidden rounded-xl border bg-card" aria-label="授权用户流量排行">
     <header className="flex flex-wrap items-start justify-between gap-2 border-b px-3 py-3 sm:px-4">
       <div>
-        <h2>授权用户流量排行</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          {onBackToLedger && (
+            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onBackToLedger}>
+              <ArrowLeft size={13} />返回用量账本
+            </Button>
+          )}
+          <h2>授权用户流量排行</h2>
+        </div>
         <p className="mt-1 text-xs text-muted-foreground">按授权账号归集节点计数；点击任意用户行可展开各节点流量拆解。</p>
       </div>
       <div className="flex flex-wrap items-center gap-2">

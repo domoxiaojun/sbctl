@@ -12,7 +12,7 @@ import { acceptedNodeJob, matchesFailedJob, nodeRetryKey, uncertainNodeWrite } f
 import { DataState, StaleErrorBanner } from './common'
 import { DataTable, type DisplayColumn } from './data-table'
 import { StatusBadge } from './status'
-import { formatTime } from '@/lib/format'
+import { formatTime, generateIdempotencyKey } from '@/lib/format'
 
 export function RestartNodeButton({ config }: { config: Schema['NodeConfiguration'] }) {
   const [intent, setIntent] = useState<{ config: Schema['NodeConfiguration']; key: string } | null>(null)
@@ -24,7 +24,7 @@ export function RestartNodeButton({ config }: { config: Schema['NodeConfiguratio
     submit.mutate({ key: intent.key, input: { kind: 'restart', draft, expected_version: version, inspection_id: '' } }, { onSuccess: () => setIntent(null) })
   }
   return <>
-    <Button variant="outline" disabled={busy} onClick={() => { submit.reset(); setIntent({ config, key: crypto.randomUUID() }) }}><RefreshCw size={14} />重启 sing-box</Button>
+    <Button variant="outline" disabled={busy} onClick={() => { submit.reset(); setIntent({ config, key: generateIdempotencyKey() }) }}><RefreshCw size={14} />重启 sing-box</Button>
     <Dialog open={!!intent} onOpenChange={open => { if (!open && !submit.isPending) setIntent(null) }}>
       <DialogContent>
         <DialogHeader>
