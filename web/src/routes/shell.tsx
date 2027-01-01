@@ -7,7 +7,8 @@ import {
   IconMenu, IconMoon, IconNodes, IconOperations, IconOverview, IconSearch,
   IconSettings, IconSun, IconTraffic, IconUsers,
 } from '@/components/ui/icons'
-import { api, ApiError, setSessionRefreshedListener } from '@/api/client'
+import { api, ApiError, clearEtagCache, setSessionRefreshedListener } from '@/api/client'
+import { useLiveStateEvents } from '@/lib/live-events'
 import type { Node, Operation, Schema, User } from '@/api/types'
 import { DataState } from '@/components/business/data-state'
 import { PendingRequestNotice } from '@/components/business/pending-request-notice'
@@ -24,6 +25,7 @@ import { useIsMobile } from '@/hooks/use-mobile'
 const CommandPalette = lazy(() => import('@/components/business/command-palette'))
 
 function clearSessionWorkspaceState() {
+  clearEtagCache()
   clearPendingRequest()
   clearPendingBackup()
   clearAllNodeJobs()
@@ -230,11 +232,12 @@ function ConsoleLayout(account: AccountProps) {
   const { theme, resolvedTheme, setTheme } = useTheme()
   const { label: tzLabel } = useTimezone()
   const [offline, setOffline] = useState(() => !navigator.onLine)
+  useLiveStateEvents(true)
   const alertPulse = useQuery({
     queryKey: ['overview'],
     queryFn: ({ signal }) => api.overview(signal),
-    staleTime: 30_000,
-    refetchInterval: 60_000,
+    staleTime: 15_000,
+    refetchInterval: pathname === '/' ? false : 60_000,
   })
   const openAlertCount = alertPulse.data?.alerts.length ?? 0
   const themeTooltip = theme === 'system'

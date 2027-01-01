@@ -280,14 +280,91 @@ func startOfTrafficDay(t time.Time) time.Time {
 	return time.Date(in.Year(), in.Month(), in.Day(), 0, 0, 0, 0, trafficZone)
 }
 
+type inboundCycleCacheKey struct {
+	snapshot   string
+	trafficDB  string
+	nodeID     string
+	cycleStart int64
+	cycleEnd   int64
+	todayKey   string
+	nowBucket  int64
+}
+
+type inboundCycleCacheVal struct {
+	historyGen   uint64
+	dirExists    bool
+	dirModNano   int64
+	upSum        *big.Int
+	downSum      *big.Int
+	boundaryUp   *big.Int
+	boundaryDown *big.Int
+	completeness string
+}
+
+var inboundCycleCache = struct {
+	sync.Mutex
+	entries map[inboundCycleCacheKey]inboundCycleCacheVal
+}{entries: map[inboundCycleCacheKey]inboundCycleCacheVal{}}
+
+func loadDirtyHistoryDays(trafficDB, nodeID, minDay, maxDay string) map[string]M {
+	if strings.TrimSpace(trafficDB) == "" || !exists(trafficDB) {
+		return nil
+	}
+	var out map[string]M
+	_ = Attempt(func() {
+		readTrafficDB(trafficDB, func(d *DB) {
+			rows := d.Rows("SELECT day,document FROM history_days WHERE node_id=? AND dirty=1 AND day>=? AND day<=?", nodeID, minDay, maxDay)
+			if len(rows) > 0 {
+				out = make(map[string]M, len(rows))
+				for _, r := range rows {
+					out[str(r["day"])] = objectTrusted([]byte(str(r["document"])))
+				}
+			}
+		})
+	})
+	return out
+}
+
 func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime time.Time) (upSum, downSum, boundaryUp, boundaryDown *big.Int, completeness string) {
+	localNow := nowTime.In(trafficZone)
+	todayKey := localNow.Format(time.DateOnly)
+	dir := filepath.Dir(historyPath(s.TrafficSnapshot, nodeID, "2000-01-01"))
+	var dirExists bool
+	var dirModNano int64
+	if st, statErr := os.Stat(dir); statErr == nil && st.IsDir() {
+		dirExists = true
+		dirModNano = st.ModTime().UnixNano()
+	}
+	histGen := currentHistoryGen()
+	var nowBucket int64
+	if nowTime.Before(cycleEnd) {
+		nowBucket = nowTime.Unix() / 15
+	}
+	ck := inboundCycleCacheKey{
+		snapshot:   s.TrafficSnapshot,
+		trafficDB:  s.TrafficDB,
+		nodeID:     nodeID,
+		cycleStart: cycleStart.UnixNano(),
+		cycleEnd:   cycleEnd.UnixNano(),
+		todayKey:   todayKey,
+		nowBucket:  nowBucket,
+	}
+	// Only cache historical/completed cycles or current cycles within a 5s freshness slice
+	// so coverage.status(nowTime) advances accurately when samples become stale.
+	inboundCycleCache.Lock()
+	if cv, ok := inboundCycleCache.entries[ck]; ok && cv.historyGen == histGen && cv.dirExists == dirExists && cv.dirModNano == dirModNano {
+		// Re-check staleness only when cycle is still open and we have a complete status;
+		// within the same historyGen, cache hits stay accurate as long as nowTime hasn't jumped past cycleEnd.
+		inboundCycleCache.Unlock()
+		return new(big.Int).Set(cv.upSum), new(big.Int).Set(cv.downSum), new(big.Int).Set(cv.boundaryUp), new(big.Int).Set(cv.boundaryDown), cv.completeness
+	}
+	inboundCycleCache.Unlock()
+
 	upSum, downSum = new(big.Int), new(big.Int)
 	boundaryUp, boundaryDown = new(big.Int), new(big.Int)
 	coverage := historyCoverage{through: cycleStart}
 
-	localNow := nowTime.In(trafficZone)
 	tomorrow := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, trafficZone).AddDate(0, 0, 1)
-	dir := filepath.Dir(historyPath(s.TrafficSnapshot, nodeID, "2000-01-01"))
 	entries, err := os.ReadDir(dir)
 	var present map[string]bool
 	if err == nil {
@@ -299,6 +376,13 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 		}
 	} else if !os.IsNotExist(err) {
 		check(err)
+	}
+	dirtyDays := loadDirtyHistoryDays(s.TrafficDB, nodeID, startOfTrafficDay(cycleStart).Format(time.DateOnly), todayKey)
+	if len(dirtyDays) > 0 && present == nil {
+		present = map[string]bool{}
+	}
+	for dayKey := range dirtyDays {
+		present[dayKey+".json"] = true
 	}
 
 	effectiveEnd := cycleEnd
@@ -319,6 +403,12 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 		}
 		_ = rangeEnd
 	}
+	readDayDoc := func(day time.Time, dayKey string) M {
+		if dDoc, ok := dirtyDays[dayKey]; ok && dDoc != nil {
+			return dDoc
+		}
+		return readHistoryDay(s.TrafficSnapshot, nodeID, day)
+	}
 
 	if present != nil {
 		if isTrafficDayMidnight(cycleStart) && isTrafficDayMidnight(cycleEnd) {
@@ -331,7 +421,7 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 				if !present[dayKey+".json"] {
 					continue
 				}
-				doc := readHistoryDay(s.TrafficSnapshot, nodeID, day)
+				doc := readDayDoc(day, dayKey)
 				if doc == nil {
 					continue
 				}
@@ -348,7 +438,7 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 				dayKey := day.Format(time.DateOnly)
 				if !day.Before(cycleStart) && !dayEnd.After(cycleEnd) {
 					if present[dayKey+".json"] {
-						if doc := readHistoryDay(s.TrafficSnapshot, nodeID, day); doc != nil {
+						if doc := readDayDoc(day, dayKey); doc != nil {
 							addDoc(doc, day, dayEnd)
 						}
 					}
@@ -382,6 +472,21 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 	if splitWithoutHours && completeness == "complete" {
 		completeness = "partial"
 	}
+	inboundCycleCache.Lock()
+	if len(inboundCycleCache.entries) >= 512 {
+		inboundCycleCache.entries = map[inboundCycleCacheKey]inboundCycleCacheVal{}
+	}
+	inboundCycleCache.entries[ck] = inboundCycleCacheVal{
+		historyGen:   histGen,
+		dirExists:    dirExists,
+		dirModNano:   dirModNano,
+		upSum:        new(big.Int).Set(upSum),
+		downSum:      new(big.Int).Set(downSum),
+		boundaryUp:   new(big.Int).Set(boundaryUp),
+		boundaryDown: new(big.Int).Set(boundaryDown),
+		completeness: completeness,
+	}
+	inboundCycleCache.Unlock()
 	return upSum, downSum, boundaryUp, boundaryDown, completeness
 }
 

@@ -2,6 +2,7 @@ package sbctl
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -161,7 +162,92 @@ func (rt *apiRouter) registerSystemRoutes() {
 }
 
 func (rt *apiRouter) registerSettingsAndOpsRoutes() {
-	c, v := rt.c, rt.v
+	c, s, v := rt.c, rt.s, rt.v
+	rt.auth("GET /api/v1/events/stream", func(w http.ResponseWriter, r *http.Request, a M) {
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			fail("STREAM_UNSUPPORTED", "当前连接不支持流式响应", 503)
+		}
+		ch, unsub := c.hub().SubscribeState()
+		defer unsub()
+
+		rc := http.NewResponseController(w)
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(200)
+
+		writeFrame := func(ev stateEvent) bool {
+			_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+			if _, err := fmt.Fprintf(w, "event: state\ndata: %s\n\n", canonical(ev)); err != nil {
+				return false
+			}
+			flusher.Flush()
+			return true
+		}
+		if !writeFrame(stateEvent{Version: c.hub().StateVersion(), Scopes: []string{"init"}}) {
+			return
+		}
+		pingTicker := time.NewTicker(20 * time.Second)
+		defer pingTicker.Stop()
+		authTicker := time.NewTicker(30 * time.Second)
+		defer authTicker.Stop()
+
+		var pendingScopes map[string]struct{}
+		var latestVer uint64
+		var flushTimer *time.Timer
+		var flushCh <-chan time.Time
+		stopFlush := func() {
+			if flushTimer != nil {
+				flushTimer.Stop()
+				flushTimer = nil
+				flushCh = nil
+			}
+		}
+		defer stopFlush()
+
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case ev := <-ch:
+				if ev.Version > latestVer {
+					latestVer = ev.Version
+				}
+				if pendingScopes == nil {
+					pendingScopes = map[string]struct{}{}
+				}
+				for _, sc := range ev.Scopes {
+					pendingScopes[sc] = struct{}{}
+				}
+				if flushTimer == nil {
+					flushTimer = time.NewTimer(150 * time.Millisecond)
+					flushCh = flushTimer.C
+				}
+			case <-flushCh:
+				stopFlush()
+				scopes := make([]string, 0, len(pendingScopes))
+				for sc := range pendingScopes {
+					scopes = append(scopes, sc)
+				}
+				pendingScopes = nil
+				if !writeFrame(stateEvent{Version: latestVer, Scopes: scopes}) {
+					return
+				}
+			case <-pingTicker.C:
+				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
+				if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			case <-authTicker.C:
+				if Attempt(func() { Authenticate(s, cookie(r)) }) != nil {
+					return
+				}
+			}
+		}
+	})
 	rt.auth("GET /api/v1/overview", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Overview()) })
 	rt.auth("GET /api/v1/overview/costs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.FleetCostSummary(time.Now())) })
 	rt.auth("GET /api/v1/overview/daily-traffic", func(w http.ResponseWriter, r *http.Request, a M) {

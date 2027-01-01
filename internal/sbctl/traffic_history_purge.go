@@ -127,6 +127,7 @@ func decodeLedgerBaseline(raw any) *ledgerBaseline {
 }
 
 func invalidateHistoryCache(root string) {
+	bumpHistoryGen()
 	historyCache.Lock()
 	defer historyCache.Unlock()
 	if root == "" {

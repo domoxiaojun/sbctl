@@ -92,17 +92,21 @@ function slerpArcPoint(a: Point, b: Point, t: number, lift: number): Point {
   return [(x / len) * alt, (y / len) * alt, (z / len) * alt]
 }
 
-function paint(
+const IDLE_FRAME_INTERVAL_MS = 66 // ~15fps for ambient pulse/satellite when camera is stationary
+
+/**
+ * Renders the heavy static globe layers (aura, graticule, 3D land dot matrix,
+ * sphere shading, rim light, specular highlight, static orbital tracks) onto an
+ * offscreen canvas that is reused across frames whenever view/size/theme are unchanged.
+ */
+function paintStaticGlobe(
   ctx: CanvasRenderingContext2D,
   w: number,
   h: number,
-  { regions, selectedId, view, preparedArcs }: DrawProps,
+  view: View,
   mode: 'light' | 'dark',
-  timeSec: number,
-  animated: boolean,
-): Hotspot[] {
+) {
   const tone = palette.globe[mode]
-  const semantic = palette[mode]
   const isDark = mode === 'dark'
   ctx.clearRect(0, 0, w, h)
   const cx = w * .5, cy = h * .5
@@ -120,7 +124,6 @@ function paint(
   const orbitRx = Math.min(r * 1.34, w * .485)
   const orbitRy = r * .31
   const orbitTilt = -.21
-  const satelliteAngle = animated ? ((timeSec * 0.44) % (Math.PI * 2)) : 0.72
 
   // Back half of primary orbital ring + faint counter-tilted telemetry guide (behind the sphere).
   ctx.save()
@@ -143,14 +146,6 @@ function paint(
   ctx.strokeStyle = isDark ? 'rgba(56, 189, 248, 0.22)' : 'rgba(56, 189, 248, 0.30)'
   ctx.lineWidth = .95
   ctx.stroke()
-  // Satellite bead when travelling behind the sphere.
-  if (Math.sin(satelliteAngle) < 0) {
-    const sx = Math.cos(satelliteAngle) * orbitRx
-    const sy = Math.sin(satelliteAngle) * orbitRy
-    bulb(ctx, sx, sy, 2.2)
-    ctx.fillStyle = isDark ? 'rgba(125, 211, 252, 0.42)' : 'rgba(0, 102, 255, 0.32)'
-    ctx.fill()
-  }
   ctx.restore()
 
   // Sphere base shading.
@@ -183,7 +178,7 @@ function paint(
     ctx.stroke()
   }
 
-  // Single-pass projection into three shading buckets (66% fewer 3D projections per frame).
+  // Single-pass projection into three shading buckets (cached offscreen when camera is stationary).
   const bucketLow: number[] = []
   const bucketMid: number[] = []
   const bucketHigh: number[] = []
@@ -252,9 +247,39 @@ function paint(
   ctx.strokeStyle = tone.ring
   ctx.lineWidth = 1.15
   ctx.stroke()
+  ctx.restore()
+}
+
+/**
+ * Renders only lightweight dynamic elements on top of the cached static globe
+ * (orbital beacon, live traffic arcs, region radar pulses & callout badge).
+ */
+function paintDynamicOverlay(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  { regions, selectedId, view, preparedArcs }: DrawProps,
+  mode: 'light' | 'dark',
+  timeSec: number,
+  animated: boolean,
+): Hotspot[] {
+  const tone = palette.globe[mode]
+  const semantic = palette[mode]
+  const isDark = mode === 'dark'
+  const cx = w * .5, cy = h * .5
+  const r = Math.max(12, Math.min(w * .425, h * .442))
+  const tr = project(view)
+
+  const orbitRx = Math.min(r * 1.34, w * .485)
+  const orbitRy = r * .31
+  const orbitTilt = -.21
+  const satelliteAngle = animated ? ((timeSec * 0.44) % (Math.PI * 2)) : 0.72
 
   // Luminous orbital telemetry beacon + trailing arc when passing in front of the sphere.
   if (Math.sin(satelliteAngle) >= 0) {
+    ctx.save()
+    ctx.translate(cx, cy)
+    ctx.rotate(orbitTilt)
     const trailStart = Math.max(0, satelliteAngle - 0.36)
     ctx.beginPath()
     ctx.ellipse(0, 0, orbitRx, orbitRy, 0, trailStart, satelliteAngle)
@@ -272,8 +297,8 @@ function paint(
     bulb(ctx, sx, sy, 2.5)
     ctx.fillStyle = isDark ? '#e0f2fe' : '#ffffff'
     ctx.fill()
+    ctx.restore()
   }
-  ctx.restore()
 
   // Live 3D great-circle traffic arcs with animated comet pulses (using pre-sampled 3D unit points).
   if (preparedArcs && preparedArcs.length > 0) {
@@ -487,6 +512,7 @@ export function Globe({
   const themeMode = useTheme().resolvedTheme
   const mode = forceTheme ?? themeMode
   const canvas = useRef<HTMLCanvasElement>(null)
+  const baseCacheRef = useRef<{ canvas: HTMLCanvasElement; key: string } | null>(null)
   const hotspots = useRef<Hotspot[]>([])
   const renderedView = useRef(view)
   const preparedArcs = useMemo(() => prepareGlobeArcs(arcs), [arcs])
@@ -526,18 +552,55 @@ export function Globe({
     const animateView = !drag.current && !reducedMotion && Math.max(Math.abs(lonDelta), Math.abs(latDelta)) > 5
     const ambientMotion = !reducedMotion
 
+    let lastPaintAt = -Infinity
     const draw = (now: number) => {
+      const progress = animateView ? Math.max(0, Math.min(1, (now - start) / 420)) : 1
+      const isInteractive = progress < 1 || drag.current !== null
+      if (!isInteractive && now - lastPaintAt < IDLE_FRAME_INTERVAL_MS) {
+        if (ambientMotion && inView && pageVisible) {
+          frame = requestAnimationFrame(draw)
+        }
+        return
+      }
       const { width, height } = element.getBoundingClientRect()
       if (!width || !height) return
       const dpr = Math.min(window.devicePixelRatio || 1, 2)
       const pw = Math.ceil(width * dpr), ph = Math.ceil(height * dpr)
       if (element.width !== pw) element.width = pw
       if (element.height !== ph) element.height = ph
-      const progress = animateView ? Math.max(0, Math.min(1, (now - start) / 420)) : 1
       const eased = 1 - (1 - progress) ** 4
       const current = progress >= 1 ? view : { lon: previous.lon + lonDelta * eased, lat: previous.lat + latDelta * eased }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
-      hotspots.current = paint(
+
+      // Re-render the heavy 3D land/graticule base layer only when size, theme, or camera changes.
+      const baseKey = `${pw}x${ph}:${mode}:${current.lon.toFixed(2)}:${current.lat.toFixed(2)}`
+      let baseCache = baseCacheRef.current
+      if (!baseCache && typeof document !== 'undefined') {
+        baseCache = { canvas: document.createElement('canvas'), key: '' }
+        baseCacheRef.current = baseCache
+      }
+      let drewFromCache = false
+      if (baseCache) {
+        const baseCtx = baseCache.canvas.getContext('2d')
+        if (baseCtx) {
+          if (baseCache.key !== baseKey) {
+            if (baseCache.canvas.width !== pw) baseCache.canvas.width = pw
+            if (baseCache.canvas.height !== ph) baseCache.canvas.height = ph
+            baseCtx.setTransform(dpr, 0, 0, dpr, 0, 0)
+            paintStaticGlobe(baseCtx, width, height, current, mode)
+            baseCache.key = baseKey
+          }
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+          ctx.clearRect(0, 0, width, height)
+          ctx.drawImage(baseCache.canvas, 0, 0, width, height)
+          drewFromCache = true
+        }
+      }
+      if (!drewFromCache) {
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+        paintStaticGlobe(ctx, width, height, current, mode)
+      }
+
+      hotspots.current = paintDynamicOverlay(
         ctx,
         width,
         height,
@@ -546,6 +609,7 @@ export function Globe({
         now * 0.001,
         ambientMotion,
       )
+      lastPaintAt = now
       renderedView.current = current
       if ((progress < 1 || ambientMotion) && inView && pageVisible) {
         frame = requestAnimationFrame(draw)
@@ -553,6 +617,7 @@ export function Globe({
     }
 
     const kick = () => {
+      lastPaintAt = -Infinity
       cancelAnimationFrame(frame)
       if (inView && pageVisible) frame = requestAnimationFrame(draw)
     }

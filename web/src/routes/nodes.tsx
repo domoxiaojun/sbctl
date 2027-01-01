@@ -141,7 +141,7 @@ export function NodesPage() {
       resetScroll: false,
     })
   }
-  const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: viewMode === 'directory' ? 5_000 : false })
+  const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: viewMode === 'directory' ? 15_000 : false })
   const overviewQuery = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
   const nodes = useMemo(() => query.data?.items ?? [], [query.data?.items])
   const regionOptions = useMemo(() => {
@@ -317,8 +317,8 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   if (!visited.has(view)) setVisited(new Set([...visited, view]))
 
   const client = useQueryClient()
-  const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 5_000 })
-  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: view === 'status' ? 10_000 : false })
+  const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 15_000 })
+  const ledgerQuery = useQuery({ queryKey: ['node-ledger', nodeId], queryFn: ({ signal }) => api.nodeLedger(nodeId, signal), enabled: !!nodeQuery.data, refetchInterval: view === 'status' ? 30_000 : false })
   const clearFailover = useMutation({
     mutationFn: () => api.clearNodeFailover(nodeId, generateIdempotencyKey()),
     onSuccess: async res => {

@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button as AntButton, Dropdown, Segmented } from 'antd'
 import { MoreHorizontal, Trash2 } from 'lucide-react'
 import { api } from '@/api/client'
-import { fetchAllNodes } from '@/lib/grants'
+import { fetchAllNodes, fetchAllUsers } from '@/lib/grants'
 import { TrafficConnections } from '@/components/business/traffic-connections'
 import { TrafficNodeSelector, TrafficUserSelector } from '@/components/business/traffic-context'
 import { TrafficDatePicker } from '@/components/business/traffic-date-picker'
@@ -35,8 +35,8 @@ async function trafficNodes(signal: AbortSignal) {
 }
 
 async function trafficUsers(signal: AbortSignal) {
-  const page = await api.users({ view: 'summary', page: 1, page_size: 200, archived: 'false' }, signal)
-  return (page.items ?? []).map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
+  const users = await fetchAllUsers(signal, { archived: 'false' })
+  return users.map(u => ({ id: u.id, display_name: u.display_name, status: u.status }))
 }
 
 export default function UsagePage() {

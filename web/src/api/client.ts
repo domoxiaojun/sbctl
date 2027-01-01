@@ -11,6 +11,39 @@ let lastExpiredAt = 0
 let logoutInFlight = false
 let sessionRefreshedListener: ((session: Schema['Session']) => void) | null = null
 
+const MAX_ETAG_ENTRIES = 128
+const etagCache = new Map<string, { etag: string; data: unknown }>()
+
+export function clearEtagCache() {
+  etagCache.clear()
+}
+
+function supportsConditionalGet(path: string, method: string): boolean {
+  if (method !== 'GET') return false
+  if (path === '/session' || path.startsWith('/session?')) return false
+  if (path.includes('/stream') || path.includes('/download') || path.includes('.csv')) return false
+  return true
+}
+
+function readEtagCache(key: string): { etag: string; data: unknown } | undefined {
+  const hit = etagCache.get(key)
+  if (!hit) return undefined
+  // Refresh LRU recency.
+  etagCache.delete(key)
+  etagCache.set(key, hit)
+  return hit
+}
+
+function writeEtagCache(key: string, etag: string, data: unknown) {
+  if (!etag) return
+  etagCache.delete(key)
+  etagCache.set(key, { etag, data })
+  if (etagCache.size > MAX_ETAG_ENTRIES) {
+    const oldest = etagCache.keys().next().value
+    if (oldest !== undefined) etagCache.delete(oldest)
+  }
+}
+
 export function setSessionRefreshedListener(fn: ((session: Schema['Session']) => void) | null) {
   sessionRefreshedListener = fn
 }
@@ -105,6 +138,10 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
   if (method !== 'GET') headers['X-CSRF-Token'] = csrfToken
   if (key) headers['Idempotency-Key'] = key
 
+  const cacheable = supportsConditionalGet(path, method)
+  const cached = cacheable ? readEtagCache(path) : undefined
+  if (cached) headers['If-None-Match'] = cached.etag
+
   const composed = composeSignal(requestTimeoutMs(path), signal)
   const sessionAtStart = csrfToken
   let response: Response | undefined
@@ -121,6 +158,11 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
     // fetch() resolves at the headers. Keep both cancellation and the deadline
     // active until the response body has actually been consumed.
     if (response.status === 204 && path === '/session' && method === 'DELETE') return undefined as T
+    if (response.status === 304 && cached) {
+      const nextEtag = response.headers.get('etag')
+      if (nextEtag) writeEtagCache(path, nextEtag, cached.data)
+      return cached.data as T
+    }
     if (!response.headers.get('content-type')?.includes('application/json')) {
       const statusHint = response.status ? ` (HTTP ${response.status})` : ''
       throw new ApiError('API_UNAVAILABLE', `管理 API 返回非 JSON 响应${statusHint}，请检查反代或服务状态。`, response.status)
@@ -152,6 +194,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
       && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code ?? '')) {
       csrfOwner = ''
       csrfToken = ''
+      clearEtagCache()
       emitSessionExpired()
     }
     if (response.status === 403 && result.code === 'CSRF_REJECTED' && !retriedCsrf && method !== 'GET' && !(path === '/session' && method === 'POST')) {
@@ -172,10 +215,16 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
     }
     throw new ApiError(result.code ?? 'REQUEST_FAILED', result.message ?? '请求失败，请重试。', response.status)
   }
+  if (method !== 'GET') {
+    clearEtagCache()
+  } else if (cacheable) {
+    const etag = response.headers.get('etag')
+    if (etag) writeEtagCache(path, etag, result)
+  }
   return result as T
 }
 
-function query(filters: Filters | Record<string, string | number | undefined> = {}) {
+function query(filters: Filters | Record<string, string | number | boolean | undefined> = {}) {
   const params = new URLSearchParams()
   Object.entries(filters).forEach(([key, value]) => { if (value !== undefined && value !== '') params.set(key, String(value)) })
   return params.size ? `?${params}` : ''
@@ -184,6 +233,7 @@ function query(filters: Filters | Record<string, string | number | undefined> = 
 export const api = {
   session: async (signal?: AbortSignal) => {
     const session = await request<Schema['Session']>('/session', 'GET', undefined, undefined, signal)
+    if (csrfOwner && csrfOwner !== session.admin_id) clearEtagCache()
     csrfOwner = session.admin_id
     csrfToken = session.csrf_token
     sessionRefreshedListener?.(session)
@@ -191,6 +241,7 @@ export const api = {
   },
   login: async (body: Schema['Login']) => {
     logoutInFlight = false
+    clearEtagCache()
     const session = await request<Schema['Session']>('/session', 'POST', body)
     csrfOwner = session.admin_id
     csrfToken = session.csrf_token
@@ -198,6 +249,7 @@ export const api = {
   },
   logout: async () => {
     logoutInFlight = true
+    clearEtagCache()
     try {
       await request<void>('/session', 'DELETE')
       csrfOwner = ''
@@ -319,7 +371,7 @@ export const api = {
   hostInterface: (node: string, iface?: string, signal?: AbortSignal) => request<Schema['HostInterfaceReport']>(`/traffic/interface${query({ node, interface: iface })}`, 'GET', undefined, undefined, signal),
   trafficMinutes: (f: { node?: string; minutes: number; to?: string }, signal?: AbortSignal) => request<Schema['LiveMinuteReport']>(`/traffic/live/minutes${query(f)}`, 'GET', undefined, undefined, signal),
   managedUserTraffic: (f: { node?: string; from?: string; to?: string; q?: string } = {}, signal?: AbortSignal) => request<Schema['ManagedUserTrafficReport']>(`/traffic/managed-users${query(f)}`, 'GET', undefined, undefined, signal),
-  trafficConnections: (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal) => request<Schema['TrafficConnectionReport']>(`/traffic/connections${query(f)}`, 'GET', undefined, undefined, signal),
+  trafficConnections: (f: Record<string, string | number | boolean | undefined> = {}, signal?: AbortSignal) => request<Schema['TrafficConnectionReport']>(`/traffic/connections${query(f)}`, 'GET', undefined, undefined, signal),
   trafficConnectionsCsvUrl: (f: Record<string, string | number | undefined> = {}) => `/api/v1/traffic/connections/export.csv${query(f)}`,
   downloadTrafficConnectionsCsv: async (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<{ truncated: boolean; limit: number }> => {
     const composed = composeSignal(120_000, signal)

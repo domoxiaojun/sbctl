@@ -120,6 +120,8 @@ func (t Traffic) ingestSample(node string, s Snapshot, previousLedger string, ex
 	})
 	if exportNow {
 		t.WriteExport()
+	} else {
+		bumpTrafficTelemetryMem(t.Path)
 	}
 	return changed
 }
@@ -420,7 +422,74 @@ func (t Traffic) failed(node, code string, exportNow bool) {
 	})
 	if exportNow {
 		t.WriteExport()
+	} else {
+		bumpTrafficTelemetryMem(t.Path)
 	}
+}
+
+type trafficMemEntry struct {
+	version      uint64
+	builtVersion uint64
+	nodes        M
+	exportPath   string
+	exportSize   int64
+	exportMod    int64
+	exportIno    uint64
+}
+
+var trafficTelemetryMem = struct {
+	sync.Mutex
+	entries map[string]*trafficMemEntry
+}{entries: map[string]*trafficMemEntry{}}
+
+func bumpTrafficTelemetryMem(dbPath string) {
+	if dbPath == "" {
+		return
+	}
+	trafficTelemetryMem.Lock()
+	e := trafficTelemetryMem.entries[dbPath]
+	if e == nil {
+		e = &trafficMemEntry{}
+		trafficTelemetryMem.entries[dbPath] = e
+	}
+	e.version++
+	trafficTelemetryMem.Unlock()
+}
+
+func invalidateTrafficTelemetryMem(dbPath string) {
+	if dbPath == "" {
+		return
+	}
+	trafficTelemetryMem.Lock()
+	delete(trafficTelemetryMem.entries, dbPath)
+	trafficTelemetryMem.Unlock()
+	bumpHistoryGen()
+}
+
+func decodeTelemetryNodesFromDB(dbPath string) M {
+	nodes := M{}
+	transaction(dbPath, false, func(d *DB) {
+		for _, r := range d.Rows("SELECT * FROM snapshots") {
+			nodes[str(r["node_id"])] = M{"snapshot": objectTrusted([]byte(str(r["document"]))), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
+		}
+		for _, r := range d.Rows("SELECT * FROM observations") {
+			id := str(r["node_id"])
+			entry := mapping(nodes[id])
+			entry["error_code"] = r["error_code"]
+			entry["checked_at"] = r["checked_at"]
+			nodes[id] = entry
+		}
+		for _, r := range d.Rows("SELECT * FROM history_nodes") {
+			mapping(nodes[str(r["node_id"])])["history_started_at"] = r["started_at"]
+		}
+		for _, r := range d.Rows("SELECT key,value FROM meta WHERE key LIKE ?", ledgerBaselinePrefix+"%") {
+			nid := strings.TrimPrefix(str(r["key"]), ledgerBaselinePrefix)
+			if nid != "" && nodes[nid] != nil {
+				mapping(nodes[nid])["ledger_baseline"] = objectTrusted([]byte(str(r["value"])))
+			}
+		}
+	})
+	return nodes
 }
 
 func rawJSONObjectOrDecode(raw string) any {
@@ -459,6 +528,31 @@ func (t Traffic) WriteExport() {
 		}
 	})
 	atomicWrite(t.Export, canonical(M{"schema_version": 1, "nodes": nodes}), 0644)
+	if info, err := os.Stat(t.Export); err == nil {
+		decodedNodes := decodeTelemetryNodesFromDB(t.Path)
+		// Warm file-based telemetryCache so Views.Telemetry avoids re-reading & re-parsing traffic.json after WriteExport.
+		telemetryCache.Lock()
+		telemetryCache.path = t.Export
+		telemetryCache.size = info.Size()
+		telemetryCache.modNano = info.ModTime().UnixNano()
+		telemetryCache.ino = inode(info)
+		telemetryCache.nodes = decodedNodes
+		telemetryCache.Unlock()
+		trafficTelemetryMem.Lock()
+		e := trafficTelemetryMem.entries[t.Path]
+		if e == nil {
+			e = &trafficMemEntry{}
+			trafficTelemetryMem.entries[t.Path] = e
+		}
+		e.version++
+		e.builtVersion = e.version
+		e.nodes = decodedNodes
+		e.exportPath = t.Export
+		e.exportSize = info.Size()
+		e.exportMod = info.ModTime().UnixNano()
+		e.exportIno = inode(info)
+		trafficTelemetryMem.Unlock()
+	}
 }
 
 // PurgeNodeRuntime removes ephemeral runtime telemetry for a deleted node
@@ -493,7 +587,10 @@ func (t Traffic) PurgeNodeRuntime(nodeID string) {
 				}
 			}
 			t.WriteExport()
+		} else {
+			bumpTrafficTelemetryMem(t.Path)
 		}
+		bumpHistoryGen()
 	}); err != nil {
 		logInternalError("purge_node_runtime", err, "node_id", nodeID)
 	}

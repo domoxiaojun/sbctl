@@ -222,7 +222,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   const sortOrder = search.conn_order ?? 'desc'
   const hasTimeSlice = Boolean(search.conn_from_ts && search.conn_to_ts)
 
-  const filterParams: Record<string, string | number | undefined> = {
+  const baseFilterParams: Record<string, string | number | undefined> = {
     ...Object.fromEntries(activeFilters.map(d => [d.field, search[d.key]])),
     user_id: search.user_id,
     q: search.conn_q,
@@ -238,32 +238,74 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     from_ts: hasTimeSlice ? search.conn_from_ts : undefined,
     to_ts: hasTimeSlice ? search.conn_to_ts : undefined,
     match: 'exact',
+  }
+  const filterParams: Record<string, string | number | undefined> = {
+    ...baseFilterParams,
     sort: sortKey,
     order: sortOrder,
   }
   const requestedRankLimit = dimension === 'source_ips'
     ? (maxSourceIpLimit ? 10000 : 5000)
     : undefined
-  const params = {
-    ...filterParams,
-    page,
+  const isDefaultPage1 = page === 1 && sortKey === 'started_at' && sortOrder === 'desc'
+  const summaryParams: Record<string, string | number | boolean | undefined> = {
+    ...baseFilterParams,
+    sort: 'started_at',
+    order: 'desc',
+    page: 1,
     page_size: pageSize,
     summary_by: dimension,
     rank_by: metric,
     rank_limit: requestedRankLimit,
     trend_by: interval,
+    include_insights: 'false',
   }
   const query = useQuery({
-    queryKey: ['traffic-connections', params],
-    queryFn: ({ signal }) => api.trafficConnections(params, signal),
+    queryKey: ['traffic-connections', 'summary', summaryParams],
+    queryFn: ({ signal }) => api.trafficConnections(summaryParams, signal),
     placeholderData: keepPreviousData,
     enabled: days <= 90,
     staleTime: 25_000,
     refetchInterval: !hasTimeSlice && (!search.to || search.to >= calendarDate()) ? 60_000 : false,
   })
 
+  // Dedicated pagination/sort query: skips ranking, trend & audit rescan on page > 1 or re-sort.
+  const pageItemsParams: Record<string, string | number | boolean | undefined> = {
+    ...filterParams,
+    page,
+    page_size: pageSize,
+    summary_by: 'none',
+    include_insights: 'false',
+  }
+  const itemsQuery = useQuery({
+    queryKey: ['traffic-connections', 'items', pageItemsParams],
+    queryFn: ({ signal }) => api.trafficConnections(pageItemsParams, signal),
+    placeholderData: keepPreviousData,
+    enabled: days <= 90 && !isDefaultPage1,
+    staleTime: 25_000,
+  })
+
+  // Heavy visual tabs (Sankey flow, 24x7 activity heatmap, node hourly matrix) are lazy-loaded only when opened.
+  const needsHeavyInsights = !analysisCollapsed && days <= 90 && (insightTab === 'flow' || insightTab === 'heatmap' || insightTab === 'nodes')
+  const heavyInsightsParams: Record<string, string | number | boolean | undefined> = {
+    ...baseFilterParams,
+    page: 1,
+    page_size: 1,
+    summary_by: 'none',
+    include_insights: 'true',
+  }
+  const heavyInsightsQuery = useQuery({
+    queryKey: ['traffic-connections', 'heavy-insights', heavyInsightsParams],
+    queryFn: ({ signal }) => api.trafficConnections(heavyInsightsParams, signal),
+    enabled: needsHeavyInsights,
+    staleTime: 60_000,
+  })
+
   const report = query.data
-  const items = useMemo(() => report?.items ?? [], [report?.items])
+  const items = useMemo(
+    () => (isDefaultPage1 ? (report?.items ?? []) : (itemsQuery.data?.items ?? report?.items ?? [])),
+    [isDefaultPage1, itemsQuery.data?.items, report?.items],
+  )
   const baseFilterKey = useMemo(() => JSON.stringify({
     filters: activeFilters.map(d => [d.field, search[d.key] ?? '']),
     user_id: search.user_id ?? '',
@@ -292,8 +334,11 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   if (!query.isPlaceholderData && !hasTimeSlice && report && liveTrend && (trendCache?.key !== trendCacheKey || trendCache.rows !== liveTrend)) {
     setTrendCache({ key: trendCacheKey, from: report.from, to: report.to, rows: liveTrend })
   }
-  if (!query.isPlaceholderData && !hasTimeSlice && report && (matrixCache?.key !== baseFilterKey || matrixCache.heatmap !== report.activity_heatmap || matrixCache.nodeHourly !== report.node_hourly)) {
-    setMatrixCache({ key: baseFilterKey, to: report.to, heatmap: report.activity_heatmap, nodeHourly: report.node_hourly })
+  const liveHeatmap = heavyInsightsQuery.data?.activity_heatmap ?? report?.activity_heatmap
+  const liveNodeHourly = heavyInsightsQuery.data?.node_hourly ?? report?.node_hourly
+  const liveMatrixTo = heavyInsightsQuery.data?.to ?? report?.to
+  if (!query.isPlaceholderData && !hasTimeSlice && liveMatrixTo && (liveHeatmap || liveNodeHourly) && (matrixCache?.key !== baseFilterKey || matrixCache.heatmap !== liveHeatmap || matrixCache.nodeHourly !== liveNodeHourly)) {
+    setMatrixCache({ key: baseFilterKey, to: liveMatrixTo, heatmap: liveHeatmap, nodeHourly: liveNodeHourly })
   }
 
   const sourceIpOptions = useMemo(() => {
@@ -479,7 +524,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
       toast.error(`忽略失败：${err.message}`)
     },
   })
-  const insights = report?.audit_insights
+  const insights = heavyInsightsQuery.data?.audit_insights ?? report?.audit_insights
   const ipv4Bytes = BigInt(insights?.ipv4_bytes ?? '0')
   const ipv6Bytes = BigInt(insights?.ipv6_bytes ?? '0')
   const ipTotal = ipv4Bytes + ipv6Bytes
@@ -541,15 +586,16 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     return out
   }, [opsQuery.data?.items, effectiveTrend, interval])
 
+  const effectiveFlowLinks = heavyInsightsQuery.data?.flow_links ?? report?.flow_links
   const effectiveHeatmap = hasTimeSlice && matrixCache?.key === baseFilterKey
     ? matrixCache.heatmap
-    : report?.activity_heatmap
+    : (heavyInsightsQuery.data?.activity_heatmap ?? report?.activity_heatmap)
   const effectiveNodeHourly = hasTimeSlice && matrixCache?.key === baseFilterKey
     ? matrixCache.nodeHourly
-    : report?.node_hourly
+    : (heavyInsightsQuery.data?.node_hourly ?? report?.node_hourly)
   const effectiveMatrixTo = hasTimeSlice && matrixCache?.key === baseFilterKey
     ? matrixCache.to
-    : report?.to
+    : (heavyInsightsQuery.data?.to ?? report?.to)
 
   const toggleUploadHeavy = () => {
     if (search.conn_direction === 'upload_heavy') {
@@ -1314,48 +1360,66 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                 )}
 
                 {insightTab === 'flow' && (
-                  <TrafficFlowSankey
-                    links={report.flow_links ?? []}
-                    nodeNames={nodeNames}
-                    sourceGeoMap={sourceGeoMap}
-                    onFilter={change}
-                  />
+                  heavyInsightsQuery.isPending && !(effectiveFlowLinks?.length) ? (
+                    <DataState loading error={heavyInsightsQuery.error} retry={() => { void heavyInsightsQuery.refetch() }} />
+                  ) : heavyInsightsQuery.error && !(effectiveFlowLinks?.length) ? (
+                    <DataState loading={false} error={heavyInsightsQuery.error} retry={() => { void heavyInsightsQuery.refetch() }} />
+                  ) : (
+                    <TrafficFlowSankey
+                      links={effectiveFlowLinks ?? []}
+                      nodeNames={nodeNames}
+                      sourceGeoMap={sourceGeoMap}
+                      onFilter={change}
+                    />
+                  )
                 )}
 
                 {insightTab === 'heatmap' && (
-                  <TrafficActivityHeatmap
-                    cells={effectiveHeatmap}
-                    activeFromTs={search.conn_from_ts}
-                    activeToTs={search.conn_to_ts}
-                    onSelectHour={(fromIso, toIso) => {
-                      if (search.conn_from_ts === fromIso && search.conn_to_ts === toIso) {
-                        change({ conn_from_ts: undefined, conn_to_ts: undefined })
-                      } else {
-                        change({ conn_from_ts: fromIso, conn_to_ts: toIso })
-                      }
-                    }}
-                  />
+                  heavyInsightsQuery.isPending && !(effectiveHeatmap?.length) ? (
+                    <DataState loading error={heavyInsightsQuery.error} retry={() => { void heavyInsightsQuery.refetch() }} />
+                  ) : heavyInsightsQuery.error && !(effectiveHeatmap?.length) ? (
+                    <DataState loading={false} error={heavyInsightsQuery.error} retry={() => { void heavyInsightsQuery.refetch() }} />
+                  ) : (
+                    <TrafficActivityHeatmap
+                      cells={effectiveHeatmap}
+                      activeFromTs={search.conn_from_ts}
+                      activeToTs={search.conn_to_ts}
+                      onSelectHour={(fromIso, toIso) => {
+                        if (search.conn_from_ts === fromIso && search.conn_to_ts === toIso) {
+                          change({ conn_from_ts: undefined, conn_to_ts: undefined })
+                        } else {
+                          change({ conn_from_ts: fromIso, conn_to_ts: toIso })
+                        }
+                      }}
+                    />
+                  )
                 )}
 
                 {insightTab === 'nodes' && (
-                  <TrafficNodeHealthMatrix
-                    nodeHourly={effectiveNodeHourly}
-                    nodes={nodes}
-                    gapNodes={report.history_gap_nodes}
-                    rangeTo={effectiveMatrixTo}
-                    activeNodeId={search.node}
-                    selectedNodes={parseSelectedNodes(search.node)}
-                    activeFromTs={search.conn_from_ts}
-                    activeToTs={search.conn_to_ts}
-                    onSelectNode={nid => change({ node: search.node === nid ? undefined : nid })}
-                    onSelectNodeHour={(nid, fromIso, toIso) => {
-                      if (search.node === nid && search.conn_from_ts === fromIso && search.conn_to_ts === toIso) {
-                        change({ conn_from_ts: undefined, conn_to_ts: undefined })
-                      } else {
-                        change({ node: nid, conn_from_ts: fromIso, conn_to_ts: toIso })
-                      }
-                    }}
-                  />
+                  heavyInsightsQuery.isPending && !(effectiveNodeHourly?.length) ? (
+                    <DataState loading error={heavyInsightsQuery.error} retry={() => { void heavyInsightsQuery.refetch() }} />
+                  ) : heavyInsightsQuery.error && !(effectiveNodeHourly?.length) ? (
+                    <DataState loading={false} error={heavyInsightsQuery.error} retry={() => { void heavyInsightsQuery.refetch() }} />
+                  ) : (
+                    <TrafficNodeHealthMatrix
+                      nodeHourly={effectiveNodeHourly}
+                      nodes={nodes}
+                      gapNodes={report.history_gap_nodes}
+                      rangeTo={effectiveMatrixTo}
+                      activeNodeId={search.node}
+                      selectedNodes={parseSelectedNodes(search.node)}
+                      activeFromTs={search.conn_from_ts}
+                      activeToTs={search.conn_to_ts}
+                      onSelectNode={nid => change({ node: search.node === nid ? undefined : nid })}
+                      onSelectNodeHour={(nid, fromIso, toIso) => {
+                        if (search.node === nid && search.conn_from_ts === fromIso && search.conn_to_ts === toIso) {
+                          change({ conn_from_ts: undefined, conn_to_ts: undefined })
+                        } else {
+                          change({ node: nid, conn_from_ts: fromIso, conn_to_ts: toIso })
+                        }
+                      }}
+                    />
+                  )
                 )}
 
                 {insightTab === 'matrix' && (

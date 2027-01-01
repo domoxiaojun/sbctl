@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -30,6 +31,16 @@ var historyCache = struct {
 	entries map[string]historyEntry
 	bytes   int64
 }{entries: map[string]historyEntry{}}
+
+var historyGenCounter atomic.Uint64
+
+func bumpHistoryGen() {
+	historyGenCounter.Add(1)
+}
+
+func currentHistoryGen() uint64 {
+	return historyGenCounter.Load()
+}
 
 type historyEntry struct {
 	modified time.Time
@@ -129,6 +140,7 @@ func recordTrafficDay(d *DB, node string, prev M, prevSnap *Snapshot, s Snapshot
 	for _, bin := range []historyBin{{"history_days", "day", time.DateOnly, 24 * time.Hour}, {"history_hours", "hour", hourKey, time.Hour}} {
 		bin.record(d, node, from, end, delta, incomplete, positive)
 	}
+	bumpHistoryGen()
 }
 
 func bytesInt(v any) *big.Int {
@@ -155,8 +167,11 @@ func (t Traffic) writeHistoryExport() {
 	if len(rows) == 0 && len(days) == 0 {
 		return
 	}
+	dirtyDirs := make(map[string]struct{}, len(rows)+len(days))
 	for _, row := range rows {
-		atomicWrite(historyPath(t.Export, str(row["node_id"]), str(row["day"])), []byte(str(row["document"])), 0644)
+		p := historyPath(t.Export, str(row["node_id"]), str(row["day"]))
+		atomicWriteNoDirSync(p, []byte(str(row["document"])), 0644)
+		dirtyDirs[filepath.Dir(p)] = struct{}{}
 	}
 	type hourWrite struct {
 		node, day string
@@ -172,13 +187,17 @@ func (t Traffic) writeHistoryExport() {
 		}
 		path := hoursPath(t.Export, node, day)
 		firstOfDay := !exists(path)
-		atomicWrite(path, canonical(M{"hours": buckets}), 0644)
+		atomicWriteNoDirSync(path, canonical(M{"hours": buckets}), 0644)
+		dirtyDirs[filepath.Dir(path)] = struct{}{}
 		writtenHours = append(writtenHours, hourWrite{node: node, day: day, hours: hours})
 		if firstOfDay {
 			if written, err := time.Parse(time.DateOnly, day); err == nil {
 				pruneHourlyExports(filepath.Dir(path), written.AddDate(0, 0, -hourlyRetentionDays).Format(time.DateOnly))
 			}
 		}
+	}
+	for dir := range dirtyDirs {
+		syncDir(dir)
 	}
 	transaction(t.Path, true, func(d *DB) {
 		for _, row := range rows {
@@ -190,6 +209,7 @@ func (t Traffic) writeHistoryExport() {
 			}
 		}
 	})
+	bumpHistoryGen()
 }
 
 func pruneHourlyExports(dir, cutoff string) {

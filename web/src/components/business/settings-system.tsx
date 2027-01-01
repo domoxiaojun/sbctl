@@ -54,7 +54,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   })
   const busy = useIsMutating({ mutationKey }) > 0 || backup.isPending
   const h = health.data
-  const currentRetention = h?.storage.connection_retention_days ?? 90
+  const currentRetention = h?.storage.connection_retention_days ?? 14
   const [selectedRetention, setSelectedRetention] = useState<number | null>(null)
   const effectiveRetention = selectedRetention ?? currentRetention
   const [storageNotice, setStorageNotice] = useState('')
@@ -142,7 +142,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
   // Split lock so a full backup disk only blocks creating new backups and never blocks adjusting retention/deleting old snapshots.
   const baseLocked = !h || !!health.error || health.isPaused || !adminId
   const backupCreateLocked = baseLocked || available === 0 || !!expired
-  const retentionPresetValues = [7, 30, 60, 90, 180]
+  const retentionPresetValues = [7, 14, 30, 60, 90]
   const retentionOptions = (retentionPresetValues.includes(effectiveRetention)
     ? retentionPresetValues
     : [...retentionPresetValues, effectiveRetention].sort((a, b) => a - b)

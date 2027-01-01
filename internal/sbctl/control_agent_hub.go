@@ -16,9 +16,10 @@ import (
 const (
 	agentRegistrationLifetime  = 15 * time.Minute
 	agentHeartbeatTimeoutSecs  = 60
-	agentHeartbeatIntervalSecs = 15
+	agentHeartbeatIntervalSecs = 30
 	maxLiveHistoryPoints       = 60
 	maxLiveStreamSubscribers   = 64
+	maxStateEventSubscribers   = 64
 	liveFreshnessWindow        = 30 * time.Second
 )
 
@@ -103,6 +104,11 @@ type agentAllowlistSnapshot struct {
 	nodeIPs        map[netip.Addr]bool
 }
 
+type stateEvent struct {
+	Version uint64   `json:"version"`
+	Scopes  []string `json:"scopes"`
+}
+
 // AgentHub coordinates zero-polling in-memory command wakeup, receipt delivery,
 // and real-time live traffic streaming across goroutines.
 type AgentHub struct {
@@ -113,6 +119,8 @@ type AgentHub struct {
 	liveNodes             map[string]*NodeLiveState
 	hostMetrics           map[string]*nodeHostMetricsState
 	liveSubs              map[chan struct{}]string
+	stateSubs             map[chan stateEvent]struct{}
+	stateVersion          atomic.Uint64
 	exportSignal          chan struct{}
 	workSignal            chan struct{}
 	pendingHealthNodes    map[string]bool
@@ -145,6 +153,7 @@ func NewAgentHub() *AgentHub {
 		liveNodes:           map[string]*NodeLiveState{},
 		hostMetrics:         map[string]*nodeHostMetricsState{},
 		liveSubs:            map[chan struct{}]string{},
+		stateSubs:           map[chan stateEvent]struct{}{},
 		workSignal:          make(chan struct{}, 1),
 		pendingHealthNodes:  map[string]bool{},
 		lastHealthQueued:    map[string]time.Time{},
@@ -221,6 +230,60 @@ func (h *AgentHub) NotifyWork() {
 	case h.workSignal <- struct{}{}:
 	default:
 	}
+}
+
+func (h *AgentHub) StateVersion() uint64 {
+	if h == nil {
+		return 0
+	}
+	return h.stateVersion.Load()
+}
+
+func (h *AgentHub) SubscribeState() (<-chan stateEvent, func()) {
+	ch := make(chan stateEvent, 8)
+	h.mu.Lock()
+	if h.stateSubs == nil {
+		h.stateSubs = map[chan stateEvent]struct{}{}
+	}
+	if len(h.stateSubs) >= maxStateEventSubscribers {
+		h.mu.Unlock()
+		fail("STREAM_BUSY", "状态推送连接数已达上限，请稍后重试", 429)
+	}
+	h.stateSubs[ch] = struct{}{}
+	h.mu.Unlock()
+	return ch, func() {
+		h.mu.Lock()
+		delete(h.stateSubs, ch)
+		h.mu.Unlock()
+	}
+}
+
+func (h *AgentHub) NotifyStateChange(scopes ...string) {
+	if h == nil {
+		return
+	}
+	ver := h.stateVersion.Add(1)
+	if len(scopes) == 0 {
+		scopes = []string{"overview"}
+	}
+	ev := stateEvent{Version: ver, Scopes: scopes}
+	h.mu.RLock()
+	for ch := range h.stateSubs {
+		select {
+		case ch <- ev:
+		default:
+			// Coalesce burst updates for slow receivers.
+			select {
+			case <-ch:
+			default:
+			}
+			select {
+			case ch <- ev:
+			default:
+			}
+		}
+	}
+	h.mu.RUnlock()
 }
 
 func (h *AgentHub) WorkSignal() <-chan struct{} {

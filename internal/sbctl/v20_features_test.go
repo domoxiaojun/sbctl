@@ -181,8 +181,8 @@ func TestV20CustomRulesPortalAndStorageContracts(t *testing.T) {
 	healthObj := validateOpenAPI("/api/v1/system/health", "get",
 		callAPI("GET", "/api/v1/system/health", nil, ""))
 	storageObj := mapping(healthObj["storage"])
-	if integer(storageObj["connection_retention_days"]) != 90 {
-		t.Fatalf("expected default connection_retention_days=90, got %#v", storageObj)
+	if integer(storageObj["connection_retention_days"]) != int64(DefaultSettings().ConnectionRetentionDays) {
+		t.Fatalf("expected default connection_retention_days=%d, got %#v", DefaultSettings().ConnectionRetentionDays, storageObj)
 	}
 
 	retObj := validateOpenAPI("/api/v1/system/storage/retention", "post",

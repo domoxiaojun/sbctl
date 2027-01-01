@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/api/client'
-import type { Filters, Node, Schema } from '@/api/types'
+import type { Filters, Node, Schema, User } from '@/api/types'
 
 export type EndpointGrant = Schema['EndpointGrant']
 
@@ -19,13 +19,39 @@ export async function fetchAllNodes(
   const items = [...first.items]
   const pageSize = first.page_size || limit
   const totalPages = Math.min(10, Math.ceil(first.total / pageSize))
-  for (let p = 2; p <= totalPages; p++) {
-    const next = await api.nodes({ ...base, page: p }, signal)
-    if (!next.items.length) break
-    items.push(...next.items)
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) => api.nodes({ ...base, page: i + 2 }, signal)),
+    )
+    for (const next of rest) items.push(...next.items)
   }
   const seen = new Set<string>()
   return items.filter(n => !seen.has(n.id) && seen.add(n.id))
+}
+
+export async function fetchAllUsers(
+  signal?: AbortSignal,
+  options?: { archived?: Filters['archived']; view?: 'summary' | 'full' },
+): Promise<User[]> {
+  const isSummary = options?.view !== 'full'
+  const limit = isSummary ? 200 : 50
+  const base: Filters = {
+    page_size: limit,
+    ...(isSummary ? { view: 'summary' } : {}),
+    ...(options?.archived ? { archived: options.archived } : {}),
+  }
+  const first = await api.users({ ...base, page: 1 }, signal)
+  const items = [...first.items]
+  const pageSize = first.page_size || limit
+  const totalPages = Math.min(10, Math.ceil(first.total / pageSize))
+  if (totalPages > 1) {
+    const rest = await Promise.all(
+      Array.from({ length: totalPages - 1 }, (_, i) => api.users({ ...base, page: i + 2 }, signal)),
+    )
+    for (const next of rest) items.push(...next.items)
+  }
+  const seen = new Set<string>()
+  return items.filter(u => !seen.has(u.id) && seen.add(u.id))
 }
 
 export function useAllNodesForGrants(enabled: boolean) {
