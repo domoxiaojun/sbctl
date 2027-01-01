@@ -312,14 +312,65 @@ var telemetryCache = struct {
 
 func (v Views) Telemetry() M {
 	path := v.Settings.TrafficSnapshot
-	if path == "" {
+	dbPath := v.Settings.TrafficDB
+	if path == "" && dbPath == "" {
 		return M{}
 	}
-	info, err := os.Stat(path)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			fmt.Fprintln(os.Stderr, "telemetry_stat:", err)
+	var info os.FileInfo
+	var statErr error
+	if path != "" {
+		info, statErr = os.Stat(path)
+		if statErr != nil && !os.IsNotExist(statErr) {
+			fmt.Fprintln(os.Stderr, "telemetry_stat:", statErr)
 		}
+	}
+	// Fast path: if this process ingested telemetry into TrafficDB and traffic.json
+	// has not been externally overwritten since our last WriteExport, serve directly
+	// from memory without waiting for the 30s coalesced disk export or re-parsing JSON.
+	if dbPath != "" {
+		var useMem bool
+		var needBuild bool
+		var memNodes M
+		var targetVer uint64
+		trafficTelemetryMem.Lock()
+		if e := trafficTelemetryMem.entries[dbPath]; e != nil && e.version > 0 {
+			externalFileWrite := false
+			if info != nil && path != "" {
+				if e.exportPath != path || e.exportSize != info.Size() || e.exportMod != info.ModTime().UnixNano() || e.exportIno != inode(info) {
+					// If traffic.json was written by an external tool/test after our export, prefer the file.
+					if e.exportPath == "" || info.ModTime().UnixNano() > e.exportMod {
+						externalFileWrite = true
+					}
+				}
+			}
+			if !externalFileWrite {
+				useMem = true
+				targetVer = e.version
+				if e.builtVersion == e.version && e.nodes != nil {
+					memNodes = e.nodes
+				} else {
+					needBuild = true
+				}
+			}
+		}
+		trafficTelemetryMem.Unlock()
+		if useMem {
+			if !needBuild {
+				return memNodes
+			}
+			var built M
+			if err := Attempt(func() { built = decodeTelemetryNodesFromDB(dbPath) }); err == nil && built != nil {
+				trafficTelemetryMem.Lock()
+				if e := trafficTelemetryMem.entries[dbPath]; e != nil && e.version == targetVer {
+					e.builtVersion = targetVer
+					e.nodes = built
+				}
+				trafficTelemetryMem.Unlock()
+				return built
+			}
+		}
+	}
+	if path == "" || statErr != nil || info == nil {
 		return M{}
 	}
 	size, modNano, ino := info.Size(), info.ModTime().UnixNano(), inode(info)

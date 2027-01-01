@@ -46,6 +46,8 @@ type connectionQuery struct {
 	destinationASN       string
 	excludeRelay         bool
 	excludeSourceIPs     []string
+	includeInsightsSet   bool
+	includeInsights      bool
 }
 
 type relayNodeMeta struct {
@@ -430,6 +432,19 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 			fail("INVALID_REQUEST", "目标 ASN 参数无效", 422)
 		}
 		f.destinationASN = val
+	}
+
+	if val := strings.TrimSpace(q.Get("include_insights")); val != "" {
+		switch strings.ToLower(val) {
+		case "1", "true":
+			f.includeInsightsSet = true
+			f.includeInsights = true
+		case "0", "false":
+			f.includeInsightsSet = true
+			f.includeInsights = false
+		default:
+			fail("INVALID_REQUEST", "分析洞察开关参数无效", 422)
+		}
 	}
 
 	return f
@@ -1077,12 +1092,15 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 				result["source_ip_unattributed"] = item
 			}
 		}
-		if len(f.dimensions) > 0 {
+		wantFullInsights := (f.includeInsightsSet && f.includeInsights) || (!f.includeInsightsSet && len(f.dimensions) > 0)
+		if wantFullInsights {
 			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f, relayNodes)
 			result["audit_insights"] = insights
 			result["flow_links"] = flowLinks
 			result["activity_heatmap"] = heatmap
 			result["node_hourly"] = nodeHourly
+		} else if len(f.dimensions) > 0 {
+			result["audit_insights"] = lightweightAuditInsightsFromGroups(grouped, relayNodes)
 		}
 		args := append(f.bounds(f.start, f.end), f.size, (f.page-1)*f.size)
 		pageRange := connectionRange

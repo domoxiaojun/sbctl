@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Empty, Input as AntInput, Popconfirm, Select, Space, Tag } from 'antd'
 import { ArrowDown, ArrowUp, Network, Plus, Route, Sparkles, Trash2 } from 'lucide-react'
-import { api } from '@/api/client'
+import { fetchAllUsers } from '@/lib/grants'
 import type { Schema } from '@/api/types'
 import { NodeOutboundBuilder } from './node-outbound-builder'
 import { NodeRouteSimulator } from './node-route-simulator'
@@ -105,15 +105,15 @@ export function NodeRoutingEditor({
 
   const usersQuery = useQuery({
     queryKey: ['users', 'route-auth-user'],
-    queryFn: ({ signal }) => api.users({ page: 1, page_size: 200, archived: 'false' }, signal),
+    queryFn: ({ signal }) => fetchAllUsers(signal, { archived: 'false' }),
     staleTime: 60_000,
   })
   const userOptions = useMemo(
-    () => (usersQuery.data?.items ?? []).map(u => ({ value: u.id, label: `${u.display_name} (${u.id})` })),
+    () => (usersQuery.data ?? []).map(u => ({ value: u.id, label: `${u.display_name} (${u.id})` })),
     [usersQuery.data],
   )
   const userNameMap = useMemo(
-    () => new Map((usersQuery.data?.items ?? []).map(u => [u.id, u.display_name])),
+    () => new Map((usersQuery.data ?? []).map(u => [u.id, u.display_name])),
     [usersQuery.data],
   )
 

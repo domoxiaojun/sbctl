@@ -76,6 +76,10 @@ func TestFreshControllerBindsKeyAndRejectsPartialReinitialization(t *testing.T) 
 	s := DefaultSettings()
 	s.ControlDB, s.TrafficDB = filepath.Join(dir, "control.db"), filepath.Join(dir, "traffic.db")
 	s.KeyFile = filepath.Join(dir, "master.key")
+	t.Cleanup(func() {
+		invalidatePooledDB(s.ControlDB)
+		invalidatePooledDB(s.TrafficDB)
+	})
 	s.PublicBaseURL, s.AllowedOrigins = "https://sub.test", []string{"https://admin.test"}
 	useStorageConfig(t, s)
 	if ControllerMain([]string{"initialize", "--password-file", filepath.Join(dir, "initial")}) != 0 {

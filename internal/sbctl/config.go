@@ -88,8 +88,8 @@ func DefaultSettings() Settings {
 		MaxUsers:                100,
 		StaleSeconds:            180,
 		SyncSeconds:             30,
-		ConnectionRetentionDays: 90,
-		MaxConnectionRows:       500000,
+		ConnectionRetentionDays: 14,
+		MaxConnectionRows:       200000,
 		TLSAutoCheckHours:       24,
 		WebDir:                  "/opt/sbctl/web",
 		InventoryFile:           "/data/inventory/nodes.json",
@@ -106,7 +106,7 @@ func env(name, fallback string) string {
 }
 func (s Settings) maxConnectionRows() int {
 	if s.MaxConnectionRows <= 0 {
-		return 500000
+		return 200000
 	}
 	return s.MaxConnectionRows
 }

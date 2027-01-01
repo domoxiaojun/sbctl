@@ -380,7 +380,7 @@ func ControllerMain(args []string) int {
 				f := argsFor(cmd, rest)
 				listen := f.String("listen", ":8080", "")
 				agentListen := f.String("agent-listen", "", "")
-				parallel := f.Int("parallel", 4, "")
+				parallel := f.Int("parallel", 12, "")
 				embeddedWorker := f.Bool("embedded-worker", true, "")
 				parsed(f, rest, 0)
 				if *parallel < 1 || *parallel > 32 {
@@ -397,7 +397,8 @@ func ControllerMain(args []string) int {
 				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 				t.initialize(false)
-				t.setConnectionRetention(s.connectionRetentionDays())
+				effectiveRetention := c.effectiveConnectionRetentionDays()
+				t.setConnectionRetention(effectiveRetention)
 				_ = c.Doctor()
 				c.connectionGeo = loadConnectionGeo(s)
 				defer c.connectionGeo.close()
@@ -405,13 +406,13 @@ func ControllerMain(args []string) int {
 				var workerWG sync.WaitGroup
 				defer workerWG.Wait()
 				defer serveCancel()
-				stopTelemetryExport := c.hub().startTelemetryExport(serveCtx, t, 2*time.Second)
+				stopTelemetryExport := c.hub().startTelemetryExport(serveCtx, t, 30*time.Second)
 				defer func() { _ = Attempt(stopTelemetryExport) }()
 				workerWG.Add(1)
 				go func() {
 					defer workerWG.Done()
 					defer recoverRuntimePanic("connection_retention")
-					t.maintainConnectionRetention(serveCtx, s.connectionRetentionDays(), s.maxConnectionRows())
+					t.maintainConnectionRetention(serveCtx, effectiveRetention, s.maxConnectionRows())
 				}()
 				if *embeddedWorker {
 					w := NewWorker(c, nil)
@@ -453,20 +454,21 @@ func ControllerMain(args []string) int {
 				workerWG.Wait()
 			case "sync":
 				f := argsFor(cmd, rest)
-				parallel := f.Int("parallel", 4, "")
+				parallel := f.Int("parallel", 12, "")
 				parsed(f, rest, 0)
 				if *parallel < 1 || *parallel > 32 {
 					fail("CLI_USAGE", "并行数必须在 1 到 32 之间")
 				}
 				t := Traffic{s.TrafficDB, s.TrafficSnapshot}
 				t.initialize(false)
-				t.setConnectionRetention(s.connectionRetentionDays())
+				effectiveRetention := c.effectiveConnectionRetentionDays()
+				t.setConnectionRetention(effectiveRetention)
 				var syncWG sync.WaitGroup
 				syncWG.Add(1)
 				go func() {
 					defer syncWG.Done()
 					defer recoverRuntimePanic("sync_retention")
-					t.maintainConnectionRetention(ctx, s.connectionRetentionDays(), s.maxConnectionRows())
+					t.maintainConnectionRetention(ctx, effectiveRetention, s.maxConnectionRows())
 				}()
 				defer syncWG.Wait()
 				tr := AgentTransport{Control: c}
@@ -531,7 +533,7 @@ func ControllerMain(args []string) int {
 				}
 			case "worker":
 				f := argsFor(cmd, rest)
-				parallel := f.Int("parallel", 4, "")
+				parallel := f.Int("parallel", 12, "")
 				parsed(f, rest, 0)
 				if *parallel < 1 || *parallel > 32 {
 					fail("CLI_USAGE", "并行数必须在 1 到 32 之间")

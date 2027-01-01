@@ -35,40 +35,61 @@ func normalizeIPLimitAction(action string) string {
 }
 
 // ActiveUserOnlineIPs aggregates deduplicated live source IPs per user_id across
-// all fresh active connections in traffic.db.
+// live in-memory AgentHub telemetry and fresh open connections in traffic.db.
 func ActiveUserOnlineIPs(s Settings) map[string][]string {
 	out := map[string][]string{}
-	if !exists(s.TrafficDB) {
-		return out
-	}
 	perUser := map[string]map[string]struct{}{}
-	_ = Attempt(func() {
-		transaction(s.TrafficDB, false, func(d *DB) {
-			rows := d.Rows("SELECT user_id,source_ip,source,observed_at FROM connections WHERE closed_at='' AND user_id<>''")
-			for _, r := range rows {
-				if !isSnapshotFresh(str(r["observed_at"]), s.StaleSeconds) {
-					continue
-				}
-				uid := strings.TrimSpace(str(r["user_id"]))
-				if !strings.HasPrefix(uid, "usr_") {
-					continue
-				}
-				srcIP := strings.TrimSpace(str(r["source_ip"]))
-				if srcIP == "" {
-					srcIP = observedSourceIP(str(r["source"]))
-				}
-				if srcIP == "" {
-					continue
-				}
-				set := perUser[uid]
-				if set == nil {
-					set = map[string]struct{}{}
-					perUser[uid] = set
-				}
-				set[srcIP] = struct{}{}
+	addIP := func(uid, srcIP string) {
+		uid = strings.TrimSpace(uid)
+		if !strings.HasPrefix(uid, "usr_") {
+			return
+		}
+		srcIP = strings.TrimSpace(srcIP)
+		if srcIP == "" {
+			return
+		}
+		set := perUser[uid]
+		if set == nil {
+			set = map[string]struct{}{}
+			perUser[uid] = set
+		}
+		set[srcIP] = struct{}{}
+	}
+	if hub := hubFor(s.ControlDB); hub != nil {
+		cutoff := time.Now().UTC().Add(-liveFreshnessWindow)
+		hub.mu.RLock()
+		for _, st := range hub.liveNodes {
+			if st == nil || st.SampledAt.Before(cutoff) || st.ReceivedAt.Before(cutoff) {
+				continue
 			}
+			for _, it := range st.ActiveItems {
+				addIP(it.User, observedSourceIP(it.Source))
+			}
+		}
+		hub.mu.RUnlock()
+	}
+	if exists(s.TrafficDB) {
+		staleSec := s.StaleSeconds
+		if staleSec <= 0 {
+			staleSec = 90
+		}
+		obsCutoff := connectionTime(time.Now().UTC().Add(-time.Duration(staleSec) * time.Second))
+		_ = Attempt(func() {
+			transaction(s.TrafficDB, false, func(d *DB) {
+				rows := d.Rows("SELECT user_id,source_ip,source,observed_at FROM connections WHERE closed_at='' AND user_id<>'' AND observed_at>=?", obsCutoff)
+				for _, r := range rows {
+					if !isSnapshotFresh(str(r["observed_at"]), s.StaleSeconds) {
+						continue
+					}
+					srcIP := strings.TrimSpace(str(r["source_ip"]))
+					if srcIP == "" {
+						srcIP = observedSourceIP(str(r["source"]))
+					}
+					addIP(str(r["user_id"]), srcIP)
+				}
+			})
 		})
-	})
+	}
 	for uid, set := range perUser {
 		ips := make([]string, 0, len(set))
 		for ip := range set {

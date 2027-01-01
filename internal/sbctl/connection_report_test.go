@@ -13,6 +13,7 @@ import (
 func TestConnectionReportExactFiltersTrendAndLateReplay(t *testing.T) {
 	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
+	t.Cleanup(func() { invalidatePooledDB(tr.Path) })
 	tr.Initialize()
 	view := Views{Settings{TrafficDB: tr.Path}}
 	now := time.Now().UTC()
@@ -81,6 +82,7 @@ func TestConnectionReportExactFiltersTrendAndLateReplay(t *testing.T) {
 func TestConnectionReportMigrationAndLargeCounterOrder(t *testing.T) {
 	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
+	t.Cleanup(func() { invalidatePooledDB(tr.Path) })
 	tr.Initialize()
 	now := time.Now().UTC()
 	transaction(tr.Path, true, func(d *DB) {
@@ -111,6 +113,7 @@ func TestConnectionReportMigrationAndLargeCounterOrder(t *testing.T) {
 func TestConnectionRetentionCoversInactiveNodesCachedResultsAndReplay(t *testing.T) {
 	t.Parallel()
 	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
+	t.Cleanup(func() { invalidatePooledDB(tr.Path) })
 	tr.Initialize()
 	now := time.Now().UTC()
 	settings := DefaultSettings()
@@ -126,7 +129,7 @@ func TestConnectionRetentionCoversInactiveNodesCachedResultsAndReplay(t *testing
 		recordLiveMinute(d, "quiet_node", &liveSample{SampledAt: fresh, RateValid: true, UploadBps: 17}, now)
 	})
 	query := url.Values{"from": {old.In(trafficZone).Format(time.DateOnly)}, "to": {now.In(trafficZone).Format(time.DateOnly)}, "trend_by": {"day"}}
-	if out := v.TrafficConnections(query); out["total"] != int64(2) || out["retention_days"] != 90 {
+	if out := v.TrafficConnections(query); out["total"] != int64(2) || out["retention_days"] != DefaultSettings().ConnectionRetentionDays {
 		t.Fatal(out)
 	}
 	tr.setConnectionRetention(2)

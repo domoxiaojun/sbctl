@@ -398,9 +398,13 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				claimed = true
 				start(true, func() { w.RunNodeJob(job) })
 			}
-			if settled || time.Since(last) > 5*time.Second {
+			if settled || time.Since(last) > 30*time.Second {
+				wasSettled := settled
 				w.Reconcile()
 				settled, last = false, time.Now()
+				if wasSettled {
+					hub.NotifyStateChange("overview", "nodes", "users", "operations", "alerts")
+				}
 			}
 			if !syncing && time.Since(lastConfigSync) > 5*time.Second {
 				syncing = true

@@ -140,6 +140,140 @@ func isHTTPSRequest(r *http.Request, s *Settings) bool {
 	return strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https")
 }
 
+func shouldETagAPIRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	p := r.URL.Path
+	if !strings.HasPrefix(p, "/api/v1/") {
+		return false
+	}
+	if strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasSuffix(p, ".csv") || strings.HasSuffix(p, "/export") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") {
+		return false
+	}
+	return true
+}
+
+// stripVolatileAsOf masks the ephemeral `"as_of":"..."` timestamp before computing
+// a weak ETag so polling unchanged endpoints returns 304 Not Modified.
+func weakETagForJSON(body []byte) string {
+	const needle = `"as_of":"`
+	idx := bytes.Index(body, []byte(needle))
+	if idx < 0 {
+		return `W/"` + hash(body)[:16] + `"`
+	}
+	valStart := idx + len(needle)
+	relEnd := bytes.IndexByte(body[valStart:], '"')
+	if relEnd < 0 {
+		return `W/"` + hash(body)[:16] + `"`
+	}
+	valEnd := valStart + relEnd
+	var norm bytes.Buffer
+	norm.Grow(len(body) - (valEnd - valStart))
+	norm.Write(body[:valStart])
+	norm.Write(body[valEnd:])
+	return `W/"` + hash(norm.Bytes())[:16] + `"`
+}
+
+func etagMatches(headerVal, etag string) bool {
+	if headerVal == "" || etag == "" {
+		return false
+	}
+	stripWeak := func(s string) string {
+		s = strings.TrimSpace(s)
+		return strings.TrimPrefix(s, "W/")
+	}
+	want := stripWeak(etag)
+	for _, part := range strings.Split(headerVal, ",") {
+		p := strings.TrimSpace(part)
+		if p == "*" || stripWeak(p) == want {
+			return true
+		}
+	}
+	return false
+}
+
+const maxETagBufferBytes = 2 << 20
+
+type etagResponseWriter struct {
+	http.ResponseWriter
+	inm         string
+	status      int
+	buf         bytes.Buffer
+	passthrough bool
+	wroteHeader bool
+}
+
+func (e *etagResponseWriter) Unwrap() http.ResponseWriter { return e.ResponseWriter }
+
+func (e *etagResponseWriter) WriteHeader(code int) {
+	if e.wroteHeader {
+		return
+	}
+	e.wroteHeader = true
+	e.status = code
+	ct := e.ResponseWriter.Header().Get("Content-Type")
+	if code != http.StatusOK || !strings.Contains(ct, "application/json") || e.ResponseWriter.Header().Get("ETag") != "" {
+		e.passthrough = true
+		e.ResponseWriter.WriteHeader(code)
+	}
+}
+
+func (e *etagResponseWriter) Write(p []byte) (int, error) {
+	if !e.wroteHeader {
+		e.WriteHeader(http.StatusOK)
+	}
+	if e.passthrough {
+		return e.ResponseWriter.Write(p)
+	}
+	if e.buf.Len()+len(p) > maxETagBufferBytes {
+		e.passthrough = true
+		e.ResponseWriter.WriteHeader(e.status)
+		if e.buf.Len() > 0 {
+			if _, err := e.ResponseWriter.Write(e.buf.Bytes()); err != nil {
+				return 0, err
+			}
+			e.buf.Reset()
+		}
+		return e.ResponseWriter.Write(p)
+	}
+	return e.buf.Write(p)
+}
+
+func (e *etagResponseWriter) finish() {
+	if e.passthrough || !e.wroteHeader {
+		return
+	}
+	body := e.buf.Bytes()
+	etag := weakETagForJSON(body)
+	e.ResponseWriter.Header().Set("ETag", etag)
+	if etagMatches(e.inm, etag) {
+		e.ResponseWriter.Header().Del("Content-Type")
+		e.ResponseWriter.Header().Del("Content-Length")
+		e.ResponseWriter.WriteHeader(http.StatusNotModified)
+		return
+	}
+	e.ResponseWriter.WriteHeader(e.status)
+	_, _ = e.ResponseWriter.Write(body)
+}
+
+func routeStateScopes(p string) []string {
+	switch {
+	case strings.HasPrefix(p, "/api/v1/nodes"), strings.HasPrefix(p, "/api/v1/node-jobs"), strings.HasPrefix(p, "/api/v1/routing"), strings.HasPrefix(p, "/api/v1/external-outbounds"):
+		return []string{"overview", "nodes", "operations"}
+	case strings.HasPrefix(p, "/api/v1/users"), strings.HasPrefix(p, "/api/v1/groups"), strings.HasPrefix(p, "/api/v1/user-plans"):
+		return []string{"overview", "users", "operations"}
+	case strings.HasPrefix(p, "/api/v1/alerts"):
+		return []string{"overview", "alerts"}
+	case strings.HasPrefix(p, "/api/v1/operations"):
+		return []string{"overview", "operations"}
+	case strings.HasPrefix(p, "/api/v1/system"):
+		return []string{"overview", "system"}
+	default:
+		return []string{"overview"}
+	}
+}
+
 func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		securityHeaders(w)
@@ -158,6 +292,11 @@ func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 			gzw = &gzipResponseWriter{ResponseWriter: sw}
 			target = gzw
 		}
+		var etw *etagResponseWriter
+		if shouldETagAPIRequest(r) {
+			etw = &etagResponseWriter{ResponseWriter: target, inm: r.Header.Get("If-None-Match")}
+			target = etw
+		}
 		start := time.Now()
 		err := Attempt(func() { next.ServeHTTP(target, r) })
 		if err != nil {
@@ -168,8 +307,16 @@ func protectWithSettings(next http.Handler, s *Settings) http.Handler {
 			}
 			// Only emit a JSON error body if headers have not already been committed (protects streaming CSV/downloads/SSE).
 			if sw.status == 0 {
-				jsonResponse(target, f.Status, f)
+				errTarget := target
+				if etw != nil {
+					etw.passthrough = true
+					errTarget = etw.ResponseWriter
+				}
+				jsonResponse(errTarget, f.Status, f)
 			}
+		}
+		if etw != nil {
+			etw.finish()
 		}
 		if gzw != nil {
 			gzw.close()
@@ -355,13 +502,17 @@ func (rt *apiRouter) auth(pattern string, fn func(http.ResponseWriter, *http.Req
 	rt.mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 		t := cookie(r)
 		a := Authenticate(rt.s, t)
-		if r.Method != "GET" && r.Method != "HEAD" {
+		isMutation := r.Method != "GET" && r.Method != "HEAD"
+		if isMutation {
 			origin(rt.s, r)
 			if !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(rt.c.Vault.CSRF(t))) {
 				fail("CSRF_REJECTED", "会话校验失败，请刷新后重试", 403)
 			}
 		}
 		fn(w, r, a)
+		if isMutation {
+			rt.c.hub().NotifyStateChange(routeStateScopes(r.URL.Path)...)
+		}
 	})
 }
 

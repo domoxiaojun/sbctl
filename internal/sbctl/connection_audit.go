@@ -27,6 +27,7 @@ const (
 var alwaysExtraConnectionDims = []string{
 	"domains", "destination_ips", "source_ips",
 	"outbound_types", "destination_ports",
+	"networks", "protocols", "ip_versions",
 	"source_countries", "destination_countries",
 	"source_asns", "destination_asns",
 }
@@ -429,6 +430,80 @@ func (a *auditInsightAccumulator) result() M {
 		"long_connections":           a.longCnt,
 		"direct_connections":         a.directCnt,
 		"relay_connections":          a.relayCnt,
+	}
+}
+
+// lightweightAuditInsightsFromGroups builds hero KPI counters directly from already-aggregated
+// single-pass grouped dimensions without running a second full scan of connections.
+func lightweightAuditInsightsFromGroups(grouped map[string][]connectionGroup, relayNodes map[string]relayNodeMeta) M {
+	var tcpCount, udpCount, ipv4Count, ipv6Count, sensCnt, blockCnt, directCnt, relayCnt int64
+	var tcpBytes, udpBytes, ipv4Bytes, ipv6Bytes, sensBytes, blockBytes fastByteCounter
+	for _, g := range grouped["networks"] {
+		if strings.EqualFold(g.name, "tcp") {
+			tcpCount += g.count
+			tcpBytes.addBig(g.total)
+		} else if strings.EqualFold(g.name, "udp") {
+			udpCount += g.count
+			udpBytes.addBig(g.total)
+		}
+	}
+	for _, g := range grouped["ip_versions"] {
+		if g.name == "ipv6" {
+			ipv6Count += g.count
+			ipv6Bytes.addBig(g.total)
+		} else if g.name == "ipv4" {
+			ipv4Count += g.count
+			ipv4Bytes.addBig(g.total)
+		}
+	}
+	for _, g := range grouped["destination_ports"] {
+		if p, err := strconv.ParseInt(g.name, 10, 64); err == nil && sensitivePorts[p] {
+			sensCnt += g.count
+			sensBytes.addBig(g.total)
+		}
+	}
+	for _, g := range grouped["outbound_types"] {
+		if isBlockedOutbound(g.name, "") {
+			blockCnt += g.count
+			blockBytes.addBig(g.total)
+		}
+	}
+	for _, g := range grouped["protocols"] {
+		if strings.EqualFold(strings.TrimSpace(g.name), "direct") {
+			directCnt += g.count
+		}
+	}
+	if len(relayNodes) > 0 {
+		for _, g := range grouped["source_ips"] {
+			if _, ok := relayNodes[g.name]; ok {
+				relayCnt += g.count
+			}
+		}
+	}
+	return M{
+		"unique_source_ips":          len(grouped["source_ips"]),
+		"unique_domains":             len(grouped["domains"]),
+		"unique_destination_ips":     len(grouped["destination_ips"]),
+		"tcp_connections":            tcpCount,
+		"tcp_bytes":                  tcpBytes.String(),
+		"udp_connections":            udpCount,
+		"udp_bytes":                  udpBytes.String(),
+		"ipv4_connections":           ipv4Count,
+		"ipv4_bytes":                 ipv4Bytes.String(),
+		"ipv6_connections":           ipv6Count,
+		"ipv6_bytes":                 ipv6Bytes.String(),
+		"upload_heavy_connections":   int64(0),
+		"upload_heavy_bytes":         "0",
+		"sensitive_port_connections": sensCnt,
+		"sensitive_port_bytes":       sensBytes.String(),
+		"blocked_connections":        blockCnt,
+		"blocked_bytes":              blockBytes.String(),
+		"anomaly_connections":        blockCnt + sensCnt,
+		"large_connections":          int64(0),
+		"large_bytes":                "0",
+		"long_connections":           int64(0),
+		"direct_connections":         directCnt,
+		"relay_connections":          relayCnt,
 	}
 }
 

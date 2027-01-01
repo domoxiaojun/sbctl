@@ -2562,6 +2562,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "include_insights",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "是否计算重型可视化分析（桑基图、热力图、节点分时矩阵）；默认 true，传 false 时仅返回轻量核心指标"
           }
         ],
         "responses": {
@@ -8358,6 +8367,29 @@
           },
           "403": {
             "$ref": "#/components/responses/ForbiddenError"
+          }
+        }
+      }
+    },
+    "/api/v1/events/stream": {
+      "get": {
+        "operationId": "get__events_stream",
+        "responses": {
+          "200": {
+            "description": "SSE stream of lightweight controller state change notifications",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "429": {
+            "description": "Too many subscribers"
           }
         }
       }

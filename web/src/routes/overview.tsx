@@ -4,6 +4,7 @@ import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Maximize2 } from 'lucide-react'
 import { api } from '@/api/client'
+import type { Schema } from '@/api/types'
 import { DataState, StaleErrorBanner } from '@/components/business/common'
 import { AtlasView } from '@/components/atlas/atlas-view'
 import { buildLiveGlobeArcs } from '@/components/atlas/globe-arcs'
@@ -78,17 +79,32 @@ function ThroughputSparkline({ samples }: { samples: number[] }) {
   )
 }
 
+const rateTrackBuffer: { asOf: string; samples: number[] } = { asOf: '', samples: [] }
+
+function recordOverviewRate(res: Schema['Overview']): Schema['Overview'] {
+  const rate = (res.rate_node_count ?? 0) > 0 ? res.download_bps + res.upload_bps : null
+  if (rate !== null && res.as_of && res.as_of !== rateTrackBuffer.asOf) {
+    rateTrackBuffer.asOf = res.as_of
+    rateTrackBuffer.samples = [...rateTrackBuffer.samples.slice(-15), rate]
+  }
+  return res
+}
+
 export default function Overview() {
   const { m, t } = useI18n()
   const { label: tzLabel } = useTimezone()
   const [wallboardOpen, setWallboardOpen] = useState(false)
   const [showAllCosts, setShowAllCosts] = useState(false)
-  const query = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), refetchInterval: wallboardOpen ? false : 5_000 })
+  const query = useQuery({
+    queryKey: ['overview'],
+    queryFn: ({ signal }) => api.overview(signal).then(recordOverviewRate),
+    refetchInterval: wallboardOpen ? false : 15_000,
+  })
   const liveFeed = useQuery({
     queryKey: ['overview-live-arcs'],
     queryFn: ({ signal }) => api.trafficLive(undefined, signal),
-    refetchInterval: wallboardOpen ? false : 10_000,
-    staleTime: 5_000,
+    refetchInterval: wallboardOpen ? false : 15_000,
+    staleTime: 10_000,
   })
   const nodesInventory = useQuery({
     queryKey: ['overview-node-regions'],
@@ -104,14 +120,7 @@ export default function Overview() {
   const liveArcs = useMemo(() => buildLiveGlobeArcs(liveFeed.data, nodeRegions, 14), [liveFeed.data, nodeRegions])
   const data = query.data
   const surfaceRef = useRef<HTMLDivElement>(null)
-  const [rateTrack, setRateTrack] = useState<{ asOf: string; samples: number[] }>({ asOf: '', samples: [] })
-  const latestRate = data && (data.rate_node_count ?? 0) > 0 ? data.download_bps + data.upload_bps : null
-  const latestAsOf = data?.as_of ?? ''
-  if (latestRate !== null && latestAsOf && latestAsOf !== rateTrack.asOf) {
-    const nextSamples = [...rateTrack.samples.slice(-15), latestRate]
-    setRateTrack({ asOf: latestAsOf, samples: nextSamples })
-  }
-  const rateHistory = rateTrack.samples
+  const rateHistory = useMemo(() => (data?.as_of ? rateTrackBuffer.samples : []), [data?.as_of])
   const handleSpotlight = (e: MouseEvent<HTMLDivElement>) => {
     const el = surfaceRef.current
     if (!el) return
@@ -172,7 +181,7 @@ export default function Overview() {
     <div className="atlas-masthead">
       <div className="atlas-title">
         <h1>{m.overview.title}</h1>
-        <span className="atlas-live-pill" aria-label="实时更新"><i aria-hidden="true" />实时 · 5秒</span>
+        <span className="atlas-live-pill" aria-label="实时更新"><i aria-hidden="true" />实时同步</span>
         {(hasPending || alerts.length > 0 || hasDegraded || hasBackupAttention) && <a href="#overview-attention"><IconAlerts size={13} />{m.overview.attention}</a>}
       </div>
       {data && <div className="atlas-snapshot">

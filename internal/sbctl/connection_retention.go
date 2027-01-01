@@ -10,7 +10,7 @@ import (
 
 func (s Settings) connectionRetentionDays() int {
 	if s.ConnectionRetentionDays == 0 {
-		return 90
+		return 14
 	}
 	return s.ConnectionRetentionDays
 }
@@ -42,24 +42,23 @@ func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.T
 	if maxRows > 0 {
 		trimmed := false
 		maxTrimmedStarted := ""
-		for {
-			var excess int64
-			transaction(t.Path, false, func(d *DB) {
-				count := integer(d.Value("SELECT count(*) FROM connections"))
-				if count > int64(maxRows) {
-					excess = min(int64(2048), count-int64(maxRows))
-				}
-			})
-			if excess <= 0 {
-				break
+		var remainingExcess int64
+		transaction(t.Path, false, func(d *DB) {
+			count := integer(d.Value("SELECT count(*) FROM connections"))
+			if count > int64(maxRows) {
+				remainingExcess = count - int64(maxRows)
 			}
+		})
+		for remainingExcess > 0 {
+			batchSize := min(int64(2048), remainingExcess)
 			var deleted int64
 			var batchMax string
 			transaction(t.Path, true, func(d *DB) {
-				batchMax = str(d.Value("SELECT coalesce(max(started_at),'') FROM (SELECT started_at FROM connections ORDER BY started_at,rowid LIMIT ?)", excess))
-				deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections ORDER BY started_at,rowid LIMIT ?)", excess)
+				batchMax = str(d.Value("SELECT coalesce(max(started_at),'') FROM (SELECT started_at FROM connections ORDER BY started_at,rowid LIMIT ?)", batchSize))
+				deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections ORDER BY started_at,rowid LIMIT ?)", batchSize)
 			})
 			totalDeleted += deleted
+			remainingExcess -= deleted
 			if deleted > 0 {
 				trimmed = true
 				if batchMax > maxTrimmedStarted {

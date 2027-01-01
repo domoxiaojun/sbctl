@@ -153,6 +153,7 @@ func (c *Control) AgentRegister(input M, source string) M {
 		NewWorker(c, nil).ExportInventory()
 	}
 	c.hub().NotifyWork()
+	c.hub().NotifyStateChange("overview", "nodes")
 	return M{"node_id": req.NodeID, "agent_token": agentToken, "control_path": "/api/v1/agent/poll"}
 }
 
@@ -428,6 +429,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		if versionChanged || digestChanged || regionChanged {
 			// Fence in-flight cache fills rather than caching a possibly stale version/digest/region.
 			c.hub().invalidateAgentAuth(nodeID)
+			c.hub().NotifyStateChange("overview", "nodes")
 			if digestChanged {
 				c.hub().NotifyWork()
 			}
@@ -567,6 +569,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 				panic(ingestErr)
 			}
 		} else if hasSnap {
+			bumpTrafficTelemetryMem(t.Path)
 			c.hub().publishTelemetry(t)
 		}
 	} else {

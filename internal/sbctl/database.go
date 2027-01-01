@@ -263,6 +263,7 @@ func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
 
 func invalidatePooledDB(path string) {
 	invalidateSessionCacheForDB(path)
+	invalidateTrafficTelemetryMem(path)
 	var closeNow *pooledHandle
 	dbPool.Lock()
 	if h, ok := dbPool.entries[path]; ok {
