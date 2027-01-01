@@ -23,7 +23,14 @@ export function TrafficNodeSelector({ nodes, node, onChange }: {
   const singleNodeName = singleNodeId ? (known.get(singleNodeId) ?? singleNodeId) : undefined
 
   return (
-    <div className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto">
+    <div
+      className="flex w-full min-w-0 items-center gap-1.5 sm:w-auto"
+      data-bwignore="true"
+      data-1p-ignore="true"
+      data-lpignore="true"
+      data-protonpass-ignore="true"
+      data-form-type="other"
+    >
       <Select
         mode="multiple"
         allowClear
@@ -80,24 +87,33 @@ export function TrafficUserSelector({ users, userId, onChange }: {
   ]
 
   return (
-    <Select
-      allowClear
-      showSearch
-      size="middle"
-      aria-label="筛选授权用户"
-      className="w-full min-w-0 sm:min-w-44 sm:max-w-56"
-      placeholder={
-        <span className="inline-flex items-center gap-1.5 text-xs">
-          <User size={13} className="text-muted-foreground" />
-          <span>全部用户（单用户统计）</span>
-        </span>
-      }
-      value={userId || undefined}
-      optionFilterProp="label"
-      optionLabelProp="shortLabel"
-      options={options}
-      onChange={value => onChange(value || undefined)}
-      popupMatchSelectWidth={260}
-    />
+    <div
+      className="w-full min-w-0 sm:w-auto"
+      data-bwignore="true"
+      data-1p-ignore="true"
+      data-lpignore="true"
+      data-protonpass-ignore="true"
+      data-form-type="other"
+    >
+      <Select
+        allowClear
+        showSearch
+        size="middle"
+        aria-label="筛选授权用户"
+        className="w-full min-w-0 sm:min-w-44 sm:max-w-56"
+        placeholder={
+          <span className="inline-flex items-center gap-1.5 text-xs">
+            <User size={13} className="text-muted-foreground" />
+            <span>全部用户（单用户统计）</span>
+          </span>
+        }
+        value={userId || undefined}
+        optionFilterProp="label"
+        optionLabelProp="shortLabel"
+        options={options}
+        onChange={value => onChange(value || undefined)}
+        popupMatchSelectWidth={260}
+      />
+    </div>
   )
 }

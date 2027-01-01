@@ -22,7 +22,7 @@ import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral, portServiceInf
 import { identifyService, serviceToneClass, type ServiceMatch } from '@/lib/service-intel'
 import { SortableTh } from './sortable-header'
 import { sortRows, toggleSort, type SortDir, type SortState } from '@/lib/table-sort'
-import { downloadTrafficCsv, liveRankingCsv, type TrafficFilters } from '@/lib/traffic'
+import { downloadTrafficCsv, liveRankingCsv, liveSourceIpRankingCsv, type TrafficFilters } from '@/lib/traffic'
 import type { LiveRankDimension } from '@/lib/connection-analysis'
 import { formatBytes, formatClockTime, formatRate, formatTime } from '@/lib/format'
 import { buildLiveChartSeries, formatCompactAxisRate, type LiveChartPoint, type LiveWindowSeconds } from '@/lib/live-chart'
@@ -352,6 +352,9 @@ function LiveRanksPanel({
 }) {
   const rank = live.rankings
   const [expandedRegionKey, setExpandedRegionKey] = useState<string | null>(null)
+  const [expandedAllRegionIps, setExpandedAllRegionIps] = useState<Record<string, boolean>>({})
+  const [sourceIpFilter, setSourceIpFilter] = useState('')
+  const [showAllSourceIps, setShowAllSourceIps] = useState(false)
 
   const liveSourceRegions = useMemo(
     () => aggregateLiveSourceIpRegions(live.active_items ?? []),
@@ -406,6 +409,16 @@ function LiveRanksPanel({
   }, [rank, dimension])
 
   const maxSourceRate = liveSourceRows[0] ? Math.max(1, liveSourceRows[0].upBps + liveSourceRows[0].downBps) : 1
+  const filteredLiveSourceRows = useMemo(() => {
+    const q = sourceIpFilter.trim().toLowerCase()
+    const indexed = liveSourceRows.map((row, idx) => ({ row, rank: idx + 1 }))
+    if (!q) return indexed
+    return indexed.filter(({ row }) => {
+      const geoLine = row.geo ? `${formatGeoLocation(row.geo)} ${formatGeoNetwork(row.geo, true)}` : ''
+      return `${row.ip} ${geoLine}`.toLowerCase().includes(q)
+    })
+  }, [liveSourceRows, sourceIpFilter])
+  const visibleLiveSourceRows = showAllSourceIps ? filteredLiveSourceRows : filteredLiveSourceRows.slice(0, 30)
   const maxNodeRate = liveNodeRows[0] ? Math.max(1, liveNodeRows[0].upload_bps + liveNodeRows[0].download_bps) : 1
   const maxTargetRate = domainRows[0] ? Math.max(1, domainRows[0].upload_bps + domainRows[0].download_bps) : 1
 
@@ -419,7 +432,7 @@ function LiveRanksPanel({
             value={dimension}
             onChange={v => onChangeDimension(v as LiveRankDimension)}
             options={[
-              { value: 'source_ips', label: '来源 IP' },
+              { value: 'source_ips', label: liveSourceRows.length > 0 ? `来源 IP (${liveSourceRows.length})` : '来源 IP' },
               { value: 'source_regions', label: '来源地区' },
               { value: 'nodes', label: '节点速率' },
               { value: 'domains', label: '域名' },
@@ -427,6 +440,16 @@ function LiveRanksPanel({
             ]}
           />
         </div>
+        {dimension === 'source_ips' && liveSourceRows.length > 0 && (
+          <button
+            type="button"
+            onClick={() => downloadTrafficCsv(liveSourceIpRankingCsv(live, liveSourceRows), 'sbctl-live-rank-source_ips.csv')}
+            className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary"
+          >
+            <Download size={12} />
+            导出全量
+          </button>
+        )}
         {(dimension === 'domains' || dimension === 'destination_ips') && domainRows.length > 0 && (
           <button
             type="button"
@@ -441,50 +464,88 @@ function LiveRanksPanel({
 
       {dimension === 'source_ips' && (
         liveSourceRows.length > 0 ? (
-          <ol className="max-h-68 divide-y divide-border/50 overflow-y-auto pr-1">
-            {liveSourceRows.slice(0, 15).map((row, idx) => {
-              const rate = row.upBps + row.downBps
-              const pct = Math.max(4, Math.min(100, Math.round((rate / maxSourceRate) * 100)))
-              const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : ''
-              return (
-                <li key={row.ip} className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => onSelectSourceIp(row.ip)}
-                    className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className={`w-4 shrink-0 text-[11px] tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
-                          {String(idx + 1).padStart(2, '0')}
-                        </span>
-                        <code className="truncate font-mono font-medium text-foreground group-hover:text-primary">{row.ip}</code>
-                      </div>
-                      <span className="shrink-0 font-semibold tabular-nums text-foreground">
-                        {rate > 0 ? formatRate(rate) : formatBytes(row.bytes.toString())}
-                      </span>
-                    </div>
-                    <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
-                    </div>
-                    <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                      <span className="truncate">{geoLine || '离线库未命中'}</span>
-                      <span className="shrink-0 tabular-nums">{`${row.conns} 活跃 · ${formatBytes(row.bytes.toString())}`}</span>
-                    </div>
-                  </button>
-                  <button
-                    type="button"
-                    title={`查看 ${row.ip} 360° 行为档案`}
-                    aria-label={`查看 ${row.ip} 360° 行为档案`}
-                    onClick={() => onInspectSourceIp(row.ip)}
-                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
-                  >
-                    <Radar size={13} />
-                  </button>
-                </li>
-              )
-            })}
-          </ol>
+          <div className="space-y-2">
+            {liveSourceRows.length > 10 && (
+              <div className="relative">
+                <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                <input
+                  type="search"
+                  value={sourceIpFilter}
+                  onChange={e => setSourceIpFilter(e.target.value)}
+                  placeholder={`在全部 ${liveSourceRows.length} 个在线来源 IP 中筛选 IP / 地区 / 运营商…`}
+                  aria-label="筛选实时来源 IP"
+                  data-bwignore="true"
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-form-type="other"
+                  autoComplete="off"
+                  className="h-7 w-full rounded-lg border border-border/70 bg-[var(--surface-well)] pl-7 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
+                />
+              </div>
+            )}
+            {visibleLiveSourceRows.length > 0 ? (
+              <>
+                <ol className="max-h-72 divide-y divide-border/50 overflow-y-auto pr-1">
+                  {visibleLiveSourceRows.map(({ row, rank: rankNum }) => {
+                    const rate = row.upBps + row.downBps
+                    const pct = Math.max(4, Math.min(100, Math.round((rate / maxSourceRate) * 100)))
+                    const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : ''
+                    return (
+                      <li key={row.ip} className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => onSelectSourceIp(row.ip)}
+                          className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className={`min-w-5 shrink-0 text-[11px] tabular-nums ${rankNum <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                                {String(rankNum).padStart(2, '0')}
+                              </span>
+                              <code className="truncate font-mono font-medium text-foreground group-hover:text-primary">{row.ip}</code>
+                            </div>
+                            <span className="shrink-0 font-semibold tabular-nums text-foreground">
+                              {rate > 0 ? formatRate(rate) : formatBytes(row.bytes.toString())}
+                            </span>
+                          </div>
+                          <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
+                            <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
+                          </div>
+                          <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <span className="truncate">{geoLine || '离线库未命中'}</span>
+                            <span className="shrink-0 tabular-nums">{`${row.conns} 活跃 · ${formatBytes(row.bytes.toString())}`}</span>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          title={`查看 ${row.ip} 360° 行为档案`}
+                          aria-label={`查看 ${row.ip} 360° 行为档案`}
+                          onClick={() => onInspectSourceIp(row.ip)}
+                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
+                        >
+                          <Radar size={13} />
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ol>
+                {filteredLiveSourceRows.length > 30 && (
+                  <div className="flex items-center justify-between border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums">
+                    <span>已显示 {visibleLiveSourceRows.length} / {filteredLiveSourceRows.length} 个在线来源 IP</span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAllSourceIps(v => !v)}
+                      className="font-medium text-primary hover:underline"
+                    >
+                      {showAllSourceIps ? '收起至前 30' : `展开全部 (${filteredLiveSourceRows.length})`}
+                    </button>
+                  </div>
+                )}
+              </>
+            ) : (
+              <p className="py-6 text-center text-xs text-muted-foreground">没有匹配该关键词的活跃来源 IP。</p>
+            )}
+          </div>
         ) : (
           <p className="py-8 text-center text-xs text-muted-foreground">当前没有可统计的活跃来源 IP。</p>
         )
@@ -537,7 +598,7 @@ function LiveRanksPanel({
                     </button>
                     {expanded && (
                       <div className="ml-6 mt-1.5 space-y-1 rounded-lg border border-border/60 bg-muted/20 p-2">
-                        {reg.ips.slice(0, 8).map(item => (
+                        {(expandedAllRegionIps[reg.key] ? reg.ips : reg.ips.slice(0, 8)).map(item => (
                           <div key={item.ip} className="flex items-center justify-between gap-1.5 text-[11px]">
                             <button
                               type="button"
@@ -560,6 +621,15 @@ function LiveRanksPanel({
                             </button>
                           </div>
                         ))}
+                        {reg.ips.length > 8 && (
+                          <button
+                            type="button"
+                            onClick={() => setExpandedAllRegionIps(prev => ({ ...prev, [reg.key]: !prev[reg.key] }))}
+                            className="pt-0.5 text-[11px] font-medium text-primary hover:underline"
+                          >
+                            {expandedAllRegionIps[reg.key] ? '收起' : `展开该地区全部 ${reg.ips.length} 个 IP`}
+                          </button>
+                        )}
                       </div>
                     )}
                   </li>

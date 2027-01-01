@@ -3424,6 +3424,10 @@ export interface components {
             activity_heatmap?: components["schemas"]["TrafficHeatmapCell"][];
             node_hourly?: components["schemas"]["TrafficNodeHourlyCell"][];
             source_ip_regions?: components["schemas"]["TrafficSourceRegionStat"][];
+            /** @description 各统计维度去重后的全量条目总数（未截断前的基数） */
+            summary_totals?: {
+                [key: string]: number;
+            };
         };
         TrafficSourceRegionIP: {
             ip: string;
@@ -6978,6 +6982,8 @@ export interface operations {
                 sort?: "started_at" | "bytes" | "upload" | "download";
                 order?: "asc" | "desc";
                 summary_by?: string;
+                /** @description 当前主选排行维度返回条数上限（默认 20，最大 10000；用于查看全量来源 IP 等排行） */
+                rank_limit?: number;
                 trend_by?: "hour" | "day";
                 /** @description 全字段模糊关键字搜索（域名/IP/入站/出站/规则） */
                 q?: string;

@@ -2404,6 +2404,17 @@
             }
           },
           {
+            "name": "rank_limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000,
+              "default": 20
+            },
+            "description": "当前主选排行维度返回条数上限（默认 20，最大 10000；用于查看全量来源 IP 等排行）"
+          },
+          {
             "name": "trend_by",
             "in": "query",
             "schema": {
@@ -11839,6 +11850,14 @@
             "items": {
               "$ref": "#/components/schemas/TrafficSourceRegionStat"
             }
+          },
+          "summary_totals": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "各统计维度去重后的全量条目总数（未截断前的基数）"
           }
         },
         "required": [

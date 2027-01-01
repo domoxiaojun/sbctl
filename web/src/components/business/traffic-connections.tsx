@@ -3,7 +3,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button as AntButton, Popover, Segmented, Tag } from 'antd'
 import {
   AlertTriangle, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
-  Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, MapPin, Radar, Server, ShieldAlert, ShieldBan,
+  Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, MapPin, Maximize2, Radar, Search, Server, ShieldAlert, ShieldBan,
 } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -17,13 +17,14 @@ import {
 } from '@/lib/connection-analysis'
 import { DataState, FilterSelect, StaleErrorBanner } from './common'
 import { IPGeoBadge } from './ip-geo-badge'
-import { geoLoadLabel, portServiceInfo } from '@/lib/ip-geo'
+import { geoLoadLabel, formatGeoLocation, formatGeoNetwork, portServiceInfo } from '@/lib/ip-geo'
 import { identifyService, serviceToneClass } from '@/lib/service-intel'
 import { SortableTh } from './sortable-header'
 import { TrafficAuditPolicyModal } from './traffic-audit-policy-modal'
 import { ConnectionColumnSettings } from './connection-table-columns'
 import { ConnectionDetailDrawer } from './connection-detail-drawer'
 import { ClientIPProfileDrawer } from './client-ip-profile-drawer'
+import { SourceIpRankingDrawer } from './source-ip-ranking-drawer'
 import { ConnectionGroupedView, type ConnectionViewMode } from './connection-grouped-view'
 import { ConnectionRow, GeoHint } from './traffic-connection-row'
 import { ConnectionFilterBar, type AuditPresetItem, type DimensionCandidate } from './traffic-connection-filters'
@@ -120,6 +121,10 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   const [selectedRowKey, setSelectedRowKey] = useState<string | null>(null)
   const [externalDetailRow, setExternalDetailRow] = useState<Schema['TrafficConnection'] | null>(null)
   const [inspectedSourceIp, setInspectedSourceIp] = useState<string | null>(null)
+  const [fullSourceIpOpen, setFullSourceIpOpen] = useState(false)
+  const [maxSourceIpLimit, setMaxSourceIpLimit] = useState(false)
+  const [rankSearch, setRankSearch] = useState('')
+  const [rankVisibleCount, setRankVisibleCount] = useState(50)
   const [insightTab, setInsightTab] = useState<InsightTab>('trend')
   const [analysisCollapsed, setAnalysisCollapsed] = useState(false)
   const [viewMode, setViewMode] = useState<ConnectionViewMode>('table')
@@ -226,12 +231,16 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     sort: sortKey,
     order: sortOrder,
   }
+  const requestedRankLimit = dimension === 'source_ips'
+    ? (maxSourceIpLimit ? 10000 : 5000)
+    : undefined
   const params = {
     ...filterParams,
     page,
     page_size: pageSize,
     summary_by: dimension,
     rank_by: metric,
+    rank_limit: requestedRankLimit,
     trend_by: interval,
   }
   const query = useQuery({
@@ -375,7 +384,25 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     }
   }, [measureTableScroll, visibleColumns, items.length, viewMode])
 
-  const rankings = report?.summary[dimension]
+  const rankings = useMemo(() => report?.summary[dimension] ?? [], [report?.summary, dimension])
+  const rankingTotalCount = report?.summary_totals?.[dimension] ?? rankings.length
+  const filteredRankings = useMemo(() => {
+    const q = rankSearch.trim().toLowerCase()
+    if (!q) return rankings.map((row, idx) => ({ row, rank: idx + 1 }))
+    const out: Array<{ row: Schema['TrafficConnectionSummary']; rank: number }> = []
+    for (let i = 0; i < rankings.length; i++) {
+      const row = rankings[i]
+      const loc = row.geo ? formatGeoLocation(row.geo) : ''
+      const net = row.geo ? formatGeoNetwork(row.geo, true) : ''
+      const hay = `${row.name} ${row.label ?? ''} ${loc} ${net}`.toLowerCase()
+      if (hay.includes(q)) out.push({ row, rank: i + 1 })
+    }
+    return out
+  }, [rankings, rankSearch])
+  const visibleRankings = useMemo(
+    () => filteredRankings.slice(0, rankVisibleCount),
+    [filteredRankings, rankVisibleCount],
+  )
   const sourceCoverage = report?.source_ip_unattributed
   const cutoff = report ? Date.parse(report.as_of) - report.retention_days * 86_400_000 : undefined
   const fromStartMs = (() => {
@@ -692,9 +719,23 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                   <span className="tabular-nums text-[11px]">IPv6 {ipv6Pct}%</span>
                 )}
               </div>
-              <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">
-                {(insights?.unique_source_ips ?? sourceIpOptions.length).toLocaleString()}
-                <span className="ml-1.5 text-xs font-normal text-muted-foreground">个终端</span>
+              <div className="mt-1 flex items-baseline justify-between gap-2">
+                <div className="text-xl font-bold tracking-tight tabular-nums text-foreground">
+                  {(insights?.unique_source_ips ?? sourceIpOptions.length).toLocaleString()}
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">个终端</span>
+                </div>
+                {(report.summary.source_ips?.length ?? 0) > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (dimension !== 'source_ips') change({ conn_dimension: 'source_ips' })
+                      setFullSourceIpOpen(true)
+                    }}
+                    className="shrink-0 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    全量排行 →
+                  </button>
+                )}
               </div>
               <div className="mt-2 flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--track-bg)]" aria-hidden>
                 <span style={{ width: `${100 - ipv6Pct}%`, background: 'var(--primary)' }} />
@@ -887,99 +928,183 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
 
                     <div className="min-w-0 border-t border-border/60 pt-3 xl:border-l xl:border-t-0 xl:pl-4 xl:pt-0">
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="text-xs font-semibold text-foreground">热门</span>
                           <FilterSelect
                             label="历史排行维度"
                             value={dimension}
-                            onChange={v => change({ conn_dimension: v as Dimension })}
+                            onChange={v => {
+                              setRankSearch('')
+                              setRankVisibleCount(50)
+                              change({ conn_dimension: v as Dimension })
+                            }}
                             options={Object.entries(dimensions).map(([value, d]) => ({ value, label: d.label }))}
                             triggerClassName="!h-7 !min-h-7 text-xs"
                           />
+                          {rankingTotalCount > 0 && (
+                            <span className="rounded-full bg-[var(--surface-well)] px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                              共 {rankingTotalCount.toLocaleString()}
+                            </span>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          disabled={!rankings?.length}
-                          onClick={() => downloadTrafficCsv(connectionRankingCsv(report, dimension, metric), `sbctl-history-rank-${dimension}-${metric}.csv`)}
-                          className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary disabled:opacity-40"
-                        >
-                          <Download size={12} />
-                          <span>导出排行</span>
-                        </button>
+                        <div className="flex items-center gap-2.5">
+                          {dimension === 'source_ips' && rankings.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setFullSourceIpOpen(true)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-primary transition-colors hover:underline"
+                            >
+                              <Maximize2 size={12} />
+                              <span>全量表格</span>
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            disabled={!rankings.length}
+                            onClick={() => downloadTrafficCsv(connectionRankingCsv(report, dimension, metric), `sbctl-history-rank-${dimension}-${metric}.csv`)}
+                            className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary disabled:opacity-40"
+                          >
+                            <Download size={12} />
+                            <span>导出排行</span>
+                          </button>
+                        </div>
                       </div>
 
-                      {rankings?.length ? (
-                        <ol className={`divide-y divide-border/50 ${rankings.length > 5 ? 'max-h-[270px] overflow-y-auto pr-1' : ''}`}>
-                          {rankings.map((row, index) => {
-                            const rowVal = metricValue(row, metric)
-                            const pct = sharePercent(rowVal, metricDenominator)
-                            const isIpDim = dimension === 'source_ips' || dimension === 'destination_ips'
-                            const isCountryDim = dimension === 'source_countries' || dimension === 'destination_countries'
-                            const displayName = dimension === 'nodes'
-                              ? (nodeNames.get(row.name) ?? row.name)
-                              : isCountryDim && row.label
-                                ? `${row.label} (${row.name})`
-                                : row.name
-                            const svc = dimension === 'destination_ports' ? portServiceInfo(row.name) : null
-                            const appMatch = dimension === 'domains'
-                              ? identifyService({ domain: row.name })
-                              : dimension === 'destination_ips'
-                                ? identifyService({ ip: row.name, geo: row.geo })
-                                : null
-                            return (
-                              <li key={row.name} className="group/item flex items-center gap-1">
-                                <button
-                                  type="button"
-                                  className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary focus-visible:outline-ring"
-                                  onClick={() => change({ [dimensions[dimension].key]: row.name })}
-                                  aria-label={`筛选${dimensions[dimension].label} ${row.name}`}
-                                >
-                                  <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2">
-                                    <span className={`w-4 text-[11px] tabular-nums ${index < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
-                                      {String(index + 1).padStart(2, '0')}
-                                    </span>
-                                    <span className="min-w-0">
-                                      <span title={displayName} className={`flex items-center gap-1.5 ${isIpDim ? 'font-mono text-xs' : 'font-medium text-foreground group-hover:text-primary'}`}>
-                                        <span className="truncate">{displayName}</span>
-                                        {appMatch && (
-                                          <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
-                                            {appMatch.name}
-                                          </span>
-                                        )}
-                                        {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
-                                      </span>
-                                      {row.geo ? (
-                                        <span className="mt-0.5 block truncate"><GeoHint label={dimension === 'source_ips' ? '来源 IP' : '目标 IP'} geo={row.geo} compact /></span>
-                                      ) : isIpDim ? (
-                                        <span className="mt-0.5 block"><IPGeoBadge ip={row.name} /></span>
-                                      ) : null}
-                                    </span>
-                                    <span className="text-right tabular-nums">
-                                      <span className="font-semibold text-foreground">{metric === 'connections' ? `${row.connections.toLocaleString()} 条` : formatBytes(String(rowVal))}</span>
-                                      <span className="ml-1 text-[11px] text-muted-foreground">{pct}%</span>
-                                    </span>
-                                  </div>
-                                  <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                                    <div className="h-full rounded-full bg-primary/75 transition-all" style={{ width: `${pct}%` }} />
-                                  </div>
-                                </button>
-                                {dimension === 'source_ips' && (
+                      {rankings.length > 20 && (
+                        <div className="relative mb-2">
+                          <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+                          <input
+                            type="search"
+                            value={rankSearch}
+                            onChange={e => {
+                              setRankSearch(e.target.value)
+                              setRankVisibleCount(50)
+                            }}
+                            placeholder={`在 ${rankings.length.toLocaleString()} 条${dimensions[dimension].label}中快速筛选…`}
+                            aria-label={`搜索${dimensions[dimension].label}排行`}
+                            data-bwignore="true"
+                            data-1p-ignore="true"
+                            data-lpignore="true"
+                            data-form-type="other"
+                            autoComplete="off"
+                            className="h-7 w-full rounded-lg border border-border/70 bg-[var(--surface-well)] pl-7 pr-2.5 text-xs text-foreground placeholder:text-muted-foreground focus:border-primary/50 focus:outline-none"
+                          />
+                        </div>
+                      )}
+
+                      {visibleRankings.length ? (
+                        <>
+                          <ol className={`divide-y divide-border/50 ${visibleRankings.length > 5 ? 'max-h-[300px] overflow-y-auto pr-1' : ''}`}>
+                            {visibleRankings.map(({ row, rank }) => {
+                              const rowVal = metricValue(row, metric)
+                              const pct = sharePercent(rowVal, metricDenominator)
+                              const isIpDim = dimension === 'source_ips' || dimension === 'destination_ips'
+                              const isCountryDim = dimension === 'source_countries' || dimension === 'destination_countries'
+                              const displayName = dimension === 'nodes'
+                                ? (nodeNames.get(row.name) ?? row.name)
+                                : isCountryDim && row.label
+                                  ? `${row.label} (${row.name})`
+                                  : row.name
+                              const svc = dimension === 'destination_ports' ? portServiceInfo(row.name) : null
+                              const appMatch = dimension === 'domains'
+                                ? identifyService({ domain: row.name })
+                                : dimension === 'destination_ips'
+                                  ? identifyService({ ip: row.name, geo: row.geo })
+                                  : null
+                              return (
+                                <li key={row.name} className="group/item flex items-center gap-1">
                                   <button
                                     type="button"
-                                    title={`查看 ${row.name} 360° 行为档案`}
-                                    aria-label={`查看 ${row.name} 360° 行为档案`}
-                                    onClick={() => setInspectedSourceIp(row.name)}
-                                    className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
+                                    className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary focus-visible:outline-ring"
+                                    onClick={() => change({ [dimensions[dimension].key]: row.name })}
+                                    aria-label={`筛选${dimensions[dimension].label} ${row.name}`}
                                   >
-                                    <Radar size={13} />
+                                    <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2">
+                                      <span className={`min-w-5 text-[11px] tabular-nums ${rank <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                                        {String(rank).padStart(2, '0')}
+                                      </span>
+                                      <span className="min-w-0">
+                                        <span title={displayName} className={`flex items-center gap-1.5 ${isIpDim ? 'font-mono text-xs' : 'font-medium text-foreground group-hover:text-primary'}`}>
+                                          <span className="truncate">{displayName}</span>
+                                          {appMatch && (
+                                            <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                                              {appMatch.name}
+                                            </span>
+                                          )}
+                                          {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+                                        </span>
+                                        {row.geo ? (
+                                          <span className="mt-0.5 block truncate"><GeoHint label={dimension === 'source_ips' ? '来源 IP' : '目标 IP'} geo={row.geo} compact /></span>
+                                        ) : isIpDim ? (
+                                          <span className="mt-0.5 block"><IPGeoBadge ip={row.name} /></span>
+                                        ) : null}
+                                      </span>
+                                      <span className="text-right tabular-nums">
+                                        <span className="font-semibold text-foreground">{metric === 'connections' ? `${row.connections.toLocaleString()} 条` : formatBytes(String(rowVal))}</span>
+                                        <span className="ml-1 text-[11px] text-muted-foreground">{pct}%</span>
+                                      </span>
+                                    </div>
+                                    <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                                      <div className="h-full rounded-full bg-primary/75 transition-all" style={{ width: `${pct}%` }} />
+                                    </div>
+                                  </button>
+                                  {dimension === 'source_ips' && (
+                                    <button
+                                      type="button"
+                                      title={`查看 ${row.name} 360° 行为档案`}
+                                      aria-label={`查看 ${row.name} 360° 行为档案`}
+                                      onClick={() => setInspectedSourceIp(row.name)}
+                                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
+                                    >
+                                      <Radar size={13} />
+                                    </button>
+                                  )}
+                                </li>
+                              )
+                            })}
+                          </ol>
+                          {(filteredRankings.length > visibleRankings.length || (dimension === 'source_ips' && rankingTotalCount > rankings.length && !maxSourceIpLimit)) && (
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px]">
+                              <span className="text-muted-foreground tabular-nums">
+                                已显示 {visibleRankings.length.toLocaleString()} / {filteredRankings.length.toLocaleString()} 条
+                                {rankingTotalCount > rankings.length ? `（总计 ${rankingTotalCount.toLocaleString()}）` : ''}
+                              </span>
+                              <div className="flex items-center gap-2.5">
+                                {filteredRankings.length > visibleRankings.length && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => setRankVisibleCount(c => c + 100)}
+                                      className="font-medium text-primary hover:underline"
+                                    >
+                                      加载更多 (+100)
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setRankVisibleCount(filteredRankings.length)}
+                                      className="text-muted-foreground hover:text-foreground hover:underline"
+                                    >
+                                      全部展开
+                                    </button>
+                                  </>
+                                )}
+                                {dimension === 'source_ips' && rankingTotalCount > rankings.length && !maxSourceIpLimit && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setMaxSourceIpLimit(true)}
+                                    className="font-medium text-primary hover:underline"
+                                  >
+                                    拉取至 10,000 上限
                                   </button>
                                 )}
-                              </li>
-                            )
-                          })}
-                        </ol>
+                              </div>
+                            </div>
+                          )}
+                        </>
                       ) : (
-                        <p className="py-8 text-center text-xs text-muted-foreground">此维度暂无已归属记录。</p>
+                        <p className="py-8 text-center text-xs text-muted-foreground">
+                          {rankSearch.trim() ? '没有匹配该关键词的排行项。' : '此维度暂无已归属记录。'}
+                        </p>
                       )}
 
                       {dimension === 'source_ips' && sourceCoverage && sourceCoverage.connections > 0 && (
@@ -1264,6 +1389,19 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             setExternalDetailRow(row)
           }
         }}
+      />
+      <SourceIpRankingDrawer
+        open={fullSourceIpOpen}
+        report={report}
+        metric={metric}
+        totalCount={report?.summary_totals?.source_ips ?? insights?.unique_source_ips ?? report?.summary.source_ips?.length ?? 0}
+        loadingMore={query.isFetching && (dimension !== 'source_ips' || (report?.summary.source_ips?.length ?? 0) < (report?.summary_totals?.source_ips ?? 0))}
+        canLoadMore={dimension === 'source_ips' && !maxSourceIpLimit && (report?.summary_totals?.source_ips ?? 0) > (report?.summary.source_ips?.length ?? 0)}
+        onLoadMax={() => setMaxSourceIpLimit(true)}
+        onChangeMetric={m => change({ conn_metric: m })}
+        onSelectIp={ip => change({ conn_source_ip: ip })}
+        onInspectIp={ip => setInspectedSourceIp(ip)}
+        onClose={() => setFullSourceIpOpen(false)}
       />
       <TrafficAuditPolicyModal open={auditPolicyOpen} onClose={() => setAuditPolicyOpen(false)} />
     </section>

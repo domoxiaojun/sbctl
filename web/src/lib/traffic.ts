@@ -1,5 +1,6 @@
 import type { Schema } from '@/api/types'
 import { csvSafeCell, totalBytes } from './format'
+import { formatGeoLocation, formatGeoNetwork } from './ip-geo'
 import { analysisSearch, dimensions, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from './connection-analysis'
 
 export type TrafficFilters = AnalysisSearch & {
@@ -177,8 +178,32 @@ function csvDocument(rows: (string | number)[][]) {
 }
 export function connectionRankingCsv(report: Schema['TrafficConnectionReport'], dimension: Dimension, metric: Metric) {
  const rows = report.summary[dimension] ?? []
- const header = ['排名', '维度', '值', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
- return csvDocument([header, ...rows.map((r, i) => [i + 1, dimensions[dimension].label, r.name, metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记'])])
+ const includeGeo = dimension === 'source_ips' || dimension === 'destination_ips'
+ const header = includeGeo
+  ? ['排名', '维度', '值', '归属地', '运营商/ASN', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
+  : ['排名', '维度', '值', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
+ return csvDocument([header, ...rows.map((r, i) => includeGeo
+  ? [i + 1, dimensions[dimension].label, r.name, r.geo ? formatGeoLocation(r.geo) : '', r.geo ? formatGeoNetwork(r.geo, true) : '', metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记']
+  : [i + 1, dimensions[dimension].label, r.name, metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记'],
+ )])
+}
+export function liveSourceIpRankingCsv(
+ live: Schema['LiveTraffic'],
+ rows: Array<{ ip: string; upBps: number; downBps: number; bytes: bigint; conns: number; geo?: Schema['IPGeolocation'] }>,
+) {
+ const header = ['排名', '来源 IP', '归属地', '运营商/ASN', '活跃连接数', '上传速率 B/s', '下载速率 B/s', '合计速率 B/s', '当前连接累计字节', '最近采样']
+ return csvDocument([header, ...rows.map((r, i) => [
+  i + 1,
+  r.ip,
+  r.geo ? formatGeoLocation(r.geo) : '',
+  r.geo ? formatGeoNetwork(r.geo, true) : '',
+  r.conns,
+  r.upBps,
+  r.downBps,
+  r.upBps + r.downBps,
+  r.bytes.toString(),
+  live.sampled_at ?? '',
+ ])])
 }
 export function liveRankingCsv(live: Schema['LiveTraffic'], dimension: 'domains' | 'destination_ips') {
  const rank = live.rankings

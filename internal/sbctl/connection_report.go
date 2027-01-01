@@ -24,11 +24,17 @@ var connectionDimensions = map[string]string{
 }
 var defaultConnectionDimensions = []string{"domains", "destinations", "outbounds", "rules"}
 
+const (
+	defaultConnectionRankLimit = 20
+	maxConnectionRankLimit     = 10000
+)
+
 type connectionQuery struct {
 	start, end           time.Time
 	sealedStart          time.Time
 	dbPath               string
 	page, size           int
+	rankLimit            int
 	rank, trend, orderBy string
 	sortMetric           string
 	dimensions           []string
@@ -85,6 +91,15 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 	}
 	f.size = connectionPageNumber(q, "page_size", 100, 500)
 	f.page = connectionPageNumber(q, "page", 1, math.MaxInt/f.size)
+	if rawLimit := strings.TrimSpace(q.Get("rank_limit")); rawLimit != "" {
+		n, err := strconv.Atoi(rawLimit)
+		if err != nil || n < 1 || n > maxConnectionRankLimit {
+			fail("INVALID_REQUEST", "连接排行条数上限无效: rank_limit", 422)
+		}
+		f.rankLimit = n
+	} else {
+		f.rankLimit = defaultConnectionRankLimit
+	}
 	f.rank = connectionChoice(q, "rank_by", "bytes", "bytes", "connections", "upload", "download")
 	f.trend = connectionChoice(q, "trend_by", "", "hour", "day")
 	order := strings.ToUpper(connectionChoice(q, "order", "desc", "asc", "desc"))
@@ -733,7 +748,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	for _, key := range f.dimensions {
 		summary[key] = []M{}
 	}
-	result := M{"items": []M{}, "total": int64(0), "summary": summary, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}, "source_ip_regions": []M{}}
+	result := M{"items": []M{}, "total": int64(0), "summary": summary, "summary_totals": M{}, "history_gap": false, "history_gap_nodes": []string{}, "upload_bytes": "0", "download_bytes": "0", "page": f.page, "page_size": f.size, "retention_days": retentionDays, "from": f.start.UTC().Format(time.RFC3339Nano), "to": f.end.UTC().Format(time.RFC3339Nano), "as_of": now(), "audit_insights": newAuditInsightAccumulator().result(), "flow_links": []M{}, "activity_heatmap": []M{}, "node_hourly": []M{}, "source_ip_regions": []M{}}
 	if f.trend != "" {
 		result["trend"] = []M{}
 	}
@@ -844,24 +859,24 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		if f.trend != "" {
 			result["trend"] = trend
 		}
+		primaryDims := make(map[string]bool, len(f.dimensions))
+		for _, dim := range f.dimensions {
+			primaryDims[dim] = true
+		}
+		dimLimit := func(dim string) int {
+			if primaryDims[dim] {
+				return f.rankLimit
+			}
+			return defaultConnectionRankLimit
+		}
+		summaryTotals := M{}
 		for _, dim := range effectiveDims {
 			if dim == "source_countries" || dim == "destination_countries" || dim == "source_asns" || dim == "destination_asns" {
 				continue
 			}
-			top := make([]connectionGroup, 0, 20)
-			for _, g := range grouped[dim] {
-				if len(top) == 20 && !g.better(top[19], f.rank) {
-					continue
-				}
-				i := len(top)
-				for i > 0 && g.better(top[i-1], f.rank) {
-					i--
-				}
-				top = slices.Insert(top, i, g)
-				if len(top) > 20 {
-					top = top[:20]
-				}
-			}
+			groups := grouped[dim]
+			summaryTotals[dim] = len(groups)
+			top := topConnectionGroups(groups, f.rank, dimLimit(dim))
 			items := make([]M, 0, len(top))
 			for _, g := range top {
 				items = append(items, g.item())
@@ -869,17 +884,26 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			summary[dim] = items
 		}
 		if wantSrcCountries {
-			summary["source_countries"] = foldIPGroupsByCountry(geo, grouped["source_ips"], f.rank)
+			items, totalCount := foldIPGroupsByCountry(geo, grouped["source_ips"], f.rank, dimLimit("source_countries"))
+			summary["source_countries"] = items
+			summaryTotals["source_countries"] = totalCount
 		}
 		if wantDstCountries {
-			summary["destination_countries"] = foldIPGroupsByCountry(geo, grouped["destination_ips"], f.rank)
+			items, totalCount := foldIPGroupsByCountry(geo, grouped["destination_ips"], f.rank, dimLimit("destination_countries"))
+			summary["destination_countries"] = items
+			summaryTotals["destination_countries"] = totalCount
 		}
 		if wantSrcASNs {
-			summary["source_asns"] = foldIPGroupsByASN(geo, grouped["source_ips"], f.rank)
+			items, totalCount := foldIPGroupsByASN(geo, grouped["source_ips"], f.rank, dimLimit("source_asns"))
+			summary["source_asns"] = items
+			summaryTotals["source_asns"] = totalCount
 		}
 		if wantDstASNs {
-			summary["destination_asns"] = foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank)
+			items, totalCount := foldIPGroupsByASN(geo, grouped["destination_ips"], f.rank, dimLimit("destination_asns"))
+			summary["destination_asns"] = items
+			summaryTotals["destination_asns"] = totalCount
 		}
+		result["summary_totals"] = summaryTotals
 		if len(f.dimensions) > 0 {
 			result["source_ip_regions"] = foldSourceIPsByRegion(geo, grouped["source_ips"])
 		}

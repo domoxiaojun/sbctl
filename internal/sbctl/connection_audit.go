@@ -846,9 +846,40 @@ func countryBucketForIP(geo *connectionGeo, raw string) (code, label string) {
 	return loc.countryCode, lbl
 }
 
-func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank string) []M {
+func topConnectionGroups(groups []connectionGroup, rank string, limit int) []connectionGroup {
+	if len(groups) == 0 || limit <= 0 {
+		return nil
+	}
+	if limit <= 32 && len(groups) > limit*4 {
+		top := make([]connectionGroup, 0, limit)
+		for _, g := range groups {
+			if len(top) == limit && !g.better(top[limit-1], rank) {
+				continue
+			}
+			i := len(top)
+			for i > 0 && g.better(top[i-1], rank) {
+				i--
+			}
+			top = slices.Insert(top, i, g)
+			if len(top) > limit {
+				top = top[:limit]
+			}
+		}
+		return top
+	}
+	sorted := append([]connectionGroup(nil), groups...)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].better(sorted[j], rank)
+	})
+	if len(sorted) > limit {
+		sorted = sorted[:limit]
+	}
+	return sorted
+}
+
+func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank string, limit int) ([]M, int) {
 	if len(ipGroups) == 0 {
-		return []M{}
+		return []M{}, 0
 	}
 	type countryAgg struct {
 		group connectionGroup
@@ -880,8 +911,12 @@ func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank 
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].group.better(list[j].group, rank)
 	})
-	if len(list) > 20 {
-		list = list[:20]
+	total := len(list)
+	if limit <= 0 {
+		limit = defaultConnectionRankLimit
+	}
+	if len(list) > limit {
+		list = list[:limit]
 	}
 	out := make([]M, 0, len(list))
 	for _, agg := range list {
@@ -891,7 +926,7 @@ func foldIPGroupsByCountry(geo *connectionGeo, ipGroups []connectionGroup, rank 
 		}
 		out = append(out, item)
 	}
-	return out
+	return out, total
 }
 
 func asnBucketForIP(geo *connectionGeo, raw string) (code, label string) {
@@ -916,9 +951,9 @@ func asnBucketForIP(geo *connectionGeo, raw string) (code, label string) {
 	return code, code
 }
 
-func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank string) []M {
+func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank string, limit int) ([]M, int) {
 	if len(ipGroups) == 0 || geo == nil {
-		return []M{}
+		return []M{}, 0
 	}
 	type asnAgg struct {
 		group connectionGroup
@@ -950,8 +985,12 @@ func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank stri
 	sort.Slice(list, func(i, j int) bool {
 		return list[i].group.better(list[j].group, rank)
 	})
-	if len(list) > 20 {
-		list = list[:20]
+	total := len(list)
+	if limit <= 0 {
+		limit = defaultConnectionRankLimit
+	}
+	if len(list) > limit {
+		list = list[:limit]
 	}
 	out := make([]M, 0, len(list))
 	for _, agg := range list {
@@ -961,7 +1000,7 @@ func foldIPGroupsByASN(geo *connectionGeo, ipGroups []connectionGroup, rank stri
 		}
 		out = append(out, item)
 	}
-	return out
+	return out, total
 }
 
 var cnProvinceCanonical = map[string]string{
@@ -1502,6 +1541,10 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	}
 
 	wantSummary := len(f.dimensions) > 0
+	primaryDims := make(map[string]bool, len(f.dimensions))
+	for _, dim := range f.dimensions {
+		primaryDims[dim] = true
+	}
 	if wantSummary {
 		for _, extraDim := range alwaysExtraConnectionDims {
 			if !slices.Contains(f.dimensions, extraDim) {
@@ -1726,17 +1769,18 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		result["trend"] = trend
 	}
 
+	summaryTotals := M{}
 	for _, dim := range f.dimensions {
 		list := make([]connectionGroup, 0, len(dimAcc[dim]))
 		for _, g := range dimAcc[dim] {
 			list = append(list, g.toConnectionGroup())
 		}
-		sort.Slice(list, func(i, j int) bool {
-			return list[i].better(list[j], f.rank)
-		})
-		if len(list) > 20 {
-			list = list[:20]
+		summaryTotals[dim] = len(list)
+		limit := defaultConnectionRankLimit
+		if primaryDims[dim] {
+			limit = f.rankLimit
 		}
+		list = topConnectionGroups(list, f.rank, limit)
 		items := make([]M, 0, len(list))
 		for _, g := range list {
 			entry := g.item()
@@ -1749,6 +1793,7 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		}
 		summary[dim] = items
 	}
+	result["summary_totals"] = summaryTotals
 	if slices.Contains(f.dimensions, "source_ips") {
 		ug := unattrib.toConnectionGroup()
 		result["source_ip_unattributed"] = M{

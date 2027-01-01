@@ -6,8 +6,11 @@ import { ApiError } from './api/client'
 import { router } from './router'
 import { ThemeProvider } from './lib/theme'
 import { I18nProvider } from './lib/i18n'
+import { installAutofillGuard } from './lib/autofill-guard'
 import { ConsoleTheme } from './components/ui/console-theme'
 import './styles/globals.css'
+
+installAutofillGuard()
 
 type BoundaryState = { error: Error | null }
 
