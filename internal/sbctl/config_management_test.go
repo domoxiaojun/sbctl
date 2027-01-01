@@ -76,7 +76,7 @@ func TestConfigSectionChangeIsValidated(t *testing.T) {
 		"outbounds are not editable":  {BaseHash: valid.BaseHash, Section: "outbounds", Content: M{}},
 		"experimental is not allowed": {BaseHash: valid.BaseHash, Section: "experimental", Content: M{}},
 		"content is required":         {BaseHash: valid.BaseHash, Section: "dns"},
-		"base hash is required":       {Section: "dns", Content: M{}},
+		"base hash must be valid hex": {BaseHash: "not-a-hash", Section: "dns", Content: M{}},
 		"size is limited":             {BaseHash: valid.BaseHash, Section: "dns", Content: M{"x": strings.Repeat("a", maxConfigSection)}},
 	} {
 		expectFault(t, "INVALID_REQUEST", func() { m.ApplyConfig("maintenance_invalid", change) })

@@ -122,6 +122,13 @@ func TestSubscriptionProtocolFixesMatrix(t *testing.T) {
 			"naming_mode": "node_name",
 		},
 		{
+			"node_id": "node_us", "node_name": "美国节点", "region": "us", "inbound_id": "inb_vmess_ws",
+			"protocol": "vmess", "server": "us.example.test", "port": int64(8444), "sni": "us.example.test",
+			"tls": true, "uuid": "33333333-2222-4333-8444-555555555556",
+			"transport_type": "ws", "transport_path": "/vmess", "transport_host": "ws.us.test",
+			"naming_mode": "node_name",
+		},
+		{
 			"node_id": "node_us", "node_name": "美国节点", "region": "us", "inbound_id": "inb_anytls",
 			"protocol": "anytls", "server": "us.example.test", "port": int64(5443), "sni": "us.example.test",
 			"alpn": []string{"h2"}, "password": "anytls-pass", "naming_mode": "node_name",
@@ -260,7 +267,6 @@ func TestSubscriptionProtocolFixesMatrix(t *testing.T) {
 				t.Fatalf("SIP022 roundtrip failed: got %#v (skipped=%#v)", parsed.Items, parsed.Skipped)
 			}
 		case strings.HasPrefix(line, "vmess://"):
-			foundVMess = true
 			b64 := strings.TrimPrefix(line, "vmess://")
 			payload, decErr := base64.StdEncoding.DecodeString(b64)
 			check(decErr)
@@ -269,8 +275,11 @@ func TestSubscriptionProtocolFixesMatrix(t *testing.T) {
 			if _, ok := vm["port"].(string); !ok {
 				t.Fatalf("vmess JSON port should be string, got %T (%v)", vm["port"], vm["port"])
 			}
-			if str(vm["net"]) != "h2" || str(vm["fp"]) != "chrome" || str(vm["alpn"]) != "h2" {
-				t.Fatalf("unexpected vmess JSON fields: %#v", vm)
+			if str(vm["net"]) == "h2" {
+				foundVMess = true
+				if str(vm["fp"]) != "chrome" || str(vm["alpn"]) != "h2" {
+					t.Fatalf("unexpected vmess h2 JSON fields: %#v", vm)
+				}
 			}
 		case strings.HasPrefix(line, "naive+https://"):
 			foundNaive = true

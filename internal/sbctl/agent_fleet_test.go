@@ -45,7 +45,7 @@ func TestAgentTelemetryThrottlesUnchangedVersions(t *testing.T) {
 	wg.Wait()
 	send("v2")
 	assertWrites(2, "v2")
-	transaction(c.Settings.ControlDB, true, func(d *DB) { d.Exec("UPDATE agents SET last_seen=?", nowMinus(20)) })
+	transaction(c.Settings.ControlDB, true, func(d *DB) { d.Exec("UPDATE agents SET last_seen=?", nowMinus(agentHeartbeatIntervalSecs+5)) })
 	c.hub().invalidateAgentAuth("node_hk")
 	send("v2")
 	send("v2")

@@ -38,7 +38,7 @@ func TestTrafficQueryPlansAndUserTrafficDetailSinglePass(t *testing.T) {
 		for i := 0; i < 600; i++ {
 			uid := fmt.Sprintf("usr_perf%02d", (i%10)+1)
 			nid := "node_hk"
-			if i%2 == 1 {
+			if (i/10)%2 == 1 {
 				nid = "node_sg"
 			}
 			started := baseTime.Add(time.Duration(i) * time.Minute).Format(time.RFC3339Nano)
@@ -50,7 +50,7 @@ func TestTrafficQueryPlansAndUserTrafficDetailSinglePass(t *testing.T) {
 			d.Exec(
 				"INSERT INTO connections(node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,source,outbound,source_ip,destination_ip,destination_port,requested_destination,domain_source,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
 				nid, fmt.Sprintf("conn_%04d", i), uid, "inb_1", "anytls-in", "anytls", "tcp",
-				fmt.Sprintf("site%d.example.com", i%5), "1.1.1.1:443", "203.0.113.9:50000", "direct",
+				fmt.Sprintf("site%d.example.com", (i/10)%5), "1.1.1.1:443", "203.0.113.9:50000", "direct",
 				fmt.Sprintf("203.0.113.%d", (i%4)+1), "1.1.1.1", 443, "", "", "direct", "[]", "final",
 				int64(1000+i), int64(5000+i), started, closed, obs,
 			)

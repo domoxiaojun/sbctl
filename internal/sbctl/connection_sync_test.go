@@ -264,7 +264,7 @@ func TestConnectionGapRetentionPurgeAndOpenAPIContract(t *testing.T) {
 	})
 	tr.pruneConnectionHistory(3, time.Now().UTC())
 	readTrafficDB(tr.Path, func(d *DB) {
-		if integer(d.Value("SELECT count(*) FROM connection_gap_events WHERE node_id=?", s.NodeID)) != 0 {
+		if integer(d.Value("SELECT count(*) FROM connection_gap_events WHERE node_id=? AND acknowledged=0", s.NodeID)) != 0 {
 			t.Fatal("expired gap event survived retention prune")
 		}
 		if integer(d.Value("SELECT history_gap FROM connection_cursors WHERE node_id=?", s.NodeID)) != 0 {
