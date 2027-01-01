@@ -63,7 +63,7 @@ export function GroupManagerButton({ nodes = [] }: { nodes?: Node[] }) {
   })
 
   return <>
-    <Button variant="outline" onClick={() => { setOpen(true); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}><Layers size={15} />分组编排</Button>
+    <Button variant="outline" onClick={() => { setOpen(true); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}><Layers size={15} />节点组管理</Button>
     <Dialog open={open} onOpenChange={v => { if (!saveGroup.isPending && !removeGroup.isPending) setOpen(v) }}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader><DialogTitle>多节点组编排与自动同步</DialogTitle><DialogDescription>调整各节点组的节点成员。分组节点增减后将自动为授权用户补发或撤销凭据，并刷新公开订阅。</DialogDescription></DialogHeader>

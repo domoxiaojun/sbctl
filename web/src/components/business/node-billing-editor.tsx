@@ -277,7 +277,7 @@ export function JobState({ job, error, retry }: { job?: Job; error?: Error | nul
       <StatusBadge status={attention ? '需处理' : 'completed'} /><p>{note}</p>
     </div>
   }
-  return <div className={`notice ${job.state === 'failed' ? 'notice-warning' : ''}`} role={job.state === 'failed' ? 'alert' : 'status'}><div><div className="flex items-center gap-2"><StatusBadge status={job.state} /><span className="text-sm">{job.state === 'running' ? '正在经内嵌控制通道与节点通信，请稍候…' : job.state === 'queued' ? '任务已保存，等待执行' : job.message}</span></div>{job.error_code && <p className="text-xs mt-2">{job.error_code === 'NODE_UNREACHABLE' ? '节点自研 sing-box 容器尚未连接主控：可先切换到“单容器快速登记”生成 compose.yaml 启动容器，确认 Tailscale 连通后再试。' : job.error_code === 'INSPECTION_CHANGED' || job.error_code === 'INSPECTION_EXPIRED' ? '节点配置已变化。返回上一步重新检查，再确认新的结果。' : '可修正节点配置后重试原任务，或返回上一步重新检查。'}</p>}</div>{job.state === 'failed' && retry && <Button variant="outline" onClick={retry}>重试原任务</Button>}</div>
+  return <div className={`notice ${job.state === 'failed' ? 'notice-warning' : ''}`} role={job.state === 'failed' ? 'alert' : 'status'}><div><div className="flex items-center gap-2"><StatusBadge status={job.state} /><span className="text-sm">{job.state === 'running' ? '正在与节点 Agent 通信，请稍候…' : job.state === 'queued' ? '任务已保存，等待执行' : job.message}</span></div>{job.error_code && <p className="text-xs mt-2">{job.error_code === 'NODE_UNREACHABLE' ? '节点 Agent 尚未连接主控，请确认节点容器正在运行、网络可连通主控且访问控制已放行后再试。' : job.error_code === 'INSPECTION_CHANGED' || job.error_code === 'INSPECTION_EXPIRED' ? '节点配置已变化。返回上一步重新检查，再确认新的结果。' : '可修正节点配置后重试原任务，或返回上一步重新检查。'}</p>}</div>{job.state === 'failed' && retry && <Button variant="outline" onClick={retry}>重试原任务</Button>}</div>
 }
 
 export function OnboardingHelp() {

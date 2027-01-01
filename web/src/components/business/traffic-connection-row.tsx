@@ -142,10 +142,10 @@ export function ConnectionRow({
               {isL4Forward && (
                 <Tag
                   color="orange"
-                  title="L4 端口转发（direct 入站）无法解密隧道内部载荷，此处仅可见下一跳 / 落地服务器地址"
+                  title="端口转发（direct 入站）无法解析隧道内部流量，此处仅显示下一跳地址"
                   className="!m-0 shrink-0 text-[10px] leading-4"
                 >
-                  L4
+                  转发
                 </Tag>
               )}
               {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
@@ -212,14 +212,17 @@ export function ConnectionRow({
         )
       case 'source_ip':
         return (
-          <td key={col.id} className="max-w-48 px-3 py-2.5">
-            <div className="truncate">
+          <td key={col.id} className="max-w-52 px-3 py-2.5">
+            <div className="flex items-center gap-1.5 truncate">
               {row.source_ip ? (
                 <DrillButton label="来源 IP" value={row.source_ip} mono onClick={() => onFilter({ conn_source_ip: row.source_ip })} />
               ) : srcIp ? (
                 <span className="font-mono text-xs text-muted-foreground">{srcIp}</span>
               ) : (
                 <span className="text-muted-foreground">—</span>
+              )}
+              {row.relay_node_name && (
+                <Tag color="geekblue" className="!m-0 shrink-0 text-[10px] leading-4">中转 · {row.relay_node_name}</Tag>
               )}
             </div>
             {showInlineSrcGeo && srcGeoShort && (

@@ -205,7 +205,7 @@ export function BatchCreateUsersButton() {
   const exportCsv = () => {
     const ready = deliveries.filter(d => d.adaptive_url || d.portal_url)
     if (!ready.length) return
-    const header = ['用户名称', '备注', '用户ID', '自助门户链接', '自适应节点列表', 'Mihomo Nodelist']
+    const header = ['用户名称', '备注', '用户ID', '自助门户链接', '自适应订阅', 'Clash & Mihomo']
     const rows = [header, ...ready.map(d => [d.display_name, d.note, d.id, d.portal_url, d.adaptive_url, d.mihomo_url])]
     const csv = '\uFEFF' + rows.map(r => r.map(csvSafeCell).join(',')).join('\n')
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' })

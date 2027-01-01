@@ -11,7 +11,7 @@ type SubFormat = NonNullable<Schema['SubscriptionPreviewInput']['format']>
 type StackOption = '' | NonNullable<Schema['SubscriptionPreviewInput']['stack']>
 
 const FORMAT_OPTIONS: { value: SubFormat; label: string }[] = [
-  { value: 'mihomo.yaml', label: 'Mihomo / Clash Nodelist (mihomo.yaml)' },
+  { value: 'mihomo.yaml', label: 'Clash & Mihomo (mihomo.yaml)' },
   { value: 'proxies.yaml', label: 'Sub-Store Proxies (proxies.yaml)' },
   { value: 'sing-box.json', label: 'sing-box Outbounds (sing-box.json)' },
   { value: 'surge.conf', label: 'Surge Proxy List (surge.conf)' },

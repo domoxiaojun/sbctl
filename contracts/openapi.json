@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "sbctl 管理 API",
-    "version": "0.33.0",
+    "version": "0.34.0",
     "description": "sbctl Go controller API. This language-independent contract is validated against actual responses by Go tests."
   },
   "paths": {
@@ -2530,6 +2530,22 @@
               "type": "boolean"
             },
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
+          },
+          {
+            "name": "exclude_relay",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "排除来自集群已登记节点（中转机）的连接"
+          },
+          {
+            "name": "exclude_source_ips",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "逗号分隔要排除的来源 IP（最多 50 个）"
           },
           {
             "name": "nodes",
@@ -5841,6 +5857,22 @@
               "type": "boolean"
             },
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
+          },
+          {
+            "name": "exclude_relay",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "排除来自集群已登记节点（中转机）的连接"
+          },
+          {
+            "name": "exclude_source_ips",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "逗号分隔要排除的来源 IP（最多 50 个）"
           }
         ],
         "responses": {
@@ -7020,6 +7052,22 @@
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
           },
           {
+            "name": "exclude_relay",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "排除来自集群已登记节点（中转机）的连接"
+          },
+          {
+            "name": "exclude_source_ips",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "逗号分隔要排除的来源 IP（最多 50 个）"
+          },
+          {
             "name": "nodes",
             "in": "query",
             "required": false,
@@ -7196,6 +7244,22 @@
               "type": "boolean"
             },
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
+          },
+          {
+            "name": "exclude_relay",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "排除来自集群已登记节点（中转机）的连接"
+          },
+          {
+            "name": "exclude_source_ips",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "逗号分隔要排除的来源 IP（最多 50 个）"
           }
         ],
         "responses": {
@@ -7350,6 +7414,22 @@
               "type": "boolean"
             },
             "description": "设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计"
+          },
+          {
+            "name": "exclude_relay",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "排除来自集群已登记节点（中转机）的连接"
+          },
+          {
+            "name": "exclude_source_ips",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "逗号分隔要排除的来源 IP（最多 50 个）"
           }
         ],
         "responses": {
@@ -11607,6 +11687,12 @@
           },
           "user_id": {
             "type": "string"
+          },
+          "relay_node_id": {
+            "type": "string"
+          },
+          "relay_node_name": {
+            "type": "string"
           }
         },
         "required": [
@@ -12168,6 +12254,12 @@
             "$ref": "#/components/schemas/IPGeolocation"
           },
           "label": {
+            "type": "string"
+          },
+          "relay_node_id": {
+            "type": "string"
+          },
+          "relay_node_name": {
             "type": "string"
           }
         },
@@ -17284,6 +17376,10 @@
             "minimum": 0
           },
           "direct_connections": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "relay_connections": {
             "type": "integer",
             "minimum": 0
           }

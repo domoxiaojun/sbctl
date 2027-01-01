@@ -370,20 +370,20 @@ test('375px 移动端全核心页面零横向溢出、底栏导航顺畅且业�
   await expect(page.getByRole('heading', { name: '用户与授权' })).toBeVisible()
   await assertNoHorizontalOverflow(page, '用户列表页')
 
-  // 4. 历史连接 + 发起 IP 地区 + 全宽详情抽屉
+  // 4. 历史连接 + 来源地区 + 全宽详情抽屉
   await page.goto('http://127.0.0.1:14186/usage?traffic_view=connections')
-  await expect(page.getByText('发起 IP 地区')).toBeVisible()
+  await expect(page.getByText('来源地区')).toBeVisible()
   await assertNoHorizontalOverflow(page, '历史连接页')
-  await page.getByText('发起 IP 地区').click()
+  await page.getByText('来源地区').click()
   await expect(page.getByRole('button', { name: /中国 · 云南省/ })).toBeVisible()
-  await assertNoHorizontalOverflow(page, '发起 IP 地区面板')
+  await assertNoHorizontalOverflow(page, '来源地区面板')
   if (process.env.SBCTL_CAPTURE_CONSOLE === '1') {
     await page.screenshot({ path: info.outputPath('mobile-03-connections.png'), animations: 'disabled' })
   }
 
   // 5. 实时监控（验证移动端卡片视图无溢出）
   await page.goto('http://127.0.0.1:14186/usage?traffic_view=live')
-  await expect(page.getByText('实时态势')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '实时监控' })).toBeVisible()
   await assertNoHorizontalOverflow(page, '实时监控页')
   if (process.env.SBCTL_CAPTURE_CONSOLE === '1') {
     await page.screenshot({ path: info.outputPath('mobile-04-live.png'), animations: 'disabled' })

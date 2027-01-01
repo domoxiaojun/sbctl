@@ -153,7 +153,7 @@ export function TrafficActivityHeatmap({
               </strong>
               <span className="font-semibold text-primary tabular-nums">{formatBytes(hovered.bytes.toString())}</span>
               <span className="text-muted-foreground tabular-nums">{hovered.connections.toLocaleString()} 条连接</span>
-              <span className="text-[11px] text-muted-foreground">· 点击锁定 / 再次点击解除切片</span>
+              <span className="text-[11px] text-muted-foreground">· 点击筛选 / 再次点击取消</span>
             </>
           ) : (
             <>

@@ -44,6 +44,126 @@ type connectionQuery struct {
 	destinationCountry   string
 	sourceASN            string
 	destinationASN       string
+	excludeRelay         bool
+	excludeSourceIPs     []string
+}
+
+type relayNodeMeta struct {
+	ID   string
+	Name string
+}
+
+func parseRelayIPCandidate(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", false
+	}
+	if addr, err := netip.ParseAddr(s); err == nil {
+		if addr.IsUnspecified() {
+			return "", false
+		}
+		return addr.WithZone("").Unmap().String(), true
+	}
+	if ap, err := netip.ParseAddrPort(s); err == nil {
+		addr := ap.Addr()
+		if addr.IsUnspecified() {
+			return "", false
+		}
+		return addr.WithZone("").Unmap().String(), true
+	}
+	return "", false
+}
+
+func (v Views) clusterNodeIPMap() map[string]relayNodeMeta {
+	out := map[string]relayNodeMeta{}
+	if !exists(v.Settings.ControlDB) {
+		return out
+	}
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		for _, r := range d.Rows("SELECT id,name,management_address,public_host,public_ipv4,public_ipv6 FROM nodes") {
+			id := str(r["id"])
+			name := str(r["name"])
+			if id == "" {
+				continue
+			}
+			if name == "" {
+				name = id
+			}
+			meta := relayNodeMeta{ID: id, Name: name}
+			for _, field := range []string{"management_address", "public_ipv4", "public_ipv6", "public_host"} {
+				if ip, ok := parseRelayIPCandidate(str(r[field])); ok {
+					if _, exists := out[ip]; !exists {
+						out[ip] = meta
+					}
+				}
+			}
+		}
+	})
+	return out
+}
+
+func (f *connectionQuery) applySourceExclusions(relayNodes map[string]relayNodeMeta) {
+	if !f.excludeRelay && len(f.excludeSourceIPs) == 0 {
+		return
+	}
+	seen := make(map[string]struct{}, len(f.excludeSourceIPs)+len(relayNodes))
+	ips := make([]string, 0, len(f.excludeSourceIPs)+len(relayNodes))
+	add := func(ip string) {
+		if ip == "" {
+			return
+		}
+		if _, ok := seen[ip]; ok {
+			return
+		}
+		seen[ip] = struct{}{}
+		ips = append(ips, ip)
+	}
+	for _, ip := range f.excludeSourceIPs {
+		add(ip)
+	}
+	if f.excludeRelay {
+		for ip := range relayNodes {
+			add(ip)
+		}
+	}
+	if len(ips) == 0 {
+		return
+	}
+	slices.Sort(ips)
+	placeholders := strings.Repeat("?,", len(ips))
+	placeholders = placeholders[:len(placeholders)-1]
+	f.conditions += " AND (source_ip='' OR source_ip NOT IN (" + placeholders + "))"
+	for _, ip := range ips {
+		f.args = append(f.args, ip)
+	}
+}
+
+func annotateRelayMeta(result M, relayNodes map[string]relayNodeMeta) {
+	if len(relayNodes) == 0 {
+		return
+	}
+	if items, ok := result["items"].([]M); ok {
+		for _, item := range items {
+			src := str(item["source_ip"])
+			if src == "" {
+				src = observedSourceIP(str(item["source"]))
+			}
+			if meta, hit := relayNodes[src]; hit {
+				item["relay_node_id"] = meta.ID
+				item["relay_node_name"] = meta.Name
+			}
+		}
+	}
+	if summary, ok := result["summary"].(M); ok {
+		if rows, ok := summary["source_ips"].([]M); ok {
+			for _, row := range rows {
+				if meta, hit := relayNodes[str(row["name"])]; hit {
+					row["relay_node_id"] = meta.ID
+					row["relay_node_name"] = meta.Name
+				}
+			}
+		}
+	}
 }
 
 func connectionChoice(q url.Values, key, fallback string, allowed ...string) string {
@@ -246,8 +366,40 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 			f.conditions += " AND LOWER(COALESCE(inbound_type,''))<>'direct'"
 		case "0", "false":
 		default:
-			fail("INVALID_REQUEST", "排除 L4 转发参数无效", 422)
+			fail("INVALID_REQUEST", "排除端口转发参数无效", 422)
 		}
+	}
+	if val := strings.TrimSpace(q.Get("exclude_relay")); val != "" {
+		switch strings.ToLower(val) {
+		case "1", "true":
+			f.excludeRelay = true
+		case "0", "false":
+		default:
+			fail("INVALID_REQUEST", "排除节点中转参数无效", 422)
+		}
+	}
+	if val := strings.TrimSpace(q.Get("exclude_source_ips")); val != "" {
+		rawParts := strings.Split(val, ",")
+		if len(rawParts) > 50 {
+			fail("INVALID_REQUEST", "单次最多排除 50 个来源 IP", 422)
+		}
+		seen := make(map[string]struct{}, len(rawParts))
+		for _, part := range rawParts {
+			trimmed := strings.TrimSpace(part)
+			if trimmed == "" {
+				continue
+			}
+			ip, err := netip.ParseAddr(trimmed)
+			if err != nil || ip.IsUnspecified() {
+				fail("INVALID_REQUEST", "排除来源 IP 无效: "+trimmed, 422)
+			}
+			norm := ip.WithZone("").Unmap().String()
+			if _, ok := seen[norm]; !ok {
+				seen[norm] = struct{}{}
+				f.excludeSourceIPs = append(f.excludeSourceIPs, norm)
+			}
+		}
+		slices.Sort(f.excludeSourceIPs)
 	}
 	if val := strings.ToUpper(strings.TrimSpace(q.Get("source_country"))); val != "" {
 		if !match(`^[A-Z][A-Z0-9_-]{1,23}$`, val) {
@@ -732,6 +884,8 @@ func (v Views) TrafficConnections(q url.Values) M {
 
 func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	f := parseConnectionQuery(q)
+	relayNodes := v.clusterNodeIPMap()
+	f.applySourceExclusions(relayNodes)
 	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	f.dbPath = v.Settings.TrafficDB
 	f.sealedStart = f.start
@@ -785,7 +939,8 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		result["history_gap_nodes"] = gapNodes
 
 		if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
-			v.trafficConnectionsCountryFiltered(d, f, geo, result, summary)
+			v.trafficConnectionsCountryFiltered(d, f, geo, relayNodes, result, summary)
+			annotateRelayMeta(result, relayNodes)
 			return
 		}
 
@@ -923,7 +1078,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			}
 		}
 		if len(f.dimensions) > 0 {
-			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f)
+			insights, flowLinks, heatmap, nodeHourly := computeConnectionAuditInsightsAndFlows(d, f, relayNodes)
 			result["audit_insights"] = insights
 			result["flow_links"] = flowLinks
 			result["activity_heatmap"] = heatmap
@@ -941,6 +1096,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 			items = append(items, connectionRowToItem(r))
 		}
 		result["items"] = items
+		annotateRelayMeta(result, relayNodes)
 	})
 	return result
 }

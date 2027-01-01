@@ -3370,6 +3370,8 @@ export interface components {
             download_bps?: number;
             source_ip?: string;
             user_id?: string;
+            relay_node_id?: string;
+            relay_node_name?: string;
         };
         TrafficConnectionReport: {
             ip_geolocation?: components["schemas"]["IPGeolocationStatus"];
@@ -3493,6 +3495,8 @@ export interface components {
             download_bytes: string;
             geo?: components["schemas"]["IPGeolocation"];
             label?: string;
+            relay_node_id?: string;
+            relay_node_name?: string;
         };
         AgentRegistration: {
             node_id: string;
@@ -4619,6 +4623,7 @@ export interface components {
             large_bytes: string;
             long_connections: number;
             direct_connections?: number;
+            relay_connections?: number;
         };
         ManagedUserNodeBreakdown: {
             node_id: string;
@@ -7009,6 +7014,10 @@ export interface operations {
                 destination_asn?: string;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                /** @description 排除来自集群已登记节点（中转机）的连接 */
+                exclude_relay?: boolean;
+                /** @description 逗号分隔要排除的来源 IP（最多 50 个） */
+                exclude_source_ips?: string;
                 nodes?: string;
                 user_id?: string;
             };
@@ -9169,6 +9178,10 @@ export interface operations {
                 destination_asn?: string;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                /** @description 排除来自集群已登记节点（中转机）的连接 */
+                exclude_relay?: boolean;
+                /** @description 逗号分隔要排除的来源 IP（最多 50 个） */
+                exclude_source_ips?: string;
             };
             header?: never;
             path?: never;
@@ -9876,6 +9889,10 @@ export interface operations {
                 node?: string;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                /** @description 排除来自集群已登记节点（中转机）的连接 */
+                exclude_relay?: boolean;
+                /** @description 逗号分隔要排除的来源 IP（最多 50 个） */
+                exclude_source_ips?: string;
                 nodes?: string;
                 from?: string;
                 to?: string;
@@ -9921,6 +9938,10 @@ export interface operations {
                 page_size?: number;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                /** @description 排除来自集群已登记节点（中转机）的连接 */
+                exclude_relay?: boolean;
+                /** @description 逗号分隔要排除的来源 IP（最多 50 个） */
+                exclude_source_ips?: string;
             };
             header?: never;
             path: {
@@ -9963,6 +9984,10 @@ export interface operations {
                 page_size?: number;
                 /** @description 设为 true/1 时排除 L4 端口转发（inbound_type=direct）连接，避免落地服务器地址干扰域名排行与连接审计 */
                 exclude_direct?: boolean;
+                /** @description 排除来自集群已登记节点（中转机）的连接 */
+                exclude_relay?: boolean;
+                /** @description 逗号分隔要排除的来源 IP（最多 50 个） */
+                exclude_source_ips?: string;
             };
             header?: never;
             path: {

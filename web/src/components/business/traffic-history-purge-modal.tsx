@@ -78,7 +78,7 @@ function PurgeModalContent({
         parts.push(`趋势 ${result.deleted_history_days} 天 / ${result.deleted_history_hours} 小时`)
       }
       if (result.deleted_live_minutes > 0) parts.push(`分钟记录 ${result.deleted_live_minutes.toLocaleString()} 条`)
-      if (result.reset_ledger_nodes > 0) parts.push(`归零 ${result.reset_ledger_nodes} 台节点累计账本`)
+      if (result.reset_ledger_nodes > 0) parts.push(`归零 ${result.reset_ledger_nodes} 台节点累计用量`)
       const reclaimedText = reclaimed > 0 ? `，已回收 ${formatBytes(String(reclaimed))}` : ''
       message.success(parts.length ? `清理完成：${parts.join('、')}${reclaimedText}` : '清理完成，当前范围内无待清理数据')
       for (const key of [
@@ -122,7 +122,7 @@ function PurgeModalContent({
     {
       key: 'trends',
       title: '分日 / 分时流量趋势',
-      description: '清除趋势柱状图、小时分布及按日用户归因明细；保留节点月度计费网卡统计不受影响。',
+      description: '清除趋势柱状图、小时分布及按日用户用量明细；保留节点月度计费网卡统计不受影响。',
       countText: summary
         ? `${summary.history_days_count} 天 · ${summary.history_hours_count} 小时 · ${summary.managed_usage_days_count} 条用户记录`
         : '—',
@@ -135,7 +135,7 @@ function PurgeModalContent({
     },
     {
       key: 'cumulative',
-      title: '清空累计账本计数（归零重新统计）',
+      title: '清空累计用量计数（归零重新统计）',
       description: '将当前节点累计计数设为新起点并隐藏已移除的旧入口残留，面板立即归零重新统计；不影响用户配额结算与 Agent 同步。',
       countText: summary ? `涉及 ${summary.snapshots_count} 台节点（不受日期限制）` : '—',
       danger: true,
@@ -258,9 +258,9 @@ function PurgeModalContent({
             <AlertTriangle size={14} className="mt-0.5 shrink-0" />
             <span>
               {includesCumulative && preset === 'all'
-                ? '即将清空所选范围的全部历史记录并归零节点累计账本显示，清理后数据无法恢复。'
+                ? '即将清空所选范围的全部历史记录并归零节点累计用量显示，清理后数据无法恢复。'
                 : includesCumulative
-                  ? '即将归零所选节点的累计账本展示起点（不会影响用户配额），此操作无法撤回。'
+                  ? '即将归零所选节点的累计用量展示起点（不会影响用户配额），此操作无法撤回。'
                   : '即将清空所选数据类型的全部历史记录，清理后无法恢复。'}
             </span>
           </div>

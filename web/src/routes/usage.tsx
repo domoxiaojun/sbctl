@@ -284,13 +284,13 @@ export default function UsagePage() {
           <>
             {search.user_id && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-muted/30 px-3.5 py-2 text-xs text-muted-foreground">
-                <span>分钟级回看为节点维度吞吐留存，不支持按单个用户拆分；如需查看该用户明细，可切换「连接审计」。</span>
+                <span>分钟级回看按节点记录实时速率，不支持按单用户拆分；如需查看该用户明细，请切换到「历史连接」。</span>
                 <button
                   type="button"
                   className="font-medium text-primary hover:underline"
                   onClick={() => update({ traffic_view: 'connections' })}
                 >
-                  前往连接审计
+                  前往历史连接
                 </button>
               </div>
             )}

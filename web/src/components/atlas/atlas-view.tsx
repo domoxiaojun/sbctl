@@ -121,7 +121,7 @@ export function AtlasView({ regions, arcs, paused = false }: { regions: Region[]
         <span className="inline-flex items-center gap-1.5 text-cyan-500">
           <span>·</span>
           <span className="h-1.5 w-1.5 rounded-full bg-cyan-400 animate-pulse" />
-          <span>{`实时飞线 ${arcs.length} 条`}</span>
+          <span>{`实时连接 ${arcs.length} 条`}</span>
         </span>
       )}
       {unmappedNodesCount > 0 && (

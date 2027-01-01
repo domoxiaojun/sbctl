@@ -11,8 +11,8 @@ import { formatTime, generateIdempotencyKey } from '@/lib/format'
 import { toast } from '@/lib/toast'
 
 const severities = {
-  high: { label: '高危', tone: 'text-destructive' },
-  medium: { label: '关注', tone: 'text-warning' },
+  high: { label: '严重', tone: 'text-destructive' },
+  medium: { label: '警告', tone: 'text-warning' },
   info: { label: '提示', tone: 'text-muted-foreground' },
 }
 const alertStates: [string, string][] = [['open', '待处理'], ['acknowledged', '已确认'], ['resolved', '已恢复']]
@@ -50,7 +50,7 @@ function AlertTargetAction({ alert }: { alert: Schema['Alert'] }) {
       : alert.category === 'config_sync'
         ? '核对节点同步'
         : alert.category === 'endpoint_probe'
-          ? '查看节点探针'
+          ? '查看节点延迟'
           : alert.category === 'node_resource'
             ? '查看节点资源'
             : alert.category === 'node_renewal'
@@ -184,8 +184,8 @@ export function AlertsCenter() {
           }}
           options={[
             { label: `全部 (${rawItems.length})`, value: 'all' },
-            { label: `高危 (${rawItems.filter(a => a.severity === 'high').length})`, value: 'high' },
-            { label: `关注 (${rawItems.filter(a => a.severity === 'medium').length})`, value: 'medium' },
+            { label: `严重 (${rawItems.filter(a => a.severity === 'high').length})`, value: 'high' },
+            { label: `警告 (${rawItems.filter(a => a.severity === 'medium').length})`, value: 'medium' },
             { label: `提示 (${rawItems.filter(a => a.severity === 'info').length})`, value: 'info' },
           ]}
         />
@@ -225,7 +225,7 @@ export function AlertsCenter() {
                 setNotice('')
                 ackBatch.reset()
                 ack.mutate(alert.id)
-              }}>确认已看到</Button>}
+              }}>确认已读</Button>}
             </div>
           </article>
         })}
@@ -238,7 +238,7 @@ export function AlertsCenter() {
       mask={{ closable: false }} keyboard={!ackBatch.isPending} closable={!ackBatch.isPending} confirmLoading={ackBatch.isPending}
       cancelButtonProps={{ disabled: ackBatch.isPending }} okButtonProps={{ disabled: locked || !globalScope }}
       onCancel={() => { if (!ackBatch.isPending) { setShowAckAll(false); ackBatch.reset() } }} onOk={() => batch('all')}>
-      <p className="mb-3 text-sm text-muted-foreground">会确认系统内所有待处理告警，包括其它页面。它们仍可在「已确认」中查看，故障状态不会变化。</p>
+      <p className="mb-3 text-sm text-muted-foreground">会确认系统内所有待处理告警，包括其他页面。它们仍可在「已确认」中查看，故障状态不会变化。</p>
       {ackBatch.error && <Alert type="error" title={ackBatch.error.message} showIcon />}
     </Modal>
   </>

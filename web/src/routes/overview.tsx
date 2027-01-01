@@ -172,13 +172,13 @@ export default function Overview() {
     <div className="atlas-masthead">
       <div className="atlas-title">
         <h1>{m.overview.title}</h1>
-        <span className="atlas-live-pill" aria-label="LIVE"><i aria-hidden="true" />LIVE · 5S</span>
+        <span className="atlas-live-pill" aria-label="实时更新"><i aria-hidden="true" />实时 · 5秒</span>
         {(hasPending || alerts.length > 0 || hasDegraded || hasBackupAttention) && <a href="#overview-attention"><IconAlerts size={13} />{m.overview.attention}</a>}
       </div>
       {data && <div className="atlas-snapshot">
         <span className="min-w-0 truncate">{query.error ? m.overview.lastSnapshot : m.overview.snapshot} <time dateTime={data.as_of}>{formatTime(data.as_of, true)}</time><span className="hidden sm:inline"> · {tzLabel}</span></span>
         <div className="flex shrink-0 items-center gap-1.5">
-          <Button size="small" icon={<Maximize2 size={12} />} onClick={() => setWallboardOpen(true)}>态势大屏</Button>
+          <Button size="small" icon={<Maximize2 size={12} />} onClick={() => setWallboardOpen(true)}>监控大屏</Button>
           <Button className="atlas-refresh-btn" aria-label={m.common.refresh} type="text" icon={<IconRefresh size={15} />} loading={query.isFetching || (hasPending && partial.isFetching)} onClick={refresh} />
         </div>
       </div>}
@@ -295,7 +295,7 @@ export default function Overview() {
                 <span className="atlas-severity-medium">{partialData ? '部分完成列表未能刷新，以下为上次快照。' : '未能读取部分完成的操作。'}</span>
                 <Button size="small" onClick={() => { void partial.refetch() }}>{m.common.retry}</Button>
               </div>}
-              {hasPending && partial.isPending && <p className="mt-2 text-xs atlas-dim" role="status">Loading…</p>}
+              {hasPending && partial.isPending && <p className="mt-2 text-xs atlas-dim" role="status">正在加载…</p>}
               {partialData && partialData.total > 0 && <>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-medium atlas-severity-medium"><IconAlerts size={13} />{t(m.overview.partialOps, { count: partialData.total })}</span>
@@ -354,7 +354,7 @@ export default function Overview() {
           )}
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {(showAllCosts ? costs.data.nodes : costs.data.nodes.slice(0, 6)).map(item => (
-              <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-xl bg-muted/35 px-4 py-3 text-xs hover:bg-muted/65 transition-colors">
+              <Link key={item.node_id} to="/nodes/$nodeId" params={{ nodeId: item.node_id }} search={{}} className="flex items-center justify-between gap-2 rounded-xl border border-[var(--soft-border)] bg-[var(--surface-well)] px-4 py-3 text-xs transition-colors hover:border-primary/35">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 font-medium text-foreground">
                     <span className="truncate" data-no-i18n="">{item.name}</span>

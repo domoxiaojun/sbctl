@@ -112,7 +112,7 @@ export function TrafficNodeHealthMatrix({
   if (!model.sortedNodes.length) {
     return (
       <div className="grid h-48 place-items-center rounded-xl border border-dashed border-border/70 bg-muted/15 text-sm text-muted-foreground">
-        暂无节点分时健康矩阵数据。
+        暂无节点 24 小时分时流量数据。
       </div>
     )
   }
@@ -129,20 +129,20 @@ export function TrafficNodeHealthMatrix({
             <span className="font-mono text-muted-foreground tabular-nums">{formatAxisTime(hovered.slotMs, timeZone)}</span>
             <span className="font-semibold text-primary tabular-nums">{formatBytes(hovered.bytes)}</span>
             <span className="text-muted-foreground tabular-nums">{hovered.connections.toLocaleString()} 条连接</span>
-            <span className="text-[11px] text-muted-foreground">· 点击锁定 / 再次点击解除切片</span>
+            <span className="text-[11px] text-muted-foreground">· 点击筛选 / 再次点击取消</span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
             <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
               <Server size={12} className="text-primary" />
-              节点 × 最近 24 小时吞吐健康矩阵
+              节点 24 小时分时流量
             </span>
             <span>{`${tzLabel} · 暗格代表该小时无连接记录，可快速发现断流或单点异常`}</span>
           </div>
         )}
       </div>
 
-      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整集群节点健康矩阵 →</div>
+      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整节点分时流量 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-3">
         <div className="min-w-[660px] space-y-1.5">
           <div className="grid grid-cols-[132px_repeat(24,minmax(0,1fr))_68px] items-center gap-1 text-[10px] text-muted-foreground tabular-nums">

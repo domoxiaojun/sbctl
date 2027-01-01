@@ -246,17 +246,17 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
           })}
           {emptyGroupNodes.map(node => {
             return (
-              <div key={node.id} className="rounded-lg border border-dashed border-warning/60 bg-warning/5 p-3.5 space-y-2">
+              <div key={node.id} className="rounded-xl border border-[var(--soft-border)] bg-[var(--surface-well)] p-4 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-1.5 text-sm font-medium">
-                    <Server size={14} className="text-warning" />
+                  <span className="inline-flex items-center gap-1.5 text-sm font-medium text-foreground">
+                    <Server size={14} className="text-muted-foreground" />
                     <span>{node.name}</span>
-                    <code className="text-xs text-muted-foreground">{node.id}</code>
+                    <code className="text-xs font-normal text-muted-foreground">{node.id}</code>
                   </span>
                   <Tag color="warning" className="!m-0">暂无可用协议</Tag>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  该节点已在授权组内，但当前没有检测到可用的代理协议入口。
+                  该节点已在节点组内，但当前未检测到可用的协议入口。
                 </p>
                 <Link
                   to="/nodes/$nodeId"

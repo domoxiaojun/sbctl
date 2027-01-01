@@ -116,7 +116,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
 
   return <>
     {sec && security.error && <StaleErrorBanner error={security.error} onRetry={refresh} />}
-    {!sec ? <section className="panel"><DataState loading={security.isPending} error={security.error} retry={refresh} /></section> : <div className="grid items-stretch gap-4 xl:grid-cols-2">
+    {!sec ? <section className="panel"><DataState loading={security.isPending} error={security.error} retry={refresh} /></section> : <div className="grid items-start gap-4 xl:grid-cols-2">
       <section className="panel flex flex-col" aria-label="管理员密码与会话">
         <SettingsHeader title="管理员密码与会话" description="修改密码将自动注销其余浏览器与设备。" action={<KeyRound size={17} className="text-muted-foreground" />} />
         <div className="space-y-4 p-4 sm:p-5">
@@ -144,8 +144,8 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
       </section>
 
       <section className="panel flex flex-col" aria-label="两步验证">
-        <SettingsHeader title="两步验证 (TOTP)" description="使用支持 RFC 6238 的验证器，例如 1Password 或 Google Authenticator。"
-          action={<StatusBadge status={sec.totp_enabled ? 'active' : 'disabled'} />} />
+        <SettingsHeader title="两步验证 (TOTP)" description="支持 1Password、Google Authenticator 等常用验证器应用。"
+          action={<StatusBadge status={sec.totp_enabled ? 'on' : 'off'} />} />
         <div className="space-y-4 p-4 sm:p-5">
           {totpNotice && <Alert type="success" role="status" title={totpNotice} showIcon />}
           {recoveryCodes && <div className="space-y-2.5 rounded-md border border-warning/40 bg-warning/5 p-3.5">
@@ -186,22 +186,22 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
               {sec.updated_at && <KeyValue label="最近变更">{formatTime(sec.updated_at, true)}</KeyValue>}
             </dl>
             <form data-allow-password-manager="true" onSubmit={event => event.preventDefault()} className="space-y-3 border-t pt-4">
-              <p className="text-xs text-muted-foreground">停用或换绑设备时，请验证当前密码与动态码（或恢复码）。</p>
+              <p className="text-xs text-muted-foreground">关闭或换绑设备时，请验证当前密码与动态码（或恢复码）。</p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="field"><Label htmlFor="totp-disable-pwd">当前密码</Label><AntInput.Password id="totp-disable-pwd" autoComplete="current-password" required value={disablePwd} onChange={event => setDisablePwd(event.target.value)} /></div>
                 <div className="field"><Label htmlFor="totp-disable-code">动态码 / 恢复码</Label><AntInput id="totp-disable-code" required autoComplete="one-time-code" placeholder="6 位动态码或恢复码" value={disableCode} onChange={event => setDisableCode(event.target.value.replace(/\s+/g, ''))} /></div>
               </div>
               {disableTotp.error && <Alert type="error" title={disableTotp.error.message} showIcon />}
               <Popconfirm
-                title="确认停用两步验证 (TOTP)？"
-                description="停用后管理员登录将不再要求动态验证码，并清除现有一次性恢复码。"
-                okText="确认停用"
+                title="确认关闭两步验证 (TOTP)？"
+                description="关闭后管理员登录将不再要求动态验证码，并清除现有一次性恢复码。"
+                okText="确认关闭"
                 okButtonProps={{ danger: true }}
                 cancelText="取消"
                 disabled={locked || !disablePwd || !disableCode.trim()}
                 onConfirm={() => { if (!locked) disableTotp.mutate() }}
               >
-                <Button danger icon={<ShieldOff size={15} />} loading={disableTotp.isPending} disabled={locked || !disablePwd || !disableCode.trim()}>停用两步验证</Button>
+                <Button danger icon={<ShieldOff size={15} />} loading={disableTotp.isPending} disabled={locked || !disablePwd || !disableCode.trim()}>关闭两步验证</Button>
               </Popconfirm>
             </form>
           </>}

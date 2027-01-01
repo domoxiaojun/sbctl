@@ -82,55 +82,56 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
     const items: PaletteItem[] = [
       { id: 'nav-overview', group: '快速跳转', keywords: '总览 overview dashboard 首页', label: <span className="flex items-center gap-2"><IconOverview size={15} />总览</span>, meta: <span className="text-xs text-muted-foreground">工作台</span>, onSelect: run(() => { void navigate({ to: '/', search: {} }) }) },
       { id: 'nav-nodes', group: '快速跳转', keywords: '节点与协议 nodes servers 节点列表', label: <span className="flex items-center gap-2"><IconNodes size={15} />节点与协议</span>, meta: <span className="text-xs text-muted-foreground">节点目录</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: {} }) }) },
-      { id: 'nav-routing', group: '快速跳转', keywords: '分流模板 routing rules 规则 策略组', label: <span className="flex items-center gap-2"><IconNodes size={15} />分流模板</span>, meta: <span className="text-xs text-muted-foreground">节点路由</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: { nodes_view: 'routing' } }) }) },
+      { id: 'nav-routing', group: '快速跳转', keywords: '分流规则 模板 routing rules 策略组', label: <span className="flex items-center gap-2"><IconNodes size={15} />分流规则</span>, meta: <span className="text-xs text-muted-foreground">节点路由</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: { nodes_view: 'routing' } }) }) },
       { id: 'nav-outbounds', group: '快速跳转', keywords: '外部落地池 outbounds 中转 链式代理', label: <span className="flex items-center gap-2"><IconNodes size={15} />外部落地池</span>, meta: <span className="text-xs text-muted-foreground">节点出站</span>, onSelect: run(() => { void navigate({ to: '/nodes', search: { nodes_view: 'outbounds' } }) }) },
       { id: 'nav-users', group: '快速跳转', keywords: '用户与授权 users subscriptions 订阅', label: <span className="flex items-center gap-2"><IconUsers size={15} />用户与授权</span>, meta: <span className="text-xs text-muted-foreground">用户管理</span>, onSelect: run(() => { void navigate({ to: '/users', search: {} }) }) },
-      { id: 'nav-usage-live', group: '快速跳转', keywords: '流量统计 实时速率 traffic live usage', label: <span className="flex items-center gap-2"><IconTraffic size={15} />流量统计 · 实时速率</span>, meta: <span className="text-xs text-muted-foreground">实时监控</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'live' } }) }) },
-      { id: 'nav-usage-ledger', group: '快速跳转', keywords: '流量统计 用量账本 ledger 历史统计', label: <span className="flex items-center gap-2"><IconPulse size={15} />流量统计 · 用量账本</span>, meta: <span className="text-xs text-muted-foreground">统计报表</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'ledger' } }) }) },
-      { id: 'nav-usage-connections', group: '快速跳转', keywords: '历史连接 连接审计 connections ip 域名 封禁', label: <span className="flex items-center gap-2"><IconTraffic size={15} />流量统计 · 历史连接审计</span>, meta: <span className="text-xs text-muted-foreground">连接审计</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'connections' } }) }) },
+      { id: 'nav-usage-live', group: '快速跳转', keywords: '流量统计 实时监控 traffic live usage', label: <span className="flex items-center gap-2"><IconTraffic size={15} />流量统计 · 实时监控</span>, meta: <span className="text-xs text-muted-foreground">实时监控</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'live' } }) }) },
+      { id: 'nav-usage-ledger', group: '快速跳转', keywords: '流量统计 用量总览 ledger 历史统计', label: <span className="flex items-center gap-2"><IconPulse size={15} />流量统计 · 用量总览</span>, meta: <span className="text-xs text-muted-foreground">统计报表</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'ledger' } }) }) },
+      { id: 'nav-usage-connections', group: '快速跳转', keywords: '历史连接 connections ip 域名 拦截', label: <span className="flex items-center gap-2"><IconTraffic size={15} />流量统计 · 历史连接</span>, meta: <span className="text-xs text-muted-foreground">历史连接</span>, onSelect: run(() => { void navigate({ to: '/usage', search: { traffic_view: 'connections' } }) }) },
       { id: 'nav-alerts', group: '快速跳转', keywords: '告警中心 alerts 异常', label: <span className="flex items-center gap-2"><IconAlerts size={15} />告警中心</span>, meta: <span className="text-xs text-muted-foreground">运维</span>, onSelect: run(() => { void navigate({ to: '/alerts', search: {} }) }) },
       { id: 'nav-operations', group: '快速跳转', keywords: '操作记录 operations 任务进度', label: <span className="flex items-center gap-2"><IconOperations size={15} />操作记录</span>, meta: <span className="text-xs text-muted-foreground">运维</span>, onSelect: run(() => { void navigate({ to: '/operations', search: {} }) }) },
-      { id: 'nav-audit-log', group: '快速跳转', keywords: '审计日志 audit log 安全记录', label: <span className="flex items-center gap-2"><IconOperations size={15} />全局审计日志</span>, meta: <span className="text-xs text-muted-foreground">安全审计</span>, onSelect: run(() => { void navigate({ to: '/operations', search: { ops_view: 'audit' } }) }) },
-      { id: 'nav-notifications', group: '快速跳转', keywords: '通知与订阅 telegram webhook bark slack 命名', label: <span className="flex items-center gap-2"><IconAlerts size={15} />通知与订阅设置</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'notifications' } }) }) },
+      { id: 'nav-audit-log', group: '快速跳转', keywords: '审计日志 audit log 安全记录', label: <span className="flex items-center gap-2"><IconOperations size={15} />审计日志</span>, meta: <span className="text-xs text-muted-foreground">操作记录</span>, onSelect: run(() => { void navigate({ to: '/operations', search: { ops_view: 'audit' } }) }) },
+      { id: 'nav-health', group: '快速跳转', keywords: '运行状态 health settings', label: <span className="flex items-center gap-2"><IconSettings size={15} />运行状态</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'health' } }) }) },
       { id: 'nav-backup', group: '快速跳转', keywords: '备份与恢复 backup', label: <span className="flex items-center gap-2"><IconDownload size={15} />备份与恢复</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'backup' } }) }) },
-      { id: 'nav-security', group: '快速跳转', keywords: '账号安全 totp 密码 security', label: <span className="flex items-center gap-2"><IconShield size={15} />账号安全与两步验证</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'security' } }) }) },
-      { id: 'nav-health', group: '快速跳转', keywords: '系统运行状态 health settings', label: <span className="flex items-center gap-2"><IconSettings size={15} />系统运行状态</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'health' } }) }) },
+      { id: 'nav-notifications', group: '快速跳转', keywords: '通知与订阅 telegram webhook bark slack 命名', label: <span className="flex items-center gap-2"><IconAlerts size={15} />通知与订阅</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'notifications' } }) }) },
+      { id: 'nav-security', group: '快速跳转', keywords: '账号安全 totp 密码 security', label: <span className="flex items-center gap-2"><IconShield size={15} />账号安全</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'security' } }) }) },
+      { id: 'nav-preferences', group: '快速跳转', keywords: '界面偏好 主题 语言 时区 preferences theme locale', label: <span className="flex items-center gap-2"><IconDesktop size={15} />界面偏好</span>, meta: <span className="text-xs text-muted-foreground">系统与安全</span>, onSelect: run(() => { void navigate({ to: '/settings', search: { settings_view: 'preferences' } }) }) },
       { id: 'act-add-user', group: '常用操作', keywords: '添加用户 新建用户 create user 订阅', label: <span className="flex items-center gap-2"><IconUserPlus size={15} />添加新用户</span>, meta: <span className="text-xs text-muted-foreground">快捷创建</span>, onSelect: run(() => {
         void navigate({ to: '/users', search: { action: 'create' } })
       }) },
       { id: 'act-add-node', group: '常用操作', keywords: '添加节点 新建节点 enroll node', label: <span className="flex items-center gap-2"><IconPlus size={15} />添加新节点</span>, meta: <span className="text-xs text-muted-foreground">接入引导</span>, onSelect: run(() => { void navigate({ to: '/nodes/new', search: {} }) }) },
-      { id: 'act-probe-all', group: '常用操作', keywords: '全节点延迟巡检 测延迟 probe latency 节点测速', label: <span className="flex items-center gap-2"><IconPulse size={15} />巡检全部在线节点延迟</span>, meta: <span className="text-xs text-muted-foreground">在线节点</span>, onSelect: run(() => {
+      { id: 'act-probe-all', group: '常用操作', keywords: '测试延迟 测延迟 probe latency 节点测速', label: <span className="flex items-center gap-2"><IconPulse size={15} />测试全部在线节点延迟</span>, meta: <span className="text-xs text-muted-foreground">在线节点</span>, onSelect: run(() => {
         void fetchAllNodes().then(allNodes => {
           const onlineNodes = allNodes.filter(n => n.enabled !== false && n.status !== 'offline')
-          if (!onlineNodes.length) { toast.info('当前没有可巡检的在线节点'); return }
-          toast.info(`已开始对 ${onlineNodes.length} 台在线节点执行延迟巡检…`)
+          if (!onlineNodes.length) { toast.info('当前没有可测试的在线节点'); return }
+          toast.info(`已开始测试 ${onlineNodes.length} 台在线节点延迟…`)
           void Promise.allSettled(onlineNodes.map(n => api.probeNodeEndpoints(n.id, generateIdempotencyKey()))).then(async results => {
             const ok = results.filter(r => r.status === 'fulfilled').length
             await Promise.all([client.invalidateQueries({ queryKey: ['nodes'] }), ...onlineNodes.map(n => client.invalidateQueries({ queryKey: ['node', n.id] }))])
-            if (ok === onlineNodes.length) toast.success(`已完成全部 ${ok} 台节点延迟巡检`)
-            else toast.warning(`完成 ${ok}/${onlineNodes.length} 台节点延迟巡检`)
+            if (ok === onlineNodes.length) toast.success(`已完成全部 ${ok} 台节点延迟测试`)
+            else toast.warning(`完成 ${ok}/${onlineNodes.length} 台节点延迟测试`)
           })
         }).catch(err => toast.error(err instanceof Error ? err.message : '拉取节点清单失败'))
       }) },
-      { id: 'act-backup-now', group: '常用操作', keywords: '立即创建备份 backup 快照', label: <span className="flex items-center gap-2"><IconDownload size={15} />创建主控一致性备份</span>, meta: <span className="text-xs text-muted-foreground">备份</span>, onSelect: run(() => {
+      { id: 'act-backup-now', group: '常用操作', keywords: '立即创建备份 backup 系统备份', label: <span className="flex items-center gap-2"><IconDownload size={15} />立即创建系统备份</span>, meta: <span className="text-xs text-muted-foreground">备份</span>, onSelect: run(() => {
         const adminId = session.data?.admin_id
         if (!adminId) { void navigate({ to: '/settings', search: { settings_view: 'backup' } }); return }
         if (client.isMutating({ mutationKey: ['system-backup', adminId] }) > 0) {
           toast.info('备份任务已在执行中，请稍候…')
           return
         }
-        toast.info('正在创建主控一致性备份…')
+        toast.info('正在创建系统备份…')
         void submitBackup(adminId, null).then(async () => {
-          toast.success('主控一致性备份创建完成')
+          toast.success('系统备份创建完成')
           await client.invalidateQueries({ queryKey: ['system-health'] })
         }).catch(err => toast.error(err instanceof Error ? err.message : '备份创建失败'))
       }) },
-      { id: 'act-verify-backup', group: '常用操作', keywords: '验证恢复点 隔离恢复 verify backup', label: <span className="flex items-center gap-2"><IconShield size={15} />验证主控恢复点</span>, meta: <span className="text-xs text-muted-foreground">隔离校验</span>, onSelect: run(() => {
-        toast.info('正在执行主控隔离恢复验证…')
+      { id: 'act-verify-backup', group: '常用操作', keywords: '恢复测试 验证恢复点 verify backup', label: <span className="flex items-center gap-2"><IconShield size={15} />执行备份恢复测试</span>, meta: <span className="text-xs text-muted-foreground">恢复测试</span>, onSelect: run(() => {
+        toast.info('正在执行备份恢复测试…')
         void api.verifyBackup({}, generateIdempotencyKey()).then(async res => {
-          toast.success(`隔离恢复验证通过（${res.snapshot}，${res.duration_millis} ms）`)
+          toast.success(`备份恢复测试通过（${res.snapshot}，${res.duration_millis} ms）`)
           await Promise.all([client.invalidateQueries({ queryKey: ['system-health'] }), client.invalidateQueries({ queryKey: ['overview'] })])
-        }).catch(err => toast.error(err instanceof Error ? err.message : '隔离恢复验证失败'))
+        }).catch(err => toast.error(err instanceof Error ? err.message : '备份恢复测试失败'))
       }) },
       { id: 'act-theme', group: '常用操作', keywords: '切换主题 深色 浅色 dark light theme', label: <span className="flex items-center gap-2">{resolvedTheme === 'dark' ? <IconSun size={15} /> : <IconMoon size={15} />}切换为{resolvedTheme === 'dark' ? '浅色' : '深色'}主题</span>, meta: <span className="text-xs text-muted-foreground">界面外观</span>, onSelect: run(() => setTheme(resolvedTheme === 'dark' ? 'light' : 'dark')) },
       ...(theme !== 'system' ? [{ id: 'act-theme-system', group: '常用操作', keywords: '主题 跟随系统 自动 system auto theme', label: <span className="flex items-center gap-2"><IconDesktop size={15} />主题跟随系统</span>, meta: <span className="text-xs text-muted-foreground">界面外观</span>, onSelect: run(() => setTheme('system')) }] : []),

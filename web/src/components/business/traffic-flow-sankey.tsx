@@ -156,7 +156,7 @@ export function TrafficFlowSankey({
       .reduce((acc, l) => acc + l.bytes, 0n)
 
     const formatNodeDisplay = (col: ColIndex, rawKey: string): { label: string; subLabel?: string } => {
-      if (rawKey === OTHER_KEY) return { label: '其他长尾汇总' }
+      if (rawKey === OTHER_KEY) return { label: '其余项汇总' }
       if (rawKey === UNKNOWN_KEY) {
         return { label: col === 0 ? '未记录来源' : col === 3 ? '未记录目标' : '未记录' }
       }
@@ -384,7 +384,7 @@ export function TrafficFlowSankey({
         bytes: n.bytes,
         connections: n.connections,
         pct,
-        hint: n.filterable ? '点击此节点块可立即联动筛选下方连接明细' : '长尾聚合分组',
+        hint: n.filterable ? '点击此节点块可立即筛选下方连接明细' : '其余项汇总',
       }
     }
     return null

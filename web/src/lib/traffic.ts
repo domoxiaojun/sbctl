@@ -32,7 +32,7 @@ export const trafficViews = [
  { value: 'minutes', label: '分钟' },
  { value: 'connections', label: '历史连接' },
  { value: 'managed-users', label: '授权用户' },
- { value: 'ledger', label: '用量账本' },
+ { value: 'ledger', label: '用量总览' },
 ] as const
 export type TrafficView = (typeof trafficViews)[number]['value']
 

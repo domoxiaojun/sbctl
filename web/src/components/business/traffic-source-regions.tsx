@@ -115,9 +115,9 @@ export function TrafficSourceRegionsPanel({
     return (
       <div className="flex flex-col items-center justify-center gap-2 py-10 text-center">
         <MapPin size={20} className="text-muted-foreground/60" />
-        <p className="text-sm font-medium text-foreground">当前时段暂无可统计的发起 IP 地区记录</p>
+        <p className="text-sm font-medium text-foreground">当前时段暂无来源地区统计</p>
         <p className="max-w-md text-xs text-muted-foreground">
-          请确认已产生带来源 IP 的历史连接，并在「系统设置 → 离线 IP 归属库」加载最高精度融合库以获得省 / 市 / 区县级统计。
+          请确认已产生带来源 IP 的历史连接，并在「系统设置 → 运行状态 → 离线 IP 归属地库」完成数据库加载以获得省 / 市 / 区县级统计。
         </p>
       </div>
     )
@@ -128,11 +128,11 @@ export function TrafficSourceRegionsPanel({
     : '0.0'
 
   return (
-    <div className="space-y-3.5" aria-label="发起 IP 地区分布统计">
+    <div className="space-y-3.5" aria-label="来源地区分布统计">
       {/* Compact 4-card regional overview */}
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="primary">
-          <div className="text-[11px] text-muted-foreground">独立发起 IP 总数</div>
+          <div className="text-[11px] text-muted-foreground">独立来源 IP 总数</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
             <span className="text-lg font-bold text-foreground">{summary.totalUniqueIps.toLocaleString()}</span>
             <span className="text-[11px] text-muted-foreground">
@@ -210,7 +210,7 @@ export function TrafficSourceRegionsPanel({
             <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
               className="h-9 w-full pl-7 pr-6 text-xs sm:h-7 sm:w-52"
-              aria-label="搜索发起 IP 地区或城市"
+              aria-label="搜索来源地区或城市"
               placeholder="搜省份 / 城市 / 国家 / IP…"
               value={keyword}
               onChange={e => setKeyword(e.target.value)}
@@ -376,8 +376,8 @@ export function TrafficSourceRegionsPanel({
                     {reg.top_ips.length > 0 && (
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
-                          <span>该地区主要发起 IP（按流量前 {reg.top_ips.length} / 共 {reg.unique_ips} 个）</span>
-                          <span className="text-[10px]">点击 IP 筛选明细，点雷达查看 360° 档案</span>
+                          <span>该地区主要来源 IP（按流量前 {reg.top_ips.length} / 共 {reg.unique_ips} 个）</span>
+                          <span className="text-[10px]">点击 IP 筛选明细，点击右侧图标查看详情</span>
                         </div>
                         <div className="divide-y divide-border/50 overflow-hidden rounded-lg border border-border/70 bg-background">
                           {reg.top_ips.map(entry => {
@@ -407,8 +407,8 @@ export function TrafficSourceRegionsPanel({
                                   <span className="hidden text-[11px] text-muted-foreground sm:inline">{entry.connections.toLocaleString()} 条</span>
                                   <button
                                     type="button"
-                                    title={`查看 ${entry.ip} 360° 行为档案`}
-                                    aria-label={`查看 ${entry.ip} 360° 行为档案`}
+                                    title={`查看 ${entry.ip} 来源 IP 详情`}
+                                    aria-label={`查看 ${entry.ip} 来源 IP 详情`}
                                     onClick={() => onInspectSourceIp(entry.ip)}
                                     className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
                                   >

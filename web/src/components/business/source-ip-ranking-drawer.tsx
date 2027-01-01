@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Button as AntButton, Drawer, Input, Segmented, Table, Tag, Tooltip } from 'antd'
-import { Download, Filter, Maximize2, Radar, Search } from 'lucide-react'
+import { Ban, Download, Filter, Maximize2, Radar, Search } from 'lucide-react'
 import type { Schema } from '@/api/types'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { exactBytes, formatBytes } from '@/lib/format'
@@ -33,6 +33,7 @@ export function SourceIpRankingDrawer({
   onChangeMetric,
   onSelectIp,
   onInspectIp,
+  onExcludeIp,
   onClose,
 }: {
   open: boolean
@@ -45,6 +46,7 @@ export function SourceIpRankingDrawer({
   onChangeMetric: (m: Metric) => void
   onSelectIp: (ip: string) => void
   onInspectIp: (ip: string) => void
+  onExcludeIp?: (ip: string) => void
   onClose: () => void
 }) {
   const isMobile = useIsMobile()
@@ -168,7 +170,7 @@ export function SourceIpRankingDrawer({
             />
             <Segmented
               size="small"
-              aria-label="按地址族筛选来源 IP"
+              aria-label="按 IP 版本筛选来源 IP"
               value={family}
               onChange={v => setFamily(v as IpFamilyFilter)}
               options={[
@@ -240,6 +242,11 @@ export function SourceIpRankingDrawer({
                     <Tag className="!m-0 !px-1 !text-[10px] !leading-4 shrink-0">
                       {row.isIpv6 ? 'v6' : 'v4'}
                     </Tag>
+                    {row.relay_node_name && (
+                      <Tag color="geekblue" className="!m-0 !px-1.5 !text-[10px] !leading-4 shrink-0">
+                        中转 · {row.relay_node_name}
+                      </Tag>
+                    )}
                   </div>
                   <div className="truncate text-[11px] text-muted-foreground">
                     {row.geoLocation || row.geoNetwork
@@ -268,7 +275,7 @@ export function SourceIpRankingDrawer({
                       <span className="font-semibold text-foreground" title={primaryTitle}>
                         {primaryLabel}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">{pct}%</span>
+                      <span className="text-[11px] text-muted-foreground">{pct.toFixed(1)}%</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--track-bg)]">
                       <div className="h-full rounded-full bg-primary/80" style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
@@ -314,7 +321,7 @@ export function SourceIpRankingDrawer({
             {
               title: '操作',
               key: 'actions',
-              width: 112,
+              width: 132,
               align: 'right',
               render: (_, row) => (
                 <div className="inline-flex items-center gap-1">
@@ -330,15 +337,26 @@ export function SourceIpRankingDrawer({
                       }}
                     />
                   </Tooltip>
-                  <Tooltip title="查看 360° 行为档案">
+                  <Tooltip title="查看来源 IP 详情">
                     <AntButton
                       size="small"
                       type="text"
                       icon={<Radar size={13} />}
-                      aria-label={`查看 ${row.name} 360° 行为档案`}
+                      aria-label={`查看 ${row.name} 来源 IP 详情`}
                       onClick={() => onInspectIp(row.name)}
                     />
                   </Tooltip>
+                  {onExcludeIp && (
+                    <Tooltip title="排除此 IP（不计入排行与明细）">
+                      <AntButton
+                        size="small"
+                        type="text"
+                        icon={<Ban size={13} />}
+                        aria-label={`排除来源 IP ${row.name}`}
+                        onClick={() => onExcludeIp(row.name)}
+                      />
+                    </Tooltip>
+                  )}
                 </div>
               ),
             },

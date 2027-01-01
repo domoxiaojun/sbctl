@@ -109,10 +109,10 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
     keepRemote !== data.keep_remote
 
   return (
-    <section className="panel mt-4" aria-label="异地容灾自动备份">
+    <section className="panel mt-4" aria-label="异地自动备份">
       <SettingsHeader
-        title="异地容灾自动备份"
-        description="将加密快照 (.tar.gz) 自动推送到 Telegram 私人对话、WebDAV 或 S3 / Cloudflare R2，主控整机故障亦零丢数据。"
+        title="异地自动备份"
+        description="将加密备份包（.tar.gz）自动推送到 Telegram、WebDAV 或 S3 / Cloudflare R2，防止单机故障导致数据丢失。"
         action={
           <Space size={8}>
             <Button
@@ -165,7 +165,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-medium text-foreground">直接复用「通知与订阅」已配置的 Telegram Bot</div>
-                <p className="text-xs text-muted-foreground">开启后零重复填写，直接将加密 `.tar.gz` 备份发送到同一 Chat ID（单文件上限 49 MiB，恢复仍需另行保管 master.key）。</p>
+                <p className="text-xs text-muted-foreground">开启后无需重复填写，直接将加密的 .tar.gz 备份发送到同一 Chat ID（单文件上限 49 MiB，恢复仍需另行保管 master.key）。</p>
               </div>
               <Switch size="small" checked={useNotifTg} disabled={busy} onChange={setUseNotifTg} />
             </div>

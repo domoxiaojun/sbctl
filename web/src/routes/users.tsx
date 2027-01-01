@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { Descriptions, Progress, Tag } from 'antd'
+import { Progress, Tag } from 'antd'
 import { ArrowLeft, ArrowRight, ChevronRight } from 'lucide-react'
 import { api } from '@/api/client'
 import type { Filters, User, UserAttentionFilter, UserSubStateFilter } from '@/api/types'
@@ -139,9 +139,9 @@ function UserRecords({ items, search, stale, filterKey, evaluatedAt }: { items: 
   const clear = () => setSelected([])
   if (!items.length) return <DataState />
   return <>
-    {(selectedUsers.length > 0 || (toArchive.length > 0 && !stale)) && (
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--muted)]/25 px-4 py-2.5 sm:px-6" role="group" aria-label="批量选择">
-        {selectedUsers.length > 0 && <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>}
+    {selectedUsers.length > 0 && (
+      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--surface-well)] px-4 py-2.5 sm:px-6" role="group" aria-label="批量选择">
+        <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>
         {!!toArchive.length && !allSelected && <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
           {search.archived === 'true' ? '选择本页已归档用户' : '选择本页可归档用户'}
         </Button>}
@@ -333,29 +333,28 @@ function UserOverview({ user, stale, search }: { user: User; stale: boolean; sea
   const quota = user.quota_used_percent
   const usageKnown = user.quota_state !== 'unknown'
   return <div className="space-y-5">
-    <div className="grid items-stretch gap-5 lg:grid-cols-2">
+    <div className="grid items-start gap-5 lg:grid-cols-2">
       <section className="panel flex flex-col p-5 sm:p-6" aria-labelledby={infoTitle}>
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--soft-border)]">
           <h2 id={infoTitle}>用户信息</h2>
           {!stale && <EditUserButton user={user} size="sm" />}
         </div>
-        <Descriptions className="mt-5" layout="vertical" size="small" column={{ xs: 1, sm: 2 }}
-          items={[
-            { key: 'id', label: '用户 ID', children: <code className="break-all">{user.id}</code> },
-            { key: 'created', label: '创建时间', children: formatTime(user.created_at) },
-            { key: 'groups', label: '授权来源', children: <span className="break-words"><UserGroupNames user={user} /></span> },
-            { key: 'revision', label: '配置版本', children: 'v' + user.revision },
-            { key: 'nodes', label: '可用节点', children: user.node_count + ' 个' },
-            { key: 'subscription', label: '订阅状态', children: <StatusBadge status={user.subscription_state} /> },
-          ]} />
-        <div className="mt-auto border-t pt-3.5"><AccessLink user={user} search={search} /></div>
+        <dl className="mt-1">
+          <KeyValue label="用户 ID"><code className="break-all">{user.id}</code></KeyValue>
+          <KeyValue label="创建时间">{formatTime(user.created_at)}</KeyValue>
+          <KeyValue label="节点组"><span className="break-words"><UserGroupNames user={user} /></span></KeyValue>
+          <KeyValue label="配置版本">v{user.revision}</KeyValue>
+          <KeyValue label="可用节点">{user.node_count} 个</KeyValue>
+          <KeyValue label="订阅状态"><StatusBadge status={user.subscription_state} /></KeyValue>
+        </dl>
+        <div className="mt-3 border-t border-[var(--soft-border)] pt-3"><AccessLink user={user} search={search} /></div>
       </section>
       <section className="panel flex flex-col p-5 sm:p-6" aria-labelledby={usageTitle}>
-        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-h-8 flex-wrap items-center justify-between gap-2 pb-3 border-b border-[var(--soft-border)]">
           <h2 id={usageTitle}>有效期与配额</h2>
           {usageKnown && !stale && !user.archived && <ResetUserQuotaButton user={user} />}
         </div>
-        <dl className="mt-2">
+        <dl className="mt-1">
           <KeyValue label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</KeyValue>
           <KeyValue label="流量配额">{hasQuota ? formatBytes(user.quota_limit_bytes) : '不限制'}</KeyValue>
           <KeyValue label="自动重置">{(user.quota_reset_day ?? 0) > 0
@@ -402,7 +401,7 @@ function UserAccessArea({ user, stale, onDelete }: {
       <section className="panel p-4 sm:p-5" aria-labelledby={title}>
         <h2 id={title}>节点授权</h2>
         <dl className="mt-2">
-          <KeyValue label="授权组"><UserGroupNames user={user} /></KeyValue>
+          <KeyValue label="节点组"><UserGroupNames user={user} /></KeyValue>
           <KeyValue label="授权节点">{user.node_count} 个</KeyValue>
         </dl>
         {user.archived ? (

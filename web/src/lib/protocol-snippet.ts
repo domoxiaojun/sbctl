@@ -145,7 +145,7 @@ export function buildScratchInboundSnippet(params: ScratchProtocolParams): { jso
       }
       notes.push(publicKey
         ? `已由主控后端加密生成真实 X25519 Reality 密钥对（对应客户端公钥 ${publicKey}）；写入节点 config.json 并重载后，主控将在 5 秒内自动发现该入口。`
-        : '已生成符合 X25519 规范的 Reality 私钥、ShortID 与初始 UUID；点击「真密钥生成」可同时派生客户端公钥。')
+        : '已生成符合 X25519 规范的 Reality 私钥、ShortID 与初始 UUID；点击「重新生成密钥」可同时派生客户端公钥。')
       break
     }
     case 'shadowsocks_2022': {

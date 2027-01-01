@@ -100,7 +100,7 @@ export function SystemUpgradePanel() {
             {data?.updater_configured && data.controller_image && (
               <Popconfirm
                 title={data.update_available ? `升级主控至 v${data.latest_version}？` : `重新部署 v${data.latest_version ?? data.current_version}？`}
-                description="升级前会创建双库备份并验证；若新版 /readyz 在 45 秒内未就绪，将自动回滚。"
+                description="升级前会自动创建并验证备份；若新版本在 45 秒内未就绪，将自动回滚。"
                 okText="确认升级"
                 cancelText="取消"
                 onConfirm={() => triggerUpgrade.mutate()}
@@ -125,7 +125,7 @@ export function SystemUpgradePanel() {
           <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
             <span className="inline-flex items-center gap-2">
               <span className="text-muted-foreground">当前版本</span>
-              <code className="font-medium text-foreground">v{data.current_version}</code>
+              <code className="font-medium text-foreground">{data.current_version ? `v${data.current_version}` : '未知'}</code>
             </span>
             <span className="inline-flex items-center gap-2">
               <span className="text-muted-foreground">官方最新</span>
@@ -143,7 +143,7 @@ export function SystemUpgradePanel() {
             </span>
             <span className="inline-flex items-center gap-1.5 text-muted-foreground">
               <span className="status-dot" data-tone={data.updater_configured ? 'ok' : 'idle'} />
-              <span>{data.updater_configured ? 'Updater 已接入' : 'Updater 未启用'}</span>
+              <span>{data.updater_configured ? '本机升级服务已接入' : '本机升级服务未启用'}</span>
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-muted-foreground tabular-nums">
@@ -229,7 +229,7 @@ export function SystemUpgradePanel() {
               />
               <span className="text-foreground">启用自动升级</span>
               {data && !data.updater_configured && (
-                <span className="text-[11px] text-muted-foreground">（需先配置下方回环 Updater）</span>
+                <span className="text-[11px] text-muted-foreground">（需先配置下方本机升级服务）</span>
               )}
             </label>
             <div className={`inline-flex items-center gap-2 ${!effectiveEnabled ? 'opacity-60' : ''}`}>
@@ -267,11 +267,11 @@ export function SystemUpgradePanel() {
               ghost
               items={[{
                 key: 'updater-setup',
-                label: <span className="text-xs font-medium text-primary">启用面板自动升级（配置回环 Updater）</span>,
+                label: <span className="text-xs font-medium text-primary">启用面板自动升级（配置本机升级服务）</span>,
                 children: (
                   <div className="space-y-2.5 pb-2 text-xs leading-5">
                     <p className="text-muted-foreground">
-                      主控容器保持只读且不挂载 Docker Socket。如需在控制台直接触发升级，在宿主机启动回环 <code>updater</code> 容器即可（HMAC-SHA256 鉴权）：
+                      主控容器保持只读且不挂载 Docker Socket。如需在控制台直接触发升级，按以下步骤在宿主机启用本机 <code>systemd</code> 升级服务（Updater）：
                     </p>
                     <pre className="rounded-lg border bg-muted/40 p-3 font-mono text-[11px] overflow-x-auto">{UPDATER_SETUP_SNIPPET}</pre>
                     <Button size="small" icon={<IconCopy size={12} />} onClick={() => { void copyText(UPDATER_SETUP_SNIPPET).then(ok => ok && toast.success('已复制部署命令')) }}>复制命令</Button>

@@ -207,7 +207,7 @@ export function CreateUserButton() {
               {links.portal_url && <SubscriptionLinkCard format="用户自助门户（查流量 / 一键导入）" url={links.portal_url} />}
               {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
               <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
-              {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
+              {links.mihomo_url && <SubscriptionLinkCard format="Clash & Mihomo" url={links.mihomo_url} />}
               {(links.singbox_profile_url || links.singbox_url) && (
                 <SubscriptionLinkCard
                   format="sing-box 订阅"
@@ -303,7 +303,7 @@ export function CreateUserButton() {
         <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" value={note} onChange={e => { setNote(e.target.value); if (errors.note) setErrors(prev => ({ ...prev, note: undefined })) }} /><p className="field-error" role="alert">{errors.note}</p></div>
         {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
         {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
-        <DialogFooter><Button variant="outline" type="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}提交配置</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" type="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}创建用户</Button></DialogFooter>
       </form>
     </>}
   </DialogContent></Dialog></>

@@ -39,7 +39,7 @@ async function fixture(page: Page) {
     }
     return route.fulfill({ status: 404, json: {} })
   })
-  const panel = page.getByRole('region', { name: '主控一致性备份' })
+  const panel = page.getByRole('region', { name: '系统备份' })
   const button = (name: string) => panel.getByRole('button', { name, exact: true })
   return { panel, button, state, item, health, keys }
 }
@@ -52,15 +52,15 @@ test('备份回执丢失后刷新不重发，明确重试沿用原标识，成�
   await expect(panel).toContainText('上次备份结果尚未确认')
   await expect(panel).toContainText(item.name)
   await page.reload()
-  await expect(button('重试原备份请求')).toBeEnabled()
+  await expect(button('重试上次备份')).toBeEnabled()
   await expect(button('立即创建备份')).toHaveCount(0)
   expect(keys).toHaveLength(1)
   expect(keys[0]).toBeTruthy()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   state.status = 201
-  await button('重试原备份请求').click()
-  await expect(panel).toContainText('已完成一致性备份')
-  await expect(panel).toContainText('隔离恢复须另行验证')
+  await button('重试上次备份').click()
+  await expect(panel).toContainText('已创建系统备份')
+  await expect(panel).toContainText('建议执行恢复测试确认可用性')
   expect(keys).toEqual([keys[0], keys[0]])
   await button('立即创建备份').click()
   await expect.poll(() => keys.length).toBe(3)
@@ -75,7 +75,7 @@ test('备份盘空间为零或刷新失败时停止提交，未知空间不报�
   await expect(panel).toContainText('备份盘可用空间为 0 B')
   await expect(button('立即创建备份')).toBeDisabled()
   await panel.getByText('手动命令行验证方式').click()
-  await expect(panel.getByText(/该脚本会新建快照并在隔离目录还原检查双库/)).toBeVisible()
+  await expect(panel.getByText(/该脚本会新建备份并在临时目录还原检查配置库与流量库/)).toBeVisible()
   disk.backup = null
   await button('刷新').click()
   await expect(panel).toContainText('可用空间：未知')
@@ -91,10 +91,10 @@ test('备份盘空间为零或刷新失败时停止提交，未知空间不报�
   await button('立即创建备份').click()
   await expect(panel).toContainText('未受理该请求')
   await expect(button('立即创建备份')).toBeEnabled()
-  await expect(button('重试原备份请求')).toHaveCount(0)
-  await page.getByRole('link', { name: '运行状态', exact: true }).click()
+  await expect(button('重试上次备份')).toHaveCount(0)
+  await page.getByRole('button', { name: '运行状态', exact: true }).click()
   const healthPanel = page.getByRole('region', { name: '系统健康' })
-  await expect(healthPanel).toContainText('请核对发布目录')
+  await expect(healthPanel).toContainText('请检查发布目录')
 })
 
 test('历史备份回执与当前清单不一致时不显示成功', async ({ page }) => {
@@ -105,6 +105,6 @@ test('历史备份回执与当前清单不一致时不显示成功', async ({ pa
   await expect(panel).toContainText('最近清单中未找到此目录')
   health.backups = [{ ...item, incomplete: true }]
   await button('刷新').click()
-  await expect(panel).toContainText('请检查备份盘和文件')
-  await expect(panel).not.toContainText('已完成一致性备份')
+  await expect(panel).toContainText('请检查备份盘空间')
+  await expect(panel).not.toContainText('已创建系统备份')
 })

@@ -324,13 +324,20 @@ type auditInsightAccumulator struct {
 	largeBytes  fastByteCounter
 	longCnt     int64
 	directCnt   int64
+	relayCnt    int64
+	relayNodes  map[string]relayNodeMeta
 }
 
 func newAuditInsightAccumulator() *auditInsightAccumulator {
+	return newAuditInsightAccumulatorWithRelay(nil)
+}
+
+func newAuditInsightAccumulatorWithRelay(relayNodes map[string]relayNodeMeta) *auditInsightAccumulator {
 	return &auditInsightAccumulator{
-		sourceIPs: map[string]struct{}{},
-		domains:   map[string]struct{}{},
-		destIPs:   map[string]struct{}{},
+		sourceIPs:  map[string]struct{}{},
+		domains:    map[string]struct{}{},
+		destIPs:    map[string]struct{}{},
+		relayNodes: relayNodes,
 	}
 }
 
@@ -340,6 +347,11 @@ func (a *auditInsightAccumulator) observe(inboundType, network, sourceIP, domain
 	}
 	if sourceIP != "" {
 		a.sourceIPs[sourceIP] = struct{}{}
+		if len(a.relayNodes) > 0 {
+			if _, ok := a.relayNodes[sourceIP]; ok {
+				a.relayCnt++
+			}
+		}
 	}
 	if domain != "" {
 		a.domains[domain] = struct{}{}
@@ -416,6 +428,7 @@ func (a *auditInsightAccumulator) result() M {
 		"large_bytes":                a.largeBytes.String(),
 		"long_connections":           a.longCnt,
 		"direct_connections":         a.directCnt,
+		"relay_connections":          a.relayCnt,
 	}
 }
 
@@ -807,8 +820,8 @@ func (m *temporalMatrixAccumulator) nodeHourlyResult() []M {
 	return out
 }
 
-func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery) (M, []M, []M, []M) {
-	acc := newAuditInsightAccumulator()
+func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery, relayNodes map[string]relayNodeMeta) (M, []M, []M, []M) {
+	acc := newAuditInsightAccumulatorWithRelay(relayNodes)
 	flows := newFlowLinkAccumulator()
 	matrix := newTemporalMatrixAccumulator(f.end)
 	if !f.start.Before(f.end) {
@@ -1518,7 +1531,7 @@ func (r *scannedConnectionRow) dimText(dim string) string {
 	}
 }
 
-func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, result M, summary M) {
+func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, relayNodes map[string]relayNodeMeta, result M, summary M) {
 	rows, err := d.conn.QueryContext(context.Background(), "SELECT "+connectionSelectCols+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
 	check(err)
 	defer rows.Close()
@@ -1575,7 +1588,7 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	var flows *flowLinkAccumulator
 	var matrix *temporalMatrixAccumulator
 	if wantSummary {
-		acc = newAuditInsightAccumulator()
+		acc = newAuditInsightAccumulatorWithRelay(relayNodes)
 		flows = newFlowLinkAccumulator()
 		matrix = newTemporalMatrixAccumulator(f.end)
 	}
@@ -1875,6 +1888,8 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	qCopy.Del("trend_by")
 
 	f := parseConnectionQuery(qCopy)
+	relayNodes := v.clusterNodeIPMap()
+	f.applySourceExclusions(relayNodes)
 	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	if cutoff := connectionCutoff(retentionDays, time.Now()); f.start.Before(cutoff) {
 		f.start = cutoff

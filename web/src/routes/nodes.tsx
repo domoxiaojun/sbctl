@@ -99,8 +99,8 @@ function BillingBar({ node, fullWidth = false }: { node: Node; fullWidth?: boole
   const barWidth = Math.min(100, Math.max(0, b.used_percent))
   const tone = b.state === 'exceeded' ? 'var(--destructive)' : b.state === 'warning' ? 'var(--warning)' : 'var(--primary)'
   const tzNote = b.cycle_timezone && b.cycle_timezone !== 'Asia/Singapore' ? ` · ${b.cycle_timezone}` : ''
-  return <div className={fullWidth ? 'w-full' : 'w-40'}>
-    <div className="flex items-center justify-between gap-1 text-[11.5px] leading-4 tabular-nums whitespace-nowrap">
+  return <div className={fullWidth ? 'w-full' : 'w-48'}>
+    <div className="flex items-center justify-between gap-2 text-[11.5px] leading-4 tabular-nums whitespace-nowrap">
       <span>{partial && '≥'}{formatBytes(b.used_bytes)} / {formatBytes(b.quota_bytes)}</span>
       <strong className={b.state === 'exceeded' ? 'text-destructive' : b.state === 'warning' ? 'text-warning' : ''}>{b.used_percent.toFixed(0)}%</strong>
     </div>
@@ -108,7 +108,7 @@ function BillingBar({ node, fullWidth = false }: { node: Node; fullWidth?: boole
     <div className="flex flex-wrap items-center gap-1 text-[11px] leading-4 text-muted-foreground">
       <span>{`${b.reset_day}日重置 · ${accountingModeNames[b.accounting_mode]}${tzNote}`}</span>
       {b.source === 'host_interface' && <span className="protocol-tag">网卡</span>}
-      {b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30">已熔断</span>}
+      {b.auto_drained && <span className="protocol-tag text-destructive border-destructive/30">已自动暂停</span>}
     </div>
     {(BigInt(b.boundary_upload_bytes ?? '0') > 0n || BigInt(b.boundary_download_bytes ?? '0') > 0n) && <p className="text-xs text-muted-foreground">跨账期归属待定，上传最多 {formatBytes(b.boundary_upload_bytes ?? '0')}，下载最多 {formatBytes(b.boundary_download_bytes ?? '0')}。配额提醒按已确认用量计算。</p>}
   </div>
@@ -503,7 +503,7 @@ const subAddressModes: Record<NonNullable<Node['subscription_address_mode']>, st
 
 function NodeMetaCell({ label, children, span2 = false }: { label: string; children: ReactNode; span2?: boolean }) {
   return (
-    <div className={`min-w-0 rounded-lg bg-muted/25 px-3 py-2 ${span2 ? 'sm:col-span-2' : ''}`}>
+    <div className={`min-w-0 py-2.5 ${span2 ? 'sm:col-span-2' : ''}`}>
       <div className="text-[11px] text-muted-foreground">{label}</div>
       <div className="mt-0.5 text-xs font-medium text-foreground break-words">{children}</div>
     </div>
@@ -517,14 +517,14 @@ function NodeRuntime({ node: n, ledger, ledgerError, retryLedger, active, onConf
   return <div className="grid min-w-0 gap-4">
     <NodeProbeChart nodeId={n.id} active={active} />
     <div className="grid min-w-0 items-start gap-4 min-[1180px]:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-      <section id="node-sync" className="panel min-w-0 p-5 space-y-3 scroll-mt-20" aria-label="节点资料">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+      <section id="node-sync" className="panel min-w-0 p-5 space-y-2 scroll-mt-20" aria-label="节点资料">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[var(--soft-border)]">
           <h2>基本信息</h2>
           <span className="text-xs text-muted-foreground tabular-nums">
             配置 v{n.revision} · {syncStates[n.config_sync_state] ?? '待同步'}
           </span>
         </div>
-        <div className="grid gap-2 sm:grid-cols-2">
+        <div className="grid gap-x-6 divide-y divide-[var(--soft-border)] sm:grid-cols-2">
           <NodeMetaCell label="节点 ID"><code className="wrap-anywhere">{n.id}</code></NodeMetaCell>
           <NodeMetaCell label="连接方式">{subAddressModes[n.subscription_address_mode ?? 'dual_stack']}</NodeMetaCell>
           <NodeMetaCell label="服务器 IP" span2={!n.public_host}>

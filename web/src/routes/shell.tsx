@@ -238,8 +238,12 @@ function ConsoleLayout(account: AccountProps) {
   })
   const openAlertCount = alertPulse.data?.alerts.length ?? 0
   const themeTooltip = theme === 'system'
-    ? `${m.app.theme}：${m.settings.themeSystem}（${resolvedTheme === 'dark' ? m.settings.themeDark : m.settings.themeLight}）`
-    : `${m.app.theme}：${theme === 'dark' ? m.settings.themeDark : m.settings.themeLight}`
+    ? (locale === 'en-US'
+        ? `${m.app.theme}: ${m.settings.themeSystem} (${resolvedTheme === 'dark' ? m.settings.themeDark : m.settings.themeLight})`
+        : `${m.app.theme}：${m.settings.themeSystem}（${resolvedTheme === 'dark' ? m.settings.themeDark : m.settings.themeLight}）`)
+    : (locale === 'en-US'
+        ? `${m.app.theme}: ${theme === 'dark' ? m.settings.themeDark : m.settings.themeLight}`
+        : `${m.app.theme}：${theme === 'dark' ? m.settings.themeDark : m.settings.themeLight}`)
   const currentLocaleShort = LOCALE_OPTIONS.find(o => o.value === locale)?.short ?? '简'
 
   useEffect(() => {

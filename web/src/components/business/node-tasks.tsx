@@ -29,7 +29,7 @@ export function RestartNodeButton({ config }: { config: Schema['NodeConfiguratio
       <DialogContent>
         <DialogHeader>
           <DialogTitle>重启 sing-box？</DialogTitle>
-          <DialogDescription>将重建「{intent?.config.draft.name}」的受管容器并检查运行结果，连接会短暂中断。现有配置、凭据和统计账本保留。</DialogDescription>
+          <DialogDescription>将重启「{intent?.config.draft.name}」的 sing-box 服务并检查运行状态，连接会短暂中断。现有配置、凭据和统计数据均保留。</DialogDescription>
         </DialogHeader>
         {stale ? <p role="alert" className="field-error">节点配置已变化，请取消后重新核对。</p>
           : submit.error && <p role="alert" className="field-error">{uncertainNodeWrite(submit.error)

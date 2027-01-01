@@ -61,7 +61,7 @@ function classifyRuleSetTag(tag: string): string {
   if (/ads|adblock|advert|track|telemetry|privacy/.test(lower)) return '广告/追踪拦截规则集'
   if (/malware|phish|threat|scam|botnet/.test(lower)) return '安全/恶意站点规则集'
   if (/porn|nsfw|adult/.test(lower)) return '成人内容过滤规则集'
-  if (/cn|china|geolocation-cn/.test(lower)) return '地区/回国分流规则集'
+  if (/cn|china|geolocation-cn/.test(lower)) return '中国大陆规则集'
   if (/private|lan|local/.test(lower)) return '内网/局域网规则集'
   return '外部规则集'
 }
@@ -111,32 +111,32 @@ function matchAuditPolicyHint(
   }
 
   if (policy.block_bittorrent && condMap.get('protocol')?.some(v => v.toLowerCase() === 'bittorrent')) {
-    return '全局审查封禁：禁止 BitTorrent'
+    return '全局拦截规则：禁止 BitTorrent'
   }
   if (policy.block_private_ip && condMap.get('ip_is_private')?.some(v => v === 'true')) {
-    return '全局审查封禁：禁止访问内网/私有 IP'
+    return '全局拦截规则：禁止访问内网 / 私有 IP'
   }
   const port = row.destination_port
   if (port) {
     if (policy.block_smtp && SMTP_PORTS.has(port)) {
-      return `全局审查封禁：禁止 SMTP 邮件端口 (:${port})`
+      return `全局拦截规则：禁止 SMTP 邮件端口 (:${port})`
     }
     if (policy.block_sensitive_ports && SENSITIVE_PORTS.has(port)) {
       const svc = portServiceInfo(port)
-      return `全局审查封禁：禁止高危/敏感端口 (:${port}${svc ? ` ${svc.name}` : ''})`
+      return `全局拦截规则：禁止敏感端口 (:${port}${svc ? ` ${svc.name}` : ''})`
     }
     if (policy.blocked_ports?.includes(port)) {
-      return `全局审查封禁：自定义封禁端口 :${port}`
+      return `全局拦截规则：自定义拦截端口 :${port}`
     }
   }
   if (row.domain) {
     const host = row.domain.toLowerCase().replace(/\.$/, '')
     if (policy.blocked_domains?.some(d => d.toLowerCase() === host)) {
-      return `全局审查封禁：封禁域名 ${host}`
+      return `全局拦截规则：拦截域名 ${host}`
     }
     const suffix = findMatchedDomainSuffix(host, policy.blocked_domain_suffixes ?? [])
     if (suffix) {
-      return `全局审查封禁：封禁域名后缀 ${suffix}`
+      return `全局拦截规则：拦截域名后缀 ${suffix}`
     }
   }
   return undefined

@@ -1,10 +1,9 @@
 import palette from '@/styles/palette.json'
 import { useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
-import { Link, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import {
-  IconAlerts, IconArrowUpRight, IconDesktop, IconDownload, IconMoon,
-  IconPulse, IconShield, IconSun,
+  IconArrowUpRight, IconDesktop, IconMoon, IconSun,
 } from '@/components/ui/icons'
 import type { Schema } from '@/api/types'
 import { AlertsCenter } from '@/components/business/alerts-center'
@@ -12,7 +11,7 @@ import { FilterSelect, KeyValue, PageHeader } from '@/components/business/common
 import { NotificationSettingsPanel } from '@/components/business/settings-notifications'
 import { SecuritySettings } from '@/components/business/settings-security'
 import { SettingsHeader, SystemMaintenance } from '@/components/business/settings-system'
-import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
+import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { LOCALE_OPTIONS, useI18n, type Locale } from '@/lib/i18n'
 import { useTheme } from '@/lib/theme'
 import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
@@ -22,11 +21,11 @@ export function AlertsPage() {
 }
 
 const settingsViews = [
-  { id: 'health', key: 'tabHealth', icon: IconPulse },
-  { id: 'backup', key: 'tabBackup', icon: IconDownload },
-  { id: 'notifications', key: 'tabNotifications', icon: IconAlerts },
-  { id: 'security', key: 'tabSecurity', icon: IconShield },
-  { id: 'preferences', key: 'tabPreferences', icon: IconDesktop },
+  { id: 'health', key: 'tabHealth' },
+  { id: 'backup', key: 'tabBackup' },
+  { id: 'notifications', key: 'tabNotifications' },
+  { id: 'security', key: 'tabSecurity' },
+  { id: 'preferences', key: 'tabPreferences' },
 ] as const
 
 function ThemeSample({ mode }: { mode: 'light' | 'dark' | 'system' }) {
@@ -95,34 +94,20 @@ function PreferencesSettings() {
 }
 
 export function SettingsPage() {
-  const { locale, m } = useI18n()
+  const { m } = useI18n()
+  const navigate = useNavigate()
   const { settings_view: view = 'health' } = useSearch({ strict: false })
   const adminId = useQuery<Schema['Session']>({ queryKey: ['session'], queryFn: skipToken, enabled: false }).data?.admin_id ?? ''
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null)
 
   return <>
     <PageHeader title={m.settings.title} description={m.settings.description} />
-    <div className="mobile-scroll-x -mx-1 mb-4 px-1 pb-1 sm:mx-0 sm:mb-6 sm:px-0 sm:pb-0">
-      <SlidingPillTrack
-        activeKey={`${view}:${locale}`}
-        ariaLabel="设置分类"
-        className="subnav-pill-track inline-flex min-w-max items-center gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:inline-grid sm:grid-cols-5"
-        pillClassName="dock-nav-pill !rounded-xl"
-      >
-        {settingsViews.map(({ id, key, icon: Icon }) => {
-          const selected = view === id
-          return (
-            <Link key={id} to="/settings" search={{ settings_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
-              aria-current={selected ? 'page' : false}
-              data-pill-active={selected ? 'true' : undefined}
-              className={`relative z-10 flex min-h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1 text-[13px] font-medium transition-colors sm:gap-2 sm:px-4 ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
-              <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={selected ? 'text-primary' : ''} />
-              <span>{m.settings[key]}</span>
-            </Link>
-          )
-        })}
-      </SlidingPillTrack>
-    </div>
+    <WorkspaceTabs
+      label="设置分类"
+      value={view}
+      options={settingsViews.map(({ id, key }) => ({ value: id, label: m.settings[key] }))}
+      onChange={next => { void navigate({ to: '/settings', search: { settings_view: next }, resetScroll: false }) }}
+    />
     {view === 'notifications' ? <NotificationSettingsPanel />
       : view === 'security' ? <SecuritySettings recoveryCodes={recoveryCodes} setRecoveryCodes={setRecoveryCodes} />
       : view === 'preferences' ? <PreferencesSettings /> : <SystemMaintenance key={adminId} view={view} adminId={adminId} />}

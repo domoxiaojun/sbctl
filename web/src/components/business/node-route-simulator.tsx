@@ -160,7 +160,7 @@ export function NodeRouteSimulator({
           )}
           {simulateMutation.data.trace.length > 0 && (
             <details className="text-[11px] text-muted-foreground">
-              <summary className="cursor-pointer hover:text-foreground">展开逐条演算轨迹（共检查 {simulateMutation.data.trace.length} 条规则）</summary>
+              <summary className="cursor-pointer hover:text-foreground">展开逐条匹配过程（共检查 {simulateMutation.data.trace.length} 条规则）</summary>
               <ul className="mt-1.5 space-y-0.5 pl-2 font-mono">
                 {simulateMutation.data.trace.map(step => (
                   <li key={step.index}>

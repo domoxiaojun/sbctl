@@ -7,10 +7,10 @@ export const dimensions = {
   destination_ports: { label: '目标端口', field: 'destination_port', key: 'conn_port' },
   source_countries: { label: '来源国家/地区', field: 'source_country', key: 'conn_source_country' },
   destination_countries: { label: '目标国家/地区', field: 'destination_country', key: 'conn_destination_country' },
-  source_asns: { label: '来源 ASN/运营商', field: 'source_asn', key: 'conn_source_asn' },
-  destination_asns: { label: '目标 ASN/运营商', field: 'destination_asn', key: 'conn_destination_asn' },
+  source_asns: { label: '来源运营商 (ASN)', field: 'source_asn', key: 'conn_source_asn' },
+  destination_asns: { label: '目标运营商 (ASN)', field: 'destination_asn', key: 'conn_destination_asn' },
   networks: { label: '传输层', field: 'network', key: 'conn_network' },
-  ip_versions: { label: 'IP 地址族', field: 'ip_version', key: 'conn_ip_version' },
+  ip_versions: { label: 'IP 版本', field: 'ip_version', key: 'conn_ip_version' },
   protocols: { label: '入站协议', field: 'protocol', key: 'protocol' },
   inbounds: { label: '入站标签', field: 'inbound', key: 'conn_inbound' },
   outbounds: { label: '出站标签', field: 'outbound', key: 'outbound' },
@@ -41,6 +41,8 @@ export type AnalysisSearch = Partial<Record<(typeof filterDimensions)[FilterDime
   conn_direction?: TrafficDirection
   conn_port_group?: PortGroup
   conn_exclude_direct?: boolean
+  conn_exclude_relay?: boolean
+  conn_exclude_source_ips?: string
   conn_dimension?: Dimension
   conn_metric?: Metric
   conn_trend?: 'hour' | 'day'
@@ -76,6 +78,9 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   if (raw.conn_direction === 'upload_heavy' || raw.conn_direction === 'download_heavy') search.conn_direction = raw.conn_direction
   if (['web', 'dns', 'ssh_rdp', 'mail', 'sensitive', 'high_ports'].includes(String(raw.conn_port_group))) search.conn_port_group = raw.conn_port_group as PortGroup
   if (raw.conn_exclude_direct === true || raw.conn_exclude_direct === '1' || raw.conn_exclude_direct === 'true') search.conn_exclude_direct = true
+  if (raw.conn_exclude_relay === true || raw.conn_exclude_relay === '1' || raw.conn_exclude_relay === 'true') search.conn_exclude_relay = true
+  const excludeIps = searchText(raw.conn_exclude_source_ips, 2400)
+  if (excludeIps) search.conn_exclude_source_ips = excludeIps
   if (typeof raw.conn_dimension === 'string' && Object.hasOwn(dimensions, raw.conn_dimension)) search.conn_dimension = raw.conn_dimension as Dimension
   if (typeof raw.conn_metric === 'string' && Object.hasOwn(metrics, raw.conn_metric)) search.conn_metric = raw.conn_metric as Metric
   if (raw.conn_trend === 'hour' || raw.conn_trend === 'day') search.conn_trend = raw.conn_trend

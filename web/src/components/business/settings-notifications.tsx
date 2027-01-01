@@ -220,7 +220,7 @@ function AlertChannelCard({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-medium text-foreground">Telegram 双向运维机器人（长轮询）</div>
-                <p className="text-[11px] text-muted-foreground">免开放任何公网端口，严格仅响应上方已绑定的 Chat ID 指令。</p>
+                <p className="text-[11px] text-muted-foreground">主控主动拉取消息，无需额外开放公网端口，仅响应上方已绑定的 Chat ID 指令。</p>
               </div>
               <Switch
                 size="small"
@@ -239,25 +239,25 @@ function AlertChannelCard({
           </div>
         )}
 
-        <div className="rounded-lg border bg-muted/15 p-3.5 space-y-2.5">
+        <div className="rounded-lg border bg-[var(--surface-well)] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs font-medium text-foreground">推送事件与每日运维简报</span>
-            {data.last_digest_at && <span className="text-[11px] text-muted-foreground">上次简报：{formatTime(data.last_digest_at, true)}</span>}
+            <span className="text-xs font-medium text-foreground">推送事件与每日运维日报</span>
+            {data.last_digest_at && <span className="text-[11px] text-muted-foreground">上次发送：{formatTime(data.last_digest_at, true)}</span>}
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
             <Checkbox checked={events.alerts} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, alerts: e.target.checked })); setSaveNotice('') }}>故障告警与恢复（含详情）</Checkbox>
             <Checkbox checked={events.failover} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, failover: e.target.checked })); setSaveNotice('') }}>故障节点自动隔离</Checkbox>
             <Checkbox checked={events.upgrades} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, upgrades: e.target.checked })); setSaveNotice('') }}>新版本与升级结果提醒</Checkbox>
-            <Checkbox checked={events.backups} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, backups: e.target.checked })); setSaveNotice('') }}>异地容灾备份完成通知</Checkbox>
+            <Checkbox checked={events.backups} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, backups: e.target.checked })); setSaveNotice('') }}>异地备份完成通知</Checkbox>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-xs">
             <Checkbox checked={events.digest} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, digest: e.target.checked })); setSaveNotice('') }}>
-              每日定时发送节点日报（Asia/Shanghai）
+              每日定时发送运维日报（Asia/Shanghai）
             </Checkbox>
             <Select
               size="small"
               className="w-24"
-              aria-label="每日简报推送时间"
+              aria-label="每日运维日报推送时间"
               disabled={busy || !events.digest}
               value={digestHour}
               onChange={v => { setDigestHour(v); setSaveNotice('') }}
@@ -305,9 +305,9 @@ function AlertChannelCard({
             icon={<CalendarClock size={14} />}
             loading={digestMutation.isPending}
             disabled={busy || !canTest}
-            title={!canTest ? (alertDirty ? '当前通道存在未保存修改，请先点击「保存配置」后再推送简报' : '请先启用并保存推送地址后再推送简报') : undefined}
+            title={!canTest ? (alertDirty ? '当前通道存在未保存修改，请先点击「保存配置」后再发送日报' : '请先启用并保存推送地址后再发送日报') : undefined}
             onClick={() => { setTestResult(null); digestMutation.reset(); digestMutation.mutate() }}
-          >立即推送运维简报</Button>
+          >立即发送运维日报</Button>
         </Space>
       </form>
     </section>
@@ -358,8 +358,8 @@ function SubscriptionNodelistCard({
   return (
     <section className="panel flex flex-col" aria-label="订阅节点命名方式">
       <SettingsHeader
-        title="订阅节点列表设置（Nodelist）"
-        description="订阅仅提供纯净节点列表（Mihomo proxies / Surge / sing-box Outbounds / V2Ray URI），客户端自行管理分流规则。"
+        title="订阅节点列表设置"
+        description="订阅仅输出纯净节点列表（Mihomo / Surge / sing-box / V2Ray），分流规则由客户端自行管理。"
       />
       <div className="flex-1 space-y-5 p-5 sm:p-6">
         <div className="space-y-2.5">
@@ -423,7 +423,7 @@ export function NotificationSettingsPanel() {
   if (!query.data) return <section className="panel"><DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /></section>
   return <>
     {query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
-    <div className="grid items-stretch gap-5 xl:grid-cols-2">
+    <div className="grid items-start gap-5 xl:grid-cols-2">
       <AlertChannelCard data={query.data} externalBusy={sharedBusy} onBusyChange={setSharedBusy} />
       <SubscriptionNodelistCard data={query.data} externalBusy={sharedBusy} onBusyChange={setSharedBusy} />
     </div>

@@ -113,7 +113,7 @@ export function UserQuickExtendBar({ user, compact = false }: { user: User; comp
         )
       })}
       <span className="inline-flex items-center gap-1 text-xs text-muted-foreground ml-1 mr-0.5">
-        <DatabaseZap size={13} />流量包
+        <DatabaseZap size={13} />增加配额
       </span>
       {quotaOptions.map(opt => {
         const nextBytes = computeAddedQuotaBytes(user.quota_limit_bytes, opt.gib)

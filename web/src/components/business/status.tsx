@@ -5,9 +5,9 @@ import type { Quality } from '@/api/types'
 
 export function StatusBadge({ status }: { status: string }) {
   const { m } = useI18n()
-  const good = ['online', 'active', 'completed', 'verified', 'published', 'resolved', 'ok'].includes(status)
+  const good = ['online', 'active', 'on', 'completed', 'verified', 'published', 'resolved', 'ok'].includes(status)
   const bad = ['offline', 'failed', 'unreachable', 'revoke_blocked', 'expired', 'error'].includes(status)
-  const quiet = ['disabled', 'revoked', 'acknowledged', 'paused', 'udp_skipped'].includes(status)
+  const quiet = ['disabled', 'off', 'revoked', 'acknowledged', 'paused', 'udp_skipped'].includes(status)
   const tone = good ? 'ok' : bad ? 'error' : quiet ? 'idle' : 'warn'
   const label = (m.status as Record<string, string>)[status] ?? status
   return (

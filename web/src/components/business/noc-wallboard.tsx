@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, ArrowDownLeft, ArrowUpRight, Globe as GlobeIcon, Laptop, Minimize2, Radio, Server, Sparkles } from 'lucide-react'
+import { Activity, ArrowDown, ArrowUp, Globe as GlobeIcon, Laptop, Minimize2, Server } from 'lucide-react'
 import { Area, AreaChart, ResponsiveContainer, YAxis } from 'recharts'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -63,7 +64,6 @@ export function NocWallboard({
 
   const useExternalStream = externalLive !== undefined || externalConnected !== undefined
 
-  // Lock background page scroll while the wallboard overlay is open.
   useEffect(() => {
     if (!open) return
     const prevOverflow = document.body.style.overflow
@@ -73,8 +73,6 @@ export function NocWallboard({
     }
   }, [open])
 
-  // Request browser native fullscreen when opened, decoupled from `onClose` identity so parent polling
-  // never exits fullscreen unexpectedly. Also sync when the user leaves fullscreen via browser chrome / Esc.
   useEffect(() => {
     if (!open) return
     let enteredFullscreen = false
@@ -104,14 +102,12 @@ export function NocWallboard({
     }
   }, [open])
 
-  // Live 1s electronic clock.
   useEffect(() => {
     if (!open) return
     const timer = window.setInterval(() => setClock(new Date()), 1000)
     return () => window.clearInterval(timer)
   }, [open])
 
-  // Live SSE feed dedicated to the wallboard while open (skipped when parent already owns an active SSE feed).
   useEffect(() => {
     if (!open || useExternalStream || typeof EventSource === 'undefined') return
     let closed = false
@@ -214,109 +210,123 @@ export function NocWallboard({
   }, [live?.nodes])
   const topNodes = nodePulse.rows
 
-  if (!open) return null
+  if (!open || typeof document === 'undefined') return null
 
   const totalBps = (live?.download_bps ?? 0) + (live?.upload_bps ?? 0)
   const displayClock = formatFullClockDateTime(clock, timeZone)
   const maxNodeBps = topNodes[0] ? Math.max(1, topNodes[0].upload_bps + topNodes[0].download_bps) : 1
 
-  return (
+  const wallboard = (
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="全屏 NOC 实时态势大屏"
-      className="fixed inset-0 z-[1000] flex flex-col overflow-hidden bg-[#050b18] text-slate-100"
+      aria-label="全屏监控大屏"
+      className="fixed inset-0 z-[1000] flex h-dvh w-screen flex-col overflow-hidden bg-[#090b10] text-zinc-100"
     >
-      {/* Top Command Masthead */}
-      <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-cyan-500/20 bg-[#071124]/90 px-3.5 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] backdrop-blur-xl sm:gap-3 sm:px-5 sm:py-3">
-        <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cyan-400/35 bg-cyan-500/15 text-cyan-300">
-            <GlobeIcon size={17} />
+      {/* Clean Command Masthead */}
+      <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0d1017] px-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+            <GlobeIcon size={16} />
           </div>
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="truncate text-xs font-semibold tracking-wider text-white sm:text-sm">SBCTL · NOC</span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2 py-0.5 text-[10px] font-medium text-emerald-300 sm:text-[10.5px]">
-                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                {isStreamLive ? 'LIVE' : 'POLL'}
+              <span className="truncate text-sm font-semibold tracking-tight text-white">SBCTL 监控大屏</span>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {isStreamLive ? '实时推送' : '定时刷新'}
               </span>
-            </div>
-            <div className="hidden text-[11px] text-slate-400 sm:block">
-              {scopeLabel ? `实时流量态势 · ${scopeLabel}` : '全网实时流量态势与 3D 地理脉冲大屏'}
+              {scopeLabel && (
+                <span className="hidden truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-400 md:inline">
+                  {scopeLabel}
+                </span>
+              )}
             </div>
           </div>
         </div>
 
-        <div className="flex shrink-0 items-center gap-3 tabular-nums sm:gap-5">
+        {/* 4 Aligned KPI Columns */}
+        <div className="flex shrink-0 items-center gap-4 tabular-nums sm:gap-6">
           <div className="text-right">
-            <div className="text-[10px] uppercase tracking-wider text-slate-400 sm:text-[10.5px]">实时吞吐</div>
-            <div className="font-mono text-base font-bold text-cyan-300 sm:text-xl">{formatRate(totalBps)}</div>
+            <div className="text-[10.5px] text-zinc-400">实时总速率</div>
+            <div className="font-mono text-base font-semibold text-white sm:text-lg">{formatRate(totalBps)}</div>
           </div>
-          <div className="hidden h-7 w-px bg-slate-800 sm:block" />
-          <div className="hidden text-xs sm:block">
-            <div className="flex items-center gap-1 text-cyan-300"><ArrowDownLeft size={12} />↓ {formatRate(live?.download_bps ?? 0)}</div>
-            <div className="flex items-center gap-1 text-emerald-300"><ArrowUpRight size={12} />↑ {formatRate(live?.upload_bps ?? 0)}</div>
-          </div>
-          <div className="hidden h-7 w-px bg-slate-800 md:block" />
-          <div className="hidden text-right md:block">
-            <div className="text-[10.5px] text-slate-400">活跃连接 / 在线节点</div>
-            <div className="font-mono text-sm font-semibold text-white">
-              {(live?.active_connections ?? 0).toLocaleString()} <span className="text-slate-500">/</span> {live?.fresh_node_count ?? 0}/{live?.expected_node_count ?? 0} 台
+          <div className="hidden h-7 w-px bg-white/[0.08] sm:block" />
+          <div className="hidden text-xs sm:grid sm:gap-0.5">
+            <div className="flex items-center justify-end gap-1.5 text-blue-400">
+              <ArrowDown size={11} />
+              <span className="font-mono font-medium">{formatRate(live?.download_bps ?? 0)}</span>
+            </div>
+            <div className="flex items-center justify-end gap-1.5 text-teal-400">
+              <ArrowUp size={11} />
+              <span className="font-mono font-medium">{formatRate(live?.upload_bps ?? 0)}</span>
             </div>
           </div>
-          <div className="hidden h-7 w-px bg-slate-800 lg:block" />
+          <div className="hidden h-7 w-px bg-white/[0.08] md:block" />
+          <div className="hidden text-right md:block">
+            <div className="text-[10.5px] text-zinc-400">活跃连接</div>
+            <div className="font-mono text-sm font-semibold text-zinc-100">{(live?.active_connections ?? 0).toLocaleString()}</div>
+          </div>
+          <div className="hidden h-7 w-px bg-white/[0.08] md:block" />
+          <div className="hidden text-right md:block">
+            <div className="text-[10.5px] text-zinc-400">在线节点</div>
+            <div className="font-mono text-sm font-semibold text-zinc-100">
+              {live?.fresh_node_count ?? 0}
+              <span className="text-zinc-500"> / {live?.expected_node_count ?? 0} 台</span>
+            </div>
+          </div>
+          <div className="hidden h-7 w-px bg-white/[0.08] lg:block" />
           <div className="hidden text-right lg:block">
-            <div className="text-[10.5px] text-slate-400">{tzLabel}</div>
-            <div className="font-mono text-sm font-medium text-slate-200">{displayClock}</div>
+            <div className="text-[10.5px] text-zinc-400">{tzLabel}</div>
+            <div className="font-mono text-xs font-medium text-zinc-300">{displayClock}</div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-400/50 hover:text-white sm:px-3"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/[0.12] bg-white/[0.05] px-2.5 text-xs font-medium text-zinc-200 transition-colors hover:bg-white/[0.10] hover:text-white sm:px-3"
           >
             <Minimize2 size={13} />
             <span className="sm:hidden">退出</span>
-            <span className="hidden sm:inline">退出大屏 (Esc)</span>
+            <span className="hidden sm:inline">退出全屏 (Esc)</span>
           </button>
         </div>
       </header>
 
-      {/* Main 2-Column Command Stage */}
-      <div className="grid min-h-0 flex-1 gap-3 overflow-y-auto p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-4 sm:p-4 lg:grid-cols-[minmax(0,1.55fr)_minmax(340px,1fr)] lg:overflow-hidden">
-        {/* Compact KPI strip for phones & narrow tablets (<768px) to match header md:block */}
+      {/* Main 2-Column Stage — pixel-aligned bottom edges on desktop */}
+      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:grid-cols-[minmax(0,1.5fr)_minmax(380px,1fr)] lg:overflow-hidden">
+        {/* Compact KPI strip for phones & narrow tablets (<768px) */}
         <div className="grid grid-cols-3 gap-2 md:hidden tabular-nums">
-          <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
-            <div className="text-[10px] text-slate-400">下载</div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-cyan-300">{formatRate(live?.download_bps ?? 0)}</div>
+          <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
+            <div className="text-[10px] text-zinc-400">下载</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-blue-400">{formatRate(live?.download_bps ?? 0)}</div>
           </div>
-          <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
-            <div className="text-[10px] text-slate-400">上传</div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-emerald-300">{formatRate(live?.upload_bps ?? 0)}</div>
+          <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
+            <div className="text-[10px] text-zinc-400">上传</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-teal-400">{formatRate(live?.upload_bps ?? 0)}</div>
           </div>
-          <div className="rounded-xl border border-cyan-500/20 bg-[#081326]/90 px-2.5 py-2">
-            <div className="text-[10px] text-slate-400">连接 / 节点</div>
-            <div className="mt-0.5 font-mono text-xs font-semibold text-white">{(live?.active_connections ?? 0).toLocaleString()} / {live?.fresh_node_count ?? 0}</div>
+          <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
+            <div className="text-[10px] text-zinc-400">连接 · 节点</div>
+            <div className="mt-0.5 font-mono text-xs font-semibold text-zinc-100">{(live?.active_connections ?? 0).toLocaleString()} · {live?.fresh_node_count ?? 0}</div>
           </div>
         </div>
 
-        {/* Left: Giant 3D Live Arcs Globe + Live Waveform */}
-        <div className="flex min-h-0 flex-col gap-3 sm:gap-4">
-          <div className="relative flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-2xl border border-cyan-500/20 bg-[radial-gradient(ellipse_at_center,rgba(14,42,84,0.45),rgba(5,11,24,0.92))] sm:min-h-[340px]">
-            <div className="pointer-events-none absolute top-3.5 left-4 z-10 flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-cyan-400/30 bg-[#071124]/80 px-2.5 py-1 text-cyan-200 backdrop-blur-md">
-                <Radio size={11} className="text-cyan-400" />
-                {`实时地理飞线 · ${arcs.length} 条活跃路径`}
+        {/* Left: 3D Globe + 3-Minute Throughput Waveform */}
+        <div className="flex min-h-0 flex-col gap-4">
+          <div className="relative flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#0e121a] sm:min-h-[340px]">
+            <div className="pointer-events-none absolute top-3.5 left-4 z-10 flex flex-wrap items-center gap-3 text-[11.5px] text-zinc-400">
+              <span className="font-medium text-zinc-200">{`实时连接路径 · ${arcs.length} 条`}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />来源 → 节点
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-700/80 bg-[#071124]/75 px-2.5 py-1 text-slate-300 backdrop-blur-md">
-                <span className="h-2 w-2 rounded-full bg-cyan-400" />来源→节点
-                <span className="ml-1.5 h-2 w-2 rounded-full bg-emerald-400" />节点→目标
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />节点 → 目标
               </span>
             </div>
             <div className="relative min-h-0 flex-1">
               <button
                 type="button"
                 onClick={() => setView(defaultView)}
-                className="absolute bottom-3 right-3 z-10 rounded-lg border border-slate-700/80 bg-[#071124]/85 px-2.5 py-1 text-[11px] text-slate-300 backdrop-blur-md hover:border-cyan-400/50 hover:text-white"
+                className="absolute bottom-3.5 right-3.5 z-10 rounded-lg border border-white/[0.10] bg-[#11151d]/90 px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
               >
                 重置视角
               </button>
@@ -341,153 +351,154 @@ export function NocWallboard({
             </div>
           </div>
 
-          <div className="h-44 shrink-0 rounded-2xl border border-cyan-500/20 bg-[#081326]/85 px-4 py-3">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
-                <Activity size={13} className="text-cyan-400" />
-                近 3 分钟实时吞吐波形
+          <section className="flex h-40 shrink-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+            <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+                <Activity size={13} className="text-blue-400" />
+                近 3 分钟实时速率
               </span>
-              <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
                 峰值 ↓ {formatRate(series.peakDown)} · ↑ {formatRate(series.peakUp)}
               </span>
-            </div>
-            <div className="h-28 w-full">
+            </header>
+            <div className="min-h-0 flex-1 px-3 py-2">
               <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={series.points} margin={{ top: 6, right: 8, left: -12, bottom: 0 }}>
+                <AreaChart data={series.points} margin={{ top: 4, right: 8, left: -12, bottom: 0 }}>
                   <defs>
                     <linearGradient id={`noc-d-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#22d3ee" stopOpacity={0.38} />
-                      <stop offset="100%" stopColor="#22d3ee" stopOpacity={0} />
+                      <stop offset="0%" stopColor="#3b82f6" stopOpacity={0.28} />
+                      <stop offset="100%" stopColor="#3b82f6" stopOpacity={0} />
                     </linearGradient>
                     <linearGradient id={`noc-u-${gradId}`} x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="0%" stopColor="#34d399" stopOpacity={0.3} />
-                      <stop offset="100%" stopColor="#34d399" stopOpacity={0} />
+                      <stop offset="0%" stopColor="#14b8a6" stopOpacity={0.22} />
+                      <stop offset="100%" stopColor="#14b8a6" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <YAxis
                     domain={[0, series.maxRate]}
                     tickFormatter={v => formatCompactAxisRate(Number(v))}
-                    tick={{ fontSize: 10, fill: '#64748b' }}
+                    tick={{ fontSize: 10, fill: '#71717a' }}
                     axisLine={false}
                     tickLine={false}
                     width={54}
                     tickCount={3}
                   />
-                  <Area type="monotone" dataKey="downloadBps" stroke="#22d3ee" strokeWidth={2.2} fill={`url(#noc-d-${gradId})`} isAnimationActive={false} />
-                  <Area type="monotone" dataKey="uploadBps" stroke="#34d399" strokeWidth={1.8} fill={`url(#noc-u-${gradId})`} isAnimationActive={false} />
+                  <Area type="monotone" dataKey="downloadBps" stroke="#3b82f6" strokeWidth={1.8} fill={`url(#noc-d-${gradId})`} isAnimationActive={false} />
+                  <Area type="monotone" dataKey="uploadBps" stroke="#14b8a6" strokeWidth={1.6} fill={`url(#noc-u-${gradId})`} isAnimationActive={false} />
                 </AreaChart>
               </ResponsiveContainer>
             </div>
-          </div>
+          </section>
         </div>
 
-        {/* Right: 3 Live Intelligence Cards */}
-        <div className="flex min-h-0 flex-col gap-3 sm:gap-3.5 lg:overflow-y-auto lg:pr-0.5">
-          {/* Card 1: Top Live Source Clients */}
-          <section className="rounded-2xl border border-cyan-500/20 bg-[#081326]/85 p-3.5">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-cyan-200">
-                <Laptop size={13} className="text-cyan-400" />
-                实时活跃发起端 Top
+        {/* Right: 3 Flat, Tabular-Aligned Panels (no box-in-box) */}
+        <div className="flex min-h-0 flex-col gap-4 lg:overflow-y-auto">
+          {/* Panel 1: Active Source IPs */}
+          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+            <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+                <Laptop size={13} className="text-zinc-400" />
+                活跃来源 IP
               </span>
-              <span className="text-[10.5px] text-slate-400 tabular-nums">
+              <span className="text-[11px] text-zinc-400 tabular-nums">
                 {topSources.total > topSources.rows.length
-                  ? `共 ${topSources.total} 个 · Top ${topSources.rows.length}`
-                  : `${topSources.total} 个终端`}
+                  ? `共 ${topSources.total} 个 · 前 ${topSources.rows.length}`
+                  : `${topSources.total} 个来源 IP`}
               </span>
-            </div>
-            <ol className="space-y-2">
+            </header>
+            <ol className="divide-y divide-white/[0.06]">
               {topSources.rows.length > 0 ? topSources.rows.map((row, idx) => {
-                const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : '离线库未命中'
+                const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : '未知归属地'
                 return (
-                  <li key={row.ip} className="rounded-xl border border-slate-800/80 bg-slate-900/50 px-2.5 py-2 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="font-mono text-[10.5px] font-semibold text-cyan-400">{String(idx + 1).padStart(2, '0')}</span>
-                        <code className="truncate font-mono font-medium text-slate-100">{row.ip}</code>
-                      </div>
-                      <span className="shrink-0 font-mono font-semibold text-cyan-300 tabular-nums">
-                        {row.bps > 0 ? formatRate(row.bps) : formatBytes(row.bytes.toString())}
-                      </span>
+                  <li key={row.ip} className="grid grid-cols-[20px_minmax(0,1fr)_88px] items-center gap-x-2.5 px-4 py-2 text-xs transition-colors hover:bg-white/[0.025]">
+                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
+                    <div className="min-w-0">
+                      <code className="block truncate font-mono text-[12px] font-medium text-zinc-100">{row.ip}</code>
+                      <div className="mt-0.5 truncate text-[11px] text-zinc-400">{geoLine}</div>
                     </div>
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[10.5px] text-slate-400">
-                      <span className="truncate">{geoLine}</span>
-                      <span className="shrink-0 tabular-nums">{row.conns} 活跃</span>
+                    <div className="text-right tabular-nums">
+                      <div className="font-mono text-[12px] font-medium text-blue-400">
+                        {row.bps > 0 ? formatRate(row.bps) : formatBytes(row.bytes.toString())}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-zinc-500">{row.conns} 条活跃</div>
                     </div>
                   </li>
                 )
-              }) : <li className="py-4 text-center text-xs text-slate-500">等待活跃连接数据…</li>}
+              }) : <li className="px-4 py-5 text-center text-xs text-zinc-500">等待活跃连接数据…</li>}
             </ol>
           </section>
 
-          {/* Card 2: Top Live Apps & Domains */}
-          <section className="rounded-2xl border border-cyan-500/20 bg-[#081326]/85 p-3.5">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-200">
-                <Sparkles size={13} className="text-emerald-400" />
-                实时热点应用 / 域名
+          {/* Panel 2: Active Domains */}
+          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+            <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+                <GlobeIcon size={13} className="text-zinc-400" />
+                热门访问域名
               </span>
-              <span className="text-[10.5px] text-slate-400">按瞬时吞吐</span>
-            </div>
-            <ol className="space-y-1.5">
+              <span className="text-[11px] text-zinc-400">按实时速率</span>
+            </header>
+            <ol className="divide-y divide-white/[0.06]">
               {topDomains.length > 0 ? topDomains.map((row, idx) => {
                 const svc = identifyService({ domain: row.name })
                 const rate = row.upload_bps + row.download_bps
                 return (
-                  <li key={row.name} className="flex items-center justify-between gap-2 rounded-lg border border-slate-800/70 bg-slate-900/45 px-2.5 py-1.5 text-xs">
+                  <li key={row.name} className="grid grid-cols-[20px_minmax(0,1fr)_88px] items-center gap-x-2.5 px-4 py-2 text-xs transition-colors hover:bg-white/[0.025]">
+                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
                     <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="font-mono text-[10.5px] text-slate-500">{String(idx + 1).padStart(2, '0')}</span>
-                      <span className="truncate font-medium text-slate-100">{row.name}</span>
+                      <span className="truncate font-medium text-zinc-200">{row.name}</span>
                       {svc && (
-                        <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[9.5px] font-medium ${serviceToneClass(svc.tone, true)}`}>
+                        <span className={`shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(svc.tone, true)}`}>
                           {svc.name}
                         </span>
                       )}
                     </div>
-                    <span className="shrink-0 font-mono font-semibold text-emerald-300 tabular-nums">
+                    <span className="text-right font-mono text-[12px] font-medium text-teal-400 tabular-nums">
                       {rate > 0 ? formatRate(rate) : `${row.active_connections} 条`}
                     </span>
                   </li>
                 )
-              }) : <li className="py-4 text-center text-xs text-slate-500">暂无实时域名排行</li>}
+              }) : <li className="px-4 py-5 text-center text-xs text-zinc-500">暂无实时域名数据</li>}
             </ol>
           </section>
 
-          {/* Card 3: Cluster Node Pulse */}
-          <section className="rounded-2xl border border-cyan-500/20 bg-[#081326]/85 p-3.5">
-            <div className="mb-2 flex items-center justify-between text-xs">
-              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-200">
-                <Server size={13} className="text-indigo-400" />
-                节点实时脉搏
+          {/* Panel 3: Node Live Rates */}
+          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+            <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
+              <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+                <Server size={13} className="text-zinc-400" />
+                节点实时速率
               </span>
-              <span className="text-[10.5px] text-slate-400 tabular-nums">
+              <span className="text-[11px] text-zinc-400 tabular-nums">
                 {nodePulse.total > topNodes.length
-                  ? `共 ${nodePulse.total} 台在线 · Top ${topNodes.length}`
+                  ? `共 ${nodePulse.total} 台在线 · 前 ${topNodes.length}`
                   : `${nodePulse.total} 台在线`}
               </span>
-            </div>
-            <ul className="space-y-2">
+            </header>
+            <ul className="divide-y divide-white/[0.06]">
               {topNodes.length > 0 ? topNodes.map(n => {
                 const rate = n.upload_bps + n.download_bps
-                const pct = Math.max(4, Math.min(100, Math.round((rate / maxNodeBps) * 100)))
+                const pct = Math.max(3, Math.min(100, Math.round((rate / maxNodeBps) * 100)))
                 return (
-                  <li key={n.node_id} className="space-y-1 text-xs">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium text-slate-200">{nodeNames.get(n.node_id) ?? n.node_id}</span>
-                      <span className="shrink-0 font-mono text-[11px] text-slate-300 tabular-nums">
-                        {formatRate(rate)} <span className="text-slate-500">· {n.active_connections}</span>
-                      </span>
+                  <li key={n.node_id} className="grid grid-cols-[minmax(88px,1fr)_minmax(64px,1.1fr)_84px_46px] items-center gap-x-3 px-4 py-2 text-xs transition-colors hover:bg-white/[0.025]">
+                    <span className="truncate font-medium text-zinc-200">{nodeNames.get(n.node_id) ?? n.node_id}</span>
+                    <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
+                      <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
                     </div>
-                    <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-                      <div className="h-full rounded-full bg-gradient-to-r from-cyan-400 to-indigo-400" style={{ width: `${pct}%` }} />
-                    </div>
+                    <span className="text-right font-mono text-[11.5px] font-medium text-zinc-200 tabular-nums">
+                      {formatRate(rate)}
+                    </span>
+                    <span className="text-right font-mono text-[11px] text-zinc-500 tabular-nums">
+                      {n.active_connections}
+                    </span>
                   </li>
                 )
-              }) : <li className="py-4 text-center text-xs text-slate-500">暂无在线上报节点</li>}
+              }) : <li className="px-4 py-5 text-center text-xs text-zinc-500">暂无在线上报节点</li>}
             </ul>
           </section>
         </div>
       </div>
     </div>
   )
+
+  return createPortal(wallboard, document.body)
 }

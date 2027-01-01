@@ -493,7 +493,7 @@ function LiveRanksPanel({
                     const pct = Math.max(4, Math.min(100, Math.round((rate / maxSourceRate) * 100)))
                     const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : ''
                     return (
-                      <li key={row.ip} className="flex items-center gap-1">
+                      <li key={row.ip} className="flex items-start gap-2">
                         <button
                           type="button"
                           onClick={() => onSelectSourceIp(row.ip)}
@@ -510,20 +510,20 @@ function LiveRanksPanel({
                               {rate > 0 ? formatRate(rate) : formatBytes(row.bytes.toString())}
                             </span>
                           </div>
-                          <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
+                          <div className="ml-6 mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
                             <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
                           </div>
                           <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                            <span className="truncate">{geoLine || '离线库未命中'}</span>
+                            <span className="truncate">{geoLine || '未知归属地'}</span>
                             <span className="shrink-0 tabular-nums">{`${row.conns} 活跃 · ${formatBytes(row.bytes.toString())}`}</span>
                           </div>
                         </button>
                         <button
                           type="button"
-                          title={`查看 ${row.ip} 360° 行为档案`}
-                          aria-label={`查看 ${row.ip} 360° 行为档案`}
+                          title={`查看 ${row.ip} 来源 IP 详情`}
+                          aria-label={`查看 ${row.ip} 来源 IP 详情`}
                           onClick={() => onInspectSourceIp(row.ip)}
-                          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
+                          className="mt-1.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
                         >
                           <Radar size={13} />
                         </button>
@@ -557,7 +557,7 @@ function LiveRanksPanel({
         liveSourceRegions.length > 0 ? (
           <div className="space-y-2">
             <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
-              <span>当前在线 {totalLiveUniqueIps.toLocaleString()} 个独立发起 IP · 覆盖 {liveSourceRegions.length} 个地区</span>
+              <span>当前在线 {totalLiveUniqueIps.toLocaleString()} 个独立来源 IP · 覆盖 {liveSourceRegions.length} 个地区</span>
               <span>点击展开地区 IP</span>
             </div>
             <ol className="max-h-60 divide-y divide-border/50 overflow-y-auto pr-1">
@@ -614,8 +614,8 @@ function LiveRanksPanel({
                             <span className="shrink-0 tabular-nums text-muted-foreground">{item.activeConnections} 条</span>
                             <button
                               type="button"
-                              title={`查看 ${item.ip} 360° 行为档案`}
-                              aria-label={`查看 ${item.ip} 360° 行为档案`}
+                              title={`查看 ${item.ip} 来源 IP 详情`}
+                              aria-label={`查看 ${item.ip} 来源 IP 详情`}
                               onClick={() => onInspectSourceIp(item.ip)}
                               className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-primary/12 hover:text-primary"
                             >
@@ -1059,7 +1059,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
         <header className="panel-header-band flex flex-wrap items-center justify-between gap-2 px-4 py-3 sm:px-5">
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <Radio size={15} className={streamConnected && !frozenData ? 'text-primary' : 'text-muted-foreground'} aria-hidden />
-            <h2 className="text-sm font-semibold">实时态势</h2>
+            <h2 className="text-sm font-semibold">实时监控</h2>
             <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
               streamConnected && !frozenData
                 ? 'border-[var(--chart-2)]/35 bg-[var(--chart-2)]/10 text-foreground'
@@ -1078,7 +1078,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               icon={<Maximize2 size={12} className="text-primary" />}
               onClick={() => setWallboardOpen(true)}
             >
-              态势大屏
+              监控大屏
             </AntButton>
             {(hasSamples || frozenData) && (
               <AntButton
@@ -1139,7 +1139,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 onChange={v => setLiveViewMode(v as 'table' | 'by_source')}
                 options={[
                   { value: 'table', label: '平铺连接' },
-                  { value: 'by_source', label: '按发起 IP 分组' },
+                  { value: 'by_source', label: '按来源 IP 分组' },
                 ]}
               />
               {userId && (
@@ -1157,12 +1157,12 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 allowClear
                 showSearch
                 size="middle"
-                aria-label="按发起连接 IP 筛选实时连接"
+                aria-label="按来源 IP 筛选实时连接"
                 className="col-span-2 w-full sm:col-span-1 sm:w-56"
                 placeholder={
                   <span className="inline-flex items-center gap-1.5 text-xs">
                     <Laptop size={12} className="text-primary" />
-                    <span>选择发起连接 IP</span>
+                    <span>筛选来源 IP</span>
                   </span>
                 }
                 value={activeSourceIp}
@@ -1205,7 +1205,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 className="w-full !text-xs sm:w-auto"
                 onClick={() => setHideDirect(v => !v)}
               >
-                隐藏 L4
+                隐藏端口转发
               </AntButton>
             </div>
           </div>
@@ -1252,10 +1252,10 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                           {group.ip !== '未记录来源 IP' && (
                             <div className="flex items-center gap-1.5">
                               <AntButton size="small" onClick={() => setInspectedSourceIp(group.ip)}>
-                                360° 画像
+                                来源详情
                               </AntButton>
                               <AntButton size="small" onClick={() => onDrill('source_ips', group.ip)}>
-                                历史审计
+                                历史连接
                               </AntButton>
                             </div>
                           )}
@@ -1375,7 +1375,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               <table className="w-full text-xs">
                 <thead className="bg-muted/60">
                   <tr className="border-b text-left text-muted-foreground">
-                    <SortableTh column="source" label="发起 IP / 归属地" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
+                    <SortableTh column="source" label="来源 IP / 归属地" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
                     <SortableTh column="target" label="目标应用 / 域名 / IP" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
                     <SortableTh column="inbound" label="节点 / 入站" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
                     <SortableTh column="outbound" label="出站 / 规则" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />

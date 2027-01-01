@@ -151,11 +151,11 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
         <h2>节点设置与运维</h2>
-        <p className="mt-0.5 text-xs text-muted-foreground">修改基础信息、月流量配额、订阅路由或执行容器维护。</p>
+        <p className="mt-0.5 text-xs text-muted-foreground">修改基础信息、月流量配额、中转与别名或执行节点维护。</p>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="节点与订阅设置">
         <Button size="sm" variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(generateIdempotencyKey()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
-        <Button size="sm" variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />订阅路由</Button>
+        <Button size="sm" variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />中转与别名</Button>
         <Button size="sm" onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
       </div>
     </header>
@@ -233,7 +233,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
           <div className="grid gap-4 sm:grid-cols-2">
             {([['name', '节点名称'], ['region', '地区代码'], ['location', '位置'], ['group_id', '节点组 ID'], ['group_name', '节点组名称']] as const).map(([key, label]) => {
               const readOnly = multiGroup && (key === 'group_id' || key === 'group_name')
-              return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个分组，请在节点列表页「分组编排」中调整组成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(generateIdempotencyKey()) }} required />
+              return <Field key={key} name={`edit-${key}`} label={label} value={draft[key]} readOnly={readOnly} hint={readOnly && key === 'group_id' ? '该节点已归属多个节点组，请在节点列表页「节点组管理」中调整成员关系' : undefined} onChange={value => { setDraft(d => d ? { ...d, [key]: value } : d); setMetadataKey(generateIdempotencyKey()) }} required />
             })}
             <Field name="edit-management-address" label="节点管理 IP" value={draft.connection.address} hint="可选；VPS 更换出口公网 IP 时可同步更新（若开启了 Agent 来源白名单需同步放行）。" onChange={value => { setDraft(d => d ? { ...d, connection: { ...d.connection, address: value } } : d); setMetadataKey(generateIdempotencyKey()) }} />
           </div>
@@ -252,7 +252,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
                   onChange={value => { setDraft(d => d ? { ...d, subscription_address_mode: value as Draft['subscription_address_mode'] } : d); setMetadataKey(generateIdempotencyKey()) }}
                   options={[...subscriptionAddressModeOptions]}
                 />
-                <p className="text-xs text-muted-foreground leading-5">中转覆盖（订阅路由）仍优先生效。</p>
+                <p className="text-xs text-muted-foreground leading-5">中转覆盖（中转与别名）仍优先生效。</p>
               </div>
               <Field name="edit-public-ipv4" label="节点 IPv4 地址 / v4 域名" value={draft.public_ipv4 ?? ''} placeholder="203.0.113.10 或 v4.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv4: value } : d); setMetadataKey(generateIdempotencyKey()) }} />
               <Field name="edit-public-ipv6" label="节点 IPv6 地址 / v6 域名" value={draft.public_ipv6 ?? ''} placeholder="2001:db8::1 或 v6.hk.example.com" onChange={value => { setDraft(d => d ? { ...d, public_ipv6: value } : d); setMetadataKey(generateIdempotencyKey()) }} />

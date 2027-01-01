@@ -305,7 +305,7 @@ export function NodeOutboundBuilder({
                   <div className="flex justify-end">
                     <Popconfirm
                       title={`确认下发出站「${chosen.tag}」至当前节点？`}
-                      description="将执行 sing-box 预检并热重载节点配置。"
+                      description="将执行 sing-box 预检并应用配置（服务会短暂重启）。"
                       okText="确认下发"
                       cancelText="取消"
                       disabled={busy || stale}
@@ -470,7 +470,7 @@ export function NodeOutboundBuilder({
               value={obKind}
               onChange={v => setObKind(v as OutboundBuilderKind)}
               options={[
-                { value: 'socks', label: 'SOCKS5 住宅代理' },
+                { value: 'socks', label: 'SOCKS5 代理' },
                 { value: 'http', label: 'HTTP/HTTPS 代理' },
                 { value: 'wireguard', label: 'WireGuard / WARP' },
                 { value: 'vless_reality', label: 'VLESS Reality' },
@@ -481,7 +481,7 @@ export function NodeOutboundBuilder({
                 { value: 'trojan', label: 'Trojan' },
                 { value: 'naive', label: 'NaiveProxy' },
                 { value: 'shadowtls', label: 'ShadowTLS v3' },
-                { value: 'ssh', label: 'SSH 免代理落地' },
+                { value: 'ssh', label: 'SSH 隧道出站' },
                 { value: 'urltest', label: 'URLTest 自动测速故障转移组' },
                 { value: 'selector', label: 'Selector 手动策略组' },
               ]}
@@ -618,7 +618,7 @@ export function NodeOutboundBuilder({
       {(builderMode === 'relay' || builderMode === 'external') && (
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-foreground">生成的 sing-box outbound JSON（可直接下发节点热重载，或复制使用）</span>
+            <span className="font-medium text-foreground">生成的 sing-box outbound JSON（可直接下发节点应用，或复制使用）</span>
             <Space size={6} wrap>
               <AntInput size="small" style={{ width: 150 }} placeholder="模板名（可选保存）" value={obTplName} onChange={e => setObTplName(e.target.value)} />
               <AntButton size="small" icon={<BookmarkPlus size={11} />} disabled={!obTplName.trim()} loading={saveObTplMutation.isPending} onClick={() => saveObTplMutation.mutate()}>
@@ -630,7 +630,7 @@ export function NodeOutboundBuilder({
               {onPushOutbound && (
                 <Popconfirm
                   title={`确认直接下发出站「${String(generatedOutbound.object.tag ?? obTag).trim()}」？`}
-                  description="将执行 sing-box 预检并热重载节点配置（预检失败会自动回滚）。"
+                  description="将执行 sing-box 预检并重启服务生效（预检失败会自动回滚）。"
                   okText="确认下发"
                   cancelText="取消"
                   disabled={busy || stale || !String(generatedOutbound.object.tag ?? '').trim()}

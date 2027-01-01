@@ -213,6 +213,10 @@ export function ConnectionFilterBar({
   }
 
   const localFilters = activeFilters.filter(d => d.key !== 'node')
+  const excludedSourceIps = useMemo(
+    () => (search.conn_exclude_source_ips ?? '').split(',').map(s => s.trim()).filter(Boolean),
+    [search.conn_exclude_source_ips],
+  )
   const hasTimeSlice = Boolean(search.conn_from_ts && search.conn_to_ts)
   const hasLocalAuditChips = Boolean(
     localFilters.length > 0 ||
@@ -222,7 +226,9 @@ export function ConnectionFilterBar({
     search.conn_min_duration ||
     search.conn_direction ||
     search.conn_port_group ||
-    search.conn_exclude_direct,
+    search.conn_exclude_direct ||
+    search.conn_exclude_relay ||
+    excludedSourceIps.length > 0,
   )
   const hasAnyChip = activeFilters.length > 0 || hasLocalAuditChips || Boolean(search.user_id)
 
@@ -237,6 +243,8 @@ export function ConnectionFilterBar({
       conn_direction: undefined,
       conn_port_group: undefined,
       conn_exclude_direct: undefined,
+      conn_exclude_relay: undefined,
+      conn_exclude_source_ips: undefined,
     })
   }
 
@@ -296,12 +304,12 @@ export function ConnectionFilterBar({
           allowClear
           showSearch
           size="middle"
-          aria-label="按发起连接 IP（来源 IP）筛选"
+          aria-label="按来源 IP 筛选"
           className="w-full sm:w-64"
           placeholder={
             <span className="inline-flex items-center gap-1.5 text-xs">
               <Laptop size={13} className="text-primary" />
-              <span>筛选发起连接 IP（全部）</span>
+              <span>筛选来源 IP（全部）</span>
             </span>
           }
           value={search.conn_source_ip || undefined}
@@ -361,7 +369,7 @@ export function ConnectionFilterBar({
 
       {/* Row 2: 紧凑快捷场景胶囊（高信噪比，有异常命中或已激活才突出） */}
       {auditPresets.length > 0 && (
-        <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 sm:flex-wrap" role="group" aria-label="流量审查快捷场景">
+        <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 sm:flex-wrap" role="group" aria-label="连接快捷筛选">
           <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
             <SlidersHorizontal size={11} aria-hidden />
             快筛
@@ -405,12 +413,12 @@ export function ConnectionFilterBar({
             <button
               type="button"
               onClick={() => onChange({ conn_from_ts: undefined, conn_to_ts: undefined })}
-              aria-label="解除时段切片"
+              aria-label="解除时段筛选"
               className="inline-flex h-6 items-center gap-1 rounded-full border border-primary/45 bg-primary/15 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/20"
             >
               <Clock size={11} />
               <span className="tabular-nums">
-                {`切片：${formatSliceRange(search.conn_from_ts!, search.conn_to_ts!)}`}
+                {`时段：${formatSliceRange(search.conn_from_ts!, search.conn_to_ts!)}`}
               </span>
               <X size={11} />
             </button>
@@ -437,8 +445,21 @@ export function ConnectionFilterBar({
             <FilterToken label={portGroupLabels[search.conn_port_group]} onRemove={() => onChange({ conn_port_group: undefined })} />
           )}
           {search.conn_exclude_direct && (
-            <FilterToken label="已隐藏 L4 转发" onRemove={() => onChange({ conn_exclude_direct: undefined })} />
+            <FilterToken label="已隐藏端口转发" onRemove={() => onChange({ conn_exclude_direct: undefined })} />
           )}
+          {search.conn_exclude_relay && (
+            <FilterToken label="已隐藏节点中转" onRemove={() => onChange({ conn_exclude_relay: undefined })} />
+          )}
+          {excludedSourceIps.map(ip => (
+            <FilterToken
+              key={`ex:${ip}`}
+              label={`排除来源 IP：${ip}`}
+              onRemove={() => {
+                const rest = excludedSourceIps.filter(item => item !== ip)
+                onChange({ conn_exclude_source_ips: rest.length ? rest.join(',') : undefined })
+              }}
+            />
+          ))}
           {activeFilters.map(d => (
             <FilterToken
               key={d.key}

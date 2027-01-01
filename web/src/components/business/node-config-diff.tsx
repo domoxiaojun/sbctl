@@ -263,7 +263,7 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           {rollbackSection && Boolean(rollbackContent) && baseItem && targetItem && baseItem.id !== targetItem.id && (
             <Popconfirm
               title={`恢复基准快照 #${baseItem.event_seq} 的「${rollbackSectionLabel}」配置？`}
-              description="将通过节点预检（sing-box check）并热重载生效；若预检失败节点将自动回滚。"
+              description="将先执行 sing-box 配置预检，通过后重启服务生效（连接会短暂中断）；预检失败会自动回滚。"
               okText="确认恢复"
               cancelText="取消"
               onConfirm={() => rollback.mutate([rollbackSection])}

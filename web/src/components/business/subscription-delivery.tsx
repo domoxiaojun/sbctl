@@ -98,14 +98,14 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
       label: '更多客户端格式（Sub-Store / sing-box / V2Ray）',
       children: <div className={`grid items-stretch gap-3 ${compact ? 'sm:grid-cols-2' : 'xl:grid-cols-2'}`}>
         {links.proxies_url && <SubscriptionLinkCard format="Sub-Store Proxies" url={links.proxies_url} />}
-        {links.singbox_url && <SubscriptionLinkCard format="sing-box Outbounds JSON" url={links.singbox_url} />}
+        {links.singbox_url && <SubscriptionLinkCard format="sing-box" url={links.singbox_url} />}
         {links.v2ray_url && <SubscriptionLinkCard format="V2Ray URI List (Base64)" url={links.v2ray_url} />}
       </div>,
     }] : []),
   ]
   return <div className="space-y-3">
     <div className="rounded-lg border bg-muted/20 px-3.5 py-3">
-      <p className="mb-2.5 text-xs font-medium text-muted-foreground">客户端一键唤起导入（纯节点列表 Nodelist，本机已安装对应客户端时直接拉起）</p>
+      <p className="mb-2.5 text-xs font-medium text-muted-foreground">客户端一键导入（本机已安装对应客户端时直接拉起）</p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {importItems.map(item => (
           <AntButton key={item.label} size="small" className="!w-full" href={item.href} icon={<ExternalLink size={12} />}>{item.label}</AntButton>
@@ -138,7 +138,7 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>「{user.display_name}」的节点列表订阅</DialogTitle>
-          <DialogDescription>仅提供纯净节点列表（Nodelist：自适应、Mihomo / Clash proxies、Surge、sing-box Outbounds 与 V2Ray URI），支持复制、一键导入或扫码。</DialogDescription>
+          <DialogDescription>提供自适应订阅、Clash & Mihomo、Surge、sing-box 与 V2Ray 格式的纯净节点列表，支持复制、一键导入或扫码。</DialogDescription>
         </DialogHeader>
         {reveal.isPending && <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
         {reveal.error && <p role="alert" className="field-error">{reveal.error.message}</p>}
@@ -146,9 +146,9 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
           <UserPortalStrip portalUrl={links.portal_url} />
           <div className="grid items-stretch gap-3 sm:grid-cols-2">
             {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
-            {links.mihomo_url && <SubscriptionLinkCard format="Mihomo / Clash Nodelist" url={links.mihomo_url} />}
+            {links.mihomo_url && <SubscriptionLinkCard format="Clash & Mihomo" url={links.mihomo_url} />}
             <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
-            {links.singbox_url && <SubscriptionLinkCard format="sing-box Outbounds JSON" url={links.singbox_url} />}
+            {links.singbox_url && <SubscriptionLinkCard format="sing-box" url={links.singbox_url} />}
           </div>
           <SubscriptionExtras links={links} userName={user.display_name} compact />
         </div>}
@@ -194,9 +194,9 @@ function RevealLinks({ user }: { user: User }) {
       <UserPortalStrip portalUrl={links.portal_url} />
       <div className="grid items-stretch gap-3 xl:grid-cols-2">
         {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
-        {links.mihomo_url && <SubscriptionLinkCard format="Mihomo proxy-provider" url={links.mihomo_url} />}
+        {links.mihomo_url && <SubscriptionLinkCard format="Clash & Mihomo" url={links.mihomo_url} />}
         <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
-        {links.singbox_url && <SubscriptionLinkCard format="sing-box Outbounds JSON" url={links.singbox_url} />}
+        {links.singbox_url && <SubscriptionLinkCard format="sing-box" url={links.singbox_url} />}
       </div>
       <SubscriptionExtras links={links} userName={user.display_name} />
     </>}
@@ -208,7 +208,7 @@ function deliveryGuidance(state: Schema['Subscription']['state'], user: User): s
   if (state === 'revoke_pending') return '正在作废旧订阅，请稍候。'
   if (state === 'revoked' || user.status === 'disabled') return '账号已禁用，订阅已失效。重新启用后会生成新链接。'
   if (state === 'pending' || user.status === 'provisioning') return '正在向节点下发配置并生成订阅，完成后即可复制链接。'
-  return '仅提供纯净节点列表（Nodelist：自适应、Mihomo / Clash proxies、Surge、sing-box Outbounds 与 V2Ray URI），支持在线预览和按地区 / 协议筛选子订阅。如链接疑似泄露，可随时重置。'
+  return '提供自适应订阅、Clash & Mihomo、Surge、sing-box 与 V2Ray 格式的纯净节点列表，支持在线预览与按地区 / 协议筛选。如链接疑似泄露，可随时重置。'
 }
 
 export function SubscriptionDelivery({ user, userStale = false }: { user: User; userStale?: boolean }) {

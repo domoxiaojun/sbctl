@@ -84,7 +84,7 @@ export function NodeUpgradeButton({ node, image, configDir = '/etc/sing-box', la
             value={mode}
             onChange={v => setMode(v as 'manual' | 'auto')}
             options={[
-              { label: '固定摘要升级', value: 'manual' },
+              { label: '手动升级', value: 'manual' },
               { label: '自动更新', value: 'auto' },
             ]}
           />

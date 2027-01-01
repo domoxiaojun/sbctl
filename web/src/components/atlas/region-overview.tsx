@@ -49,7 +49,7 @@ export function RegionOverview({ regions }: { regions: Schema['Region'][] }) {
             <span>{region.online_count}/{region.node_count} {m.overview.normalSuffix}</span>
             {stats && <>
               {stats.fresh_node_count > 0 && <span>{stats.active_connections} {m.overview.activeConnections}</span>}
-              <span>{stats.fresh_node_count}/{region.node_count}</span>
+              <span>{`${m.overview.sampleCoverage} ${stats.fresh_node_count}/${region.node_count}`}</span>
             </>}
           </div>
         </Link>

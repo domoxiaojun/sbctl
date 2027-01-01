@@ -90,7 +90,7 @@ export function NodeBindingDrawer({
 
         {requiredSlots.length > 0 && (
           <div className="space-y-2.5 rounded-xl border border-[var(--soft-border)] p-4">
-            <h4 className="text-xs font-semibold text-foreground">2. 出站槽位映射</h4>
+            <h4 className="text-xs font-semibold text-foreground">2. 出站变量映射</h4>
             <p className="text-xs text-muted-foreground">将模板中的占位出站映射到当前节点的真实出站 tag（如 warp-out、jp-socks）。</p>
             <div className="grid gap-3 sm:grid-cols-2">
               {requiredSlots.map(slot => (
@@ -109,7 +109,7 @@ export function NodeBindingDrawer({
 
         {selectedTemplates.length > 0 && (
           <div className="space-y-2.5 rounded-xl border border-[var(--soft-border)] p-4">
-            <h4 className="text-xs font-semibold text-foreground">3. 单节点针对性开关（禁用某条模板规则）</h4>
+            <h4 className="text-xs font-semibold text-foreground">3. 启用 / 停用模板规则（取消勾选即在本节点跳过）</h4>
             <div className="space-y-2">
               {selectedTemplates.flatMap(t =>
                 t.rules.map(r => {

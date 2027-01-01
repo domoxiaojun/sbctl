@@ -266,7 +266,7 @@ export function InboundUsersModal({
                   />
                 </div>
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">月配额 (GiB)</div>
+                  <div className="mb-1 text-[11px] text-muted-foreground">流量配额 (GiB)</div>
                   <InputNumber
                     size="small"
                     min={0}

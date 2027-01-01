@@ -140,7 +140,7 @@ function AuditPolicyEditor({
           toast.warning('审计规则已保存，但所选节点暂无可立即推送的配置快照（已记录待同步状态）')
         }
       } else {
-        toast.success('全局审计屏蔽策略已保存（尚未推送节点）')
+        toast.success('全局拦截规则已保存（尚未推送节点）')
       }
     },
     onError: err => toast.error(err.message),
@@ -167,7 +167,7 @@ function AuditPolicyEditor({
         <div className="grid gap-2.5 sm:grid-cols-2">
           {[
             { label: '拦截 BT / P2P 协议', desc: '防版权投诉封机（protocol: bittorrent）', checked: blockBT, onChange: setBlockBT },
-            { label: '拦截 SMTP 垃圾邮件端口', desc: '封禁 25 / 465 / 587 防 VPS 滥用封号', checked: blockSMTP, onChange: setBlockSMTP },
+            { label: '拦截 SMTP 垃圾邮件端口', desc: '拦截 25 / 465 / 587 端口，防止邮件滥用', checked: blockSMTP, onChange: setBlockSMTP },
             { label: '拦截私有 / 局域网 IP 回环', desc: '防止经代理探测宿主机或内网资产（ip_is_private）', checked: blockPriv, onChange: setBlockPriv },
           ].map(item => (
             <div key={item.label} className="flex items-start justify-between gap-3 rounded-lg border bg-muted/15 p-3">
@@ -255,26 +255,26 @@ function AuditPolicyEditor({
       {/* 2. 自定义封禁规则（支持标签化复选、全选与批量删除） */}
       <div className="grid gap-3 sm:grid-cols-2">
         <EditableRuleList
-          title="精确封禁域名"
+          title="精确拦截域名"
           placeholder="输入或粘贴域名，如 tracker.example.com"
           items={domains}
           onChange={setDomains}
         />
         <EditableRuleList
-          title="封禁域名后缀（含子域名）"
+          title="拦截域名后缀（含子域名）"
           placeholder="输入主域后缀，如 ads.example.com"
           items={suffixes}
           onChange={setSuffixes}
         />
         <EditableRuleList
-          title="封禁目标 IP / CIDR 网段"
+          title="拦截目标 IP / CIDR 网段"
           placeholder="如 1.2.3.4 或 203.0.113.0/24"
           items={cidrs}
           onChange={setCidrs}
         />
         <div className="space-y-2.5">
           <EditableRuleList
-            title="其他自定义封禁端口"
+            title="其他自定义拦截端口"
             placeholder="如 6881, 6882, 2525"
             items={customPorts}
             onChange={next => setCustomPorts(parsePortTokens(next.join(',')).filter(pt => !SENSITIVE_PORT_SET.has(pt)).map(String))}
@@ -489,7 +489,7 @@ export function TrafficAuditPolicyModal({
       title={
         <div className="flex items-center gap-2 pr-6">
           <ShieldBan size={16} className="text-primary" />
-          <span>流量审计与屏蔽规则</span>
+          <span>全局拦截规则</span>
           {data && <Tag color="blue" className="!m-0">{data.managed_rules_count} 条路由规则</Tag>}
         </div>
       }

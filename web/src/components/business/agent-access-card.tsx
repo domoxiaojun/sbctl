@@ -55,7 +55,7 @@ export function AgentAccessCard() {
     <section className="panel mt-4" aria-label="Agent 访问控制">
       <SettingsHeader
         title="Agent 访问控制与来源白名单"
-        description="默认凭节点高熵 Token 鉴权直连，免维护 IP 白名单；如需额外按来源 IP 限制可在此随时切换。"
+        description="默认凭节点通信 Token 直接接入，无需手动维护 IP 白名单；如需额外按来源 IP 限制可在此随时切换。"
         action={
           switchingToStrict ? (
             <Popconfirm
@@ -92,33 +92,33 @@ export function AgentAccessCard() {
           )
         }
       />
-      <div className="space-y-4 p-4 sm:p-5 text-xs">
-        {query.error && <Alert type="error" showIcon title={query.error.message} />}
+      <div className="divide-y divide-[var(--soft-border)] text-xs">
+        {query.error && <div className="p-4 sm:px-6"><Alert type="error" showIcon title={query.error.message} /></div>}
         {data && (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/25 bg-primary/5 px-3.5 py-3">
-              <div className="space-y-1">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6">
+              <div className="min-w-0 flex-1 space-y-1">
                 <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                   <ShieldCheck size={15} className="text-primary" />
-                  <span>允许任意来源 IP 凭 Token 直连（推荐）</span>
+                  <span>允许任意来源 IP 凭 Token 接入（推荐）</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  开启后，节点凭专属 384 位通信 Token 或集群接入码即可直接接入，更换 IP、IPv4/IPv6 双栈切换或批量新增节点均无需手动加白名单。
+                  开启后，节点凭通信 Token 或集群接入码即可直接连接，更换 IP、切换双栈或新增节点都无需手动加白名单。
                 </p>
               </div>
               <Switch checked={effectiveAllowAny} onChange={setAllowAnyDraft} aria-label="允许任意来源 IP 凭 Token 直连" />
             </div>
 
             {!effectiveAllowAny && (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/15 px-3.5 py-3">
-                  <div className="space-y-1">
+              <div className="space-y-4 px-4 py-4 sm:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 text-sm font-medium text-foreground">
                       <Network size={14} className="text-primary" />
-                      <span>自动放行所有已登记启用节点的管理 IP</span>
+                      <span>自动放行已登记节点的管理 IP</span>
                     </div>
                     <p className="text-xs text-muted-foreground">
-                      严格白名单模式下，开启后通过控制台接入或修改节点管理 IP 时会自动放行该节点访问 Agent API。
+                      严格白名单模式下，开启后新增节点或修改管理 IP 时会自动放行该节点访问。
                     </p>
                   </div>
                   <Switch checked={effectiveAuto} onChange={setAutoDraft} aria-label="自动放行已登记节点管理 IP" />
@@ -137,7 +137,7 @@ export function AgentAccessCard() {
 
                 <div className="space-y-1.5">
                   <label className="font-medium text-foreground block" htmlFor="agent-extra-cidrs">
-                    动态附加白名单 IP / CIDR（每行或逗号分隔一条，禁止 0.0.0.0/0 或 ::/0）
+                    附加允许的 IP / CIDR（每行或逗号分隔一条，禁止 0.0.0.0/0 或 ::/0）
                   </label>
                   <Input.TextArea
                     id="agent-extra-cidrs"
@@ -148,18 +148,20 @@ export function AgentAccessCard() {
                     className="font-mono text-xs"
                   />
                 </div>
-              </>
+              </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[var(--surface-well)] px-4 py-3 text-muted-foreground sm:px-6">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span>静态配置基线 (server.toml)：</span>
-                {data.static_cidrs.map(c => <code key={c} className="rounded border bg-muted/40 px-1.5 py-0.5">{c}</code>)}
+                <span>配置文件默认白名单 (server.toml)：</span>
+                {data.static_cidrs.length > 0
+                  ? data.static_cidrs.map(c => <code key={c} className="rounded border bg-card px-1.5 py-0.5">{c}</code>)
+                  : <span>无</span>}
               </div>
               {data.updated_at && <span>最近更新：{formatTime(data.updated_at, true)}</span>}
             </div>
 
-            {saveMutation.error && <Alert type="error" showIcon title={saveMutation.error.message} />}
+            {saveMutation.error && <div className="p-4 sm:px-6"><Alert type="error" showIcon title={saveMutation.error.message} /></div>}
           </>
         )}
       </div>

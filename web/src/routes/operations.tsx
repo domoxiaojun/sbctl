@@ -1,14 +1,14 @@
 import { Alert, Button, Space } from 'antd'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Link, useParams, useSearch } from '@tanstack/react-router'
-import { IconArrowLeft, IconArrowRight, IconClock, IconOperations, IconRefresh, IconRotate } from '@/components/ui/icons'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { IconArrowLeft, IconArrowRight, IconRefresh, IconRotate } from '@/components/ui/icons'
 import { api } from '@/api/client'
 import type { Operation } from '@/api/types'
 import { AuditLogPanel } from '@/components/business/audit-log-panel'
 import { DataState, FilterBar, PageHeader, Pagination, StaleErrorBanner, useFilters } from '@/components/business/common'
 import { OperationProgress } from '@/components/business/operation-progress'
 import { StatusBadge } from '@/components/business/status'
-import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
+import { WorkspaceTabs } from '@/components/business/workspace-tabs'
 import { formatTime, operationNames, generateIdempotencyKey } from '@/lib/format'
 import { useI18n } from '@/lib/i18n'
 import { toast } from '@/lib/toast'
@@ -44,7 +44,8 @@ function useOperationSearch() {
 }
 
 export function OperationsPage() {
-  const { locale, m } = useI18n()
+  const { m } = useI18n()
+  const navigate = useNavigate()
   const { ops_view: view = 'operations' } = useSearch({ strict: false })
   const { filters, update } = useFilters()
   const search = useOperationSearch()
@@ -59,28 +60,15 @@ export function OperationsPage() {
     <PageHeader title={m.operations.title} description={m.operations.description}
       action={view === 'operations' ? <Button aria-label={m.common.refresh} icon={<IconRefresh size={14} />} loading={query.isFetching} onClick={() => { void query.refetch() }}><span className="hide-small">{m.common.refresh}</span></Button> : undefined}
     />
-    <SlidingPillTrack
-      activeKey={`${view}:${locale}`}
-      ariaLabel="操作视图切换"
-      className="subnav-pill-track mb-5 grid w-full grid-cols-2 gap-1 rounded-2xl border border-[var(--glass-border)] bg-[var(--glass-bg)] p-1.5 backdrop-blur-xl sm:mb-6 sm:inline-grid sm:w-auto"
-      pillClassName="dock-nav-pill !rounded-xl"
-    >
-      {([
-        { id: 'operations', label: m.operations.tabOps, Icon: IconOperations },
-        { id: 'audit', label: m.operations.tabAudit, Icon: IconClock },
-      ] as const).map(({ id, label, Icon }) => {
-        const selected = view === id
-        return (
-          <Link key={id} to="/operations" search={{ ops_view: id }} activeOptions={{ exact: true, includeSearch: true }} resetScroll={false}
-            aria-current={selected ? 'page' : false}
-            data-pill-active={selected ? 'true' : undefined}
-            className={`relative z-10 flex min-h-9 items-center justify-center gap-2 rounded-xl px-4 py-1 text-[13px] font-medium transition-colors ${selected ? 'text-foreground font-semibold' : 'text-muted-foreground hover:text-foreground'}`}>
-            <Icon size={15} weight={selected ? 'duotone' : 'regular'} className={selected ? 'text-primary' : ''} />
-            <span>{label}</span>
-          </Link>
-        )
-      })}
-    </SlidingPillTrack>
+    <WorkspaceTabs
+      label="操作视图切换"
+      value={view}
+      options={[
+        { value: 'operations', label: m.operations.tabOps },
+        { value: 'audit', label: m.operations.tabAudit },
+      ]}
+      onChange={next => { void navigate({ to: '/operations', search: { ops_view: next }, resetScroll: false }) }}
+    />
     {view === 'audit' ? <AuditLogPanel /> : <>
       {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
       <section className="panel" aria-label="操作记录列表">

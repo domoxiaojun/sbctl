@@ -215,7 +215,7 @@ export function RoutingTemplatesView() {
           <div>
             <h2 className="text-base font-semibold">节点分流绑定</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              查看每台节点应用的分流模板，支持单节点映射出站槽位、关闭单条规则或追加节点专属规则。
+              查看每台节点应用的分流模板，支持单节点映射出站变量、跳过单条规则或追加节点专属规则。
             </p>
           </div>
           <Space wrap>
@@ -231,7 +231,7 @@ export function RoutingTemplatesView() {
             </AntButton>
             <Popconfirm
               title={`确认向 ${data.drifted_count} 台待更新节点同步分流规则？`}
-              description="同步将触发各节点路由段预检（sing-box check）与热重载，建议先点击 Diff 预览核对差异。"
+              description="同步将执行节点配置预检（sing-box check）并重启服务生效（连接会短暂中断），建议先点击 Diff 预览核对差异。"
               okText="确认下发同步"
               cancelText="取消"
               disabled={data.drifted_count === 0}

@@ -434,7 +434,7 @@ export function TrafficLedger({ search, update }: {
                     icon={<ArrowUpRight size={13} />}
                     onClick={() => change({ traffic_view: 'connections' })}
                   >
-                    连接审计
+                    历史连接
                   </Button>
                   {hasAnyFilters && (
                     <Button

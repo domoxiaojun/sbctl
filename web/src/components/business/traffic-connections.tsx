@@ -2,7 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Button as AntButton, Pagination as AntPagination, Popover, Segmented, Tag } from 'antd'
 import {
-  AlertTriangle, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
+  AlertTriangle, Ban, BarChart3, ChevronDown, ChevronLeft, ChevronRight, ChevronUp,
   Download, Flame, GitFork, Grid2x2, Info, LayoutGrid, MapPin, Maximize2, Radar, Search, Server, ShieldAlert, ShieldBan,
 } from 'lucide-react'
 import { api } from '@/api/client'
@@ -228,6 +228,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     direction: search.conn_direction,
     port_group: search.conn_port_group,
     exclude_direct: search.conn_exclude_direct ? '1' : undefined,
+    exclude_relay: search.conn_exclude_relay ? '1' : undefined,
+    exclude_source_ips: search.conn_exclude_source_ips,
     from: search.from,
     to: search.to,
     from_ts: hasTimeSlice ? search.conn_from_ts : undefined,
@@ -268,6 +270,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     direction: search.conn_direction ?? '',
     port_group: search.conn_port_group ?? '',
     exclude_direct: search.conn_exclude_direct ? '1' : '',
+    exclude_relay: search.conn_exclude_relay ? '1' : '',
+    exclude_source_ips: search.conn_exclude_source_ips ?? '',
     from: search.from ?? '',
     to: search.to ?? '',
   }), [activeFilters, search])
@@ -577,12 +581,45 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     },
     {
       id: 'exclude_direct',
-      label: '隐藏 L4 转发',
+      label: '隐藏端口转发',
       count: search.conn_exclude_direct ? undefined : insights?.direct_connections,
       active: Boolean(search.conn_exclude_direct),
       apply: () => change({ conn_exclude_direct: search.conn_exclude_direct ? undefined : true }),
     },
+    {
+      id: 'exclude_relay',
+      label: '隐藏节点中转',
+      count: search.conn_exclude_relay ? undefined : insights?.relay_connections,
+      active: Boolean(search.conn_exclude_relay),
+      apply: () => change({ conn_exclude_relay: search.conn_exclude_relay ? undefined : true }),
+    },
   ]
+
+  const excludeSourceIp = (ip: string) => {
+    const clean = ip.trim()
+    if (!clean) return
+    const current = (search.conn_exclude_source_ips ?? '').split(',').map(s => s.trim()).filter(Boolean)
+    if (current.includes(clean)) return
+    const next = [...current, clean].slice(-50)
+    change({
+      conn_exclude_source_ips: next.join(','),
+      ...(search.conn_source_ip === clean ? { conn_source_ip: undefined } : {}),
+    })
+    toast.success(`已排除来源 IP ${clean}`)
+  }
+
+  const relayNameByIp = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const row of report?.summary.source_ips ?? []) {
+      if (row.name && row.relay_node_name) map.set(row.name, row.relay_node_name)
+    }
+    for (const item of items) {
+      if (item.source_ip && item.relay_node_name && !map.has(item.source_ip)) {
+        map.set(item.source_ip, item.relay_node_name)
+      }
+    }
+    return map
+  }, [report?.summary.source_ips, items])
 
   const exportDetailCsv = async () => {
     if (!report || exportingCsv) return
@@ -607,7 +644,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
       <div className="panel min-w-0 space-y-3 p-3.5 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-foreground">连接审计与流量分析</h2>
+            <h2 className="text-sm font-semibold text-foreground">连接记录与分析</h2>
             {report?.history_gap && (
               <Popover
                 trigger="click"
@@ -643,7 +680,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               icon={<ShieldBan size={13} className="text-primary" />}
               onClick={() => setAuditPolicyOpen(true)}
             >
-              <span>封禁规则</span>
+              <span>拦截规则</span>
               {(auditPolicyQuery.data?.managed_rules_count ?? 0) > 0 && (
                 <span className="ml-1 rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
                   {auditPolicyQuery.data?.managed_rules_count}
@@ -720,7 +757,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
 
             <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="emerald">
               <div className="flex items-center justify-between text-xs text-muted-foreground">
-                <span>发起来源 IP</span>
+                <span>来源 IP</span>
                 {(report.source_ip_regions?.length ?? 0) > 0 ? (
                   <button
                     type="button"
@@ -740,7 +777,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               <div className="mt-1 flex items-baseline justify-between gap-2">
                 <div className="text-xl font-bold tracking-tight tabular-nums text-foreground">
                   {(insights?.unique_source_ips ?? sourceIpOptions.length).toLocaleString()}
-                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">个终端</span>
+                  <span className="ml-1.5 text-xs font-normal text-muted-foreground">个独立 IP</span>
                 </div>
                 {(report.summary.source_ips?.length ?? 0) > 0 && (
                   <button
@@ -769,9 +806,9 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
                 <span className="inline-flex min-w-0 items-center gap-1 truncate">
                   <ShieldAlert size={12} className={`shrink-0 ${anomalyTotal > 0 ? 'text-amber-500' : 'text-muted-foreground'}`} />
-                  <span className="truncate">风险拦截</span>
+                  <span className="truncate">异常与拦截</span>
                 </span>
-                <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums">{report.retention_days}天</span>
+                <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums">保留 {report.retention_days} 天</span>
               </div>
               <div className="mt-1 text-xl font-bold tracking-tight tabular-nums text-foreground">
                 {anomalyTotal.toLocaleString()}
@@ -830,7 +867,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                         label: (
                           <span className="inline-flex items-center gap-1 px-0.5">
                             <MapPin size={12} />
-                            <span>发起 IP 地区</span>
+                            <span>来源地区</span>
                             {(report.source_ip_regions?.length ?? 0) > 0 && (
                               <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
                                 {report.source_ip_regions!.length}
@@ -844,7 +881,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                         label: (
                           <span className="inline-flex items-center gap-1 px-0.5">
                             <Grid2x2 size={12} />
-                            <span>应用树图</span>
+                            <span>应用占比</span>
                           </span>
                         ),
                       },
@@ -862,7 +899,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                         label: (
                           <span className="inline-flex items-center gap-1 px-0.5">
                             <Flame size={12} />
-                            <span>节律热力</span>
+                            <span>时段热力</span>
                           </span>
                         ),
                       },
@@ -871,7 +908,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                         label: (
                           <span className="inline-flex items-center gap-1 px-0.5">
                             <Server size={12} />
-                            <span>集群矩阵</span>
+                            <span>节点分时</span>
                           </span>
                         ),
                       },
@@ -880,7 +917,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                         label: (
                           <span className="inline-flex items-center gap-1 px-0.5">
                             <LayoutGrid size={12} />
-                            <span>结构透视</span>
+                            <span>分布概览</span>
                           </span>
                         ),
                       },
@@ -917,7 +954,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                     <div className="min-w-0">
                       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-xs font-semibold text-foreground">
-                          {hasTimeSlice ? '流量分布（点击柱子切换切片）' : '连接流量时间分布'}
+                          {hasTimeSlice ? '流量分布（点击柱子切换时段）' : '连接流量时间分布'}
                         </h3>
                         {hasTimeSlice && (
                           <button
@@ -1030,7 +1067,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                                   ? identifyService({ ip: row.name, geo: row.geo })
                                   : null
                               return (
-                                <li key={row.name} className="group/item flex items-center gap-1">
+                                <li key={row.name} className="group/item flex items-center gap-1.5">
                                   <button
                                     type="button"
                                     className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary focus-visible:outline-ring"
@@ -1044,8 +1081,11 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                                       <span className="min-w-0">
                                         <span title={displayName} className={`flex items-center gap-1.5 ${isIpDim ? 'font-mono text-xs' : 'font-medium text-foreground group-hover:text-primary'}`}>
                                           <span className="truncate">{displayName}</span>
+                                          {dimension === 'source_ips' && row.relay_node_name && (
+                                            <Tag color="geekblue" className="!m-0 shrink-0 text-[10px] leading-4">中转 · {row.relay_node_name}</Tag>
+                                          )}
                                           {appMatch && (
-                                            <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                                            <span className={`shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
                                               {appMatch.name}
                                             </span>
                                           )}
@@ -1059,23 +1099,34 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                                       </span>
                                       <span className="text-right tabular-nums">
                                         <span className="font-semibold text-foreground">{metric === 'connections' ? `${row.connections.toLocaleString()} 条` : formatBytes(String(rowVal))}</span>
-                                        <span className="ml-1 text-[11px] text-muted-foreground">{pct}%</span>
+                                        <span className="ml-1.5 inline-block w-10 text-right text-[11px] text-muted-foreground">{pct.toFixed(1)}%</span>
                                       </span>
                                     </div>
-                                    <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                                    <div className="ml-6 mt-1.5 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
                                       <div className="h-full rounded-full bg-primary/75 transition-all" style={{ width: `${pct}%` }} />
                                     </div>
                                   </button>
                                   {dimension === 'source_ips' && (
-                                    <button
-                                      type="button"
-                                      title={`查看 ${row.name} 360° 行为档案`}
-                                      aria-label={`查看 ${row.name} 360° 行为档案`}
-                                      onClick={() => setInspectedSourceIp(row.name)}
-                                      className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-primary/12 hover:text-primary"
-                                    >
-                                      <Radar size={13} />
-                                    </button>
+                                    <div className="flex shrink-0 items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        title={`查看 ${row.name} 来源 IP 详情`}
+                                        aria-label={`查看 ${row.name} 来源 IP 详情`}
+                                        onClick={() => setInspectedSourceIp(row.name)}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-primary"
+                                      >
+                                        <Radar size={13} />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        title={`排除来源 IP ${row.name}`}
+                                        aria-label={`排除来源 IP ${row.name}`}
+                                        onClick={() => excludeSourceIp(row.name)}
+                                        className="inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-destructive"
+                                      >
+                                        <Ban size={12.5} />
+                                      </button>
+                                    </div>
                                   )}
                                 </li>
                               )
@@ -1217,7 +1268,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                   onChange={v => setViewMode(v as ConnectionViewMode)}
                   options={[
                     { value: 'table', label: '平铺明细' },
-                    { value: 'by_source', label: '按发起 IP 分组' },
+                    { value: 'by_source', label: '按来源 IP 分组' },
                     { value: 'by_target', label: '按应用/目标分组' },
                   ]}
                 />
@@ -1412,8 +1463,10 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
         fromTs={hasTimeSlice ? search.conn_from_ts : undefined}
         toTs={hasTimeSlice ? search.conn_to_ts : undefined}
         nodeNames={nodeNames}
+        relayNodeName={inspectedSourceIp ? relayNameByIp.get(inspectedSourceIp) : undefined}
         onClose={() => setInspectedSourceIp(null)}
         onFilter={change}
+        onExclude={excludeSourceIp}
         onInspectConnection={row => {
           setInspectedSourceIp(null)
           const key = `${row.node_id}/${row.connection_id}`
@@ -1437,6 +1490,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
         onChangeMetric={m => change({ conn_metric: m })}
         onSelectIp={ip => change({ conn_source_ip: ip })}
         onInspectIp={ip => setInspectedSourceIp(ip)}
+        onExcludeIp={excludeSourceIp}
         onClose={() => setFullSourceIpOpen(false)}
       />
       <TrafficAuditPolicyModal open={auditPolicyOpen} onClose={() => setAuditPolicyOpen(false)} />

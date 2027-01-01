@@ -213,10 +213,10 @@ export function TrafficUserScopeView({
               )}
               <Tag color="blue" className="!m-0 !text-[11px]">
                 {selectedNodes.length === 0
-                  ? '全订阅（全部节点）'
+                  ? '全部节点（含历史）'
                   : selectedNodes.length === 1
                     ? `单节点：${nodeNameMap.get(selectedNodes[0]) ?? selectedNodes[0]}`
-                    : `多选 ${selectedNodes.length} 台节点`}
+                    : `已选 ${selectedNodes.length} 台节点`}
               </Tag>
             </div>
             {quotaHasLimit && (

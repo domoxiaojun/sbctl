@@ -199,7 +199,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
       {
         onSuccess: () => {
           setPushedSig(submittedSig)
-          toast.success(`全新协议「${rawTag}」直推任务已提交，节点预检通过后将自动热重载`)
+          toast.success(`新协议「${rawTag}」已提交下发，节点预检通过后将自动应用并短暂重启服务`)
         },
       },
     )
@@ -442,7 +442,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
         <Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>关闭</Button>
         {!pushed && (
           <Button type="button" disabled={!canDirectPush} onClick={handleDirectPush}>
-            {submit.isPending ? '正在下发…' : '直接下发至节点并热重载'}
+            {submit.isPending ? '正在下发…' : '下发至节点并应用'}
           </Button>
         )}
       </DialogFooter>
@@ -502,7 +502,7 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
     )
   }
   const description = isCreate
-    ? '选择协议类型或从模板库套用，自动生成标准 sing-box 入站配置与安全密钥，直接下发至节点并热重载。'
+    ? '选择协议类型或从模板库套用，自动生成标准 sing-box 入站配置与密钥，预检通过后重启服务生效。'
     : `操作入口「${item!.tag}」。${item!.managed ? '该入口已加入用户订阅，停用或删除会从用户订阅移除该入口并撤销对应密码。' : '其他入口配置不受影响。'} 校验通过后生效，失败时自动恢复。`
   return <Dialog open onOpenChange={v => { if (!v && !submit.isPending) onClose() }}><DialogContent className="sm:max-w-xl"><DialogHeader><DialogTitle>{labels[action]}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
     {isCreate ? (
