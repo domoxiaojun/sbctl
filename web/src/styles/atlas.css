@@ -140,7 +140,7 @@
   .atlas-daily-date-chip {
     display: inline-flex; align-items: center;
     height: 20px; padding: 0 7px; border-radius: 999px;
-    font-size: 11px; font-weight: 560; line-height: 1;
+    font-size: 12px; font-weight: 560; line-height: 1;
     color: var(--atlas-muted);
     background: color-mix(in srgb, var(--muted) 72%, transparent);
     border: 1px solid var(--soft-border);
@@ -152,13 +152,13 @@
   }
   .atlas-daily-partial {
     display: inline-flex; align-items: center; gap: 4px;
-    font-size: 11px; color: var(--atlas-gold); cursor: help;
+    font-size: 12px; color: var(--atlas-gold); cursor: help;
   }
   .atlas-daily-partial > i {
     width: 5px; height: 5px; border-radius: 999px; background: currentColor;
   }
   .atlas-daily-reset {
-    font-size: 11px; font-weight: 500; color: var(--atlas-link);
+    font-size: 12px; font-weight: 500; color: var(--atlas-link);
     padding: 1px 4px; border-radius: 4px;
     transition: background .14s ease;
   }
@@ -173,7 +173,7 @@
   }
   .atlas-daily-window button {
     min-height: 20px; padding: 0 6px; border-radius: 5px;
-    font-size: 11px; font-weight: 500; color: var(--atlas-muted);
+    font-size: 12px; font-weight: 500; color: var(--atlas-muted);
     transition: color .14s ease, background .14s ease;
   }
   .atlas-daily-window button:hover { color: var(--atlas-ink); }
@@ -195,7 +195,7 @@
   }
   .atlas-daily-link {
     display: inline-flex; align-items: center; gap: 2px;
-    font-size: 11.5px; font-weight: 500; color: var(--atlas-link);
+    font-size: 12px; font-weight: 500; color: var(--atlas-link);
     padding: 2px 2px;
     transition: opacity .14s ease;
   }
@@ -209,7 +209,7 @@
     display: flex; align-items: baseline; gap: 7px; min-width: 0;
   }
   .atlas-daily-metric-label {
-    font-size: 11.5px; color: var(--atlas-muted);
+    font-size: 12px; color: var(--atlas-muted);
   }
   .atlas-daily-total-value {
     display: inline-flex; align-items: baseline; gap: 4px; line-height: 1;
@@ -288,9 +288,9 @@
     border-bottom: 1.5px dashed color-mix(in srgb, var(--atlas-muted) 42%, transparent);
   }
   .atlas-daily-bar-tick {
-    font-size: 10.5px; line-height: 1.1; color: var(--atlas-muted);
+    font-size: 12px; line-height: 1.1; color: var(--atlas-muted);
     white-space: nowrap; font-variant-numeric: tabular-nums;
-    min-height: 12px;
+    min-height: 13px;
   }
   .atlas-daily-bar-btn[data-active="true"] .atlas-daily-bar-tick,
   .atlas-daily-bar-btn[data-selected="true"] .atlas-daily-bar-tick {
@@ -298,7 +298,7 @@
   }
   .atlas-daily-foot {
     display: flex; align-items: center; justify-content: space-between; gap: 8px;
-    font-size: 11px; color: var(--atlas-muted); font-variant-numeric: tabular-nums;
+    font-size: 12px; color: var(--atlas-muted); font-variant-numeric: tabular-nums;
     overflow: hidden;
   }
   .atlas-daily-foot > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -311,7 +311,7 @@
     background: var(--surface-well);
   }
   .atlas-daily-table {
-    width: 100%; border-collapse: collapse; font-size: 11.5px; font-variant-numeric: tabular-nums;
+    width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums;
   }
   .atlas-daily-table thead th {
     position: sticky; top: 0; z-index: 1;
@@ -332,15 +332,15 @@
   .atlas-daily-table tbody td {
     padding: 5px 8px; text-align: right; color: var(--atlas-muted); white-space: nowrap;
   }
-  .atlas-daily-td-date {
-    text-align: left !important; color: var(--atlas-ink) !important; font-weight: 500;
+  .atlas-daily-table tbody td.atlas-daily-td-date {
+    text-align: left; color: var(--atlas-ink); font-weight: 500;
     display: flex; align-items: center; gap: 5px;
   }
   .atlas-daily-dot-partial {
     width: 5px; height: 5px; border-radius: 999px; background: var(--atlas-gold); flex: none;
   }
-  .atlas-daily-td-total { color: var(--atlas-ink) !important; font-weight: 600; }
-  .atlas-daily-td-link { width: 26px; padding-left: 2px !important; }
+  .atlas-daily-table tbody td.atlas-daily-td-total { color: var(--atlas-ink); font-weight: 600; }
+  .atlas-daily-table tbody td.atlas-daily-td-link { width: 26px; padding-left: 2px; }
   .atlas-daily-td-link a {
     display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
     color: var(--atlas-muted);
@@ -573,13 +573,13 @@
     .atlas-status { padding-top: 12px; gap: 8px; }
     .atlas-daily { padding-top: 12px; gap: 8px; }
     .atlas-daily-total-value strong { font-size: 20px; }
-    .atlas-daily-split { gap: 4px 10px; font-size: 11.5px; }
+    .atlas-daily-split { gap: 4px 10px; font-size: 12px; }
     .atlas-daily-split b { font-size: 12.5px; }
     .atlas-daily-bar-track { height: 36px; }
-    .atlas-daily-bar-tick { font-size: 10px; }
+    .atlas-daily-bar-tick { font-size: 12px; }
     .atlas-daily-foot-split { display: none; }
     .atlas-daily-link span { display: none; }
-    .atlas-daily-table thead th, .atlas-daily-table tbody td { padding: 5px 6px; font-size: 11px; }
+    .atlas-daily-table thead th, .atlas-daily-table tbody td { padding: 5px 6px; font-size: 12px; }
     .atlas-health-figure strong { font-size: 20px; }
     .atlas-health-links { gap: 4px 10px; }
     .atlas-view { --globe-height: clamp(220px, 64cqi, 280px); border-top: 1px solid var(--soft-border); }

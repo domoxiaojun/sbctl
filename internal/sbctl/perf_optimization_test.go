@@ -23,43 +23,45 @@ func TestTrafficPerfMigrationIndexesAndExplainPlan(t *testing.T) {
 	t.Cleanup(func() { invalidatePooledDB(dbPath) })
 
 	// Initialize database, then simulate a pre-v35 schema (with legacy redundant
-	// indexes and without the partial open-user index or migration marker).
+	// & byte-sort indexes and without the partial active-user index or migration markers).
 	tr := Traffic{Path: dbPath, Export: snapPath}
 	tr.Initialize()
 	transaction(dbPath, true, func(d *DB) {
-		d.Exec("DELETE FROM meta WHERE key='migration:traffic-perf-indexes-v35'")
-		d.Exec("DROP INDEX IF EXISTS traffic_connections_open_user")
+		d.Exec("DELETE FROM meta WHERE key IN ('migration:perf-indexes-v33','migration:drop-redundant-and-sort-connection-indexes-v35')")
+		d.Exec("DROP INDEX IF EXISTS traffic_connections_active_user")
 		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_started ON connections(started_at, observed_at)")
 		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_node_started ON connections(node_id, started_at, observed_at)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_upload_sort ON connections(upload,started_at,connection_id,node_id)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_download_sort ON connections(download,started_at,connection_id,node_id)")
+		d.Exec("CREATE INDEX IF NOT EXISTS traffic_connections_bytes_sort ON connections(((upload>>1)+(download>>1)+(upload&download&1)),((upload&1)<>(download&1)),started_at,connection_id,node_id)")
 	})
 
-	// Re-run Initialize to trigger the idempotent v35 migration.
+	// Re-run Initialize to trigger the idempotent v33/v35 migrations.
 	tr.Initialize()
 
 	transaction(dbPath, false, func(d *DB) {
-		if str(d.Value("SELECT value FROM meta WHERE key='migration:traffic-perf-indexes-v35'")) != "1" {
-			t.Fatalf("expected migration:traffic-perf-indexes-v35 marker to be set")
+		if str(d.Value("SELECT value FROM meta WHERE key='migration:perf-indexes-v33'")) != "1" {
+			t.Fatalf("expected migration:perf-indexes-v33 marker to be set")
+		}
+		if str(d.Value("SELECT value FROM meta WHERE key='migration:drop-redundant-and-sort-connection-indexes-v35'")) != "1" {
+			t.Fatalf("expected migration:drop-redundant-and-sort-connection-indexes-v35 marker to be set")
 		}
 		indexes := map[string]bool{}
 		for _, r := range d.Rows("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='connections'") {
 			indexes[str(r["name"])] = true
 		}
-		if !indexes["traffic_connections_open_user"] {
-			t.Fatalf("expected partial index traffic_connections_open_user to exist")
+		if !indexes["traffic_connections_active_user"] {
+			t.Fatalf("expected partial index traffic_connections_active_user to exist")
 		}
-		for _, dropped := range []string{"traffic_connections_started", "traffic_connections_node_started"} {
-			if indexes[dropped] {
-				t.Fatalf("expected redundant index %s to be dropped", dropped)
-			}
-		}
-		// All three INDEXED BY sort indexes MUST remain intact.
-		for _, required := range []string{
+		for _, dropped := range []string{
+			"traffic_connections_started",
+			"traffic_connections_node_started",
 			"traffic_connections_upload_sort",
 			"traffic_connections_download_sort",
 			"traffic_connections_bytes_sort",
 		} {
-			if !indexes[required] {
-				t.Fatalf("required INDEXED BY sort index %s missing", required)
+			if indexes[dropped] {
+				t.Fatalf("expected redundant/sort index %s to be dropped", dropped)
 			}
 		}
 		// All three revision triggers MUST remain intact.
@@ -83,8 +85,8 @@ func TestTrafficPerfMigrationIndexesAndExplainPlan(t *testing.T) {
 			planText = append(planText, str(r["detail"]))
 		}
 		joined := strings.Join(planText, " | ")
-		if !strings.Contains(joined, "USING INDEX traffic_connections_open_user") {
-			t.Fatalf("expected ActiveUserOnlineIPs query to use partial index traffic_connections_open_user, got: %s", joined)
+		if !strings.Contains(joined, "USING INDEX traffic_connections_active_user") {
+			t.Fatalf("expected ActiveUserOnlineIPs query to use partial index traffic_connections_active_user, got: %s", joined)
 		}
 	})
 

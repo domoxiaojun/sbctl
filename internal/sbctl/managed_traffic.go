@@ -7,10 +7,29 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 const managedUsageDays = 90
+
+var managedUsageHourPrune = struct {
+	sync.Mutex
+	lastCutoff map[string]string
+}{lastCutoff: map[string]string{}}
+
+func pruneManagedUsageHoursIfDue(d *DB, hourCutoff string) {
+	if d.path != "" {
+		managedUsageHourPrune.Lock()
+		if prev := managedUsageHourPrune.lastCutoff[d.path]; prev >= hourCutoff {
+			managedUsageHourPrune.Unlock()
+			return
+		}
+		managedUsageHourPrune.lastCutoff[d.path] = hourCutoff
+		managedUsageHourPrune.Unlock()
+	}
+	d.Exec("DELETE FROM managed_usage_hours WHERE hour<?", hourCutoff)
+}
 
 // Managed counters are node-wide counters keyed by issued user identity. They
 // cannot identify an individual source IP, protocol, port or shared password.
@@ -153,7 +172,7 @@ func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snap
 		}
 	}
 	hourCutoff := time.Now().In(trafficZone).AddDate(0, 0, -14).Format("2006-01-02T15")
-	d.Exec("DELETE FROM managed_usage_hours WHERE hour<?", hourCutoff)
+	pruneManagedUsageHoursIfDue(d, hourCutoff)
 }
 
 func (v Views) ManagedUserTraffic(q url.Values) M {

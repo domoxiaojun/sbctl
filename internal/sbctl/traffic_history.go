@@ -157,11 +157,11 @@ func (t Traffic) writeHistoryExport() {
 	var rows, days []M
 	hoursByDay := map[string][]M{}
 	transaction(t.Path, false, func(d *DB) {
-		rows = d.Rows("SELECT node_id,day,document FROM history_days WHERE dirty=1")
+		rows = d.Rows("SELECT node_id,day,document,version FROM history_days WHERE dirty=1")
 		days = d.Rows("SELECT DISTINCT node_id,substr(hour,1,10) AS day FROM history_hours WHERE dirty=1")
 		for _, changed := range days {
 			node, day := str(changed["node_id"]), str(changed["day"])
-			hoursByDay[node+"/"+day] = d.Rows("SELECT hour,document FROM history_hours WHERE node_id=? AND hour>=? AND hour<=? ORDER BY hour", node, day+"T00", day+"T23")
+			hoursByDay[node+"/"+day] = d.Rows("SELECT hour,document,version FROM history_hours WHERE node_id=? AND hour>=? AND hour<=? ORDER BY hour", node, day+"T00", day+"T23")
 		}
 	})
 	if len(rows) == 0 && len(days) == 0 {
@@ -201,11 +201,11 @@ func (t Traffic) writeHistoryExport() {
 	}
 	transaction(t.Path, true, func(d *DB) {
 		for _, row := range rows {
-			d.Exec("UPDATE history_days SET dirty=0 WHERE node_id=? AND day=? AND document=?", row["node_id"], row["day"], row["document"])
+			d.Exec("UPDATE history_days SET dirty=0 WHERE node_id=? AND day=? AND version=?", row["node_id"], row["day"], row["version"])
 		}
 		for _, item := range writtenHours {
 			for _, h := range item.hours {
-				d.Exec("UPDATE history_hours SET dirty=0 WHERE node_id=? AND hour=? AND document=?", item.node, h["hour"], h["document"])
+				d.Exec("UPDATE history_hours SET dirty=0 WHERE node_id=? AND hour=? AND version=?", item.node, h["hour"], h["version"])
 			}
 		}
 	})

@@ -125,7 +125,7 @@ func TestConnectionRetentionCoversInactiveNodesCachedResultsAndReplay(t *testing
 	keep := TrafficConnection{ID: "keep", Domain: "keep.example", Upload: "10", Download: "20", StartedAt: connectionTime(fresh)}
 	transaction(tr.Path, true, func(d *DB) {
 		storeTrafficConnections(d, "quiet_node", []TrafficConnection{expired, keep})
-		d.Exec("INSERT INTO history_days VALUES('quiet_node',?,'{}',0)", old.Format(time.DateOnly))
+		d.Exec("INSERT INTO history_days(node_id,day,document,dirty) VALUES('quiet_node',?,'{}',0)", old.Format(time.DateOnly))
 		recordLiveMinute(d, "quiet_node", &liveSample{SampledAt: fresh, RateValid: true, UploadBps: 17}, now)
 	})
 	query := url.Values{"from": {old.In(trafficZone).Format(time.DateOnly)}, "to": {now.In(trafficZone).Format(time.DateOnly)}, "trend_by": {"day"}}

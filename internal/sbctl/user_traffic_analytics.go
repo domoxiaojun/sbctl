@@ -328,7 +328,7 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 			// aggregate all breakdowns in a single streaming pass instead of 5-6 separate scans.
 			hasUserCol := d.Value("SELECT 1 FROM pragma_table_info('connections') WHERE name='user_id'") != nil
 			if hasUserCol {
-				where := "WHERE user_id=? AND user_id<>'' AND started_at>=? AND started_at<?"
+				where := "WHERE user_id<>'' AND user_id=? AND started_at>=? AND started_at<?"
 				args := []any{userID, fromStamp, toStamp}
 				if nodeClause != "" {
 					where += " AND " + nodeClause
@@ -609,7 +609,7 @@ func (v Views) buildUserConnQuery(userID string, q url.Values) userConnQuerySpec
 		}
 	}
 
-	conds := []string{"user_id=?", "user_id<>''", "started_at>=?", "started_at<?"}
+	conds := []string{"user_id<>''", "user_id=?", "started_at>=?", "started_at<?"}
 	args := []any{userID, fromStamp, toStamp}
 
 	if filterNodes := parseNodeFilter(q); len(filterNodes) > 0 {

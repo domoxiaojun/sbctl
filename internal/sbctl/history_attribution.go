@@ -204,7 +204,7 @@ func (b historyBin) load(d *DB, node string, key, from time.Time) M {
 
 func (b historyBin) store(d *DB, node string, key time.Time, doc M) {
 	doc["attribution_version"] = 2
-	d.Exec("INSERT INTO "+b.table+" VALUES (?,?,?,1) ON CONFLICT(node_id,"+b.column+") DO UPDATE SET document=excluded.document,dirty=1", node, key.Format(b.layout), string(canonical(doc)))
+	d.Exec("INSERT INTO "+b.table+"(node_id,"+b.column+",document,dirty,version) VALUES (?,?,?,1,1) ON CONFLICT(node_id,"+b.column+") DO UPDATE SET document=excluded.document,dirty=1,version="+b.table+".version+1", node, key.Format(b.layout), string(canonical(doc)))
 }
 
 func (b historyBin) record(d *DB, node string, from, end time.Time, delta M, incomplete, positive bool) {

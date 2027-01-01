@@ -121,29 +121,124 @@ func recoverRuntimePanic(component string) {
 	}
 }
 
+const dbLatencyWindowSize = 1024
+
+type dbLatencyBucket struct {
+	count      uint64
+	connWaitUs uint64
+	lockWaitUs uint64
+	execUs     uint64
+	commitUs   uint64
+	totalRing  []uint64
+	waitRing   []uint64
+	ringIdx    int
+}
+
+func (b *dbLatencyBucket) record(t dbTxTiming) {
+	totalUs := uint64(max(int64(0), t.Total.Microseconds()))
+	connUs := uint64(max(int64(0), t.ConnWait.Microseconds()))
+	lockUs := uint64(max(int64(0), t.LockWait.Microseconds()))
+	execUs := uint64(max(int64(0), t.Exec.Microseconds()))
+	commitUs := uint64(max(int64(0), t.Commit.Microseconds()))
+	waitUs := connUs + lockUs
+
+	b.count++
+	b.connWaitUs += connUs
+	b.lockWaitUs += lockUs
+	b.execUs += execUs
+	b.commitUs += commitUs
+
+	if len(b.totalRing) < dbLatencyWindowSize {
+		b.totalRing = append(b.totalRing, totalUs)
+		b.waitRing = append(b.waitRing, waitUs)
+	} else {
+		b.totalRing[b.ringIdx] = totalUs
+		b.waitRing[b.ringIdx] = waitUs
+		b.ringIdx = (b.ringIdx + 1) % dbLatencyWindowSize
+	}
+}
+
+type dbLatencySummary struct {
+	Count      uint64
+	ConnWaitUs uint64
+	LockWaitUs uint64
+	ExecUs     uint64
+	CommitUs   uint64
+	TotalP50Us uint64
+	TotalP95Us uint64
+	TotalP99Us uint64
+	WaitP50Us  uint64
+	WaitP95Us  uint64
+	WaitP99Us  uint64
+}
+
+func quantileUint64(samples []uint64, q float64) uint64 {
+	if len(samples) == 0 {
+		return 0
+	}
+	cp := make([]uint64, len(samples))
+	copy(cp, samples)
+	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
+	idx := int(float64(len(cp)-1) * q)
+	if idx < 0 {
+		idx = 0
+	}
+	if idx >= len(cp) {
+		idx = len(cp) - 1
+	}
+	return cp[idx]
+}
+
+func (b *dbLatencyBucket) summary() dbLatencySummary {
+	return dbLatencySummary{
+		Count:      b.count,
+		ConnWaitUs: b.connWaitUs,
+		LockWaitUs: b.lockWaitUs,
+		ExecUs:     b.execUs,
+		CommitUs:   b.commitUs,
+		TotalP50Us: quantileUint64(b.totalRing, 0.50),
+		TotalP95Us: quantileUint64(b.totalRing, 0.95),
+		TotalP99Us: quantileUint64(b.totalRing, 0.99),
+		WaitP50Us:  quantileUint64(b.waitRing, 0.50),
+		WaitP95Us:  quantileUint64(b.waitRing, 0.95),
+		WaitP99Us:  quantileUint64(b.waitRing, 0.99),
+	}
+}
+
+type dbCheckpointSnapshot struct {
+	Busy         int64
+	LogFrames    int64
+	Checkpointed int64
+	Valid        bool
+}
+
 type routeStats struct {
 	count  uint64
 	micros uint64
 }
 
 type metricsRegistry struct {
-	mu          sync.Mutex
-	httpReqs    map[string]uint64
-	httpRoutes  map[string]*routeStats
-	dbTx        map[string]uint64
-	dbMicros    map[string]uint64
-	subReqs     map[string]uint64
-	bgErrors    map[string]uint64
-	accessDrops atomic.Uint64
+	mu            sync.Mutex
+	httpReqs      map[string]uint64
+	httpRoutes    map[string]*routeStats
+	dbTx          map[string]uint64
+	dbMicros      map[string]uint64
+	dbLatency     map[string]*dbLatencyBucket
+	dbCheckpoints map[string]dbCheckpointSnapshot
+	subReqs       map[string]uint64
+	bgErrors      map[string]uint64
+	accessDrops   atomic.Uint64
 }
 
 var globalMetrics = &metricsRegistry{
-	httpReqs:   map[string]uint64{},
-	httpRoutes: map[string]*routeStats{},
-	dbTx:       map[string]uint64{},
-	dbMicros:   map[string]uint64{},
-	subReqs:    map[string]uint64{},
-	bgErrors:   map[string]uint64{},
+	httpReqs:      map[string]uint64{},
+	httpRoutes:    map[string]*routeStats{},
+	dbTx:          map[string]uint64{},
+	dbMicros:      map[string]uint64{},
+	dbLatency:     map[string]*dbLatencyBucket{},
+	dbCheckpoints: map[string]dbCheckpointSnapshot{},
+	subReqs:       map[string]uint64{},
+	bgErrors:      map[string]uint64{},
 }
 
 func routeGroup(rawPath string) string {
@@ -260,14 +355,23 @@ func (m *metricsRegistry) observeHTTP(method, pattern string, status int, dur ti
 	m.mu.Unlock()
 }
 
-func (m *metricsRegistry) observeDB(path string, write bool, ok bool, dur time.Duration) {
-	kind := "other"
+func dbKindFromPath(path string) string {
 	base := filepath.Base(path)
 	if strings.Contains(base, "control") {
-		kind = "control"
-	} else if strings.Contains(base, "traffic") {
-		kind = "traffic"
+		return "control"
 	}
+	if strings.Contains(base, "traffic") {
+		return "traffic"
+	}
+	return "other"
+}
+
+func (m *metricsRegistry) observeDB(path string, write bool, ok bool, dur time.Duration) {
+	m.observeDBPhases(path, write, ok, dbTxTiming{Total: dur, Exec: dur})
+}
+
+func (m *metricsRegistry) observeDBPhases(path string, write bool, ok bool, timing dbTxTiming) {
+	kind := dbKindFromPath(path)
 	mode := "ro"
 	if write {
 		mode = "rw"
@@ -276,10 +380,60 @@ func (m *metricsRegistry) observeDB(path string, write bool, ok bool, dur time.D
 	if !ok {
 		outcome = "error"
 	}
-	us := uint64(max(int64(0), dur.Microseconds()))
+	us := uint64(max(int64(0), timing.Total.Microseconds()))
+	key := kind + "\x00" + mode
 	m.mu.Lock()
-	m.dbTx[kind+"\x00"+mode+"\x00"+outcome]++
-	m.dbMicros[kind+"\x00"+mode] += us
+	if m.dbTx == nil {
+		m.dbTx = map[string]uint64{}
+	}
+	if m.dbMicros == nil {
+		m.dbMicros = map[string]uint64{}
+	}
+	if m.dbLatency == nil {
+		m.dbLatency = map[string]*dbLatencyBucket{}
+	}
+	m.dbTx[key+"\x00"+outcome]++
+	m.dbMicros[key] += us
+	bucket := m.dbLatency[key]
+	if bucket == nil {
+		bucket = &dbLatencyBucket{}
+		m.dbLatency[key] = bucket
+	}
+	bucket.record(timing)
+	m.mu.Unlock()
+}
+
+func (m *metricsRegistry) observeWALCheckpoint(path string, busy, logFrames, checkpointed int64) {
+	kind := dbKindFromPath(path)
+	m.mu.Lock()
+	if m.dbCheckpoints == nil {
+		m.dbCheckpoints = map[string]dbCheckpointSnapshot{}
+	}
+	m.dbCheckpoints[kind] = dbCheckpointSnapshot{
+		Busy:         busy,
+		LogFrames:    logFrames,
+		Checkpointed: checkpointed,
+		Valid:        true,
+	}
+	m.mu.Unlock()
+}
+
+func (m *metricsRegistry) snapshotDBLatency() map[string]dbLatencySummary {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make(map[string]dbLatencySummary, len(m.dbLatency))
+	for k, b := range m.dbLatency {
+		out[k] = b.summary()
+	}
+	return out
+}
+
+func (m *metricsRegistry) resetDBStats() {
+	m.mu.Lock()
+	clear(m.dbTx)
+	clear(m.dbMicros)
+	clear(m.dbLatency)
+	clear(m.dbCheckpoints)
 	m.mu.Unlock()
 }
 
@@ -443,9 +597,59 @@ func renderPrometheus(c *Control) string {
 	fmt.Fprintf(&b, "# HELP sbctl_poll_sessions_active Active agent long-poll sessions.\n# TYPE sbctl_poll_sessions_active gauge\nsbctl_poll_sessions_active %d\n", pollSessions)
 	fmt.Fprintf(&b, "# HELP sbctl_live_nodes_cached Cached live telemetry nodes in memory.\n# TYPE sbctl_live_nodes_cached gauge\nsbctl_live_nodes_cached %d\n", liveNodes)
 	b.WriteString("# HELP sbctl_db_size_bytes SQLite file plus WAL size in bytes.\n# TYPE sbctl_db_size_bytes gauge\n")
+	type dbWALMetric struct {
+		name   string
+		status dbWALStatus
+	}
+	walMetrics := make([]dbWALMetric, 0, 2)
 	for _, db := range []struct{ name, path string }{{"control", c.Settings.ControlDB}, {"traffic", c.Settings.TrafficDB}} {
 		if st, err := os.Stat(db.path); err == nil && st.Mode().IsRegular() {
 			fmt.Fprintf(&b, "sbctl_db_size_bytes{db=%q} %d\n", db.name, fileSizeBytes(db.path))
+			walSt := probeWALCheckpointPassive(db.path)
+			if !walSt.CheckpointValid {
+				globalMetrics.mu.Lock()
+				if cached, ok := globalMetrics.dbCheckpoints[db.name]; ok && cached.Valid {
+					walSt.CheckpointBusy = cached.Busy
+					walSt.CheckpointLog = cached.LogFrames
+					walSt.CheckpointFlushed = cached.Checkpointed
+					walSt.CheckpointValid = true
+				}
+				globalMetrics.mu.Unlock()
+			}
+			walMetrics = append(walMetrics, dbWALMetric{name: db.name, status: walSt})
+		}
+	}
+	if len(walMetrics) > 0 {
+		b.WriteString("# HELP sbctl_db_wal_bytes SQLite WAL file size in bytes.\n# TYPE sbctl_db_wal_bytes gauge\n")
+		for _, item := range walMetrics {
+			fmt.Fprintf(&b, "sbctl_db_wal_bytes{db=%q} %d\n", item.name, item.status.WALBytes)
+		}
+		hasCheckpoint := false
+		for _, item := range walMetrics {
+			if item.status.CheckpointValid {
+				hasCheckpoint = true
+				break
+			}
+		}
+		if hasCheckpoint {
+			b.WriteString("# HELP sbctl_db_wal_checkpoint_busy Whether passive WAL checkpoint was blocked by active readers or writers (0 or 1).\n# TYPE sbctl_db_wal_checkpoint_busy gauge\n")
+			for _, item := range walMetrics {
+				if item.status.CheckpointValid {
+					fmt.Fprintf(&b, "sbctl_db_wal_checkpoint_busy{db=%q} %d\n", item.name, item.status.CheckpointBusy)
+				}
+			}
+			b.WriteString("# HELP sbctl_db_wal_checkpoint_log_frames Total frames in WAL file observed by passive checkpoint.\n# TYPE sbctl_db_wal_checkpoint_log_frames gauge\n")
+			for _, item := range walMetrics {
+				if item.status.CheckpointValid {
+					fmt.Fprintf(&b, "sbctl_db_wal_checkpoint_log_frames{db=%q} %d\n", item.name, item.status.CheckpointLog)
+				}
+			}
+			b.WriteString("# HELP sbctl_db_wal_checkpoint_checkpointed_frames WAL frames copied back to main database by passive checkpoint.\n# TYPE sbctl_db_wal_checkpoint_checkpointed_frames gauge\n")
+			for _, item := range walMetrics {
+				if item.status.CheckpointValid {
+					fmt.Fprintf(&b, "sbctl_db_wal_checkpoint_checkpointed_frames{db=%q} %d\n", item.name, item.status.CheckpointFlushed)
+				}
+			}
 		}
 	}
 	writeOperationalMetrics(&b, c.operationalHealth(at))
@@ -471,6 +675,10 @@ func renderPrometheus(c *Control) string {
 	dbDurSnap := make(map[string]uint64, len(globalMetrics.dbMicros))
 	for k, v := range globalMetrics.dbMicros {
 		dbDurSnap[k] = v
+	}
+	dbLatencySnap := make(map[string]dbLatencySummary, len(globalMetrics.dbLatency))
+	for k, v := range globalMetrics.dbLatency {
+		dbLatencySnap[k] = v.summary()
 	}
 	subSnap := sub.Requests
 	bgSnap := make(map[string]uint64, len(globalMetrics.bgErrors))
@@ -510,6 +718,34 @@ func renderPrometheus(c *Control) string {
 		for _, k := range sortedMapKeys(dbDurSnap) {
 			p := strings.SplitN(k, "\x00", 2)
 			fmt.Fprintf(&b, "sbctl_db_transaction_duration_seconds_sum{db=\"%s\",mode=\"%s\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(dbDurSnap[k])/1e6)
+		}
+	}
+	if len(dbLatencySnap) > 0 {
+		keys := sortedMapKeys(dbLatencySnap)
+		b.WriteString("# HELP sbctl_db_transaction_duration_quantile_seconds Recent SQLite transaction duration quantiles in seconds.\n# TYPE sbctl_db_transaction_duration_quantile_seconds gauge\n")
+		for _, k := range keys {
+			p := strings.SplitN(k, "\x00", 2)
+			s := dbLatencySnap[k]
+			fmt.Fprintf(&b, "sbctl_db_transaction_duration_quantile_seconds{db=\"%s\",mode=\"%s\",quantile=\"0.5\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.TotalP50Us)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_transaction_duration_quantile_seconds{db=\"%s\",mode=\"%s\",quantile=\"0.95\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.TotalP95Us)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_transaction_duration_quantile_seconds{db=\"%s\",mode=\"%s\",quantile=\"0.99\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.TotalP99Us)/1e6)
+		}
+		b.WriteString("# HELP sbctl_db_wait_duration_quantile_seconds Recent SQLite connection acquisition plus lock wait quantiles in seconds.\n# TYPE sbctl_db_wait_duration_quantile_seconds gauge\n")
+		for _, k := range keys {
+			p := strings.SplitN(k, "\x00", 2)
+			s := dbLatencySnap[k]
+			fmt.Fprintf(&b, "sbctl_db_wait_duration_quantile_seconds{db=\"%s\",mode=\"%s\",quantile=\"0.5\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.WaitP50Us)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_wait_duration_quantile_seconds{db=\"%s\",mode=\"%s\",quantile=\"0.95\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.WaitP95Us)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_wait_duration_quantile_seconds{db=\"%s\",mode=\"%s\",quantile=\"0.99\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.WaitP99Us)/1e6)
+		}
+		b.WriteString("# HELP sbctl_db_phase_duration_seconds_sum Cumulative SQLite transaction duration by phase in seconds.\n# TYPE sbctl_db_phase_duration_seconds_sum counter\n")
+		for _, k := range keys {
+			p := strings.SplitN(k, "\x00", 2)
+			s := dbLatencySnap[k]
+			fmt.Fprintf(&b, "sbctl_db_phase_duration_seconds_sum{db=\"%s\",mode=\"%s\",phase=\"conn_wait\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.ConnWaitUs)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_phase_duration_seconds_sum{db=\"%s\",mode=\"%s\",phase=\"lock_wait\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.LockWaitUs)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_phase_duration_seconds_sum{db=\"%s\",mode=\"%s\",phase=\"exec\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.ExecUs)/1e6)
+			fmt.Fprintf(&b, "sbctl_db_phase_duration_seconds_sum{db=\"%s\",mode=\"%s\",phase=\"commit\"} %.6f\n", promEscape(p[0]), promEscape(p[1]), float64(s.CommitUs)/1e6)
 		}
 	}
 	if len(subSnap) > 0 {

@@ -74,37 +74,52 @@ describe('api client ETag 304 conditional GET cache & pagination', () => {
     expect(requests[2].inm).toBeNull()
   })
 
-  it('fetchAllUsers paginates with page_size=50 (never 200) and fetches remaining pages in parallel', async () => {
+  it('fetchAllUsers uses view=summary with page_size=200 by default and page_size=50 for full view', async () => {
     const requestedUrls: string[] = []
     vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
       const req = input as Request
       requestedUrls.push(req.url)
       const u = new URL(req.url)
+      const view = u.searchParams.get('view')
       const page = Number(u.searchParams.get('page') ?? '1')
       const pageSize = Number(u.searchParams.get('page_size') ?? '0')
-      if (pageSize > 50) {
+      const maxSize = view === 'summary' ? 500 : 50
+      if (pageSize > maxSize) {
         return new Response(JSON.stringify({ code: 'INVALID_REQUEST', message: 'page_size too large' }), {
           status: 422,
           headers: { 'Content-Type': 'application/json' },
         })
       }
+      const total = view === 'summary' ? 250 : 75
       const start = (page - 1) * pageSize
-      const items = Array.from({ length: Math.min(pageSize, Math.max(0, 75 - start)) }, (_, i) => ({
+      const items = Array.from({ length: Math.min(pageSize, Math.max(0, total - start)) }, (_, i) => ({
         id: `usr_${start + i + 1}`,
         display_name: `User ${start + i + 1}`,
         status: 'active',
       }))
-      return new Response(JSON.stringify({ items, total: 75, page, page_size: pageSize }), {
+      return new Response(JSON.stringify({ items, total, page, page_size: pageSize }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
     })
 
-    const users = await fetchAllUsers(undefined, { archived: 'false' })
-    expect(users).toHaveLength(75)
+    const summaryUsers = await fetchAllUsers(undefined, { archived: 'false' })
+    expect(summaryUsers).toHaveLength(250)
     expect(requestedUrls).toHaveLength(2)
     for (const url of requestedUrls) {
-      expect(new URL(url).searchParams.get('page_size')).toBe('50')
+      const params = new URL(url).searchParams
+      expect(params.get('view')).toBe('summary')
+      expect(params.get('page_size')).toBe('200')
+    }
+
+    requestedUrls.length = 0
+    const fullUsers = await fetchAllUsers(undefined, { archived: 'false', view: 'full' })
+    expect(fullUsers).toHaveLength(75)
+    expect(requestedUrls).toHaveLength(2)
+    for (const url of requestedUrls) {
+      const params = new URL(url).searchParams
+      expect(params.get('view')).toBeNull()
+      expect(params.get('page_size')).toBe('50')
     }
   })
 })

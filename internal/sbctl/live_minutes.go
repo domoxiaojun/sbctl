@@ -225,7 +225,7 @@ func recordLiveMinute(d *DB, node string, s *liveSample, received time.Time) {
  upload_sum=live_minutes.upload_sum+excluded.upload_sum,download_sum=live_minutes.download_sum+excluded.download_sum,
  active_sum=live_minutes.active_sum+excluded.active_sum,upload_peak=max(live_minutes.upload_peak,excluded.upload_peak),
  download_peak=max(live_minutes.download_peak,excluded.download_peak) WHERE excluded.last_ns>live_minutes.last_ns`, node, minute, s.SampledAt.UnixNano(), baselineSamples, up, down, s.ActiveConnections, up, down)
-	d.Exec("DELETE FROM live_minutes WHERE minute<?", received.Add(-liveMinuteRetention).Truncate(time.Minute).Unix())
+	pruneLiveMinutesIfDue(d, d.path, received)
 }
 
 func (v Views) liveMinutes(q url.Values, nowTime time.Time) M {
