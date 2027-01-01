@@ -1831,6 +1831,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/overview/daily-traffic": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Fleet daily total traffic summary */
+        get: {
+            parameters: {
+                query?: {
+                    /** @description 返回最近多少天（UTC+8 自然日，1 至 90，默认 7）。 */
+                    days?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["OverviewDailyTraffic"];
+                    };
+                };
+                401: components["responses"]["UnauthorizedError"];
+                422: components["responses"]["UnprocessableContentError"];
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/nodes/{id}/config/history/{historyId}/rollback": {
         parameters: {
             query?: never;
@@ -2752,6 +2793,31 @@ export interface components {
             fresh_node_count: number;
             /** @description 拥有有效速率窗口且采样新鲜的节点数。 */
             rate_node_count?: number;
+        };
+        OverviewDailyTrafficItem: {
+            /** @description YYYY-MM-DD（UTC+8 自然日） */
+            date: string;
+            upload_bytes: string | null;
+            download_bytes: string | null;
+            total_bytes: string | null;
+            /** @enum {string} */
+            status: "complete" | "partial" | "unavailable";
+        };
+        OverviewDailyTraffic: {
+            timezone: string;
+            days: number;
+            from: string;
+            to: string;
+            node_count: number;
+            known_days: number;
+            complete_days: number;
+            total_upload_bytes: string;
+            total_download_bytes: string;
+            total_bytes: string;
+            /** Format: date-time */
+            as_of: string;
+            today: components["schemas"]["OverviewDailyTrafficItem"];
+            items: components["schemas"]["OverviewDailyTrafficItem"][];
         };
         /** Quality */
         Quality: {

@@ -164,6 +164,9 @@ func (rt *apiRouter) registerSettingsAndOpsRoutes() {
 	c, v := rt.c, rt.v
 	rt.auth("GET /api/v1/overview", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.Overview()) })
 	rt.auth("GET /api/v1/overview/costs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, v.FleetCostSummary(time.Now())) })
+	rt.auth("GET /api/v1/overview/daily-traffic", func(w http.ResponseWriter, r *http.Request, a M) {
+		jsonResponse(w, 200, v.OverviewDailyTraffic(r.URL.Query()))
+	})
 	rt.auth("GET /api/v1/audit", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.AuditPage(r.URL.Query()))
 	})
