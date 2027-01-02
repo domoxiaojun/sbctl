@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -206,6 +207,7 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 	}
 
 	t := token(48)
+	ttl := effectiveSessionSeconds(s)
 	transaction(s.ControlDB, true, func(d *DB) {
 		fresh := currentLoginCredentials(d, admin, totpRow)
 		ts := timestamp()
@@ -228,13 +230,14 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 		if totpAccountSubj != "" {
 			clearFailureSubjects(d, totpAccountSubj)
 		}
-		d.Exec("INSERT INTO sessions VALUES (?,?,?,?)", hash([]byte(t)), admin["id"], ts+float64(s.SessionSeconds), now())
+		d.Exec("INSERT INTO sessions VALUES (?,?,?,?)", hash([]byte(t)), admin["id"], ts+float64(ttl), now())
 	})
 	return t, M{"admin_id": admin["id"], "display_name": admin["display_name"]}
 }
 
 func (c *Control) AdminSecurity(adminID, currentToken string) M {
 	curHash := hash([]byte(currentToken))
+	ttl := effectiveSessionSeconds(c.Settings)
 	var out M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		admin := d.One("SELECT id,login_name,display_name FROM admins WHERE id=?", adminID)
@@ -253,6 +256,12 @@ func (c *Control) AdminSecurity(adminID, currentToken string) M {
 		}
 		activeSessions := integer(d.Value("SELECT count(*) FROM sessions WHERE admin_id=? AND expires_at>?", adminID, timestamp()))
 		otherSessions := integer(d.Value("SELECT count(*) FROM sessions WHERE admin_id=? AND expires_at>? AND token_hash<>?", adminID, timestamp(), curHash))
+		var curExp any
+		if expVal := d.Value("SELECT expires_at FROM sessions WHERE token_hash=?", curHash); expVal != nil {
+			if exp := floatVal(expVal); exp > 0 {
+				curExp = time.Unix(int64(exp), 0).UTC().Format(time.RFC3339)
+			}
+		}
 		out = M{
 			"admin_id":           admin["id"],
 			"login_name":         admin["login_name"],
@@ -262,6 +271,9 @@ func (c *Control) AdminSecurity(adminID, currentToken string) M {
 			"active_sessions":    activeSessions,
 			"other_sessions":     otherSessions,
 			"updated_at":         updatedAt,
+			"session_seconds":    ttl,
+			"session_expires_at": curExp,
+			"sliding_expiration": true,
 		}
 	})
 	return out
@@ -335,6 +347,35 @@ func (c *Control) RevokeOtherSessions(adminID, currentToken, key string) M {
 		out = M{"revoked_sessions": revoked}
 		c.remember(d, adminID, key, path, reqBody, out, 200, false)
 		audit(d, adminID, "revoke_other_sessions", adminID, fmt.Sprintf("强制注销 %d 个其他活动会话", revoked))
+	})
+	invalidateSessionCacheForDB(c.Settings.ControlDB)
+	return out
+}
+
+func (c *Control) UpdateSessionPolicy(adminID, currentToken, key string, sessionSeconds int) M {
+	if sessionSeconds < minSessionSeconds || sessionSeconds > maxSessionSeconds {
+		fail("INVALID_REQUEST", "会话有效期须在 5 分钟至 365 天之间", 422)
+	}
+	path := "/session/policy"
+	reqBody := M{"session_seconds": sessionSeconds}
+	curHash := hash([]byte(currentToken))
+	var out M
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		if out = c.replay(d, adminID, key, path, reqBody); out != nil {
+			return
+		}
+		ts := timestamp()
+		newExp := ts + float64(sessionSeconds)
+		putMeta(d, sessionSecondsMetaKey, strconv.Itoa(sessionSeconds))
+		d.Exec("UPDATE sessions SET expires_at=? WHERE token_hash=? AND expires_at>?", newExp, curHash, ts)
+		d.Exec("UPDATE sessions SET expires_at=? WHERE admin_id=? AND token_hash<>? AND expires_at>?", newExp, adminID, curHash, newExp)
+		out = M{
+			"session_seconds":    sessionSeconds,
+			"session_expires_at": time.Unix(int64(newExp), 0).UTC().Format(time.RFC3339),
+			"sliding_expiration": true,
+		}
+		c.remember(d, adminID, key, path, reqBody, out, 200, false)
+		audit(d, adminID, "update_session_policy", adminID, fmt.Sprintf("调整管理员登录保持时长为 %d 秒（活跃自动续期）", sessionSeconds))
 	})
 	invalidateSessionCacheForDB(c.Settings.ControlDB)
 	return out

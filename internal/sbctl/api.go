@@ -105,6 +105,20 @@ func (g *gzipResponseWriter) close() {
 
 const CookieName = "sbctl_session"
 
+func setSessionCookie(w http.ResponseWriter, s Settings, token string, ttlSeconds int) {
+	ttlSeconds = clampSessionSeconds(ttlSeconds)
+	http.SetCookie(w, &http.Cookie{
+		Name:     CookieName,
+		Value:    token,
+		MaxAge:   ttlSeconds,
+		Expires:  time.Now().UTC().Add(time.Duration(ttlSeconds) * time.Second),
+		HttpOnly: true,
+		Secure:   s.SecureCookie,
+		SameSite: http.SameSiteStrictMode,
+		Path:     "/",
+	})
+}
+
 func tryJSONResponse(w http.ResponseWriter, status int, value any) error {
 	b := canonical(value)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -525,6 +539,11 @@ func (rt *apiRouter) auth(pattern string, fn func(http.ResponseWriter, *http.Req
 			origin(rt.s, r)
 			if !hmac.Equal([]byte(r.Header.Get("X-CSRF-Token")), []byte(rt.c.Vault.CSRF(t))) {
 				fail("CSRF_REJECTED", "会话校验失败，请刷新后重试", 403)
+			}
+		}
+		if !(r.Method == http.MethodDelete && r.URL.Path == "/api/v1/session") {
+			if ttl, renewed := renewSessionIfNeeded(rt.s, t); renewed {
+				setSessionCookie(w, rt.s, t, ttl)
 			}
 		}
 		fn(w, r, a)

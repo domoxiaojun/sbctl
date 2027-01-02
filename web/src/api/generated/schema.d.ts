@@ -929,6 +929,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/session/policy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Update Admin Session Policy */
+        post: operations["post__session__policy"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/session/password": {
         parameters: {
             query?: never;
@@ -4164,6 +4181,18 @@ export interface components {
             active_sessions: number;
             other_sessions: number;
             updated_at: string | null;
+            session_seconds: number;
+            session_expires_at: string | null;
+            sliding_expiration: boolean;
+        };
+        SessionPolicyInput: {
+            session_seconds: number;
+        };
+        SessionPolicyResult: {
+            session_seconds: number;
+            /** Format: date-time */
+            session_expires_at: string;
+            sliding_expiration: boolean;
         };
         ChangePasswordInput: {
             current_password: string;
@@ -8065,6 +8094,35 @@ export interface operations {
             };
             401: components["responses"]["UnauthorizedError"];
             404: components["responses"]["NotFoundError"];
+        };
+    };
+    post__session__policy: {
+        parameters: {
+            query?: never;
+            header: {
+                "Idempotency-Key": string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionPolicyInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionPolicyResult"];
+                };
+            };
+            401: components["responses"]["UnauthorizedError"];
+            403: components["responses"]["ForbiddenError"];
+            422: components["responses"]["UnprocessableContentError"];
         };
     };
     post__session__password: {

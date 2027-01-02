@@ -3736,6 +3736,55 @@
         }
       }
     },
+    "/api/v1/session/policy": {
+      "post": {
+        "summary": "Update Admin Session Policy",
+        "operationId": "post__session__policy",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 16,
+              "maxLength": 128
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SessionPolicyInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionPolicyResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/UnauthorizedError"
+          },
+          "403": {
+            "$ref": "#/components/responses/ForbiddenError"
+          },
+          "422": {
+            "$ref": "#/components/responses/UnprocessableContentError"
+          }
+        }
+      }
+    },
     "/api/v1/session/password": {
       "post": {
         "summary": "Change Admin Password",
@@ -15081,6 +15130,25 @@
                 "type": "null"
               }
             ]
+          },
+          "session_seconds": {
+            "type": "integer",
+            "minimum": 300,
+            "maximum": 31536000
+          },
+          "session_expires_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sliding_expiration": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -15091,7 +15159,47 @@
           "recovery_remaining",
           "active_sessions",
           "other_sessions",
-          "updated_at"
+          "updated_at",
+          "session_seconds",
+          "session_expires_at",
+          "sliding_expiration"
+        ],
+        "additionalProperties": false
+      },
+      "SessionPolicyInput": {
+        "type": "object",
+        "properties": {
+          "session_seconds": {
+            "type": "integer",
+            "minimum": 300,
+            "maximum": 31536000
+          }
+        },
+        "required": [
+          "session_seconds"
+        ],
+        "additionalProperties": false
+      },
+      "SessionPolicyResult": {
+        "type": "object",
+        "properties": {
+          "session_seconds": {
+            "type": "integer",
+            "minimum": 300,
+            "maximum": 31536000
+          },
+          "session_expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "sliding_expiration": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_seconds",
+          "session_expires_at",
+          "sliding_expiration"
         ],
         "additionalProperties": false
       },

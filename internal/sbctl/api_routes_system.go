@@ -24,7 +24,7 @@ func (rt *apiRouter) registerSessionRoutes() {
 		}
 		origin(s, r)
 		t, a := LoginWithTOTP(c, input.LoginName, input.Password, input.TOTPCode, clientAddress(s, r))
-		http.SetCookie(w, &http.Cookie{Name: CookieName, Value: t, MaxAge: s.SessionSeconds, HttpOnly: true, Secure: s.SecureCookie, SameSite: http.SameSiteStrictMode, Path: "/"})
+		setSessionCookie(w, s, t, effectiveSessionSeconds(s))
 		a["csrf_token"] = c.Vault.CSRF(t)
 		jsonResponse(w, 200, a)
 	})
@@ -51,6 +51,15 @@ func (rt *apiRouter) registerSessionRoutes() {
 	})
 	rt.auth("POST /api/v1/session/revoke-others", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, c.RevokeOtherSessions(str(a["admin_id"]), cookie(r), r.Header.Get("Idempotency-Key")))
+	})
+	rt.auth("POST /api/v1/session/policy", func(w http.ResponseWriter, r *http.Request, a M) {
+		var input struct {
+			SessionSeconds int `json:"session_seconds"`
+		}
+		decode(requestBody(w, r), &input)
+		res := c.UpdateSessionPolicy(str(a["admin_id"]), cookie(r), r.Header.Get("Idempotency-Key"), input.SessionSeconds)
+		setSessionCookie(w, s, cookie(r), int(integer(res["session_seconds"])))
+		jsonResponse(w, 200, res)
 	})
 	rt.auth("POST /api/v1/session/totp/setup", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input struct {

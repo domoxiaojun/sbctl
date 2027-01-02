@@ -83,7 +83,7 @@ func DefaultSettings() Settings {
 		PublicDir:               "/data/publication/subscriptions",
 		BackupDir:               "/data/backups",
 		KeyFile:                 "/run/secrets/master.key",
-		SessionSeconds:          28800,
+		SessionSeconds:          defaultSessionSeconds,
 		SecureCookie:            true,
 		MaxUsers:                100,
 		StaleSeconds:            180,
@@ -165,7 +165,7 @@ func LoadSettings() Settings {
 	if s.AlertWebhookFormat == "telegram" && s.AlertWebhookURL != "" && strings.TrimSpace(s.AlertWebhookChatID) == "" {
 		fail("CONFIG_INVALID", "Telegram 告警需要设置 alert_webhook_chat_id")
 	}
-	if len(s.AllowedOrigins) == 0 || s.SessionSeconds < 300 || s.SessionSeconds > 86400 || s.MaxUsers < 1 || s.MaxUsers > 5000 || s.StaleSeconds < 30 || s.StaleSeconds > 3600 || s.SyncSeconds < 5 || s.SyncSeconds > 300 {
+	if len(s.AllowedOrigins) == 0 || s.SessionSeconds < minSessionSeconds || s.SessionSeconds > maxSessionSeconds || s.MaxUsers < 1 || s.MaxUsers > 5000 || s.StaleSeconds < 30 || s.StaleSeconds > 3600 || s.SyncSeconds < 5 || s.SyncSeconds > 300 {
 		fail("CONFIG_INVALID", "主控配置超出范围")
 	}
 	for _, rawPrefix := range s.AllowedAgentImagePrefixes {

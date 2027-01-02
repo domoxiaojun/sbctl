@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"net/netip"
 	"sbctl/internal/vault"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -205,14 +206,94 @@ type cachedSessionEntry struct {
 
 const (
 	sessionCacheTTL        = int64(5 * time.Second)
+	sessionTTLCacheTTL     = int64(30 * time.Second)
 	maxCachedSessionTokens = 512
+
+	minSessionSeconds     = 300
+	defaultSessionSeconds = 90 * 24 * 3600
+	maxSessionSeconds     = 365 * 24 * 3600
+	sessionSecondsMetaKey = "session-seconds"
 )
+
+type cachedSessionTTL struct {
+	hasOverride bool
+	overrideSec int
+	cacheUntil  int64
+}
 
 var sessionAuthCache = struct {
 	mu      sync.RWMutex
 	gen     uint64
 	entries map[sessionCacheKey]cachedSessionEntry
 }{entries: map[sessionCacheKey]cachedSessionEntry{}}
+
+var sessionTTLCache = struct {
+	mu      sync.RWMutex
+	entries map[string]cachedSessionTTL
+}{entries: map[string]cachedSessionTTL{}}
+
+func clampSessionSeconds(sec int) int {
+	if sec < minSessionSeconds {
+		return defaultSessionSeconds
+	}
+	if sec > maxSessionSeconds {
+		return maxSessionSeconds
+	}
+	return sec
+}
+
+func effectiveSessionSeconds(s Settings) int {
+	fallback := clampSessionSeconds(s.SessionSeconds)
+	if s.ControlDB == "" {
+		return fallback
+	}
+	nowNano := time.Now().UnixNano()
+	sessionTTLCache.mu.RLock()
+	entry, ok := sessionTTLCache.entries[s.ControlDB]
+	sessionTTLCache.mu.RUnlock()
+	if ok && nowNano < entry.cacheUntil {
+		if entry.hasOverride {
+			return entry.overrideSec
+		}
+		return fallback
+	}
+	var hasOverride bool
+	var overrideSec int
+	if err := Attempt(func() {
+		transaction(s.ControlDB, false, func(d *DB) {
+			if raw := strings.TrimSpace(str(d.Value("SELECT value FROM meta WHERE key=?", sessionSecondsMetaKey))); raw != "" {
+				if n, parseErr := strconv.Atoi(raw); parseErr == nil && n >= minSessionSeconds && n <= maxSessionSeconds {
+					hasOverride = true
+					overrideSec = n
+				}
+			}
+		})
+	}); err == nil {
+		sessionTTLCache.mu.Lock()
+		sessionTTLCache.entries[s.ControlDB] = cachedSessionTTL{
+			hasOverride: hasOverride,
+			overrideSec: overrideSec,
+			cacheUntil:  nowNano + sessionTTLCacheTTL,
+		}
+		sessionTTLCache.mu.Unlock()
+	}
+	if hasOverride {
+		return overrideSec
+	}
+	return fallback
+}
+
+func sessionRenewInterval(ttlSeconds int) float64 {
+	ttlSeconds = clampSessionSeconds(ttlSeconds)
+	tenth := float64(ttlSeconds) / 10.0
+	if tenth > 12*3600 {
+		return 12 * 3600
+	}
+	if tenth < 1 {
+		return 1
+	}
+	return tenth
+}
 
 func invalidateSessionToken(controlDB string, sum [32]byte) {
 	sessionAuthCache.mu.Lock()
@@ -230,6 +311,9 @@ func invalidateSessionCacheForDB(controlDB string) {
 		}
 	}
 	sessionAuthCache.mu.Unlock()
+	sessionTTLCache.mu.Lock()
+	delete(sessionTTLCache.entries, controlDB)
+	sessionTTLCache.mu.Unlock()
 }
 
 // Login is the password-only entry point. Follow the same credential and
@@ -291,6 +375,78 @@ func Authenticate(s Settings, t string) M {
 	}
 	return M{"admin_id": adminID, "display_name": displayName}
 }
+
+// renewSessionIfNeeded implements throttled sliding session expiration.
+// Hot requests within the renewal window only check the in-memory cache (zero DB writes).
+// Once elapsed time since the previous renewal reaches sessionRenewInterval(ttl),
+// the active session row is extended to now + ttl and the caller refreshes the browser cookie.
+func renewSessionIfNeeded(s Settings, t string) (int, bool) {
+	ttl := effectiveSessionSeconds(s)
+	if t == "" || len(t) > 256 {
+		return ttl, false
+	}
+	var raw [256]byte
+	n := copy(raw[:], t)
+	sum := sha256.Sum256(raw[:n])
+	cacheKey := sessionCacheKey{controlDB: s.ControlDB, sum: sum}
+	nowNano := time.Now().UnixNano()
+	nowUnix := float64(nowNano) / 1e9
+	targetExp := nowUnix + float64(ttl)
+	interval := sessionRenewInterval(ttl)
+
+	sessionAuthCache.mu.RLock()
+	entry, ok := sessionAuthCache.entries[cacheKey]
+	gen := sessionAuthCache.gen
+	sessionAuthCache.mu.RUnlock()
+
+	var sessExp float64
+	if ok && nowNano < entry.cacheUntil && nowUnix < entry.sessionExp {
+		sessExp = entry.sessionExp
+		if targetExp-sessExp < interval {
+			return ttl, false
+		}
+	}
+
+	tokHash := hex.EncodeToString(sum[:])
+	if !ok || nowNano >= entry.cacheUntil || nowUnix >= entry.sessionExp {
+		var row M
+		transaction(s.ControlDB, false, func(d *DB) {
+			row = d.One("SELECT s.expires_at,a.id,a.display_name FROM sessions s JOIN admins a ON a.id=s.admin_id WHERE s.token_hash=? AND s.expires_at>? AND a.enabled=1", tokHash, nowUnix)
+		})
+		if row == nil {
+			invalidateSessionToken(s.ControlDB, sum)
+			fail("UNAUTHENTICATED", "请重新登录", 401)
+		}
+		sessExp = floatVal(row["expires_at"])
+		entry = cachedSessionEntry{
+			adminID:     str(row["id"]),
+			displayName: str(row["display_name"]),
+			sessionExp:  sessExp,
+			cacheUntil:  nowNano + sessionCacheTTL,
+		}
+		if targetExp-sessExp < interval {
+			return ttl, false
+		}
+	}
+
+	var updated int64
+	transaction(s.ControlDB, true, func(d *DB) {
+		updated = d.Exec("UPDATE sessions SET expires_at=? WHERE token_hash=? AND expires_at>?", targetExp, tokHash, nowUnix)
+	})
+	if updated == 0 {
+		invalidateSessionToken(s.ControlDB, sum)
+		fail("UNAUTHENTICATED", "请重新登录", 401)
+	}
+	sessionAuthCache.mu.Lock()
+	if sessionAuthCache.gen == gen {
+		entry.sessionExp = targetExp
+		entry.cacheUntil = nowNano + sessionCacheTTL
+		sessionAuthCache.entries[cacheKey] = entry
+	}
+	sessionAuthCache.mu.Unlock()
+	return ttl, true
+}
+
 func Logout(s Settings, t string) {
 	sum := sha256.Sum256([]byte(t))
 	tokHash := hex.EncodeToString(sum[:])

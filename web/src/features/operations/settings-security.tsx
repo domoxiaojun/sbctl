@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Alert, Button, Input as AntInput, Modal, Popconfirm } from 'antd'
+import { Alert, Button, Input as AntInput, Modal, Popconfirm, Select } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, KeyRound, LogOut, ShieldCheck, ShieldOff } from '@/shared/ui/icons'
 import { QRCodeSVG } from 'qrcode.react'
@@ -11,6 +11,22 @@ import { AgentAccessCard } from './agent-access-card'
 import { SettingsHeader } from './settings-header'
 import { StatusBadge } from '@/shared/ui/status'
 import { copyText, formatTime, generateIdempotencyKey } from '@/shared/lib/format'
+
+const SESSION_TTL_PRESETS = [
+  { value: 8 * 3600, label: '8 小时' },
+  { value: 7 * 24 * 3600, label: '7 天' },
+  { value: 30 * 24 * 3600, label: '30 天' },
+  { value: 90 * 24 * 3600, label: '90 天（推荐）' },
+  { value: 180 * 24 * 3600, label: '180 天' },
+  { value: 365 * 24 * 3600, label: '365 天' },
+] as const
+
+function formatSessionTTL(seconds: number): string {
+  if (seconds % 86400 === 0) return `${seconds / 86400} 天`
+  if (seconds % 3600 === 0) return `${seconds / 3600} 小时`
+  if (seconds % 60 === 0) return `${seconds / 60} 分钟`
+  return `${seconds} 秒`
+}
 
 export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recoveryCodes: string[] | null; setRecoveryCodes: (codes: string[] | null) => void }) {
   const client = useQueryClient()
@@ -24,6 +40,8 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
   const [pwdNotice, setPwdNotice] = useState('')
   const [revokeNotice, setRevokeNotice] = useState('')
   const [confirmRevoke, setConfirmRevoke] = useState(false)
+  const [sessionDraft, setSessionDraft] = useState<number | null>(null)
+  const [sessionNotice, setSessionNotice] = useState('')
   const [totpPassword, setTotpPassword] = useState('')
   const [totpSetup, setTotpSetup] = useState<Schema['TOTPSetupResult'] | null>(null)
   const [totpCode, setTotpCode] = useState('')
@@ -61,6 +79,14 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
       await invalidateSecurity()
     },
   })
+  const updateSessionPolicy = useMutation({
+    mutationFn: (session_seconds: number) => api.updateSessionPolicy({ session_seconds }, generateIdempotencyKey()),
+    onSuccess: async res => {
+      setSessionDraft(null)
+      setSessionNotice(`登录保持时长已更新为 ${formatSessionTTL(res.session_seconds)}，活跃访问将自动续期。`)
+      await invalidateSecurity()
+    },
+  })
   const setupTotp = useMutation({
     gcTime: 0,
     mutationFn: () => api.setupTotp({ current_password: totpPassword }, generateIdempotencyKey()),
@@ -95,7 +121,12 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
   })
 
   const sec = security.data
-  const locked = !sec || !!security.error || changePwd.isPending || revokeOthers.isPending || setupTotp.isPending || enableTotp.isPending || disableTotp.isPending
+  const locked = !sec || !!security.error || changePwd.isPending || revokeOthers.isPending || updateSessionPolicy.isPending || setupTotp.isPending || enableTotp.isPending || disableTotp.isPending
+  const currentSessionSec = sec?.session_seconds ?? 90 * 24 * 3600
+  const selectedSessionSec = sessionDraft ?? currentSessionSec
+  const sessionOptions = SESSION_TTL_PRESETS.some(opt => opt.value === currentSessionSec)
+    ? [...SESSION_TTL_PRESETS]
+    : [{ value: currentSessionSec, label: `当前（${formatSessionTTL(currentSessionSec)}）` }, ...SESSION_TTL_PRESETS]
 
   const submitPassword = (event: FormEvent) => {
     event.preventDefault()
@@ -123,7 +154,44 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
           <dl>
             <KeyValue label="当前管理员">{sec.display_name} (<code className="break-all">{sec.login_name}</code>)</KeyValue>
             <KeyValue label="活动会话">{sec.active_sessions} 个（其他设备 {sec.other_sessions} 个）</KeyValue>
+            {sec.session_expires_at && (
+              <KeyValue label="当前会话有效期">
+                至 {formatTime(sec.session_expires_at, true)}（活跃访问自动续期）
+              </KeyValue>
+            )}
           </dl>
+          <div className="space-y-2 border-t pt-3.5">
+            <Label htmlFor="sec-session-ttl">登录保持时长</Label>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                id="sec-session-ttl"
+                aria-label="登录保持时长"
+                className="min-w-44"
+                value={selectedSessionSec}
+                disabled={locked}
+                options={sessionOptions}
+                onChange={value => {
+                  setSessionNotice('')
+                  updateSessionPolicy.reset()
+                  setSessionDraft(value)
+                }}
+              />
+              <Button
+                type="default"
+                loading={updateSessionPolicy.isPending}
+                disabled={locked || selectedSessionSec === currentSessionSec}
+                onClick={() => {
+                  setSessionNotice('')
+                  updateSessionPolicy.mutate(selectedSessionSec)
+                }}
+              >
+                保存保持时长
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">默认 90 天；期间只要访问控制台就会自动顺延有效期，无需重复登录。</p>
+            {updateSessionPolicy.error && <Alert type="error" title={updateSessionPolicy.error.message} showIcon />}
+            {sessionNotice && <Alert type="success" role="status" title={sessionNotice} showIcon />}
+          </div>
           <Button type="default" icon={<LogOut size={14} />} disabled={locked || sec.other_sessions === 0} loading={revokeOthers.isPending} onClick={() => {
             setRevokeNotice('')
             revokeOthers.reset()

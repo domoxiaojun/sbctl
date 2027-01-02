@@ -259,6 +259,7 @@ export const api = {
     }
   },
   sessionSecurity: (signal?: AbortSignal) => request<Schema['AdminSecurity']>('/session/security', 'GET', undefined, undefined, signal),
+  updateSessionPolicy: (body: Schema['SessionPolicyInput'], key: string) => request<Schema['SessionPolicyResult']>('/session/policy', 'POST', body, key),
   changePassword: (body: Schema['ChangePasswordInput'], key: string) => request<Schema['ChangePasswordResult']>('/session/password', 'POST', body, key),
   revokeOtherSessions: (key: string) => request<Schema['RevokeOtherSessionsResult']>('/session/revoke-others', 'POST', undefined, key),
   setupTotp: (body: Schema['TOTPSetupInput'], key: string) => request<Schema['TOTPSetupResult']>('/session/totp/setup', 'POST', body, key),
