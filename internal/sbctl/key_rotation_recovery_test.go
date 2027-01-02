@@ -100,6 +100,7 @@ func TestRotationReencryptsAlertWebhookMetaAndConfigHistory(t *testing.T) {
 func TestRotationPreservesHistoricalBackupRestorability(t *testing.T) {
 	t.Parallel()
 	c := testControl(t)
+	c.Settings.BackupDir = filepath.Join(t.TempDir(), "backups")
 	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
 	c.CreateUser("admin", "rot-backup-user-00001", CreateUser{DisplayName: "pre-rot", GroupIDs: []string{"grp_hk"}}, nil)
 	snapDir := controllerBackup(c.Settings, c.Settings.BackupDir, 5)
