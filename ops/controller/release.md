@@ -9,7 +9,7 @@
 3. **推送不可变标签**：推送 `vX.Y.Z`（或预发行 `vX.Y.Z-rc.N`）触发 [Release sbctl](../../.github/workflows/release.yml)：
    - 在原生 amd64 / arm64 runner 上执行 `make check`、前端全检、amd64 Playwright E2E、双架构容器冒烟与 v0.13.5 备份升级/回退演练。
    - 核对双平台摘要并发布多架构精确标签镜像（`ghcr.io/domoxiaojun/sbctl:vX.Y.Z`），同时创建 GitHub Release，产出双架构静态程序包、`.sha256`、`manifest.json` 与 `release.json`（含 `commit`、`image`、`agent_image` 与 `runs` 追溯 ID）。
-   - **安全边界**：推送标签**不会自动更新** GHCR `:latest` 或 GitHub Release `Latest`。已发布标签永不移动；构建失败或摘要不符时必须递增补丁号重发。
+   - **Latest 指针策略**：正式版标签（`vX.Y.Z`，非 `*-rc.*`）在完成前向版本校验后，自动同步更新 GHCR `:latest` 与 GitHub Release `Latest`；预发行版（`vX.Y.Z-rc.N`）标记为 pre-release 且不改动 `:latest`。已发布标签永不移动；构建失败或摘要不符时必须递增补丁号重发。
 
 本地可运行 `bash scripts/release-gate-test.sh` 离线验证发布守卫逻辑。
 

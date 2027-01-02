@@ -111,7 +111,7 @@ git push origin v0.15.1
 - 校验 tag 指向的精确 SHA 已通过 `main` 上的 `CI` 与 `Compose onboarding`。
 - 在原生 `amd64` / `arm64` runner 上跑测试、构建双架构镜像、执行容器冒烟与旧版备份升级/回退演练。
 - 产出精确标签镜像（`ghcr.io/domoxiaojun/sbctl:v0.15.1`）与 GitHub Release（含 `release.json`、`manifest.json`、二进制包与 `.sha256`）。
-- **此阶段不会变动 `:latest` 与 GitHub Latest**。
+- 正式版（非 `*-rc.*`）在校验不回退版本后自动同步更新 GHCR `:latest` 与 GitHub Latest；`*-rc.*` 预发行版标记为 `--prerelease` 且不动 `:latest`。
 
 ### 阶段 C：实机金丝雀验证（人工确认执行）
 1. 从 GitHub Release 下载 `release.json`，记录精确 `image`（`@sha256:...`）与 `agent_image`。

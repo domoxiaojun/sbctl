@@ -374,16 +374,64 @@ jobs:
           fi
           test "$(release_registry_digest "$version_ref")" = "$digest"
 
-          release_flags=(--latest=false)
+          is_prerelease=false
           if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then
-            release_flags+=(--prerelease)
+            is_prerelease=true
+          fi
+
+          if [[ "$is_prerelease" == false ]]; then
+            current_release=absent
+            if found_release=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' 2>&1); then
+              current_release="$found_release"
+            else
+              grep -Fxq 'gh: Not Found (HTTP 404)' <<< "$found_release"
+            fi
+            release_assert_forward "$current_release" "$GITHUB_REF_NAME"
+
+            latest_ref="$IMAGE:latest"
+            current_latest=absent
+            if found_latest=$(release_registry_digest "$latest_ref"); then
+              current_latest="$found_latest"
+            else
+              status=$?
+              test "$status" -eq 4
+            fi
+            if [[ "$current_latest" != "$digest" ]]; then
+              docker buildx imagetools create --tag "$latest_ref" "$IMAGE@$digest"
+            fi
+            test "$(release_registry_digest "$latest_ref")" = "$digest"
+          fi
+
+          if [[ "$is_prerelease" == true ]]; then
+            release_flags=(--latest=false --prerelease)
+          else
+            release_flags=(--latest)
           fi
           {
             printf '# sbctl %s\n\n' "$GITHUB_REF_NAME"
             printf 'Go 主控及 React 控制台。主控通过 Agent 通道管理单容器节点，提供实时速率流、出站流量趋势与月度流量配额。\n\n'
             printf '镜像：\140%s:%s\140\n\n固定引用：\140%s@%s\140\n\n' "$IMAGE" "$GITHUB_REF_NAME" "$IMAGE" "$digest"
+            if [[ "$is_prerelease" == false ]]; then
+              printf '稳定版指针：\140%s:latest\140 已同步更新至本版本。\n\n' "$IMAGE"
+            fi
             printf '配套节点镜像：\140%s\140。\n\n' "$agent_image"
-            printf '提供主控 Linux amd64/arm64 静态程序与 SHA-256 校验文件。本次仅发布精确版本，不提升 Latest。升级旧主控前请阅读 ops/controller/release.md。\n'
+            if [[ "$is_prerelease" == true ]]; then
+              printf '提供主控 Linux amd64/arm64 静态程序与 SHA-256 校验文件。本次为预发行候选版，不提升 Latest。升级旧主控前请阅读 ops/controller/release.md。\n'
+            else
+              printf '提供主控 Linux amd64/arm64 静态程序与 SHA-256 校验文件。本次正式版已同步更新 GHCR \140:latest\140 与 GitHub Latest。升级旧主控前请阅读 ops/controller/release.md。\n'
+            fi
           } > release/notes.md
           gh release create "$GITHUB_REF_NAME" "${release_flags[@]}" --verify-tag --title "sbctl $GITHUB_REF_NAME" --notes-file release/notes.md release/*.tar.gz release/*.sha256 release/release.json release/manifest.json
+          if [[ "$is_prerelease" == false ]]; then
+            confirmed_latest=''
+            for _ in 1 2 3; do
+              confirmed_latest=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' || true)
+              if [[ "$confirmed_latest" == "$GITHUB_REF_NAME" ]]; then
+                break
+              fi
+              sleep 2
+            done
+            test "$confirmed_latest" = "$GITHUB_REF_NAME"
+            test "$(release_registry_digest "$IMAGE:latest")" = "$digest"
+          fi
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"

@@ -442,6 +442,8 @@ func renewSessionIfNeeded(s Settings, t string) (int, bool) {
 		entry.sessionExp = targetExp
 		entry.cacheUntil = nowNano + sessionCacheTTL
 		sessionAuthCache.entries[cacheKey] = entry
+	} else {
+		delete(sessionAuthCache.entries, cacheKey)
 	}
 	sessionAuthCache.mu.Unlock()
 	return ttl, true

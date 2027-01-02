@@ -6,6 +6,8 @@
 
 ## [Unreleased]
 
+## [0.36.0] - 2027-01-02
+
 ### Added
 - **管理员会话支持默认 90 天保持与活跃自动滑动续期**：
   - 默认 `session_seconds` 由 8 小时提升至 90 天（`7776000` 秒，支持 5 分钟至 365 天，同步更新部署模板与 `bootstrap-controller.sh`）；
@@ -14,9 +16,21 @@
 - **连接记录与实时活跃连接全链路补齐用户归属展示与筛选**：
   - 后端 `/api/v1/traffic/connections` 与 `/api/v1/traffic/live`（含 SSE）自动关联 `control.db` 补齐 `user_name`（兼容已归档用户）；`summary` 新增 `users` 排行维度，`source_ips` 与 `source_ip_regions.top_ips` 附带关联用户（`users` / `user_count`），`audit_insights` 新增 `unique_users`；模糊搜索 `q` 同步支持按用户名称/ID 检索，`user_id` 精确筛选兼容非托管本地用户名，CSV 导出同时提供「归属用户」与「用户 ID」两列；
   - 前端连接明细表格默认展示「用户」列（支持从旧版列设置平滑迁移，隐藏列时自动回退内联于来源 IP 下方），分组模式新增「按用户分组」；顶部 KPI 卡片、热门排行维度、来源 IP 下拉/全量排行/地区/画像抽屉、桑基流量流向图、连接详情抽屉及实时活跃连接均统一展示用户名称并支持点击下钻筛选。
+- **架构适应性与 UI 设计规范自动化门禁**：
+  - Go 后端新增 `arch_fitness_test.go` 校验 17 个模块化包的严格无环依赖与隔离边界（`publicstore` 零依赖 `vault` / `sqlitepool`）；
+  - 前端新增 `architecture-fitness.test.ts`、`ui-design-guardrails.test.ts` 与 `check-style-guardrails.mjs`，强制守护零循环依赖、`routes → features/<slice> → shared` 分层边界、组件行数上限、全站 `>= 12px` 字号底线、禁用旧版 `ui/button`/`ui/dialog`、`!important` 数量上限、文案规范与内置 WOFF2 字体子集完整性。
+
+### Changed
+- **前后端模块化单体架构重构**：
+  - Go 后端按职责拆分为 17 个内聚子包（`internal/{kernel,sqlitepool,vault,auth,publicstore,agenthub,geo,routing,protocol,billing,audit,backup,notify,upgrade,observability,traffic,sbctl}`），并补齐 Windows 跨平台文件锁与原子落盘适配（`fs_windows.go`）；
+  - 前端目录收敛为 `routes/` → `features/{nodes,operations,overview,routing,subscriptions,traffic,users}` → `shared/{ui,lib,hooks,locales}` 三层架构，彻底移除 `lucide-react` 与 `class-variance-authority`，统一使用 Ant Design v6 组件与 Phosphor 图标并在 `vite.config.ts` 启用未用字重自动裁剪（`phosphorWeightPrune`）；
+  - 统一 `palette.json` 尺度/语义令牌与 `theme:check` 校验，清除全站 sub-12px 任意字号、冗余 `!important` 覆盖与营销式微文案，并补全多语言运行时翻译表。
+- **正式版本发布自动同步 `Latest` 指针**：
+  - 推送非 `*-rc.*` 正式版本标签（`vX.Y.Z`）通过全部校验与双架构构建后，`.github/workflows/release.yml` 自动将 GHCR `:latest` 与 GitHub Release `Latest` 同步指向新版本（内置 `release_assert_forward` 防止版本回退）；`*-rc.*` 预发行版仍保持 `--prerelease --latest=false` 不影响稳定指针。
 
 ### Fixed
 - 修复切换至「流量流向 / 时段热力 / 节点分时」重型图标签时，因 `summary_by=none&include_insights=true` 未计算独立维度基数而导致顶部 KPI 卡片将「来源 IP 独立数」「域名 / 目标 IP 数」覆盖显示为 `0` 的问题。
+- 修复移动端（`390px` 视口）在节点编辑抽屉、舰队矩阵、路由模板、审计策略弹窗、连接筛选栏、监控大屏与用户批量操作弹窗中的横向溢出与控件换行挤压问题，并补充移动端响应式 E2E 回归用例。
 
 ## [0.35.0] - 2027-01-02
 
