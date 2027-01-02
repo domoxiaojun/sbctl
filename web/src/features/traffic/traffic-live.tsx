@@ -508,7 +508,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 filterOption={(q, opt) => (opt?.searchText ?? '').includes(q.trim().toLowerCase())}
                 options={activeSourceOptions}
                 onChange={val => setActiveSourceIp(val || undefined)}
-                popupMatchSelectWidth={300}
+                popupMatchSelectWidth={isMobile ? true : 300}
               />
               <div className="relative col-span-2 sm:col-span-1">
                 <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
@@ -585,9 +585,9 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                                 </span>
                               ))}
                             </div>
-                            <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-[11px] text-muted-foreground">
-                              {geoLine && <span className="truncate">{geoLine}</span>}
-                              <span>{[...group.nodes].slice(0, 3).join('、')}</span>
+                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 text-[11px] text-muted-foreground">
+                              {geoLine && <span className="min-w-0 max-w-full truncate">{geoLine}</span>}
+                              <span className="min-w-0 max-w-full truncate">{[...group.nodes].slice(0, 3).join('、')}</span>
                             </div>
                           </div>
                         </button>
@@ -691,8 +691,8 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                           </div>
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 truncate">
                           <code className="font-mono text-primary">{srcIp || '未记录'}</code>
                           {item.user_id && (
                             <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary">
@@ -702,9 +702,9 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                           )}
                           {item.source_geo ? ` · ${formatGeoLocation(item.source_geo)}` : ''}
                         </span>
-                        <span className="shrink-0 tabular-nums">
-                          {nodeLabel} → {item.outbound || '—'}
-                          {blockReason.blocked && <Tag color="error" className="!ml-1 !mr-0 text-[10px] leading-4">拦截</Tag>}
+                        <span className="inline-flex min-w-0 max-w-full items-center gap-1 tabular-nums" title={`${nodeLabel} → ${item.outbound || '—'}`}>
+                          <span className="min-w-0 truncate">{nodeLabel} → {item.outbound || '—'}</span>
+                          {blockReason.blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px] leading-4">拦截</Tag>}
                         </span>
                       </div>
                       {blockReason.blocked && (

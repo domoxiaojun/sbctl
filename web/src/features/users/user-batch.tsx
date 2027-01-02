@@ -225,7 +225,7 @@ export function BatchCreateUsersButton() {
   return <>
     <Button variant="outline" onClick={() => { resetAll(); mutation.reset(); setOpen(true) }}><UsersIcon size={16} />批量添加</Button>
     <Dialog open={open} onOpenChange={v => { if (!v && !mutation.isPending) closeDialog() }}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto" showCloseButton={!mutation.isPending}>
+      <DialogContent className="sm:max-w-2xl" showCloseButton={!mutation.isPending}>
         {createdBatch ? <>
           <DialogHeader>
             <div className="flex flex-wrap items-center gap-2">

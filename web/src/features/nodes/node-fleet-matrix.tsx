@@ -153,7 +153,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
 
   return (
     <section className="space-y-4" aria-label="多节点健康矩阵">
-      <div className="grid items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 items-stretch gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="panel flex flex-col justify-between p-5">
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <span>在线健康率</span>
@@ -262,7 +262,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                     </Space>
                   </div>
 
-                  <div className="grid items-stretch gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                  <div className="grid grid-cols-1 items-stretch gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
                     {bucket.nodes.map(node => {
                       const hasDrift = node.config_external_drift || node.config_sync_state === 'conflict' || node.config_sync_state === 'pending_restart'
                       const versionBehind = (!!latestEngine && !!node.version && node.version !== latestEngine) || (!!latestAgent && !!node.agent_version && node.agent_version !== latestAgent)
@@ -273,12 +273,12 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                           to="/nodes/$nodeId"
                           params={{ nodeId: node.id }}
                           search={listSearch}
-                          className="flex h-full flex-col rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/60 hover:bg-muted/25"
+                          className="flex h-full min-w-0 flex-col rounded-lg border bg-card p-3.5 transition-colors hover:border-primary/60 hover:bg-muted/25"
                         >
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="min-w-0">
+                          <div className="flex min-w-0 items-start justify-between gap-2">
+                            <div className="min-w-0 flex-1">
                               <div className="truncate text-sm font-medium text-foreground">{node.name}</div>
-                              <div className="text-[11px] text-muted-foreground">
+                              <div className="truncate text-[11px] text-muted-foreground">
                                 <code>{node.id}</code> · {node.users_count} 位用户
                               </div>
                             </div>

@@ -388,7 +388,7 @@ export function IpGeoSettingsCard() {
           <div
             role="radiogroup"
             aria-label="选择离线 IP 数据库方案"
-            className="grid gap-3 md:grid-cols-2"
+            className="grid grid-cols-1 gap-3 md:grid-cols-2"
           >
             {PRESET_OPTIONS.map(option => {
               const selected = preset === option.value
@@ -400,7 +400,7 @@ export function IpGeoSettingsCard() {
                   role="radio"
                   aria-checked={selected}
                   onClick={() => setDraft(d => ({ ...d, preset: option.value }))}
-                  className={`group text-left rounded-xl border p-3.5 transition-all flex flex-col gap-2 cursor-pointer ${
+                  className={`group min-w-0 text-left rounded-xl border p-3.5 transition-all flex flex-col gap-2 cursor-pointer ${
                     selected
                       ? 'border-primary/70 bg-primary/[0.06] shadow-[0_0_0_1px_color-mix(in_srgb,var(--primary)_22%,transparent)]'
                       : 'border-border/70 bg-muted/15 hover:border-border hover:bg-muted/30'
@@ -459,7 +459,7 @@ export function IpGeoSettingsCard() {
           {preset === 'maxmind_official' && (
             <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
               <div className="text-[11px] font-medium text-foreground">MaxMind 官方授权参数</div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
                   <div className="mb-1.5 text-[11px] text-muted-foreground">MaxMind 版本（国内段自动继续融合 GeoCN + QQWry）</div>
                   <Select
@@ -514,7 +514,7 @@ export function IpGeoSettingsCard() {
                 <span className="text-[11px] font-medium text-foreground">自定义 HTTPS 下载地址（至少填写一项）</span>
                 <span className="text-[11px] text-muted-foreground">留空槽位不下载，已填国内双槽位自动字段融合</span>
               </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
                   <div className="mb-1.5 text-[11px] text-muted-foreground">全球城市 MMDB（HTTPS）</div>
                   <Input
@@ -609,15 +609,17 @@ export function IpGeoSettingsCard() {
               <span>归属地精度实测</span>
             </span>
             <div className="flex w-full min-w-0 items-center gap-2 sm:w-auto">
-              <Input
-                size="small"
-                className="min-w-0 flex-1 sm:w-72 sm:flex-none"
-                aria-label="验证 IP 归属地输入框"
-                placeholder="输入 IPv4 / IPv6，例如 222.172.244.80"
-                value={ipInput}
-                onChange={e => setIpInput(e.target.value)}
-              />
-              <Button size="small" htmlType="submit" icon={<IconSearch size={12} />} loading={lookupMutation.isPending} disabled={!ipInput.trim()}>
+              <div className="min-w-0 flex-1 sm:w-72 sm:flex-none">
+                <Input
+                  size="small"
+                  className="w-full"
+                  aria-label="验证 IP 归属地输入框"
+                  placeholder="输入 IPv4 / IPv6，例如 222.172.244.80"
+                  value={ipInput}
+                  onChange={e => setIpInput(e.target.value)}
+                />
+              </div>
+              <Button size="small" className="shrink-0" htmlType="submit" icon={<IconSearch size={12} />} loading={lookupMutation.isPending} disabled={!ipInput.trim()}>
                 查询
               </Button>
             </div>

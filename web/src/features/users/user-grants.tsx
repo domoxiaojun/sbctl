@@ -459,7 +459,7 @@ export function UserGrantsButton({
       <ListFilter size={15} />{label}
     </Button>
     <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto" showCloseButton={!busy}>
+      <DialogContent className="sm:max-w-2xl" showCloseButton={!busy}>
         <DialogHeader>
           <DialogTitle>调整「{user.display_name}」的节点与协议授权</DialogTitle>
           <DialogDescription>

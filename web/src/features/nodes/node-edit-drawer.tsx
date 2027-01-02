@@ -3,6 +3,7 @@ import { Alert, Button as AntButton, Checkbox, Collapse, Drawer, Modal, Segmente
 import { AlertTriangle, Globe, Info, Layers, Lock, Plus, Wallet } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { Label } from '@/shared/ui/label'
+import { useIsMobile } from '@/shared/hooks/use-mobile'
 import { isIPLiteral } from '@/shared/lib/firewall-hint'
 import { subscriptionAddressModeOptions, type Billing, type Draft } from '@/shared/lib/node-draft'
 import {
@@ -57,6 +58,7 @@ export function NodeEditDrawer({
   onSubmit,
   onClose,
 }: NodeEditDrawerProps) {
+  const isMobile = useIsMobile()
   const [activeTab, setActiveTab] = useState<NodeEditTab>('basic')
   const [mgmtOpen, setMgmtOpen] = useState(false)
   const [creatingGroup, setCreatingGroup] = useState(false)
@@ -191,7 +193,7 @@ export function NodeEditDrawer({
       open={open}
       onClose={requestClose}
       placement="right"
-      size={720}
+      size={isMobile ? '100%' : 720}
       destroyOnHidden
       maskClosable={!saving}
       keyboard={!saving}
@@ -209,9 +211,16 @@ export function NodeEditDrawer({
       }
       classNames={{ title: 'min-w-0 overflow-hidden' }}
       styles={{
-        header: { padding: '14px 20px', borderBottom: '1px solid var(--soft-border)' },
+        header: {
+          padding: isMobile ? 'calc(12px + env(safe-area-inset-top)) 14px 12px' : '14px 20px',
+          borderBottom: '1px solid var(--soft-border)',
+        },
         body: { padding: 0, overflowY: 'auto' },
-        footer: { padding: '12px 20px', borderTop: '1px solid var(--soft-border)', background: 'var(--surface-head)' },
+        footer: {
+          padding: isMobile ? '12px 14px max(12px, env(safe-area-inset-bottom))' : '12px 20px',
+          borderTop: '1px solid var(--soft-border)',
+          background: 'var(--surface-head)',
+        },
       }}
       footer={
         <div className="space-y-2.5" data-slot="node-edit-footer">

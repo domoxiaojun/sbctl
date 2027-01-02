@@ -166,7 +166,7 @@ export function CreateUserButton() {
   const totalTargets = op?.targets.length ?? 0
   const verifiedTargets = op?.targets.filter(t => t.state === 'verified').length ?? 0
   const problemTargets = op?.targets.filter(t => t.state === 'failed' || t.state === 'unreachable' || t.state === 'revoke_blocked') ?? []
-  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; resetForm(); mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className={createdOpId ? 'sm:max-w-2xl' : 'sm:max-w-2xl max-h-[90vh] overflow-y-auto'} showCloseButton={!mutation.isPending}>
+  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; resetForm(); mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className="sm:max-w-2xl" showCloseButton={!mutation.isPending}>
     {createdOpId ? <>
       <DialogHeader>
         <div className="flex flex-wrap items-center gap-2">

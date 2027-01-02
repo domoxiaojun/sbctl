@@ -250,25 +250,25 @@ export function AuditLogPanel() {
   return (
     <section className="panel" aria-label="全局审计日志">
       <div className="flex flex-wrap items-center justify-between gap-2.5 p-4 sm:px-5 border-b">
-        <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
           <Input
             allowClear
             prefix={<Search size={14} className="text-muted-foreground" />}
             placeholder="搜索动作、目标 ID 或摘要…"
-            className="max-w-xs"
+            className="w-full sm:max-w-xs"
             value={q}
             onChange={e => { setQ(e.target.value); setPage(1) }}
           />
           <Select
             showSearch
             optionFilterProp="label"
-            className="w-44"
+            className="min-w-0 flex-1 sm:w-44 sm:flex-none"
             value={action}
             onChange={v => { setAction(v); setPage(1) }}
             options={ACTION_OPTIONS}
           />
           <Select
-            className="w-36"
+            className="min-w-0 flex-1 sm:w-36 sm:flex-none"
             value={actor}
             onChange={v => { setActor(v); setPage(1) }}
             options={[
@@ -281,7 +281,7 @@ export function AuditLogPanel() {
             ]}
           />
         </div>
-        <Space size={8}>
+        <Space size={8} wrap>
           <Button icon={<Download size={14} />} disabled={!query.data?.items.length} onClick={exportCsv}>导出本页 CSV</Button>
           <Button icon={<RefreshCw size={14} />} loading={query.isFetching} onClick={() => { void query.refetch() }}>刷新</Button>
         </Space>

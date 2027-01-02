@@ -224,14 +224,16 @@ export function NocWallboard({
       className="fixed inset-0 z-[1000] flex h-dvh w-screen flex-col overflow-hidden bg-[#090b10] text-zinc-100"
     >
       {/* Clean Command Masthead */}
-      <header className="flex h-14 shrink-0 items-center justify-between gap-4 border-b border-white/[0.08] bg-[#0d1017] px-4 sm:px-6">
-        <div className="flex min-w-0 items-center gap-3">
+      <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-white/[0.08] bg-[#0d1017] px-3 sm:gap-4 sm:px-6">
+        <div className="flex min-w-0 items-center gap-2 sm:gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
             <GlobeIcon size={16} />
           </div>
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="truncate text-sm font-semibold tracking-tight text-white">SBCTL 监控大屏</span>
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <span className="truncate text-sm font-semibold tracking-tight text-white">
+                <span className="hidden sm:inline">SBCTL </span>监控大屏
+              </span>
               <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 {isStreamLive ? '实时推送' : '定时刷新'}
@@ -246,7 +248,7 @@ export function NocWallboard({
         </div>
 
         {/* 4 Aligned KPI Columns */}
-        <div className="flex shrink-0 items-center gap-4 tabular-nums sm:gap-6">
+        <div className="flex shrink-0 items-center gap-2.5 tabular-nums sm:gap-6">
           <div className="text-right">
             <div className="text-[10.5px] text-zinc-400">实时总速率</div>
             <div className="font-mono text-base font-semibold text-white sm:text-lg">{formatRate(totalBps)}</div>
@@ -292,10 +294,10 @@ export function NocWallboard({
         </div>
       </header>
 
-      {/* Main 2-Column Stage — pixel-aligned bottom edges on desktop */}
-      <div className="grid min-h-0 flex-1 gap-4 overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] lg:grid-cols-[minmax(0,1.5fr)_minmax(380px,1fr)] lg:overflow-hidden">
+      {/* Main 2-Column Stage — stacked scroll on mobile/tablet, pixel-aligned 2-column on desktop */}
+      <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-4 sm:p-4 lg:grid lg:grid-cols-[minmax(0,1.5fr)_minmax(380px,1fr)] lg:overflow-hidden">
         {/* Compact KPI strip for phones & narrow tablets (<768px) */}
-        <div className="grid grid-cols-3 gap-2 md:hidden tabular-nums">
+        <div className="grid shrink-0 grid-cols-3 gap-2 md:hidden tabular-nums">
           <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
             <div className="text-[10px] text-zinc-400">下载</div>
             <div className="mt-0.5 font-mono text-xs font-semibold text-blue-400">{formatRate(live?.download_bps ?? 0)}</div>
@@ -311,18 +313,20 @@ export function NocWallboard({
         </div>
 
         {/* Left: 3D Globe + 3-Minute Throughput Waveform */}
-        <div className="flex min-h-0 flex-col gap-4">
-          <div className="relative flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#0e121a] sm:min-h-[340px]">
-            <div className="pointer-events-none absolute top-3.5 left-4 z-10 flex flex-wrap items-center gap-3 text-[11.5px] text-zinc-400">
+        <div className="flex shrink-0 flex-col gap-3 sm:gap-4 lg:min-h-0 lg:shrink">
+          <div data-wallboard-panel="globe" className="relative flex h-[300px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#0e121a] sm:h-[360px] lg:h-auto lg:min-h-[340px] lg:flex-1 lg:shrink">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.06] bg-[#0d1119]/90 px-4 py-2.5 text-[11.5px] text-zinc-400">
               <span className="font-medium text-zinc-200">{`实时连接路径 · ${arcs.length} 条`}</span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />来源 → 节点
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />节点 → 目标
-              </span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-blue-400" />来源 → 节点
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-1.5 w-1.5 rounded-full bg-teal-400" />节点 → 目标
+                </span>
+              </div>
             </div>
-            <div className="relative min-h-0 flex-1">
+            <div className="relative min-h-0 flex-1 overflow-hidden">
               <button
                 type="button"
                 onClick={() => setView(defaultView)}
@@ -351,17 +355,17 @@ export function NocWallboard({
             </div>
           </div>
 
-          <section className="flex h-40 shrink-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
-            <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
-              <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
+          <section data-wallboard-panel="chart" className="flex h-44 shrink-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d] lg:h-40">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-white/[0.06] px-3 py-2.5 text-xs sm:px-4">
+              <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-zinc-200 sm:gap-2">
                 <Activity size={13} className="text-blue-400" />
                 近 3 分钟实时速率
               </span>
-              <span className="font-mono text-[11px] text-zinc-400 tabular-nums">
-                峰值 ↓ {formatRate(series.peakDown)} · ↑ {formatRate(series.peakUp)}
+              <span className="truncate font-mono text-[11px] text-zinc-400 tabular-nums">
+                <span className="hidden sm:inline">峰值 </span>↓ {formatRate(series.peakDown)} · ↑ {formatRate(series.peakUp)}
               </span>
             </header>
-            <div className="min-h-0 flex-1 px-3 py-2">
+            <div className="min-h-0 flex-1 overflow-hidden px-3 py-2">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={series.points} margin={{ top: 4, right: 8, left: -12, bottom: 0 }}>
                   <defs>
@@ -392,9 +396,9 @@ export function NocWallboard({
         </div>
 
         {/* Right: 3 Flat, Tabular-Aligned Panels (no box-in-box) */}
-        <div className="flex min-h-0 flex-col gap-4 lg:overflow-y-auto">
+        <div className="flex shrink-0 flex-col gap-3 sm:gap-4 lg:min-h-0 lg:shrink lg:overflow-y-auto">
           {/* Panel 1: Active Source IPs */}
-          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+          <section data-wallboard-panel="sources" className="shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
             <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
               <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
                 <Laptop size={13} className="text-zinc-400" />
@@ -429,7 +433,7 @@ export function NocWallboard({
           </section>
 
           {/* Panel 2: Active Domains */}
-          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+          <section data-wallboard-panel="domains" className="shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
             <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
               <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
                 <GlobeIcon size={13} className="text-zinc-400" />
@@ -462,7 +466,7 @@ export function NocWallboard({
           </section>
 
           {/* Panel 3: Node Live Rates */}
-          <section className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
+          <section data-wallboard-panel="nodes" className="shrink-0 overflow-hidden rounded-xl border border-white/[0.08] bg-[#11151d]">
             <header className="flex items-center justify-between border-b border-white/[0.06] px-4 py-2.5 text-xs">
               <span className="inline-flex items-center gap-2 font-medium text-zinc-200">
                 <Server size={13} className="text-zinc-400" />
@@ -479,15 +483,15 @@ export function NocWallboard({
                 const rate = n.upload_bps + n.download_bps
                 const pct = Math.max(3, Math.min(100, Math.round((rate / maxNodeBps) * 100)))
                 return (
-                  <li key={n.node_id} className="grid grid-cols-[minmax(88px,1fr)_minmax(64px,1.1fr)_84px_46px] items-center gap-x-3 px-4 py-2 text-xs transition-colors hover:bg-white/[0.025]">
-                    <span className="truncate font-medium text-zinc-200">{nodeNames.get(n.node_id) ?? n.node_id}</span>
+                  <li key={n.node_id} className="grid grid-cols-[minmax(72px,1fr)_minmax(44px,1fr)_76px_34px] items-center gap-x-2 px-3 py-2 text-xs transition-colors hover:bg-white/[0.025] sm:grid-cols-[minmax(88px,1fr)_minmax(64px,1.1fr)_84px_46px] sm:gap-x-3 sm:px-4">
+                    <span className="min-w-0 truncate font-medium text-zinc-200">{nodeNames.get(n.node_id) ?? n.node_id}</span>
                     <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
                       <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
                     </div>
-                    <span className="text-right font-mono text-[11.5px] font-medium text-zinc-200 tabular-nums">
+                    <span className="whitespace-nowrap text-right font-mono text-[11.5px] font-medium text-zinc-200 tabular-nums">
                       {formatRate(rate)}
                     </span>
-                    <span className="text-right font-mono text-[11px] text-zinc-500 tabular-nums">
+                    <span className="whitespace-nowrap text-right font-mono text-[11px] text-zinc-500 tabular-nums">
                       {n.active_connections}
                     </span>
                   </li>

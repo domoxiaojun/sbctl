@@ -235,7 +235,7 @@ export function TrafficUserScopeView({
               </div>
             )}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
             {headerExtra}
             <Button
               size="small"

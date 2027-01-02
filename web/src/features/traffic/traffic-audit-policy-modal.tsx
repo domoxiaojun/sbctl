@@ -164,7 +164,7 @@ function AuditPolicyEditor({
           </div>
         </div>
 
-        <div className="grid gap-2.5 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
           {[
             { label: '拦截 BT / P2P 协议', desc: '防版权投诉封机（protocol: bittorrent）', checked: blockBT, onChange: setBlockBT },
             { label: '拦截 SMTP 垃圾邮件端口', desc: '拦截 25 / 465 / 587 端口，防止邮件滥用', checked: blockSMTP, onChange: setBlockSMTP },
@@ -253,7 +253,7 @@ function AuditPolicyEditor({
       </div>
 
       {/* 2. 自定义封禁规则（支持标签化复选、全选与批量删除） */}
-      <div className="grid gap-3 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <EditableRuleList
           title="精确拦截域名"
           placeholder="输入或粘贴域名，如 tracker.example.com"
@@ -367,7 +367,7 @@ function AuditPolicyEditor({
         )}
 
         {filteredNodes.length > 0 ? (
-          <div className="grid max-h-48 gap-1.5 overflow-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 max-h-48 gap-1.5 overflow-auto pr-0.5 sm:grid-cols-2 lg:grid-cols-3">
             {filteredNodes.map(n => {
               const st = syncTag[n.sync_state] ?? syncTag.outdated
               const checked = validSelectedNodeIds.includes(n.node_id)
@@ -377,7 +377,7 @@ function AuditPolicyEditor({
                   title={n.applied_at ? `上次热同步：${formatTime(n.applied_at, true)}` : '尚未同步过审计规则'}
                 >
                   <label
-                    className={`flex cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 transition-colors ${
+                    className={`flex min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 transition-colors ${
                       checked ? 'border-primary/45 bg-primary/5' : 'bg-background hover:bg-muted/35'
                     }`}
                   >
@@ -433,7 +433,7 @@ function AuditPolicyEditor({
         <span className="text-[11px] text-muted-foreground">
           下发至所选<strong>服务端节点</strong>的 sing-box 路由规则（sniff/DNS 之后），经 sing-box check 预检后热重载生效，不影响客户端订阅。
         </span>
-        <Space>
+        <Space wrap>
           <Button onClick={onClose}>关闭</Button>
           <Button
             icon={<Save size={13} />}
@@ -487,7 +487,7 @@ export function TrafficAuditPolicyModal({
       footer={null}
       destroyOnHidden
       title={
-        <div className="flex items-center gap-2 pr-6">
+        <div className="flex flex-wrap items-center gap-2 pr-6">
           <ShieldBan size={16} className="text-primary" />
           <span>全局拦截规则</span>
           {data && <Tag color="blue" className="!m-0">{data.managed_rules_count} 条路由规则</Tag>}

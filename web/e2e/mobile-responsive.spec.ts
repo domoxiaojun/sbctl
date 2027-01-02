@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import type { Schema } from '../src/api/types'
 
-async function installMobileFixtures(page: Page) {
+async function installMobileFixtures(page: Page, options: { longNodeName?: boolean } = {}) {
   const now = new Date().toISOString()
   const quality: Schema['Quality'] = {
     freshness: 'current',
@@ -14,7 +14,7 @@ async function installMobileFixtures(page: Page) {
   }
   const sampleNode: Schema['Node'] = {
     id: 'hk-edge-01',
-    name: '香港 BGP 边缘节点',
+    name: options.longNodeName ? '香港-HK-BGP-IPLC-Enterprise-Primary-01 核心生产主力节点' : '香港 BGP 边缘节点',
     location: '香港',
     region: 'hk',
     enabled: true,
@@ -231,24 +231,49 @@ async function installMobileFixtures(page: Page) {
         },
       })
     }
+    if (path.endsWith('/traffic/live/stream')) {
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: ': ok\n\n' })
+    }
     if (path.endsWith('/traffic/live')) {
+      const liveItems = [1, 2, 3, 4].map(i => ({
+        ...sampleConn,
+        connection_id: `conn_m${i}`,
+        source_ip: `119.142.201.${180 + i}`,
+        source: `119.142.201.${180 + i}:${51230 + i}`,
+        download_bps: 3_500_000 - i * 450_000,
+        upload_bps: 120_000 - i * 10_000,
+      }))
       return route.fulfill({
         json: {
           as_of: now,
           sampled_at: now,
-          fresh_node_count: 1,
-          expected_node_count: 1,
-          rate_node_count: 1,
-          download_bps: 1_540_000,
-          upload_bps: 420_000,
-          active_connections: 1,
-          history: [{ timestamp: now, download_bps: 1_540_000, upload_bps: 420_000, active_connections: 1, sampled_nodes: 1, rate_nodes: 1 }],
-          nodes: [{ node_id: 'hk-edge-01', fresh: true, download_bps: 1_540_000, upload_bps: 420_000, active_connections: 1 }],
+          fresh_node_count: 4,
+          expected_node_count: 4,
+          rate_node_count: 4,
+          download_bps: 4_300_000,
+          upload_bps: 190_000,
+          active_connections: 566,
+          history: [
+            { timestamp: new Date(Date.now() - 120_000).toISOString(), download_bps: 1_200_000, upload_bps: 110_000, active_connections: 410, sampled_nodes: 4, rate_nodes: 4 },
+            { timestamp: new Date(Date.now() - 60_000).toISOString(), download_bps: 6_800_000, upload_bps: 280_000, active_connections: 520, sampled_nodes: 4, rate_nodes: 4 },
+            { timestamp: now, download_bps: 4_300_000, upload_bps: 190_000, active_connections: 566, sampled_nodes: 4, rate_nodes: 4 },
+          ],
+          nodes: [
+            { node_id: 'hk-edge-01', fresh: true, download_bps: 2_400_000, upload_bps: 90_000, active_connections: 210 },
+            { node_id: 'sg-edge-02', fresh: true, download_bps: 1_100_000, upload_bps: 50_000, active_connections: 156 },
+            { node_id: 'jp-edge-03', fresh: true, download_bps: 520_000, upload_bps: 30_000, active_connections: 120 },
+            { node_id: 'us-edge-04', fresh: true, download_bps: 280_000, upload_bps: 20_000, active_connections: 80 },
+          ],
           rankings: {
-            domains: [{ name: 'api.github.com', upload_bps: 12000, download_bps: 88000, active_connections: 1, upload_bytes: '409600', download_bytes: '2048000' }],
+            domains: [
+              { name: 'rr3---sn-qja5m5-5h.googlevideo.com', upload_bps: 12_000, download_bps: 3_360_000, active_connections: 14, upload_bytes: '409600', download_bytes: '20480000' },
+              { name: 'api.github.com', upload_bps: 18_000, download_bps: 420_000, active_connections: 9, upload_bytes: '204800', download_bytes: '4096000' },
+              { name: 'cdn.cloudflare.net', upload_bps: 8_000, download_bps: 260_000, active_connections: 7, upload_bytes: '102400', download_bytes: '2048000' },
+              { name: 'assets.openai.com', upload_bps: 6_000, download_bps: 140_000, active_connections: 5, upload_bytes: '51200', download_bytes: '1024000' },
+            ],
             destination_ips: [],
           },
-          active_items: [sampleConn],
+          active_items: liveItems,
         },
       })
     }
@@ -349,6 +374,49 @@ async function installMobileFixtures(page: Page) {
         },
       })
     }
+    if (path.endsWith('/routing/templates')) {
+      return route.fulfill({
+        json: {
+          rule_set_catalog: [],
+          templates: [{
+            id: 'tpl_long',
+            name: '默认全局分流模板-Enterprise-Routing-Template-Long-Name-Test（含 OpenAI 与流媒体规则集）',
+            description: '国内直连，流媒体与 AI 服务自动分流至指定落地出口',
+            builtin: true,
+            updated_at: now,
+            final_outbound: 'direct',
+            rule_sets: [],
+            rules: [{ id: 'r1', name: 'OpenAI', enabled: true, match_type: 'domain_suffix', values: ['openai.com'], action: 'route', outbound: 'direct' }],
+          }],
+          node_bindings: [{
+            node_id: 'hk-edge-01',
+            node_name: '香港-HK-BGP-IPLC-Enterprise-Primary-01 核心生产主力节点',
+            region: 'hk',
+            location: '香港',
+            status: 'online',
+            sync_state: 'drifted',
+            compiled_rule_count: 1,
+            rule_set_count: 0,
+            available_outbounds: ['direct', 'block'],
+            binding: { template_ids: ['tpl_long'], outbound_vars: {}, disabled_rule_ids: [], custom_rules: [], final_outbound: 'direct' },
+          }],
+          drifted_count: 1,
+        },
+      })
+    }
+    if (path.endsWith('/audit')) {
+      return route.fulfill({
+        json: {
+          items: [{ id: 1, actor: 'admin', action: 'update_node', target_id: 'hk-edge-01', created_at: now, summary: '更新节点设置' }],
+          total: 1,
+          page: 1,
+          page_size: 20,
+        },
+      })
+    }
+    if (path.endsWith('/settings/failover')) {
+      return route.fulfill({ json: { enabled: false, probe_fail_threshold: 3, agent_offline_minutes: 5, isolated_nodes: [] } })
+    }
     if (path.endsWith('/settings/node-failover') || path.endsWith('/settings/system-upgrade') || path.endsWith('/settings/agent-access')) {
       return route.fulfill({ json: {} })
     }
@@ -368,7 +436,7 @@ test('375px 移动端全核心页面零横向溢出、底栏导航顺畅且业�
   await page.setViewportSize({ width: 375, height: 812 })
   await installMobileFixtures(page)
 
-  // 1. 总览 + 底部主导航栏 + 更多抽屉
+  // 1. 总览 + 底部主导航栏 + 全屏监控大屏移动端防重叠校验 + 更多抽屉
   await page.goto('http://127.0.0.1:14186/')
   const bottomNav = page.getByRole('navigation', { name: '移动端主导航' })
   await expect(bottomNav).toBeVisible()
@@ -378,6 +446,40 @@ test('375px 移动端全核心页面零横向溢出、底栏导航顺畅且业�
   if (process.env.SBCTL_CAPTURE_CONSOLE === '1') {
     await page.screenshot({ path: info.outputPath('mobile-01-overview.png'), animations: 'disabled' })
   }
+
+  // 打开移动端全屏监控大屏，验证折线图与右侧榜单严格垂直顺排、无重叠、无高度裁切
+  await page.getByRole('button', { name: '监控大屏' }).click()
+  const wallboard = page.getByRole('dialog', { name: '全屏监控大屏' })
+  await expect(wallboard).toBeVisible()
+  await assertNoHorizontalOverflow(page, '移动端监控大屏')
+  const wbLayout = await wallboard.evaluate(root => {
+    const names = ['globe', 'chart', 'sources', 'domains', 'nodes'] as const
+    return Object.fromEntries(names.map(name => {
+      const el = root.querySelector(`[data-wallboard-panel="${name}"]`) as HTMLElement | null
+      if (!el) return [name, null]
+      const r = el.getBoundingClientRect()
+      return [name, {
+        top: r.top,
+        bottom: r.bottom,
+        height: r.height,
+        clientHeight: el.clientHeight,
+        scrollHeight: el.scrollHeight,
+      }]
+    }))
+  })
+  expect(wbLayout.globe && wbLayout.chart && wbLayout.sources && wbLayout.domains && wbLayout.nodes).toBeTruthy()
+  expect(wbLayout.globe!.bottom).toBeLessThanOrEqual(wbLayout.chart!.top + 1)
+  expect(wbLayout.chart!.bottom).toBeLessThanOrEqual(wbLayout.sources!.top + 1)
+  expect(wbLayout.sources!.bottom).toBeLessThanOrEqual(wbLayout.domains!.top + 1)
+  expect(wbLayout.domains!.bottom).toBeLessThanOrEqual(wbLayout.nodes!.top + 1)
+  expect(wbLayout.sources!.scrollHeight).toBeLessThanOrEqual(wbLayout.sources!.clientHeight + 1)
+  expect(wbLayout.domains!.scrollHeight).toBeLessThanOrEqual(wbLayout.domains!.clientHeight + 1)
+  expect(wbLayout.nodes!.scrollHeight).toBeLessThanOrEqual(wbLayout.nodes!.clientHeight + 1)
+  if (process.env.SBCTL_CAPTURE_CONSOLE === '1') {
+    await page.screenshot({ path: info.outputPath('mobile-01b-wallboard.png'), animations: 'disabled' })
+  }
+  await wallboard.getByRole('button', { name: '退出' }).click()
+  await expect(wallboard).toBeHidden()
 
   // 打开「更多」侧边抽屉进入系统设置
   await bottomNav.getByRole('button', { name: '打开导航' }).click()
@@ -435,4 +537,104 @@ test('375px 移动端全核心页面零横向溢出、底栏导航顺畅且业�
   await page.goto('http://127.0.0.1:14186/operations')
   await expect(page.getByRole('heading', { name: '操作记录', exact: true })).toBeVisible()
   await assertNoHorizontalOverflow(page, '操作记录页')
+})
+
+test('360px 窄屏与 768px 平板端长名称卡片、分流模板、IP 归属地库、实时连接与下拉面板零横向裁剪', async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 })
+  await installMobileFixtures(page, { longNodeName: true })
+
+  const assertPanelsNoHorizontalClip = async (label: string) => {
+    const clipped = await page.evaluate(() => {
+      return [...document.querySelectorAll('section.panel, [data-wallboard-panel="nodes"]')]
+        .map(el => ({
+          aria: el.getAttribute('aria-label') || el.getAttribute('data-wallboard-panel') || 'panel',
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }))
+        .filter(item => item.clientWidth > 0 && item.scrollWidth > item.clientWidth + 2)
+    })
+    expect(clipped, `${label} should have zero horizontally clipped panels`).toEqual([])
+  }
+
+  // 1. 监控大屏 360px 窄屏节点速率行不贴边/不裁切
+  await page.goto('http://127.0.0.1:14186/')
+  await page.getByRole('button', { name: '监控大屏' }).click()
+  const wallboard = page.getByRole('dialog', { name: '全屏监控大屏' })
+  await expect(wallboard).toBeVisible()
+  const wbRowRightGap = await wallboard.evaluate(root => {
+    const sec = root.querySelector('[data-wallboard-panel="nodes"]')
+    const lastCol = sec?.querySelector('li > span:last-child')
+    if (!sec || !lastCol) return -1
+    return sec.getBoundingClientRect().right - lastCol.getBoundingClientRect().right
+  })
+  expect(wbRowRightGap).toBeGreaterThanOrEqual(8)
+  await assertPanelsNoHorizontalClip('360px 监控大屏')
+  await wallboard.getByRole('button', { name: '退出' }).click()
+
+  // 2. 节点舰队矩阵 (/nodes?nodes_view=matrix) 无横向裁切
+  await page.goto('http://127.0.0.1:14186/nodes?nodes_view=matrix')
+  await expect(page.getByText('分组维度：')).toBeVisible()
+  await assertNoHorizontalOverflow(page, '360px 节点矩阵')
+  await assertPanelsNoHorizontalClip('360px 节点矩阵')
+
+  // 3. 分流模板与节点绑定 (/nodes?nodes_view=routing) 在 360px 与 768px 均无横向裁切
+  await page.goto('http://127.0.0.1:14186/nodes?nodes_view=routing')
+  await expect(page.getByRole('heading', { name: '通用分流规则模板' })).toBeVisible()
+  await assertNoHorizontalOverflow(page, '360px 分流模板')
+  await assertPanelsNoHorizontalClip('360px 分流模板')
+
+  // 4. 实时连接卡片 (/usage?traffic_view=live) 无横向裁切
+  await page.goto('http://127.0.0.1:14186/usage?traffic_view=live')
+  await expect(page.locator('#traffic-live-connections')).toBeVisible()
+  await assertNoHorizontalOverflow(page, '360px 实时监控')
+  await assertPanelsNoHorizontalClip('360px 实时监控')
+
+  // 5. 连接筛选来源 IP 下拉面板在 360px 视口内完整展示（不超出左/右视口）
+  await page.goto('http://127.0.0.1:14186/usage?traffic_view=connections')
+  await page.locator('[aria-label="按来源 IP 筛选"]').click()
+  const dropdown = page.locator('.ant-select-dropdown:visible').first()
+  await expect(dropdown).toBeVisible()
+  const ddBox = await dropdown.boundingBox()
+  expect(ddBox).not.toBeNull()
+  expect(ddBox!.x).toBeGreaterThanOrEqual(0)
+  expect(ddBox!.x + ddBox!.width).toBeLessThanOrEqual(360.5)
+  await page.keyboard.press('Escape')
+
+  // 6. 审计日志筛选栏在 360px 下下拉框不越界重叠
+  await page.goto('http://127.0.0.1:14186/operations?ops_view=audit')
+  await expect(page.getByRole('region', { name: '全局审计日志' })).toBeVisible()
+  const auditFilterEscapes = await page.evaluate(() => {
+    const sec = document.querySelector('section[aria-label="全局审计日志"]')
+    if (!sec) return ['missing']
+    const selects = [...sec.querySelectorAll('.ant-select')]
+    return selects
+      .map(s => {
+        const sr = s.getBoundingClientRect()
+        const pr = s.parentElement!.getBoundingClientRect()
+        return sr.right > pr.right + 2 ? `${Math.round(sr.right)}>${Math.round(pr.right)}` : null
+      })
+      .filter(Boolean)
+  })
+  expect(auditFilterEscapes).toEqual([])
+
+  // 7. 离线 IP 归属地库在 360px（卡片不裁切）与 768px（查询按钮不越界）均正常
+  await page.goto('http://127.0.0.1:14186/settings?settings_view=health')
+  await expect(page.getByRole('radiogroup', { name: '选择离线 IP 数据库方案' })).toBeVisible()
+  await assertPanelsNoHorizontalClip('360px 离线 IP 归属地库')
+
+  await page.setViewportSize({ width: 768, height: 1024 })
+  await page.goto('http://127.0.0.1:14186/nodes?nodes_view=routing')
+  await expect(page.getByRole('heading', { name: '节点分流绑定' })).toBeVisible()
+  await assertPanelsNoHorizontalClip('768px 分流模板')
+
+  await page.goto('http://127.0.0.1:14186/settings?settings_view=health')
+  await expect(page.getByRole('button', { name: '查询' })).toBeVisible()
+  const lookupOverflow = await page.evaluate(() => {
+    const btn = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === '查询')
+    if (!btn || !btn.parentElement) return 'missing'
+    const br = btn.getBoundingClientRect()
+    const pr = btn.parentElement.getBoundingClientRect()
+    return br.right > pr.right + 2 ? `${Math.round(br.right)}>${Math.round(pr.right)}` : null
+  })
+  expect(lookupOverflow).toBeNull()
 })

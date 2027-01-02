@@ -3,6 +3,7 @@ import { AutoComplete, Button as AntButton, Popover, Select } from 'antd'
 import { Clock, Laptop, Plus, RotateCcw, Search, SlidersHorizontal, User, X } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { Input } from '@/shared/ui/input'
+import { useIsMobile } from '@/shared/hooks/use-mobile'
 import { formatBytes, formatSliceRange, totalBytes } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral } from '@/shared/lib/ip-geo'
 import type { TrafficFilters } from '@/shared/lib/traffic'
@@ -57,6 +58,7 @@ export function ConnectionFilterBar({
   auditPresets?: AuditPresetItem[]
   onChange: (next: TrafficFilters) => void
 }) {
+  const isMobile = useIsMobile()
   const [addDimension, setAddDimension] = useState<FilterDimension>(defaultDimension === 'source_ips' ? 'domains' : defaultDimension)
   const [input, setInput] = useState('')
   const [sourceSearch, setSourceSearch] = useState('')
@@ -332,7 +334,7 @@ export function ConnectionFilterBar({
             if (inputError) setInputError('')
           }}
           onSelect={val => commitDimensionValue(String(val))}
-          popupMatchSelectWidth={310}
+          popupMatchSelectWidth={isMobile ? true : 310}
         >
           <Input
             className="h-9 text-xs"
@@ -376,7 +378,7 @@ export function ConnectionFilterBar({
             setSourceSearch('')
             onChange({ conn_source_ip: val || undefined })
           }}
-          popupMatchSelectWidth={340}
+          popupMatchSelectWidth={isMobile ? true : 340}
           notFoundContent={<div className="py-2 text-center text-xs text-muted-foreground">可直接输入任意 IP 回车筛选</div>}
         />
 

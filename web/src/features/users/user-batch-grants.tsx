@@ -203,7 +203,7 @@ export function BatchGrantsUsersButton({ users, onDone }: { users: User[]; onDon
       <Network size={14} />批量调整授权
     </Button>
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="sm:max-w-2xl max-h-[90vh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl">
         {open && <BatchGrantsDialogBody users={users} onDone={onDone} onClose={() => setOpen(false)} />}
       </DialogContent>
     </Dialog>

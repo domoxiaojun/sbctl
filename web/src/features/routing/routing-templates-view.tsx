@@ -132,18 +132,18 @@ export function RoutingTemplatesView() {
           </AntButton>
         </header>
 
-        <div className="surface-well grid gap-3.5 p-4 sm:gap-4 sm:p-6 md:grid-cols-2 xl:grid-cols-3">
+        <div className="surface-well grid grid-cols-1 gap-3.5 p-4 sm:gap-4 sm:p-6 md:grid-cols-2 xl:grid-cols-3">
           {data.templates.map(tpl => {
             const boundCount = data.node_bindings.filter(n => n.binding.template_ids.includes(tpl.id)).length
             return (
               <article
                 key={tpl.id}
-                className="flex flex-col justify-between rounded-xl border border-[var(--tile-border)] bg-[var(--tile-bg)] p-4 shadow-[var(--tile-shadow)] transition-colors hover:border-primary/40 space-y-3"
+                className="flex min-w-0 flex-col justify-between rounded-xl border border-[var(--tile-border)] bg-[var(--tile-bg)] p-4 shadow-[var(--tile-shadow)] transition-colors hover:border-primary/40 space-y-3"
               >
-                <div className="space-y-2">
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="text-sm font-semibold text-foreground truncate">{tpl.name}</h3>
+                <div className="min-w-0 space-y-2">
+                  <div className="flex min-w-0 items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-sm font-semibold text-foreground truncate" title={tpl.name}>{tpl.name}</h3>
                       <p className="mt-1 text-xs leading-5 text-muted-foreground line-clamp-2">
                         {tpl.description || '自定义分流规则模板'}
                       </p>
@@ -158,7 +158,7 @@ export function RoutingTemplatesView() {
                     </Tag>
                   </div>
                 </div>
-                <div className="flex items-center justify-end gap-1.5 border-t border-[var(--soft-border)] pt-3">
+                <div className="flex flex-wrap items-center justify-end gap-1.5 border-t border-[var(--soft-border)] pt-3">
                   <AntButton
                     size="small"
                     type="text"
@@ -256,12 +256,12 @@ export function RoutingTemplatesView() {
             {data.node_bindings.map(item => (
               <div
                 key={item.node_id}
-                className="flex flex-wrap items-center justify-between gap-4 px-6 py-3.5 hover:bg-[var(--muted)]/20 transition-colors"
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3.5 sm:px-6 hover:bg-[var(--muted)]/20 transition-colors"
               >
-                <div className="min-w-44">
-                  <div className="flex items-center gap-2">
-                    <strong className="text-sm font-medium text-foreground">{item.node_name}</strong>
-                    <code className="text-xs text-muted-foreground">{item.node_id}</code>
+                <div className="min-w-0 max-w-full sm:min-w-44">
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                    <strong className="min-w-0 max-w-full truncate text-sm font-medium text-foreground" title={item.node_name}>{item.node_name}</strong>
+                    <code className="shrink-0 text-xs text-muted-foreground">{item.node_id}</code>
                   </div>
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {item.location || item.region} · {item.compiled_rule_count} 条生效规则
@@ -269,13 +269,16 @@ export function RoutingTemplatesView() {
                   </div>
                 </div>
 
-                <div className="flex flex-1 flex-wrap items-center gap-1.5 min-w-48">
+                <div className="flex min-w-0 max-w-full basis-full flex-wrap items-center gap-1.5 sm:basis-auto sm:flex-1">
                   {item.binding.template_ids.length > 0 ? (
-                    item.binding.template_ids.map(tid => (
-                      <Tag key={tid} color="blue" className="!m-0">
-                        {tplNameMap.get(tid) ?? tid}
-                      </Tag>
-                    ))
+                    item.binding.template_ids.map(tid => {
+                      const label = tplNameMap.get(tid) ?? tid
+                      return (
+                        <Tag key={tid} color="blue" className="!m-0 max-w-full truncate" title={label}>
+                          {label}
+                        </Tag>
+                      )
+                    })
                   ) : (
                     <span className="text-xs text-muted-foreground">未绑定模板</span>
                   )}

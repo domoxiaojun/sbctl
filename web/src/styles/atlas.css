@@ -423,12 +423,12 @@
     background: var(--card);
     color: var(--atlas-ink);
   }
-  .atlas-region-picker { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--atlas-link); height: 32px; }
+  .atlas-region-picker { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--atlas-link); min-height: 32px; }
   .atlas-region-picker svg { flex: none; }
   .atlas-region-picker select { background: transparent; color: var(--atlas-ink); font-size: var(--text-body); font-weight: 600; line-height: 1.25; padding: 0; margin: 0; border: 0; cursor: pointer; max-width: min(180px, 41vw); text-overflow: ellipsis; }
   .atlas-region-picker option { background: var(--atlas-control); color: var(--atlas-ink); }
-  .atlas-region-copy { color: var(--atlas-muted); font-size: var(--text-meta); display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: center; height: 32px; }
-  .atlas-region-open, .atlas-no-regions { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-meta); height: 32px; color: var(--atlas-link); font-weight: 500; }
+  .atlas-region-copy { color: var(--atlas-muted); font-size: var(--text-meta); display: flex; gap: 4px 8px; flex-wrap: wrap; align-items: center; min-height: 32px; }
+  .atlas-region-open, .atlas-no-regions { display: inline-flex; align-items: center; gap: 4px; font-size: var(--text-meta); min-height: 32px; color: var(--atlas-link); font-weight: 500; }
   .atlas-region-open:hover { text-decoration: underline; }
   .atlas-map-note { text-align: center; font-size: var(--text-meta); color: var(--atlas-muted); margin-top: 8px; }
 
