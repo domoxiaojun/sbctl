@@ -213,7 +213,7 @@ export function ConnectionInsightsPanel({
                             <MapPin size={12} />
                             <span>来源地区</span>
                             {(report.source_ip_regions?.length ?? 0) > 0 && (
-                              <span className="rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
+                              <span className="rounded-full bg-primary/15 px-1.5 text-xs font-semibold text-primary tabular-nums">
                                 {report.source_ip_regions!.length}
                               </span>
                             )}
@@ -341,7 +341,7 @@ export function ConnectionInsightsPanel({
                             triggerClassName="!h-7 !min-h-7 text-xs"
                           />
                           {rankingTotalCount > 0 && (
-                            <span className="rounded-full bg-[var(--surface-well)] px-2 py-0.5 text-[11px] font-medium text-muted-foreground tabular-nums">
+                            <span className="rounded-full bg-[var(--surface-well)] px-2 py-0.5 text-xs font-medium text-muted-foreground tabular-nums">
                               共 {rankingTotalCount.toLocaleString()}
                             </span>
                           )}
@@ -436,19 +436,19 @@ export function ConnectionInsightsPanel({
                                           {isUserDim && <User size={11} className="shrink-0 text-primary/80" aria-hidden />}
                                           <span className="truncate">{displayName}</span>
                                           {srcUserCompact && (
-                                            <Tag color="blue" title={srcUserFull} className="!m-0 shrink-0 font-sans text-xs leading-4">
+                                            <Tag color="blue" title={srcUserFull} className="m-0 shrink-0 font-sans text-xs leading-4">
                                               {srcUserCompact}
                                             </Tag>
                                           )}
                                           {dimension === 'source_ips' && row.relay_node_name && (
-                                            <Tag color="geekblue" className="!m-0 shrink-0 text-xs leading-4">中转 · {row.relay_node_name}</Tag>
+                                            <Tag color="geekblue" className="m-0 shrink-0 text-xs leading-4">中转 · {row.relay_node_name}</Tag>
                                           )}
                                           {appMatch && (
                                             <span className={`shrink-0 rounded border px-1.5 py-0 text-xs font-medium ${serviceToneClass(appMatch.tone)}`}>
                                               {appMatch.name}
                                             </span>
                                           )}
-                                          {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
+                                          {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
                                         </span>
                                         {isUserDim && displayName !== row.name ? (
                                           <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">{row.name}</span>
@@ -460,7 +460,7 @@ export function ConnectionInsightsPanel({
                                       </span>
                                       <span className="text-right tabular-nums">
                                         <span className="font-semibold text-foreground">{metric === 'connections' ? `${row.connections.toLocaleString()} 条` : formatBytes(String(rowVal))}</span>
-                                        <span className="ml-1.5 inline-block w-10 text-right text-[11px] text-muted-foreground">{pct.toFixed(1)}%</span>
+                                        <span className="ml-1.5 inline-block w-10 text-right text-xs text-muted-foreground">{pct.toFixed(1)}%</span>
                                       </span>
                                     </div>
                                     <div className="ml-6 mt-1.5 h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -494,7 +494,7 @@ export function ConnectionInsightsPanel({
                             })}
                           </ol>
                           {(filteredRankings.length > visibleRankings.length || (dimension === 'source_ips' && rankingTotalCount > rankings.length && !maxSourceIpLimit)) && (
-                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2 text-[11px]">
+                            <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border/50 pt-2 text-xs">
                               <span className="text-muted-foreground tabular-nums">
                                 已显示 {visibleRankings.length.toLocaleString()} / {filteredRankings.length.toLocaleString()} 条
                                 {rankingTotalCount > rankings.length ? `（总计 ${rankingTotalCount.toLocaleString()}）` : ''}
@@ -538,7 +538,7 @@ export function ConnectionInsightsPanel({
                       )}
 
                       {dimension === 'source_ips' && sourceCoverage && sourceCoverage.connections > 0 && (
-                        <p className="mt-2 border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums">
+                        <p className="mt-2 border-t border-border/50 pt-1.5 text-xs text-muted-foreground tabular-nums">
                           {`另有 ${sourceCoverage.connections.toLocaleString()} 条未记录来源 IP 连接（↑ ${formatBytes(sourceCoverage.upload_bytes)} · ↓ ${formatBytes(sourceCoverage.download_bytes)}）`}
                         </p>
                       )}

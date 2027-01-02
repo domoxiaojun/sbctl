@@ -153,7 +153,7 @@ export function TrafficActivityHeatmap({
               </strong>
               <span className="font-semibold text-primary tabular-nums">{formatBytes(hovered.bytes.toString())}</span>
               <span className="text-muted-foreground tabular-nums">{hovered.connections.toLocaleString()} 条连接</span>
-              <span className="text-[11px] text-muted-foreground">· 点击筛选 / 再次点击取消</span>
+              <span className="text-xs text-muted-foreground">· 点击筛选 / 再次点击取消</span>
             </>
           ) : (
             <>
@@ -189,11 +189,11 @@ export function TrafficActivityHeatmap({
         />
       </div>
 
-      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整 24 小时热力矩阵 →</div>
+      <div className="text-xs text-muted-foreground sm:hidden">← 左右滑动查看完整 24 小时热力矩阵 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-3">
         <div className="min-w-[620px] space-y-1.5">
           {/* Hour header row */}
-          <div className="grid grid-cols-[88px_repeat(24,minmax(0,1fr))] items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
+          <div className="grid grid-cols-[88px_repeat(24,minmax(0,1fr))] items-center gap-1 text-xs text-muted-foreground tabular-nums">
             <span className="text-left">日期 \ 时</span>
             {hours.map(h => (
               <span key={h} className="text-center font-mono">
@@ -205,7 +205,7 @@ export function TrafficActivityHeatmap({
           {/* Day rows */}
           {model.days.map(day => (
             <div key={day} className="grid grid-cols-[88px_repeat(24,minmax(0,1fr))] items-center gap-1">
-              <span className="truncate font-mono text-[11px] text-muted-foreground tabular-nums">{dayLabel(day)}</span>
+              <span className="truncate font-mono text-xs text-muted-foreground tabular-nums">{dayLabel(day)}</span>
               {hours.map(hour => {
                 const cell = model.byKey.get(`${day}#${hour}`)
                 const rawRatio = !cell
@@ -243,7 +243,7 @@ export function TrafficActivityHeatmap({
           ))}
 
           {/* Legend */}
-          <div className="flex items-center justify-between pt-1.5 text-[10.5px] text-muted-foreground">
+          <div className="flex items-center justify-between pt-1.5 text-xs text-muted-foreground">
             <span>{`${tzLabel} · 点击任意色块可直接锁定该小时连接明细`}</span>
             <div className="flex items-center gap-1">
               <span>少</span>

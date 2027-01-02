@@ -1,8 +1,7 @@
 import * as React from 'react'
-import { Modal } from 'antd'
+import { Modal, Button as AntButton } from 'antd'
 import { XIcon } from '@/shared/ui/icons'
 import { cn } from '@/shared/lib/utils'
-import { Button } from '@/shared/ui/button'
 
 type DialogContextValue = {
   open: boolean
@@ -110,9 +109,9 @@ export function DialogFooter({
     >
       {children}
       {showCloseButton && (
-        <Button variant="outline" onClick={() => onOpenChange?.(false)}>
+        <AntButton onClick={() => onOpenChange?.(false)}>
           关闭
-        </Button>
+        </AntButton>
       )}
     </div>
   )

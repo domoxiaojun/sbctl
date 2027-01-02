@@ -1,12 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Segmented } from 'antd'
+import { Button, Modal, Segmented } from 'antd'
 import { RefreshCw } from '@/shared/ui/icons'
 import { api, ApiError } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Textarea } from '@/shared/ui/textarea'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { NodeConfigDiff } from './node-config-diff'
 import { NodeRoutingEditor } from '@/features/routing'
 import { formatTime, generateIdempotencyKey } from '@/shared/lib/format'
@@ -210,7 +208,7 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
           ]}
         />
         {panelTab !== 'history' && (
-          <Button size="sm" variant="outline" disabled={!config.data || busy} onClick={() => { save.reset(); setSaved(''); read.mutate() }}><RefreshCw size={14} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button>
+          <Button size="small" disabled={!config.data || busy} onClick={() => { save.reset(); setSaved(''); read.mutate() }}><RefreshCw size={14} />{read.isPending ? '正在读取…' : view ? '重新读取' : '读取配置'}</Button>
         )}
       </div>
     </div>
@@ -218,11 +216,11 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
       <NodeConfigDiff nodeId={nodeId} />
     ) : panelTab === 'visual' ? (
       <>
-        {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}
+        {error && <p role="alert" className="field-error">{saved && read.error && '配置已保存但回读失败，请重新读取。'}{error.message}</p>}
         {stale && !open && !error && <p role="alert" className="field-error">节点配置读取失败，请重新读取。</p>}
         {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
         {!view ? (
-          <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前出站与分流规则（只读操作，不会重启节点），即可可视化编排出站绑定与分流优先级。</p>
+          <p className="text-sm text-muted-foreground">执行「读取配置」拉取节点当前出站与分流规则（只读操作，不重启节点）。</p>
         ) : (
           <NodeRoutingEditor
             view={view}
@@ -257,22 +255,16 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
       </>
     ) : (
       <>
-        {error && <p role="alert" className="field-error">{saved && read.error && '更新后的配置回读失败，请重新读取，无需重复重启。'}{error.message}</p>}
+        {error && <p role="alert" className="field-error">{saved && read.error && '配置已保存但回读失败，请重新读取。'}{error.message}</p>}
         {stale && !open && !error && <p role="alert" className="field-error">节点配置读取失败，请重新读取。</p>}
         {saved && <p role="status" className="text-sm text-muted-foreground">{saved}配置已保存，sing-box 已重启并通过检查。</p>}
-        {!view ? <p className="text-sm text-muted-foreground">点击右上角「读取配置」拉取节点当前 JSON（只读操作，不会重启节点）。</p> : <>
+        {!view ? <p className="text-sm text-muted-foreground">执行「读取配置」拉取节点当前 JSON（只读操作，不重启节点）。</p> : <>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} variant={section === id ? 'secondary' : 'ghost'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
+            <div role="group" aria-label="配置片段" className="flex flex-wrap gap-1">{sections.map(([id, name]) => <Button key={id} type={section === id ? 'default' : 'text'} aria-pressed={section === id} onClick={() => setSection(id)}>{name}{changed(id) && <span aria-label="有未保存的修改"> •</span>}</Button>)}</div>
             {(SECTION_SNIPPETS[section]?.length ?? 0) > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
                 {SECTION_SNIPPETS[section]!.map(tpl => (
-                  <Button
-                    key={tpl.label}
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => { setSaved(''); setDrafts(old => ({ ...old, [section]: pretty(tpl.value) })) }}
-                  >
+                  <Button key={tpl.label} htmlType="button" size="small" onClick={() => { setSaved(''); setDrafts(old => ({ ...old, [section]: pretty(tpl.value) })) }}>
                     {tpl.label}
                   </Button>
                 ))}
@@ -281,11 +273,11 @@ export function NodeConfigSections({ nodeId }: { nodeId: string }) {
           </div>
           <Textarea aria-label={`${label}配置 JSON`} aria-invalid={!!parsed.problem} className="font-mono text-xs min-h-72" spellCheck={false} value={text} onChange={e => { setSaved(''); setDrafts(old => ({ ...old, [section]: e.target.value })) }} />
           {parsed.problem && <p role="alert" className="field-error">{parsed.problem}</p>}
-          <div className="flex flex-wrap gap-2"><Button disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(generateIdempotencyKey()); setOpen(true) }}>保存并重启</Button><Button variant="outline" disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button variant="ghost" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
+          <div className="flex flex-wrap gap-2"><Button type="primary" disabled={stale || !dirty || !parsed.value || busy} onClick={() => { save.reset(); setKey(generateIdempotencyKey()); setOpen(true) }}>保存并重启</Button><Button disabled={!parsed.value} onClick={() => setDrafts(old => ({ ...old, [section]: pretty(parsed.value) }))}>格式化</Button><Button type="text" disabled={drafts[section] === undefined} onClick={() => setDrafts(old => { const next = { ...old }; delete next[section]; return next })}>还原</Button></div>
           <p className="text-xs text-muted-foreground break-all">读取于 {formatTime(view.checked_at, true)} · 可引用入口：{view.inbound_tags.join('、') || '无'} · 出站：{view.outbounds.map(o => `${o.tag || '未命名'}（${o.type}）`).join('、') || '无'}。每次仅保存当前标签页。</p>
         </>}
       </>
     )}
-    <Dialog open={open} onOpenChange={next => { if (!save.isPending) setOpen(next) }}><DialogContent><DialogHeader><DialogTitle>保存{label}配置并重启 sing-box？</DialogTitle><DialogDescription>将更新「{config.data?.draft.name}」的{label}配置并重启 sing-box，现有连接短暂中断；验证失败会自动回滚，用户和流量统计不受影响。</DialogDescription></DialogHeader>{stale ? <p role="alert" className="field-error">节点配置读取失败，请取消后重新读取。</p> : save.error && <p role="alert" className="field-error">{save.error.message}</p>}<DialogFooter><Button variant="outline" disabled={save.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={stale || save.isPending || !view || !parsed.value} onClick={() => save.mutate({ base_hash: view!.hash, section, content: parsed.value! })}>{save.isPending ? '正在保存并验证…' : '确认保存并重启'}</Button></DialogFooter></DialogContent></Dialog>
+    <Modal open={open} onCancel={() => (next => { if (!save.isPending) setOpen(next) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">保存{label}配置并重启 sing-box？</h2><p className="console-modal-desc">将更新「{config.data?.draft.name}」的{label}配置并重启 sing-box，现有连接短暂中断；预检未通过不生效。</p></div>{stale ? <p role="alert" className="field-error">节点配置读取失败，请取消后重新读取。</p> : save.error && <p role="alert" className="field-error">{save.error.message}</p>}<div className="console-modal-footer"><Button disabled={save.isPending} onClick={() => setOpen(false)}>取消</Button><Button type="primary" disabled={stale || save.isPending || !view || !parsed.value} onClick={() => save.mutate({ base_hash: view!.hash, section, content: parsed.value! })}>{save.isPending ? '正在保存并验证…' : '确认保存并重启'}</Button></div></div></Modal>
   </section>
 }

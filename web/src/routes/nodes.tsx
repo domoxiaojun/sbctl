@@ -1,11 +1,10 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useRouterState, useSearch } from '@tanstack/react-router'
-import { Alert, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
+import { Alert, Button, Button as AntButton, Collapse, Progress, Segmented, Tag } from 'antd'
 import { Activity, ArrowLeft, ArrowUpRight, Globe, IconNodes, Layers, LayoutGrid, List, Plus, Radio, RotateCcw, Route, Sparkles, Users } from '@/shared/ui/icons'
 
 import { formatRegionName, isUnknownRegionCode } from '@/shared/lib/regions'
-import { Button } from '@/shared/ui/button'
 import { NodeBatch, NodeSelectAllBox, NodeSelectBox } from '@/features/nodes'
 import { NodeBatchConfigModal } from '@/features/nodes'
 import { useCompactContainer } from '@/shared/hooks/use-mobile'
@@ -207,7 +206,7 @@ export function NodesPage() {
           ]}
         />
       </div>
-      {(nodes.length > 0 || (overviewQuery.data?.node_count ?? 0) > 0) && <Button variant="outline" onClick={() => setBatchConfigOpen(true)}><Layers size={15} />{m.nodes.batchConfig}</Button>}
+      {(nodes.length > 0 || (overviewQuery.data?.node_count ?? 0) > 0) && <Button onClick={() => setBatchConfigOpen(true)}><Layers size={15} />{m.nodes.batchConfig}</Button>}
       <GroupManagerButton nodes={nodes} />
       <Link className="workspace-link bg-primary text-primary-foreground hover:bg-primary/90" to="/nodes/new" search={listSearch}><Plus size={16} />{m.nodes.addNode}</Link>
     </div>} />
@@ -227,18 +226,13 @@ export function NodesPage() {
     ) : <>
     {query.data && query.error && <StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} />}
     {unknownRegionCount > 0 && (
-      <div className="mb-6">
-        <Alert
-          type="info"
-          showIcon
-          title={`有 ${unknownRegionCount} 台节点尚未识别地区（暂未在 3D 地球标注）`}
-          description="点击右侧按钮可按服务器公网 IP 归属地与节点名称一键自动补全地区。"
-          action={
-            <AntButton size="small" type="primary" icon={<Sparkles size={13} />} loading={detectRegions.isPending} onClick={() => detectRegions.mutate()}>
-              自动识别地区
-            </AntButton>
-          }
-        />
+      <div role="status" className="surface-well mb-4 flex flex-wrap items-center justify-between gap-3 rounded-[10px] px-4 py-2.5 text-xs">
+        <span className="text-muted-foreground">
+          <strong className="font-medium text-foreground">{unknownRegionCount}</strong> 台节点尚未标注地区，可按公网 IP 与节点名称自动识别。
+        </span>
+        <AntButton size="small" type="primary" icon={<Sparkles size={13} />} loading={detectRegions.isPending} onClick={() => detectRegions.mutate()}>
+          自动识别地区
+        </AntButton>
       </div>
     )}
     <section className="panel node-directory overflow-hidden" aria-label={m.nodes.viewDirectory}>
@@ -307,14 +301,18 @@ function NodeDetailContent({ nodeId }: { nodeId: string }) {
   const search = useSearch({ strict: false }), navigate = useNavigate()
   const listSearch = nodeListSearch(search)
   const view: NodeView = search.node_view ?? 'status'
-  const select = (next: NodeView) => navigate({
-    to: '/nodes/$nodeId', params: { nodeId },
-    search: { ...listSearch, node_view: next === 'status' ? undefined : next }, resetScroll: false,
-  })
-  // Keep an open editor or an in-flight receipt observer alive across view changes.
-  // Routes to different nodes still remount this workspace, never sharing drafts.
-  const [visited, setVisited] = useState<ReadonlySet<NodeView>>(() => new Set([view]))
-  if (!visited.has(view)) setVisited(new Set([...visited, view]))
+  const [visitedHistory, setVisitedHistory] = useState<ReadonlySet<NodeView>>(() => new Set([view]))
+  const visited = useMemo(
+    () => (visitedHistory.has(view) ? visitedHistory : new Set([...visitedHistory, view])),
+    [visitedHistory, view],
+  )
+  const select = (next: NodeView) => {
+    setVisitedHistory(prev => (prev.has(next) ? prev : new Set([...prev, next])))
+    return navigate({
+      to: '/nodes/$nodeId', params: { nodeId },
+      search: { ...listSearch, node_view: next === 'status' ? undefined : next }, resetScroll: false,
+    })
+  }
 
   const client = useQueryClient()
   const nodeQuery = useQuery({ queryKey: ['node', nodeId], queryFn: ({ signal }) => api.node(nodeId, signal), refetchInterval: 15_000 })

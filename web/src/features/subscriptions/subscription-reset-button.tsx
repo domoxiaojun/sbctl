@@ -1,11 +1,10 @@
 import { useId, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { Button, Modal } from 'antd'
 import { ApiError, api } from '@/api/client'
 import type { User } from '@/api/types'
 import { generateIdempotencyKey } from '@/shared/lib/format'
 import { toast } from '@/shared/lib/toast'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { KeyRound } from '@/shared/ui/icons'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
@@ -50,7 +49,6 @@ export function ResetSubscriptionButton({ user, onResetStart }: { user: User; on
   return (
     <>
       <Button
-        variant="outline"
         disabled={user.status !== 'active' || user.subscription_state !== 'published'}
         onClick={() => {
           setReason('')
@@ -61,19 +59,24 @@ export function ResetSubscriptionButton({ user, onResetStart }: { user: User; on
       >
         <KeyRound size={14} />重置订阅链接
       </Button>
-      <Dialog
+      <Modal
         open={open}
-        onOpenChange={v => {
-          if (!mutation.isPending) setOpen(v)
+        onCancel={() => {
+          if (!mutation.isPending) setOpen(false)
         }}
+        footer={null}
+        centered
+        destroyOnHidden
+        width={440}
+        closable={{ 'aria-label': '关闭' }}
       >
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>重置订阅链接？</DialogTitle>
-            <DialogDescription>
+        <div className="console-modal-body">
+          <div className="console-modal-header">
+            <h2 className="console-modal-title">重置订阅链接？</h2>
+            <p className="console-modal-desc">
               旧链接立即失效，生成新链接后需重新发给用户。代理凭据和已有连接不变，不会重启节点。
-            </DialogDescription>
-          </DialogHeader>
+            </p>
+          </div>
           <div className="field">
             <Label htmlFor={id}>
               备注 <span className="font-normal text-muted-foreground">可选</span>
@@ -94,16 +97,16 @@ export function ResetSubscriptionButton({ user, onResetStart }: { user: User; on
               {mutation.error.message}
             </p>
           )}
-          <DialogFooter>
-            <Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>
+          <div className="console-modal-footer">
+            <Button disabled={mutation.isPending} onClick={() => setOpen(false)}>
               取消
             </Button>
-            <Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+            <Button type="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
               确认重置
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+          </div>
+        </div>
+      </Modal>
     </>
   )
 }

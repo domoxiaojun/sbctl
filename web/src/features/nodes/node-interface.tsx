@@ -40,7 +40,7 @@ export function NodeInterfaceTraffic({ nodeId, cycleTimezone, active = true }: {
       {!data.selected_interface ? <p className="text-xs text-muted-foreground">在配套节点的 Compose 中指定 <code>SBCTL_TRAFFIC_INTERFACE</code> 可启用。留空或节点尚未上报时，网卡用量未知。</p> : <>
         <div className="grid gap-2 sm:grid-cols-2 text-xs">
           <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-            <div className="text-[11px] text-muted-foreground">实时速率 RX / TX</div>
+            <div className="text-xs text-muted-foreground">实时速率 RX / TX</div>
             <div className="mt-0.5 font-medium text-foreground tabular-nums whitespace-nowrap">
               {data.state === 'fresh' && data.rx_bps != null && data.tx_bps != null
                 ? `↓ ${formatRate(data.rx_bps)} · ↑ ${formatRate(data.tx_bps)}`
@@ -48,19 +48,19 @@ export function NodeInterfaceTraffic({ nodeId, cycleTimezone, active = true }: {
             </div>
           </div>
           <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-            <div className="text-[11px] text-muted-foreground">{`账期（${tzLabel}）`}</div>
+            <div className="text-xs text-muted-foreground">{`账期（${tzLabel}）`}</div>
             <div className="mt-0.5 font-medium text-foreground tabular-nums whitespace-nowrap">
               {`${data.cycle_from} ~ ${data.cycle_to}`}
             </div>
           </div>
           <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-            <div className="text-[11px] text-muted-foreground">本期接收 RX / 发送 TX</div>
+            <div className="text-xs text-muted-foreground">本期接收 RX / 发送 TX</div>
             <div className="mt-0.5 font-medium text-foreground tabular-nums">
               {`${data.cycle_coverage === 'partial' && data.cycle_rx_bytes != null ? '≥' : ''}${bytes(data.cycle_rx_bytes)} / ${data.cycle_coverage === 'partial' && data.cycle_tx_bytes != null ? '≥' : ''}${bytes(data.cycle_tx_bytes)}`}
             </div>
           </div>
           <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-            <div className="text-[11px] text-muted-foreground">累计 RX / TX</div>
+            <div className="text-xs text-muted-foreground">累计 RX / TX</div>
             <div className="mt-0.5 font-medium text-foreground tabular-nums">
               {`${bytes(data.observed_rx_bytes)} / ${bytes(data.observed_tx_bytes)}`}
             </div>

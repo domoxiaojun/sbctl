@@ -107,7 +107,6 @@ export function AlertsCenter() {
   const [severityFilter, setSeverityFilter] = useState<'all' | 'high' | 'medium' | 'info'>('all')
   const [showAckAll, setShowAckAll] = useState(false)
   const [notice, setNotice] = useState('')
-  if (selection.scope !== selectionScope) setSelection({ scope: selectionScope, ids: [] })
   const selectedIds = selection.scope === selectionScope ? selection.ids : []
   const setSelectedIds = (ids: string[]) => setSelection({ scope: selectionScope, ids })
   const query = useQuery({

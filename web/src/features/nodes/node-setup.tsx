@@ -1,12 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams, useSearch } from '@tanstack/react-router'
-import { Collapse, Segmented, Select } from 'antd'
+import { Button, Collapse, Segmented, Select } from 'antd'
 import { ArrowLeft, Check, ChevronRight, LoaderCircle, Search, Sparkles, Zap } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { ClusterJoinPanel } from './cluster-join-panel'
-import { Button } from '@/shared/ui/button'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
 import { Checkbox } from '@/shared/ui/checkbox'
@@ -66,7 +65,7 @@ function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrol
       <KeyValue label="累计采样">{node.data?.quality.sampled_at ? formatTime(node.data.quality.sampled_at, true) : '等待有效采样'}</KeyValue>
       <KeyValue label="业务入口">{node.data?.protocols.length ? '已登记协议入口，请在节点详情核对授权状态' : '尚未绑定用户入口'}</KeyValue>
     </dl>}
-    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={nodeListSearch(search)} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button type="button" variant="outline" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
+    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={nodeListSearch(search)} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button htmlType="button" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
   </section>
 }
 
@@ -233,7 +232,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
     {initial ? <Link to="/nodes/$nodeId" params={{ nodeId: initial.draft.id }} search={currentNodeSearch} className="back-link"><ArrowLeft size={16} />返回节点管理</Link> : <Link to="/nodes" search={listSearch} className="back-link"><ArrowLeft size={16} />返回节点列表</Link>}
     <PageHeader
       title={edit ? '更新节点绑定' : '添加节点'}
-      description="支持集群通用接入码批量秒连（推荐），也支持单机一键部署或手动接管已有容器。"
+      description="支持集群通用接入码批量接入（推荐）、单机快速部署或接管已有容器。"
       action={!edit ? (
         <Segmented
           size="middle"
@@ -242,7 +241,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
           onChange={v => { setMode(v as 'cluster' | 'enroll' | 'adopt'); setError('') }}
           options={[
             { label: <span className="inline-flex items-center gap-1.5"><Zap size={14} />集群快速接入</span>, value: 'cluster' },
-            { label: <span className="inline-flex items-center gap-1.5"><Sparkles size={14} />单机一键部署</span>, value: 'enroll' },
+            { label: <span className="inline-flex items-center gap-1.5"><Sparkles size={14} />单机快速部署</span>, value: 'enroll' },
             { label: <span className="inline-flex items-center gap-1.5"><Search size={14} />接管已有容器</span>, value: 'adopt' },
           ]}
         />
@@ -255,7 +254,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
       <div className="space-y-5">
         {!enrolled && <form className="panel p-6 flex flex-col gap-5" onSubmit={handleEnroll}>
           <div>
-            <h2>一键接入</h2>
+            <h2>单机快速部署</h2>
             <p className="mt-1 text-xs text-muted-foreground">所有项均可留空，直接点击「生成部署命令」获取带一次性 Token 的安装命令；VPS 运行后会自动连接主控并锁定来源 IP。</p>
           </div>
           <div className="grid items-start gap-5 sm:grid-cols-3">
@@ -288,7 +287,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                 children: (
                   <div className="space-y-4">
                     <div className="space-y-3">
-                      <div className="text-xs font-medium text-muted-foreground">免证书协议（无需域名或 TLS 证书）</div>
+                      <div className="text-xs font-medium text-muted-foreground">免证书协议（不依赖域名与 TLS 证书）</div>
                       <div className="grid gap-3 sm:grid-cols-2">
                 {(() => {
                   const reality = presets.find(p => p.protocol === 'vless_reality')
@@ -297,7 +296,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                     {reality && <div className="grid gap-2 sm:grid-cols-2">
                       <Field name="preset-reality-port" label="端口" type="number" required value={String(reality.port)} onChange={v => patchPreset('vless_reality', { port: Math.max(1, Number(v) || 443) })} />
                       <Field name="preset-reality-sni" label="伪装目标域名" required value={reality.handshake_server ?? 'www.microsoft.com'} onChange={v => patchPreset('vless_reality', { handshake_server: v })} placeholder="www.microsoft.com" />
-                      <p className="text-[11px] text-muted-foreground sm:col-span-2">自动生成 X25519 密钥对与 ShortID，须填写节点公网地址或域名。</p>
+                      <p className="text-xs text-muted-foreground sm:col-span-2">自动生成 X25519 密钥对与 ShortID，须填写节点公网地址或域名。</p>
                     </div>}
                   </div>
                 })()}
@@ -478,7 +477,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
             ]}
           />
           {(error || enrollMutation.error) && <p role="alert" className="field-error">{error || enrollMutation.error?.message}</p>}
-          <div className="flex justify-end border-t border-[var(--soft-border)] pt-5"><Button type="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>
+          <div className="flex justify-end border-t border-[var(--soft-border)] pt-5"><Button type="primary" htmlType="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>
         </form>}
         {enrolled && <EnrollmentProgress enrolled={enrolled} onAdopt={inspectionID => {
           setMode('adopt'); setError(''); setConfirmed(false); setSubmitKey(generateIdempotencyKey()); setInspectionId(inspectionID); setJobId(inspectionID); setStep(inspectionID ? 2 : 1)
@@ -505,7 +504,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
               <div className="field"><Label>订阅地址模式</Label><FilterSelect label="选择订阅地址模式" value={draft.subscription_address_mode || 'dual_stack'} onChange={v => update('subscription_address_mode', v)} options={[...subscriptionAddressModeOptions]} /></div>
             </div>
             {(error || submit.error) && <p role="alert" className="field-error">{error || submit.error?.message}</p>}
-            <div className="flex justify-end border-t border-[var(--soft-border)] pt-5"><Button type="submit" disabled={submit.isPending}>{submit.isPending ? <LoaderCircle className="animate-spin" /> : <Search />}检查连接与容器</Button></div>
+            <div className="flex justify-end border-t border-[var(--soft-border)] pt-5"><Button type="primary" htmlType="submit" disabled={submit.isPending}>{submit.isPending ? <LoaderCircle className="animate-spin" /> : <Search />}检查连接与容器</Button></div>
           </form>
           <OnboardingHelp />
         </div>}
@@ -539,11 +538,11 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
             <div className="notice"><p>{text(inspected.impact)}</p></div>
             <label htmlFor="confirm-adoption" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="confirm-adoption" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} className="mt-1" /><span>我确认接管此节点，并接受必要时的短暂重连。</span></label>
             {(error || submit.error) && <p role="alert" className="field-error">{error || submit.error?.message}</p>}
-            <div className="flex justify-between gap-3"><Button variant="outline" type="button" disabled={!!busy} onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>返回修改</Button><Button type="submit" disabled={!!busy || !confirmed || inspected.can_adopt !== true}>{submit.isPending && <LoaderCircle className="animate-spin" />}{edit ? '确认更新绑定' : '确认添加节点'}</Button></div>
+            <div className="flex justify-between gap-3"><Button htmlType="button" disabled={!!busy} onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>返回修改</Button><Button type="primary" htmlType="submit" disabled={!!busy || !confirmed || inspected.can_adopt !== true}>{submit.isPending && <LoaderCircle className="animate-spin" />}{edit ? '确认更新绑定' : '确认添加节点'}</Button></div>
           </form>}
-          {inspection.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>返回修改连接</Button>}
+          {inspection.data?.state === 'failed' && <Button onClick={() => { setStep(1); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>返回修改连接</Button>}
         </div>}
-        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={currentNodeSearch} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button variant="outline" onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>重新检查配置</Button>}</section>}
+        {step === 3 && <section className="panel p-6 space-y-5"><h2>{job.data?.state === 'completed' ? '节点已接入' : '应用节点配置'}</h2><JobState job={job.data} error={job.error ?? retry.error} retry={() => retry.mutate()} />{job.data?.state === 'completed' && <><p className="text-sm text-muted-foreground">节点绑定已保存，可进入详情查看实际采样和协议入口状态。</p><Link to="/nodes/$nodeId" params={{ nodeId: draft.id }} search={currentNodeSearch} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link></>}{job.data?.state === 'failed' && <Button onClick={() => { setStep(1); setConfirmed(false); setJobId(''); setSubmitKey(generateIdempotencyKey()) }}>重新检查配置</Button>}</section>}
       </>
     )}
   </>

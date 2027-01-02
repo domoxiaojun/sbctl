@@ -43,13 +43,11 @@ function LedgerSearch({ q, scope, update }: {
   scope: NonNullable<TrafficFilters['scope']>
   update: (next: TrafficFilters) => void
 }) {
-  const [external, setExternal] = useState(q ?? '')
-  const [draft, setDraft] = useState(q ?? '')
+  const externalQ = q ?? ''
+  const [draftState, setDraftState] = useState<{ base: string; value: string } | null>(null)
   const [composing, setComposing] = useState(false)
-  if (external !== (q ?? '')) {
-    setExternal(q ?? '')
-    setDraft(q ?? '')
-  }
+  const draft = draftState && draftState.base === externalQ ? draftState.value : externalQ
+  const setDraft = (value: string) => setDraftState({ base: externalQ, value })
   useEffect(() => {
     if (composing || draft === (q ?? '')) return
     const timer = window.setTimeout(() => update({ q: draft || undefined }), 250)
@@ -494,6 +492,7 @@ export function TrafficLedger({ search, update }: {
                     <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                       <FilterSelect
                         label="筛选协议"
+
                         value={search.protocol ?? 'all'}
                         onChange={value => change({ protocol: value === 'all' ? undefined : value })}
                         options={[
@@ -507,6 +506,7 @@ export function TrafficLedger({ search, update }: {
                     <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                       <FilterSelect
                         label="筛选出站"
+
                         value={search.outbound ?? 'all'}
                         onChange={value => change({ outbound: value === 'all' ? undefined : value })}
                         options={[
@@ -519,6 +519,7 @@ export function TrafficLedger({ search, update }: {
                   <div className="min-w-0 flex-1 sm:w-32 sm:flex-none">
                     <FilterSelect
                       label="筛选记录状态"
+
                       value={search.activity ?? 'all'}
                       onChange={value => change({ activity: value === 'all' ? undefined : value })}
                       options={[

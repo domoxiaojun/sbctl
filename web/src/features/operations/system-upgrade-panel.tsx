@@ -100,7 +100,7 @@ export function SystemUpgradePanel() {
             {data?.updater_configured && data.controller_image && (
               <Popconfirm
                 title={data.update_available ? `升级主控至 v${data.latest_version}？` : `重新部署 v${data.latest_version ?? data.current_version}？`}
-                description="升级前会自动创建并验证备份；若新版本在 45 秒内未就绪，将自动回滚。"
+                description="升级前自动创建并验证备份；45 秒内未就绪不生效。"
                 okText="确认升级"
                 cancelText="取消"
                 onConfirm={() => triggerUpgrade.mutate()}
@@ -147,7 +147,7 @@ export function SystemUpgradePanel() {
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-3 text-muted-foreground tabular-nums">
-            <span>检查于 {formatTime(data.checked_at, true)}</span>
+            <span>{`检查于 ${formatTime(data.checked_at, true)}`}</span>
             {data.release_url && (
               <a href={data.release_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
                 <span>Release 说明</span>
@@ -182,17 +182,17 @@ export function SystemUpgradePanel() {
             <div className="px-6 py-4 space-y-1.5 min-w-0">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-medium text-foreground">主控镜像摘要</span>
-                <Button size="small" type="text" className="!px-1.5 !h-6 text-xs text-muted-foreground hover:text-foreground" icon={<IconCopy size={12} />} onClick={() => { void copyText(data.controller_image!).then(ok => ok && toast.success('已复制主控镜像摘要')) }}>复制</Button>
+                <Button size="small" type="text" className="px-1.5 h-6 text-xs text-muted-foreground hover:text-foreground" icon={<IconCopy size={12} />} onClick={() => { void copyText(data.controller_image!).then(ok => ok && toast.success('已复制主控镜像摘要')) }}>复制</Button>
               </div>
-              <code title={data.controller_image} className="block truncate rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px] leading-5 text-muted-foreground">{data.controller_image}</code>
+              <code title={data.controller_image} className="block truncate rounded-md bg-muted/40 px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">{data.controller_image}</code>
             </div>
             {data.agent_image && (
               <div className="px-6 py-4 space-y-1.5 min-w-0">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground">节点 Agent 镜像摘要</span>
-                  <Button size="small" type="text" className="!px-1.5 !h-6 text-xs text-muted-foreground hover:text-foreground" icon={<IconCopy size={12} />} onClick={() => { void copyText(data.agent_image!).then(ok => ok && toast.success('已复制节点镜像摘要')) }}>复制</Button>
+                  <Button size="small" type="text" className="px-1.5 h-6 text-xs text-muted-foreground hover:text-foreground" icon={<IconCopy size={12} />} onClick={() => { void copyText(data.agent_image!).then(ok => ok && toast.success('已复制节点镜像摘要')) }}>复制</Button>
                 </div>
-                <code title={data.agent_image} className="block truncate rounded-md bg-muted/40 px-2.5 py-1.5 text-[11px] leading-5 text-muted-foreground">{data.agent_image}</code>
+                <code title={data.agent_image} className="block truncate rounded-md bg-muted/40 px-2.5 py-1.5 text-xs leading-5 text-muted-foreground">{data.agent_image}</code>
               </div>
             )}
           </div>
@@ -229,7 +229,7 @@ export function SystemUpgradePanel() {
               />
               <span className="text-foreground">启用自动升级</span>
               {data && !data.updater_configured && (
-                <span className="text-[11px] text-muted-foreground">（需先配置下方本机升级服务）</span>
+                <span className="text-xs text-muted-foreground">（需先配置下方本机升级服务）</span>
               )}
             </label>
             <div className={`inline-flex items-center gap-2 ${!effectiveEnabled ? 'opacity-60' : ''}`}>
@@ -273,7 +273,7 @@ export function SystemUpgradePanel() {
                     <p className="text-muted-foreground">
                       主控容器保持只读且不挂载 Docker Socket。如需在控制台直接触发升级，按以下步骤在宿主机启用本机 <code>systemd</code> 升级服务（Updater）：
                     </p>
-                    <pre className="rounded-lg border bg-muted/40 p-3 font-mono text-[11px] overflow-x-auto">{UPDATER_SETUP_SNIPPET}</pre>
+                    <pre className="rounded-lg border bg-muted/40 p-3 font-mono text-xs overflow-x-auto">{UPDATER_SETUP_SNIPPET}</pre>
                     <Button size="small" icon={<IconCopy size={12} />} onClick={() => { void copyText(UPDATER_SETUP_SNIPPET).then(ok => ok && toast.success('已复制部署命令')) }}>复制命令</Button>
                   </div>
                 ),

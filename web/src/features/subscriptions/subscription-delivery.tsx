@@ -1,13 +1,11 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Alert, Button as AntButton, Collapse, Popover, Space, Tag } from 'antd'
+import { Alert, Button, Button as AntButton, Collapse, Modal, Popover, Space, Tag } from 'antd'
 import { ArrowRight, Check, Copy, ExternalLink, EyeOff, FileCode2, Globe, Link2, LoaderCircle, QrCode } from '@/shared/ui/icons'
 import { QRCodeSVG } from 'qrcode.react'
 import { api, ApiError } from '@/api/client'
 import type { Filters, Schema, User } from '@/api/types'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DataState, StaleErrorBanner } from '@/shared/ui/common'
 import { StatusBadge } from '@/shared/ui/status'
 import { SubscriptionLinkCard } from './subscription-link-card'
@@ -30,16 +28,16 @@ function SingleNodeRow({ node }: { node: Schema['SubscriptionNodeURI'] }) {
     <div className="min-w-0 flex-1">
       <div className="flex flex-wrap items-center gap-1.5">
         <strong className="truncate text-sm font-medium">{node.name}</strong>
-        <Tag className="!m-0">{node.protocol.toUpperCase()}</Tag>
+        <Tag className="m-0">{node.protocol.toUpperCase()}</Tag>
       </div>
-      <code className="mt-0.5 block truncate text-[11px] text-muted-foreground" title={node.uri}>{node.uri}</code>
+      <code className="mt-0.5 block truncate text-xs text-muted-foreground" title={node.uri}>{node.uri}</code>
     </div>
     <Space size={6} className="shrink-0">
       <AntButton size="small" icon={copied ? <Check size={13} /> : <Copy size={13} />} onClick={() => copy(node.uri, `已复制节点链接：${node.name}`)}>{copied ? '已复制' : '复制'}</AntButton>
       <Popover trigger="click" placement="left" title={node.name} content={
         <div className="flex flex-col items-center gap-2 p-1">
           <div className="rounded bg-white p-2"><QRCodeSVG value={node.uri} size={156} title={`${node.name} 节点二维码`} /></div>
-          <span className="max-w-44 truncate text-[11px] text-muted-foreground">扫码导入单个节点</span>
+          <span className="max-w-44 truncate text-xs text-muted-foreground">扫码导入单个节点</span>
         </div>
       }>
         <AntButton size="small" icon={<QrCode size={13} />} aria-label={`节点二维码：${node.name}`}>扫码</AntButton>
@@ -58,7 +56,7 @@ function UserPortalStrip({ portalUrl }: { portalUrl?: string | null }) {
           <Globe size={13} className="shrink-0 text-primary" />
           <span>用户自助状态与订阅门户（只读）</span>
         </div>
-        <p className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={portalUrl}>{portalUrl}</p>
+        <p className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={portalUrl}>{portalUrl}</p>
       </div>
       <Space size={6} className="shrink-0">
         <AntButton size="small" type="primary" icon={copied ? <Check size={12} /> : <Copy size={12} />} onClick={() => copy(portalUrl, '已复制用户自助门户链接')}>
@@ -82,10 +80,10 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
   const surgeTarget = links.surge_profile_url || links.url
   const shadowrocketTarget = links.v2ray_url || links.adaptive_url || links.url
   const importItems = [
-    { label: '一键导入 Mihomo / Clash', href: `clash://install-config?url=${encodeURIComponent(clashTarget)}&name=${encodeURIComponent(userName)}` },
-    { label: '一键导入 Shadowrocket', href: `shadowrocket://add/sub://${encodeBase64UrlUtf8(shadowrocketTarget)}?remark=${encodeURIComponent(userName)}` },
-    { label: '一键导入 sing-box', href: `sing-box://import-remote-profile?url=${encodeURIComponent(singboxTarget)}#${encodeURIComponent(userName)}` },
-    { label: '一键导入 Surge', href: `surge:///install-config?url=${encodeURIComponent(surgeTarget)}` },
+    { label: '导入 Mihomo / Clash', href: `clash://install-config?url=${encodeURIComponent(clashTarget)}&name=${encodeURIComponent(userName)}` },
+    { label: '导入 Shadowrocket', href: `shadowrocket://add/sub://${encodeBase64UrlUtf8(shadowrocketTarget)}?remark=${encodeURIComponent(userName)}` },
+    { label: '导入 sing-box', href: `sing-box://import-remote-profile?url=${encodeURIComponent(singboxTarget)}#${encodeURIComponent(userName)}` },
+    { label: '导入 Surge', href: `surge:///install-config?url=${encodeURIComponent(surgeTarget)}` },
   ]
   const nodes = links.nodes ?? []
   const collapseItems = [
@@ -108,10 +106,10 @@ export function SubscriptionExtras({ links, userName, compact = false }: {
   ]
   return <div className="space-y-3">
     <div className="rounded-lg border bg-muted/20 px-3.5 py-3">
-      <p className="mb-2.5 text-xs font-medium text-muted-foreground">客户端一键导入（本机已安装对应客户端时直接拉起）</p>
+      <p className="mb-2.5 text-xs font-medium text-muted-foreground">客户端直接导入（本机已安装对应客户端时直接拉起）</p>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {importItems.map(item => (
-          <AntButton key={item.label} size="small" className="!w-full" href={item.href} icon={<ExternalLink size={12} />}>{item.label}</AntButton>
+          <AntButton key={item.label} size="small" className="w-full" href={item.href} icon={<ExternalLink size={12} />}>{item.label}</AntButton>
         ))}
       </div>
     </div>
@@ -131,18 +129,17 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
   if (!canReveal) return null
   const close = () => { setOpen(false); setLinks(null); reveal.reset() }
   return <>
-    <Button variant="outline" size="sm" aria-label={'快速获取订阅：' + user.display_name} onClick={() => {
+    <Button size="small" aria-label={'快速获取订阅：' + user.display_name} onClick={() => {
       setLinks(null)
       reveal.reset()
       setOpen(true)
       reveal.mutate()
     }}><Link2 size={14} />订阅</Button>
-    <Dialog open={open} onOpenChange={v => { if (!v) close() }}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>「{user.display_name}」的节点列表订阅</DialogTitle>
-          <DialogDescription>提供自适应订阅、Clash & Mihomo、Surge、sing-box 与 V2Ray 格式的纯净节点列表，支持复制、一键导入或扫码。</DialogDescription>
-        </DialogHeader>
+    <Modal open={open} onCancel={() => (v => { if (!v) close() })(false)} footer={null} centered destroyOnHidden width={672} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">「{user.display_name}」的节点列表订阅</h2>
+          <p className="console-modal-desc">提供自适应订阅、Clash & Mihomo、Surge、sing-box 与 V2Ray 格式的纯净节点列表，支持复制链接、直接导入或扫码。</p>
+        </div>
         {reveal.isPending && <p role="status" className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={15} className="animate-spin" />正在获取订阅链接…</p>}
         {reveal.error && <p role="alert" className="field-error">{reveal.error.message}</p>}
         {links && <div className="space-y-3">
@@ -155,12 +152,11 @@ export function QuickSubscriptionButton({ user, search }: { user: User; search: 
           </div>
           <SubscriptionExtras links={links} userName={user.display_name} compact />
         </div>}
-        <DialogFooter className="gap-2 sm:justify-between">
+        <div className={`console-modal-footer ${"gap-2 sm:justify-between"}`}>
           <Link to="/users/$userId" params={{ userId: user.id }} search={{ ...search, user_view: 'access' }} onClick={close} className="inline-flex items-center gap-1 text-sm text-primary hover:underline">前往完整交付页<ArrowRight size={13} /></Link>
-          <Button type="button" variant="outline" onClick={close}>关闭</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+          <Button htmlType="button" onClick={close}>关闭</Button>
+        </div>
+      </div></Modal>
   </>
 }
 
@@ -185,11 +181,11 @@ function RevealLinks({ user }: { user: User }) {
   return <div className="space-y-3">
     <div className="flex flex-wrap items-center gap-2">
       {links ? (
-        <Button variant="outline" onClick={() => setLinks(null)}><EyeOff size={15} />隐藏订阅链接</Button>
+        <Button onClick={() => setLinks(null)}><EyeOff size={15} />隐藏订阅链接</Button>
       ) : (
-        <Button disabled={reveal.isPending} onClick={() => reveal.mutate()}><Link2 size={15} />{reveal.isPending ? '正在获取…' : '获取订阅链接'}</Button>
+        <Button type="primary" disabled={reveal.isPending} onClick={() => reveal.mutate()}><Link2 size={15} />{reveal.isPending ? '正在获取…' : '获取订阅链接'}</Button>
       )}
-      <Button variant="outline" onClick={() => setPreviewOpen(true)}><FileCode2 size={15} />在线预览与筛选子订阅</Button>
+      <Button onClick={() => setPreviewOpen(true)}><FileCode2 size={15} />在线预览与筛选子订阅</Button>
       <ResetSubscriptionButton user={user} onResetStart={() => { setLinks(null); reveal.reset() }} />
     </div>
     {reveal.error && <p className="field-error" role="alert">{reveal.error.message}</p>}
@@ -247,7 +243,7 @@ export function SubscriptionDelivery({ user, userStale = false }: { user: User; 
       {canReveal ? (
         <RevealLinks user={user} />
       ) : (
-        <div><Button disabled><Link2 size={15} />获取订阅链接</Button></div>
+        <div><Button type="primary" disabled><Link2 size={15} />获取订阅链接</Button></div>
       )}
       <SubscriptionPublications userId={user.id} />
     </div>}

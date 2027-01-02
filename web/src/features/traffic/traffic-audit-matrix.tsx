@@ -42,7 +42,7 @@ export function MultiDimAuditMatrix({
       <div className="rounded-md border bg-muted/15 p-3 space-y-2.5 text-xs">
         <div className="font-medium text-foreground">传输层 &amp; 双栈占比</div>
         <div className="space-y-1">
-          <div className="flex items-center justify-between text-[11px] tabular-nums">
+          <div className="flex items-center justify-between text-xs tabular-nums">
             <button type="button" className="hover:text-primary hover:underline" onClick={() => onFilter({ conn_network: 'tcp' })}>
               TCP {tcpPct}% ({(insights?.tcp_connections ?? 0).toLocaleString()})
             </button>
@@ -56,7 +56,7 @@ export function MultiDimAuditMatrix({
           </div>
         </div>
         <div className="space-y-1 pt-1 border-t">
-          <div className="flex items-center justify-between text-[11px] tabular-nums">
+          <div className="flex items-center justify-between text-xs tabular-nums">
             <button type="button" className="hover:text-primary hover:underline" onClick={() => onFilter({ conn_ip_version: 'ipv4' })}>
               IPv4 {v4Pct}% ({(insights?.ipv4_connections ?? 0).toLocaleString()})
             </button>
@@ -111,7 +111,7 @@ export function MultiDimAuditMatrix({
                     <div className="flex items-center justify-between gap-2 tabular-nums">
                       <span className="inline-flex items-center gap-1.5 font-mono">
                         :{row.name}
-                        {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+                        {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="m-0 text-xs leading-4">{svc.name}</Tag>}
                       </span>
                       <span className="text-muted-foreground">{formatBytes(tot.toString())} ({pct}%)</span>
                     </div>
@@ -129,7 +129,7 @@ export function MultiDimAuditMatrix({
       <div className="rounded-md border bg-muted/15 p-3 space-y-2 text-xs">
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 font-medium text-foreground"><Globe size={13} className="text-primary" />地理分布 & ASN</span>
-          <div className="inline-flex rounded border bg-background p-0.5 text-[11px]">
+          <div className="inline-flex rounded border bg-background p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setGeoSide('destination_countries')}
@@ -167,7 +167,7 @@ export function MultiDimAuditMatrix({
                 <li key={row.name}>
                   <button type="button" className="w-full text-left hover:text-primary" onClick={() => onFilter({ [filterKey]: row.name })}>
                     <div className="flex items-center justify-between gap-2 tabular-nums">
-                      <span className="truncate font-medium">{row.label || row.name} {geoSide !== 'destination_asns' && <code className="text-[10px] text-muted-foreground">{row.name}</code>}</span>
+                      <span className="truncate font-medium">{row.label || row.name} {geoSide !== 'destination_asns' && <code className="text-xs text-muted-foreground">{row.name}</code>}</span>
                       <span className="text-muted-foreground shrink-0">{formatBytes(tot.toString())} ({pct}%)</span>
                     </div>
                     <div className="mt-0.5 h-1 overflow-hidden rounded-full bg-muted">

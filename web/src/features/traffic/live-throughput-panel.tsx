@@ -29,7 +29,7 @@ function LiveRateTooltip({
     <div className="min-w-44 rounded-xl border border-border/80 bg-card/92 px-3 py-2.5 text-xs shadow-lg backdrop-blur-xl">
       <div className="mb-1.5 flex items-center justify-between gap-3 border-b border-border/60 pb-1.5">
         <span className="font-mono font-semibold text-foreground tabular-nums">{pt.timeLabel}</span>
-        <span className="text-[11px] text-muted-foreground tabular-nums">
+        <span className="text-xs text-muted-foreground tabular-nums">
           {expected > 0 ? `${pt.rateNodes}/${expected} 台` : `${pt.rateNodes} 台`}
         </span>
       </div>
@@ -46,7 +46,7 @@ function LiveRateTooltip({
           </span>
           <strong className="font-semibold text-foreground">{formatRate(up)}</strong>
         </div>
-        <div className="mt-1 flex items-center justify-between gap-4 border-t border-border/50 pt-1 text-[11px] text-muted-foreground">
+        <div className="mt-1 flex items-center justify-between gap-4 border-t border-border/50 pt-1 text-xs text-muted-foreground">
           <span>总吞吐 {formatRate(down + up)}</span>
           <span>{pt.activeConnections} 连接</span>
         </div>
@@ -113,7 +113,7 @@ export function LiveThroughputPanel({
                   下载
                 </span>
                 {series.hasData && (
-                  <span className="hidden text-[11px] text-muted-foreground tabular-nums sm:inline">
+                  <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
                     峰值 {formatRate(series.peakDown)}
                   </span>
                 )}
@@ -122,7 +122,7 @@ export function LiveThroughputPanel({
                 {formatRate(live.download_bps)}
               </div>
               {series.hasData && (
-                <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                   均值 {formatRate(series.avgDown)}
                 </div>
               )}
@@ -135,7 +135,7 @@ export function LiveThroughputPanel({
                   上传
                 </span>
                 {series.hasData && (
-                  <span className="hidden text-[11px] text-muted-foreground tabular-nums sm:inline">
+                  <span className="hidden text-xs text-muted-foreground tabular-nums sm:inline">
                     峰值 {formatRate(series.peakUp)}
                   </span>
                 )}
@@ -144,7 +144,7 @@ export function LiveThroughputPanel({
                 {formatRate(live.upload_bps)}
               </div>
               {series.hasData && (
-                <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                   均值 {formatRate(series.avgUp)}
                 </div>
               )}
@@ -172,7 +172,7 @@ export function LiveThroughputPanel({
             type="button"
             aria-pressed={visibleSeries.down}
             onClick={() => toggleSeries('down')}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-all ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all ${
               visibleSeries.down
                 ? 'border-[var(--chart-1)]/45 bg-[var(--chart-1)]/12 text-foreground'
                 : 'border-border/60 bg-transparent text-muted-foreground opacity-60 hover:opacity-100'
@@ -185,7 +185,7 @@ export function LiveThroughputPanel({
             type="button"
             aria-pressed={visibleSeries.up}
             onClick={() => toggleSeries('up')}
-            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11.5px] font-medium transition-all ${
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-all ${
               visibleSeries.up
                 ? 'border-[var(--chart-2)]/45 bg-[var(--chart-2)]/12 text-foreground'
                 : 'border-border/60 bg-transparent text-muted-foreground opacity-60 hover:opacity-100'

@@ -7,7 +7,6 @@ import {
 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { DataState, StaleErrorBanner } from '@/shared/ui/common'
 import { SortableTh } from '@/shared/ui/sortable-header'
 import { useIsMobile } from '@/shared/hooks/use-mobile'
@@ -612,7 +611,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               />
             )}
             {outsideRetention && (
-              <Tag color="warning" className="!m-0 text-[11px]">所选范围超出留存期</Tag>
+              <Tag color="warning" className="m-0 text-xs">所选范围超出留存期</Tag>
             )}
           </div>
 
@@ -624,7 +623,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             >
               <span>拦截规则</span>
               {(auditPolicyQuery.data?.managed_rules_count ?? 0) > 0 && (
-                <span className="ml-1 rounded-full bg-primary/15 px-1.5 text-[10px] font-semibold text-primary tabular-nums">
+                <span className="ml-1 rounded-full bg-primary/15 px-1.5 text-xs font-semibold text-primary tabular-nums">
                   {auditPolicyQuery.data?.managed_rules_count}
                 </span>
               )}
@@ -743,9 +742,9 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {viewMode === 'table' && <ConnectionColumnSettings prefs={columnPrefs} onChange={setColumnPrefs} />}
-                <Button type="button" size="sm" variant="outline" disabled={!report.items.length || exportingCsv} onClick={() => { void exportDetailCsv() }}>
+                <AntButton htmlType="button" size="small" disabled={!report.items.length || exportingCsv} onClick={() => { void exportDetailCsv() }}>
                   <Download size={13} />{exportingCsv ? '正在导出…' : '导出 CSV'}
-                </Button>
+                </AntButton>
               </div>
             </div>
 
@@ -864,7 +863,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 {report.ip_geolocation && (
-                  <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground/85">
+                  <span className="inline-flex items-center gap-1 text-xs text-muted-foreground/85">
                     <Info size={11} className="shrink-0" aria-hidden />
                     <span>
                       {`离线归属库：全球 ${geoLoadLabel[report.ip_geolocation.world]}${report.ip_geolocation.asn ? ` · ASN ${geoLoadLabel[report.ip_geolocation.asn]}` : ''} · 国内 IPv4 ${geoLoadLabel[report.ip_geolocation.china_ipv4]} · 国内 IPv6 ${geoLoadLabel[report.ip_geolocation.china_ipv6]}`}

@@ -126,7 +126,7 @@ export default function AnalysisChart({ points, title, first, second, format, an
                 type="button"
                 aria-pressed={visible.second}
                 onClick={() => toggle('second')}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-all ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all ${
                   visible.second ? 'border-[var(--chart-1)]/45 bg-[var(--chart-1)]/12 text-foreground' : 'border-border/60 text-muted-foreground opacity-55 hover:opacity-100'
                 }`}
               >
@@ -137,7 +137,7 @@ export default function AnalysisChart({ points, title, first, second, format, an
                 type="button"
                 aria-pressed={visible.first}
                 onClick={() => toggle('first')}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-all ${
+                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium transition-all ${
                   visible.first ? 'border-[var(--chart-2)]/45 bg-[var(--chart-2)]/12 text-foreground' : 'border-border/60 text-muted-foreground opacity-55 hover:opacity-100'
                 }`}
               >
@@ -146,19 +146,19 @@ export default function AnalysisChart({ points, title, first, second, format, an
               </button>
             </>
           ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--chart-1)]/45 bg-[var(--chart-1)]/12 px-2.5 py-0.5 text-[11px] font-medium text-foreground">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--chart-1)]/45 bg-[var(--chart-1)]/12 px-2.5 py-0.5 text-xs font-medium text-foreground">
               <span className="h-2 w-2 rounded-full bg-[var(--chart-1)]" />
               {first}
             </span>
           )}
           {annotations.length > 0 && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-amber-500">
+            <span className="inline-flex items-center gap-1 text-xs text-amber-500">
               <Flag size={11} />
               {annotations.length} 条变更标记
             </span>
           )}
         </div>
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           {onBrushRange ? `横拉框选可缩放定位 · ${tzLabel}` : tzLabel}
         </span>
       </div>
@@ -239,7 +239,7 @@ export default function AnalysisChart({ points, title, first, second, format, an
                     {events.length > 0 && (
                       <div className="mt-1.5 space-y-1 border-t border-border/50 pt-1.5">
                         {events.slice(0, 3).map(ev => (
-                          <div key={ev.id} className="flex items-start gap-1.5 text-[11px] text-amber-500">
+                          <div key={ev.id} className="flex items-start gap-1.5 text-xs text-amber-500">
                             <Flag size={10} className="mt-0.5 shrink-0" />
                             <span className="truncate">{ev.label} · {ev.detail}</span>
                           </div>
@@ -484,7 +484,7 @@ export function ConnectionBarChart({
                     <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
                       <strong className="font-mono text-foreground tabular-nums">{formatTime(point.stamp, true)}</strong>
                       {isSpike && (
-                        <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-500">
+                        <span className="rounded-full bg-amber-500/15 px-1.5 py-0.5 text-xs font-semibold text-amber-500">
                           流量尖峰
                         </span>
                       )}
@@ -503,7 +503,7 @@ export function ConnectionBarChart({
                           </span>
                           <strong className="text-foreground">{point.uploadText}</strong>
                         </div>
-                        <div className="mt-1 flex items-center justify-between gap-3 border-t border-border/50 pt-1 text-[11px] text-muted-foreground">
+                        <div className="mt-1 flex items-center justify-between gap-3 border-t border-border/50 pt-1 text-xs text-muted-foreground">
                           <span>合计 {point.totalText}</span>
                           {point.connections != null && <span>{point.connections.toLocaleString()} 条</span>}
                         </div>
@@ -514,7 +514,7 @@ export function ConnectionBarChart({
                     {events.length > 0 && (
                       <div className="mt-1.5 space-y-1 border-t border-border/50 pt-1.5">
                         {events.slice(0, 3).map(ev => (
-                          <div key={ev.id} className="flex items-start gap-1.5 text-[11px] text-amber-500">
+                          <div key={ev.id} className="flex items-start gap-1.5 text-xs text-amber-500">
                             <Flag size={10} className="mt-0.5 shrink-0" />
                             <span>{ev.label} · {ev.detail}</span>
                           </div>
@@ -522,7 +522,7 @@ export function ConnectionBarChart({
                       </div>
                     )}
                     {(onSelectBar || onBrushRange) && (
-                      <div className="mt-1.5 border-t border-border/50 pt-1 text-[11px] text-primary">
+                      <div className="mt-1.5 border-t border-border/50 pt-1 text-xs text-primary">
                         {isSelected ? '单击解除切片，或横拉框选新区间' : '单击锁定单柱 · 按住横拉框选连续区间'}
                       </div>
                     )}
@@ -564,7 +564,7 @@ export function ConnectionBarChart({
         </ChartContainer>
       </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1">
           {stacked ? (
             <>
@@ -589,7 +589,7 @@ export function ConnectionBarChart({
 
       {annotations.length > 0 && onSelectBar && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-border/50 pt-2">
-          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium text-amber-500">
+          <span className="inline-flex items-center gap-1 text-xs font-medium text-amber-500">
             <Flag size={10} />
             变更事件
           </span>
@@ -601,7 +601,7 @@ export function ConnectionBarChart({
                 const pt = points.find(p => p.stamp === ev.bucketStamp)
                 if (pt) onSelectBar(pt)
               }}
-              className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/8 px-2 py-0.5 text-[10.5px] text-amber-600 transition-colors hover:border-amber-500/60 hover:bg-amber-500/15 dark:text-amber-300"
+              className="inline-flex items-center gap-1 rounded-full border border-amber-500/30 bg-amber-500/8 px-2 py-0.5 text-xs text-amber-600 transition-colors hover:border-amber-500/60 hover:bg-amber-500/15 dark:text-amber-300"
               title={`${formatTime(ev.stamp, true)} · ${ev.label} · ${ev.detail}`}
             >
               <span className="font-mono tabular-nums">{formatTimeOfDay(ev.stamp, timeZone)}</span>

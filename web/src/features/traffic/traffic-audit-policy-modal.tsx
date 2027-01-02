@@ -152,14 +152,14 @@ function AuditPolicyEditor({
       <div className="space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-medium text-foreground">内置防护规则（服务端节点拦截）</span>
-          <div className="flex items-center gap-2 text-[11px]">
+          <div className="flex items-center gap-2 text-xs">
             <button
               type="button"
               onClick={() => toggleAllBuiltins(!allBuiltinsOn)}
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
             >
               <CheckSquare size={12} />
-              {allBuiltinsOn ? '全部关闭' : '一键全选内置规则'}
+              {allBuiltinsOn ? '全部关闭' : '全选内置规则'}
             </button>
           </div>
         </div>
@@ -173,7 +173,7 @@ function AuditPolicyEditor({
             <div key={item.label} className="flex items-start justify-between gap-3 rounded-lg border bg-muted/15 p-3">
               <div>
                 <div className="font-medium text-foreground">{item.label}</div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">{item.desc}</div>
+                <div className="mt-0.5 text-xs text-muted-foreground">{item.desc}</div>
               </div>
               <Switch size="small" checked={item.checked} onChange={item.onChange} aria-label={item.label} />
             </div>
@@ -186,13 +186,13 @@ function AuditPolicyEditor({
                 <div className="flex items-center gap-1.5 font-medium text-foreground">
                   <span>拦截高危远程与数据库端口</span>
                   {anySensChecked && (
-                    <Tag color={allSensChecked ? 'red' : 'orange'} className="!m-0 !text-[10px]">
+                    <Tag color={allSensChecked ? 'red' : 'orange'} className="m-0 text-xs">
                       已选 {selectedSensPorts.length}/{ALL_SENSITIVE_PORTS.length}
                     </Tag>
                   )}
                 </div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  可一键全封，或展开按需勾选（例如保留 SSH 22 / RDP 3389）
+                <div className="mt-0.5 text-xs text-muted-foreground">
+                  支持整组封禁，或展开按端口勾选（例如保留 SSH 22 / RDP 3389）
                 </div>
               </div>
               <Switch
@@ -205,7 +205,7 @@ function AuditPolicyEditor({
             <button
               type="button"
               onClick={() => setShowPortMatrix(prev => !prev)}
-              className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+              className="mt-2 inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline"
             >
               {showPortMatrix ? <><ChevronUp size={12} />收起端口复选</> : <><ChevronDown size={12} />展开逐个端口复选</>}
             </button>
@@ -214,7 +214,7 @@ function AuditPolicyEditor({
 
         {showPortMatrix && (
           <div className="space-y-2 rounded-lg border border-primary/25 bg-primary/[0.03] p-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-medium text-foreground">按需复选高危端口（可单独放行 SSH / RDP）</span>
               <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => setSelectedSensPorts([...ALL_SENSITIVE_PORTS])} className="text-primary hover:underline">
@@ -238,7 +238,7 @@ function AuditPolicyEditor({
                 return (
                   <label
                     key={def.port}
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] transition-colors ${
+                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors ${
                       checked ? 'border-destructive/50 bg-destructive/10 font-medium text-destructive' : 'bg-background text-muted-foreground hover:text-foreground'
                     }`}
                   >
@@ -316,7 +316,7 @@ function AuditPolicyEditor({
               </span>
             </Checkbox>
           </div>
-          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <div className="flex flex-wrap items-center gap-2 text-xs">
             <button
               type="button"
               onClick={() => setSelectedNodeIds(data.nodes.map(n => n.node_id))}
@@ -396,7 +396,7 @@ function AuditPolicyEditor({
                       />
                       <span className="truncate font-medium text-foreground">{n.node_name}</span>
                     </div>
-                    <Tag color={st.color} className="!m-0 shrink-0 !text-[10px]">
+                    <Tag color={st.color} className="m-0 shrink-0 text-xs">
                       {st.label}
                     </Tag>
                   </label>
@@ -419,7 +419,7 @@ function AuditPolicyEditor({
           description={
             <div className="flex flex-wrap gap-1.5 pt-1">
               {lastJobs.map(j => (
-                <Tag key={j.node_id} color={j.status === 'queued' ? 'success' : j.status === 'failed' ? 'error' : 'default'} className="!m-0">
+                <Tag key={j.node_id} color={j.status === 'queued' ? 'success' : j.status === 'failed' ? 'error' : 'default'} className="m-0">
                   {j.node_id}: {j.message}
                 </Tag>
               ))}
@@ -430,7 +430,7 @@ function AuditPolicyEditor({
 
       {/* 底部操作栏 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-3">
-        <span className="text-[11px] text-muted-foreground">
+        <span className="text-xs text-muted-foreground">
           下发至所选<strong>服务端节点</strong>的 sing-box 路由规则（sniff/DNS 之后），经 sing-box check 预检后热重载生效，不影响客户端订阅。
         </span>
         <Space wrap>
@@ -490,7 +490,7 @@ export function TrafficAuditPolicyModal({
         <div className="flex flex-wrap items-center gap-2 pr-6">
           <ShieldBan size={16} className="text-primary" />
           <span>全局拦截规则</span>
-          {data && <Tag color="blue" className="!m-0">{data.managed_rules_count} 条路由规则</Tag>}
+          {data && <Tag color="blue" className="m-0">{data.managed_rules_count} 条路由规则</Tag>}
         </div>
       }
     >

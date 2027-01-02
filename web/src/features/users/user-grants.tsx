@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, Space, Tag } from 'antd'
+import { Button, Button as AntButton, Checkbox as AntCheckbox, Empty, Input as AntInput, Modal, Space, Tag } from 'antd'
 import { ArrowLeft, ArrowUpRight, ListFilter, LoaderCircle, Search, Server, ShieldCheck } from '@/shared/ui/icons'
 import { api, ApiError } from '@/api/client'
 import type { Node, Schema, User } from '@/api/types'
@@ -12,9 +12,7 @@ import {
   type EndpointGrant,
 } from '@/shared/lib/grants'
 import { submitUserRequest, usePendingRequest } from '@/shared/lib/pending-request'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { DataState } from '@/shared/ui/common'
@@ -61,18 +59,18 @@ const NodeEndpointCard = memo(function NodeEndpointCard({
           <span className="inline-flex flex-wrap items-center gap-1.5 text-sm font-medium">
             <Server size={13} className="text-muted-foreground" />
             <span>{node.name}</span>
-            <code className="text-[11px] font-normal text-muted-foreground">{node.id}</code>
+            <code className="text-xs font-normal text-muted-foreground">{node.id}</code>
           </span>
         </AntCheckbox>
         <Space size={4} wrap>
-          {isPaused && <Tag className="!m-0">已暂停</Tag>}
-          {!isPaused && node.status === 'offline' && <Tag color="warning" className="!m-0">离线</Tag>}
+          {isPaused && <Tag className="m-0">已暂停</Tag>}
+          {!isPaused && node.status === 'offline' && <Tag color="warning" className="m-0">离线</Tag>}
           {coveredByGroup && grantable.length > 0 && (
-            <Tag color="cyan" className="!m-0">{disableGroupDetach ? '已在待移除节点组中' : '随组授权'}</Tag>
+            <Tag color="cyan" className="m-0">{disableGroupDetach ? '已在待移除节点组中' : '随组授权'}</Tag>
           )}
-          {!coveredByGroup && hasWildcard && grantable.length > 0 && <Tag color="blue" className="!m-0">整节点直选</Tag>}
+          {!coveredByGroup && hasWildcard && grantable.length > 0 && <Tag color="blue" className="m-0">整节点直选</Tag>}
           {!coveredByGroup && !hasWildcard && checkedIds.size > 0 && (
-            <Tag color="geekblue" className="!m-0">已选 {checkedIds.size}/{grantable.length}</Tag>
+            <Tag color="geekblue" className="m-0">已选 {checkedIds.size}/{grantable.length}</Tag>
           )}
         </Space>
       </div>
@@ -89,7 +87,7 @@ const NodeEndpointCard = memo(function NodeEndpointCard({
                 onChange={e => onToggleInbound(node, ep.inbound_id, e.target.checked)}
               >
                 <span className="inline-flex items-center gap-1 text-xs">
-                  <Tag color={isChecked ? 'blue' : 'default'} className="!m-0 !px-1.5 !text-[11px]">{ep.protocol.toUpperCase()}</Tag>
+                  <Tag color={isChecked ? 'blue' : 'default'} className="m-0 px-1.5 text-xs">{ep.protocol.toUpperCase()}</Tag>
                   <span className="font-mono">{ep.tag}</span>
                   {ep.port > 0 && <span className="text-muted-foreground tabular-nums">:{ep.port}</span>}
                 </span>
@@ -328,7 +326,7 @@ export function NodeEndpointPicker({
         onChange={e => setSearchText(e.target.value)}
       />
       {filteredNodes.length === 0 ? (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配节点" className="!my-4" />
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无匹配节点" className="my-4" />
       ) : (
         <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
           {filteredNodes.map(node => {
@@ -434,7 +432,7 @@ export function UserGrantsButton({
     return (
       <div className="mt-2 flex flex-wrap gap-1.5">
         {items.map(ep => (
-          <Tag key={`${ep.node_id}/${ep.inbound_id}`} color={color} className="!m-0 !text-[11px]">
+          <Tag key={`${ep.node_id}/${ep.inbound_id}`} color={color} className="m-0 text-xs">
             {ep.node_name} · {ep.protocol.toUpperCase()} ({ep.tag})
           </Tag>
         ))}
@@ -443,31 +441,25 @@ export function UserGrantsButton({
   }
 
   return <>
-    <Button
-      variant={variant}
-      size={size}
-      disabled={user.status === 'disabled'}
-      onClick={() => {
+    <Button type={variant === 'default' ? 'primary' : 'default'} size={size === 'sm' ? 'small' : undefined} disabled={user.status === 'disabled'} onClick={() => {
         setSelectedGroups(user.group_ids)
         setSelectedEndpoints(normalizeEndpointGrants(user.direct_grants ?? []))
         setReason('')
         preview.reset()
         save.reset()
         setOpen(true)
-      }}
-    >
+      }}>
       <ListFilter size={15} />{label}
     </Button>
-    <Dialog open={open} onOpenChange={value => { if (!busy) setOpen(value) }}>
-      <DialogContent className="sm:max-w-2xl" showCloseButton={!busy}>
-        <DialogHeader>
-          <DialogTitle>调整「{user.display_name}」的节点与协议授权</DialogTitle>
-          <DialogDescription>
+    <Modal open={open} onCancel={() => (value => { if (!busy) setOpen(value) })(false)} footer={null} centered destroyOnHidden width={672} closable={!busy ? { 'aria-label': '关闭' } : false}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">调整「{user.display_name}」的节点与协议授权</h2>
+          <p className="console-modal-desc">
             {preview.data
               ? '第 2 步 · 确认节点与协议变更'
               : '第 1 步 · 可直接勾选单个节点/协议，也可按节点组快捷授权（两者取并集，账号与历史流量保留）。'}
-          </DialogDescription>
-        </DialogHeader>
+          </p>
+        </div>
         {!preview.data ? (
           <div className="space-y-5">
             <fieldset disabled={busy}>
@@ -560,33 +552,25 @@ export function UserGrantsButton({
         )}
         {(preview.error || save.error) && <p role="alert" className="field-error">{(save.error || preview.error)?.message}</p>}
         {pending && !save.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
-        <DialogFooter>
-          <Button
-            variant="outline"
-            disabled={busy}
-            onClick={() => {
+        <div className="console-modal-footer">
+          <Button disabled={busy} onClick={() => {
               if (preview.data) { preview.reset(); save.reset() } else setOpen(false)
-            }}
-          >
+            }}>
             {preview.data && <ArrowLeft size={15} />}
             {preview.data ? '返回选择' : '取消'}
           </Button>
           {preview.data ? (
-            <Button disabled={save.isPending || !!pending || !preview.data.changed} onClick={() => save.mutate()}>
+            <Button type="primary" disabled={save.isPending || !!pending || !preview.data.changed} onClick={() => save.mutate()}>
               {save.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}
               确认调整授权
             </Button>
           ) : (
-            <Button
-              disabled={busy || !!pending || !hasSelection || (groups.isPending && !nodesQuery.data) || (!!groups.error && !nodesQuery.data)}
-              onClick={() => { save.reset(); preview.mutate() }}
-            >
+            <Button type="primary" disabled={busy || !!pending || !hasSelection || (groups.isPending && !nodesQuery.data) || (!!groups.error && !nodesQuery.data)} onClick={() => { save.reset(); preview.mutate() }}>
               {preview.isPending && <LoaderCircle className="animate-spin" />}
               预览授权影响
             </Button>
           )}
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </div></Modal>
   </>
 }

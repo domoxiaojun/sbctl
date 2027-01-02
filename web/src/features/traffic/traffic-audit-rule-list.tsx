@@ -1,7 +1,6 @@
 import { useState } from 'react'
 import { Button, Checkbox, Input, Tag } from 'antd'
 import { Plus, Trash2 } from '@/shared/ui/icons'
-
 function parseRuleTokens(raw: string): string[] {
   return [...new Set(raw.split(/[\n,\s]+/).map(s => s.trim()).filter(Boolean))]
 }
@@ -56,16 +55,16 @@ export function EditableRuleList({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <span className="font-medium text-foreground">{title}</span>
-          <Tag className="!m-0 !text-[10px]">{items.length}</Tag>
+          <Tag className="m-0 text-xs">{items.length}</Tag>
         </div>
         {items.length > 0 && (
-          <div className="flex items-center gap-2 text-[11px]">
+          <div className="flex items-center gap-2 text-xs">
             <Checkbox
               checked={allChecked}
               indeterminate={indeterminate}
               onChange={e => setSelected(e.target.checked ? [...items] : [])}
             >
-              <span className="text-[11px]">全选</span>
+              <span className="text-xs">全选</span>
             </Checkbox>
             <button
               type="button"
@@ -98,7 +97,7 @@ export function EditableRuleList({
           添加
         </Button>
       </div>
-      {errorMsg && <p role="alert" className="text-[11px] text-destructive">{errorMsg}</p>}
+      {errorMsg && <p role="alert" className="text-xs text-destructive">{errorMsg}</p>}
 
       {items.length > 0 ? (
         <div className="flex max-h-24 flex-wrap gap-1.5 overflow-auto pt-0.5">
@@ -107,7 +106,7 @@ export function EditableRuleList({
             return (
               <label
                 key={item}
-                className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors ${
+                className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-0.5 font-mono text-xs transition-colors ${
                   checked ? 'border-primary/50 bg-primary/10 text-primary' : 'bg-muted/25 text-foreground hover:bg-muted/45'
                 }`}
               >
@@ -133,7 +132,7 @@ export function EditableRuleList({
           })}
         </div>
       ) : (
-        <div className="text-[11px] text-muted-foreground">暂无自定义条目，支持逗号/空格/换行批量粘贴添加。</div>
+        <div className="text-xs text-muted-foreground">暂无自定义条目，支持逗号/空格/换行批量粘贴添加。</div>
       )}
     </div>
   )

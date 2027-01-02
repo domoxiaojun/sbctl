@@ -278,7 +278,7 @@ export function IpGeoSettingsCard() {
               loading={updateNowMutation.isPending}
               onClick={() => updateNowMutation.mutate()}
             >
-              {hasUnsavedChanges ? '保存并更新离线库' : '一键更新离线库'}
+              {hasUnsavedChanges ? '保存并更新离线库' : '更新离线库'}
             </Button>
           </Space>
         }
@@ -304,15 +304,15 @@ export function IpGeoSettingsCard() {
               <div key={db.key} className="kpi-tile px-3.5 py-3 space-y-1.5 min-w-0" data-accent={accent}>
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-medium text-foreground truncate">{db.label}</span>
-                  <span className="inline-flex items-center gap-1.5 shrink-0 text-[11px] text-muted-foreground">
+                  <span className="inline-flex items-center gap-1.5 shrink-0 text-xs text-muted-foreground">
                     <span className="status-dot" data-tone={statusTone[db.info.status]} />
                     <span>{geoLoadLabel[db.info.status]}</span>
                   </span>
                 </div>
-                <div className="text-[11px] text-muted-foreground truncate">
+                <div className="text-xs text-muted-foreground truncate">
                   {metaParts.length > 0 ? metaParts.join(' · ') : db.role}
                 </div>
-                <div className="text-[11px] text-muted-foreground tabular-nums">
+                <div className="text-xs text-muted-foreground tabular-nums">
                   {db.info.database_date
                     ? `${db.info.database_date}${db.info.file_size_bytes > 0 ? ` · ${formatBytes(String(db.info.file_size_bytes))}` : ''}`
                     : db.info.configured
@@ -332,7 +332,7 @@ export function IpGeoSettingsCard() {
               type="warning"
               showIcon
               title="当前全球库仅包含国家级别信息"
-              description="可在下方选择任一城市级方案后点击「一键更新离线库」，以补充海外城市与 ASN 信息。"
+              description="选择任一城市级方案并执行「更新离线库」，即可补充海外城市与 ASN 信息。"
             />
           </div>
         )}
@@ -341,8 +341,8 @@ export function IpGeoSettingsCard() {
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div className="min-w-0 space-y-1">
               <div className="font-medium text-foreground">数据源方案与自动更新</div>
-              <div className="text-[11px] text-muted-foreground leading-relaxed">
-                内置方案国内段均自动启用 <strong>GeoCN + QQWry 字段级双向融合</strong>（直达省·市·区县与宽带/基站/云机房），主要区别在于海外城市库来源、更新频率与授权模式。
+              <div className="text-xs text-muted-foreground leading-relaxed">
+                内置方案国内段启用 GeoCN + QQWry 字段级双向融合（省市区县与宽带/基站/云机房），主要区别在于海外城市库来源、更新频率与授权模式。
               </div>
             </div>
 
@@ -420,24 +420,24 @@ export function IpGeoSettingsCard() {
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
                       {option.badges.map(b => (
-                        <Tag key={b.label} color={b.color} className="!m-0 !text-[10px] !leading-[16px] !px-1.5">
+                        <Tag key={b.label} color={b.color} className="m-0 text-xs leading-4 px-1.5">
                           {b.label}
                         </Tag>
                       ))}
                       {isSavedCurrent && (
-                        <Tag color="success" className="!m-0 !text-[10px] !leading-[16px] !px-1.5">
+                        <Tag color="success" className="m-0 text-xs leading-4 px-1.5">
                           当前生效
                         </Tag>
                       )}
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-background/60 border border-border/50 px-2 py-1 text-[11px]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-background/60 border border-border/50 px-2 py-1 text-xs">
                     <span className="font-mono text-foreground/85 truncate">{option.stack}</span>
                     <span className="text-muted-foreground shrink-0 tabular-nums">{option.cadence}</span>
                   </div>
 
-                  <div className="space-y-1 text-[11px] leading-relaxed text-muted-foreground">
+                  <div className="space-y-1 text-xs leading-relaxed text-muted-foreground">
                     <div>
                       <span className="font-medium text-foreground/85">特征：</span>
                       {option.features}
@@ -458,10 +458,10 @@ export function IpGeoSettingsCard() {
 
           {preset === 'maxmind_official' && (
             <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
-              <div className="text-[11px] font-medium text-foreground">MaxMind 官方授权参数</div>
+              <div className="text-xs font-medium text-foreground">MaxMind 官方授权参数</div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="sm:col-span-2">
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">MaxMind 版本（国内段自动继续融合 GeoCN + QQWry）</div>
+                  <div className="mb-1.5 text-xs text-muted-foreground">MaxMind 版本（国内段自动继续融合 GeoCN + QQWry）</div>
                   <Select
                     size="small"
                     style={{ width: '100%' }}
@@ -472,7 +472,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">Account ID</div>
+                  <div className="mb-1.5 text-xs text-muted-foreground">Account ID</div>
                   <Input
                     size="small"
                     placeholder="例如 123456"
@@ -481,7 +481,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>
                       License Key {u.has_maxmind_license_key && !draft.clear_maxmind_key && <span className="ml-1.5 text-success">· 已保存</span>}
                       {draft.clear_maxmind_key && <span className="ml-1.5 text-warning">· 保存后清除</span>}
@@ -511,12 +511,12 @@ export function IpGeoSettingsCard() {
           {preset === 'custom_urls' && (
             <div className="rounded-xl border border-border/70 bg-muted/20 p-4 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] font-medium text-foreground">自定义 HTTPS 下载地址（至少填写一项）</span>
-                <span className="text-[11px] text-muted-foreground">留空槽位不下载，已填国内双槽位自动字段融合</span>
+                <span className="text-xs font-medium text-foreground">自定义 HTTPS 下载地址（至少填写一项）</span>
+                <span className="text-xs text-muted-foreground">留空槽位不下载，已填国内双槽位自动字段融合</span>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">全球城市 MMDB（HTTPS）</div>
+                  <div className="mb-1.5 text-xs text-muted-foreground">全球城市 MMDB（HTTPS）</div>
                   <Input
                     size="small"
                     placeholder="MMDB / .mmdb.gz / .tar.gz 下载地址"
@@ -525,7 +525,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">全球 ASN MMDB（可选）</div>
+                  <div className="mb-1.5 text-xs text-muted-foreground">全球 ASN MMDB（可选）</div>
                   <Input
                     size="small"
                     placeholder="GeoLite2-ASN / GeoIP2-ISP .mmdb"
@@ -534,7 +534,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内 IPv4 / 机房库（HTTPS）</div>
+                  <div className="mb-1.5 text-xs text-muted-foreground">国内 IPv4 / 机房库（HTTPS）</div>
                   <Input
                     size="small"
                     placeholder="支持 GeoCN .mmdb / ip2region .xdb / .ipdb(.gz)"
@@ -543,7 +543,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div>
-                  <div className="mb-1.5 text-[11px] text-muted-foreground">国内双栈区县库（推荐 GeoCN.mmdb）</div>
+                  <div className="mb-1.5 text-xs text-muted-foreground">国内双栈区县库（推荐 GeoCN.mmdb）</div>
                   <Input
                     size="small"
                     placeholder="支持 GeoCN .mmdb / ip2region_v6.xdb / .ipdb"
@@ -552,7 +552,7 @@ export function IpGeoSettingsCard() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                     <span>
                       Authorization 鉴权头（可选）{u.has_auth_header && !draft.clear_auth_header && <span className="ml-1.5 text-success">· 已保存</span>}
                       {draft.clear_auth_header && <span className="ml-1.5 text-warning">· 保存后清除</span>}
@@ -580,13 +580,13 @@ export function IpGeoSettingsCard() {
           )}
 
           {(u.last_update_at || lastUpdateResults) && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-[11px] text-muted-foreground tabular-nums">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-xs text-muted-foreground tabular-nums">
               {u.last_update_at && (
                 <span className="inline-flex items-center gap-1.5">
-                  <span>最近同步：{formatTime(u.last_update_at, true)}</span>
+                  <span>{`最近同步：${formatTime(u.last_update_at, true)}`}</span>
                   {u.last_update_status && (
                     <span className={u.last_update_status === 'ok' ? 'text-success' : u.last_update_status === 'partial' ? 'text-warning' : 'text-destructive'}>
-                      · {u.last_update_status === 'ok' ? '成功' : u.last_update_status === 'partial' ? '部分成功' : '失败'}
+                      {`· ${u.last_update_status === 'ok' ? '成功' : u.last_update_status === 'partial' ? '部分成功' : '失败'}`}
                     </span>
                   )}
                 </span>
@@ -623,13 +623,13 @@ export function IpGeoSettingsCard() {
                 查询
               </Button>
             </div>
-            {data.reloaded_at && <span className="text-[11px] text-muted-foreground tabular-nums sm:ml-auto">最近加载：{formatTime(data.reloaded_at, true)}</span>}
+            {data.reloaded_at && <span className="text-xs text-muted-foreground tabular-nums sm:ml-auto">{`最近加载：${formatTime(data.reloaded_at, true)}`}</span>}
           </form>
 
           {lookupResult && (
             <div className="flex flex-wrap items-center gap-2.5 rounded-lg border bg-muted/30 px-3 py-2">
               <code className="text-foreground font-medium">{lookupResult.normalized_ip}</code>
-              <span className="text-[11px] text-muted-foreground uppercase">{lookupResult.family}</span>
+              <span className="text-xs text-muted-foreground uppercase">{lookupResult.family}</span>
               {lookupResult.geo ? (
                 <IPGeoBadge ip={lookupResult.normalized_ip} geo={lookupResult.geo} compact={false} label="查询结果" />
               ) : (
@@ -642,13 +642,9 @@ export function IpGeoSettingsCard() {
           )}
 
           {!data.enabled && (
-            <Alert
-              type="info"
-              role="status"
-              showIcon
-              title="尚未加载离线 IP 库"
-              description="选择上方任一方案后点击右上角「一键更新离线库」即可拉取并热重载生效，也可在 server.toml 中指定本地库路径。"
-            />
+            <div role="status" className="surface-well rounded-[10px] px-3.5 py-2.5 text-xs text-muted-foreground">
+              尚未加载离线 IP 库。选择方案后执行「更新离线库」热重载生效，或在 <code>server.toml</code> 指定本地库路径。
+            </div>
           )}
         </div>
       </div>

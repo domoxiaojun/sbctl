@@ -120,7 +120,7 @@ export function RoutingTemplatesView() {
               通用分流规则模板
             </h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
-              集中维护可复用的 sing-box 分流规则与 .srs 规则集，修改后可一键同步到所有已绑定节点。
+              集中维护可复用的 sing-box 分流规则与 .srs 规则集，变更后同步至已绑定节点。
             </p>
           </div>
           <AntButton
@@ -148,12 +148,12 @@ export function RoutingTemplatesView() {
                         {tpl.description || '自定义分流规则模板'}
                       </p>
                     </div>
-                    {tpl.builtin && <Tag color="blue" className="!m-0 shrink-0">内置</Tag>}
+                    {tpl.builtin && <Tag color="blue" className="m-0 shrink-0">内置</Tag>}
                   </div>
-                  <div className="flex flex-wrap items-center gap-1.5 text-[11.5px] text-muted-foreground">
-                    <Tag className="!m-0">{tpl.rules.length} 条规则</Tag>
-                    <Tag className="!m-0">{tpl.rule_sets.length} 个 .srs 规则集</Tag>
-                    <Tag color={boundCount > 0 ? 'cyan' : 'default'} className="!m-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                    <Tag className="m-0">{tpl.rules.length} 条规则</Tag>
+                    <Tag className="m-0">{tpl.rule_sets.length} 个 .srs 规则集</Tag>
+                    <Tag color={boundCount > 0 ? 'cyan' : 'default'} className="m-0">
                       已绑定 {boundCount} 台节点
                     </Tag>
                   </div>
@@ -274,7 +274,7 @@ export function RoutingTemplatesView() {
                     item.binding.template_ids.map(tid => {
                       const label = tplNameMap.get(tid) ?? tid
                       return (
-                        <Tag key={tid} color="blue" className="!m-0 max-w-full truncate" title={label}>
+                        <Tag key={tid} color="blue" className="m-0 max-w-full truncate" title={label}>
                           {label}
                         </Tag>
                       )
@@ -283,17 +283,17 @@ export function RoutingTemplatesView() {
                     <span className="text-xs text-muted-foreground">未绑定模板</span>
                   )}
                   {item.binding.custom_rules.length > 0 && (
-                    <Tag color="purple" className="!m-0">+{item.binding.custom_rules.length} 条定制规则</Tag>
+                    <Tag color="purple" className="m-0">+{item.binding.custom_rules.length} 条定制规则</Tag>
                   )}
                   {item.binding.disabled_rule_ids.length > 0 && (
-                    <Tag className="!m-0">已屏蔽 {item.binding.disabled_rule_ids.length} 条</Tag>
+                    <Tag className="m-0">已屏蔽 {item.binding.disabled_rule_ids.length} 条</Tag>
                   )}
                 </div>
 
                 <div className="flex items-center gap-2.5 shrink-0">
-                  {item.sync_state === 'synced' && <Tag color="success" className="!m-0">已同步</Tag>}
-                  {item.sync_state === 'drifted' && <Tag color="warning" className="!m-0">待同步</Tag>}
-                  {item.sync_state === 'unbound' && <Tag className="!m-0">未绑定</Tag>}
+                  {item.sync_state === 'synced' && <Tag color="success" className="m-0">已同步</Tag>}
+                  {item.sync_state === 'drifted' && <Tag color="warning" className="m-0">待同步</Tag>}
+                  {item.sync_state === 'unbound' && <Tag className="m-0">未绑定</Tag>}
                   {item.sync_state === 'drifted' && (
                     <AntButton
                       size="small"
@@ -357,7 +357,7 @@ export function RoutingTemplatesView() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <code className="font-mono text-foreground">{rev.revision_id}</code>
-                    {idx === 0 && <Tag color="blue" className="!m-0">最新</Tag>}
+                    {idx === 0 && <Tag color="blue" className="m-0">最新</Tag>}
                   </div>
                   <Popconfirm
                     title="确认回滚到此版本？"
@@ -412,12 +412,12 @@ export function RoutingTemplatesView() {
                   <div className="flex items-center gap-2">
                     <strong className="text-sm text-foreground">{item.node_name}</strong>
                     <code className="text-muted-foreground">{item.node_id}</code>
-                    <Tag color={item.agent_online ? 'success' : 'default'} className="!m-0">
+                    <Tag color={item.agent_online ? 'success' : 'default'} className="m-0">
                       {item.agent_online ? 'Agent 在线' : 'Agent 离线'}
                     </Tag>
                   </div>
                   <Space size={6}>
-                    <Tag color={item.changed ? 'warning' : 'success'} className="!m-0">
+                    <Tag color={item.changed ? 'warning' : 'success'} className="m-0">
                       {item.changed ? '有变更' : '无差异'}
                     </Tag>
                     <span className="text-muted-foreground tabular-nums">
@@ -428,7 +428,7 @@ export function RoutingTemplatesView() {
                 {item.added_rules.length > 0 && (
                   <div className="space-y-1">
                     {item.added_rules.map((r, i) => (
-                      <div key={i} className="rounded bg-emerald-500/12 px-2 py-1 font-mono text-[11px] text-emerald-700 dark:text-emerald-300">
+                      <div key={i} className="rounded bg-emerald-500/12 px-2 py-1 font-mono text-xs text-emerald-700 dark:text-emerald-300">
                         + {r}
                       </div>
                     ))}
@@ -437,7 +437,7 @@ export function RoutingTemplatesView() {
                 {item.removed_rules.length > 0 && (
                   <div className="space-y-1">
                     {item.removed_rules.map((r, i) => (
-                      <div key={i} className="rounded bg-rose-500/12 px-2 py-1 font-mono text-[11px] text-rose-700 dark:text-rose-300">
+                      <div key={i} className="rounded bg-rose-500/12 px-2 py-1 font-mono text-xs text-rose-700 dark:text-rose-300">
                         - {r}
                       </div>
                     ))}

@@ -1,13 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Progress } from 'antd'
+import { Button, Modal, Progress } from 'antd'
 import { ArrowRight, CheckCircle2, Copy, Download, Globe, LoaderCircle, SlidersHorizontal, Users as UsersIcon } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
@@ -223,13 +221,12 @@ export function BatchCreateUsersButton() {
   const readyCount = deliveries.filter(d => d.adaptive_url || d.portal_url).length
 
   return <>
-    <Button variant="outline" onClick={() => { resetAll(); mutation.reset(); setOpen(true) }}><UsersIcon size={16} />批量添加</Button>
-    <Dialog open={open} onOpenChange={v => { if (!v && !mutation.isPending) closeDialog() }}>
-      <DialogContent className="sm:max-w-2xl" showCloseButton={!mutation.isPending}>
+    <Button onClick={() => { resetAll(); mutation.reset(); setOpen(true) }}><UsersIcon size={16} />批量添加</Button>
+    <Modal open={open} onCancel={() => (v => { if (!v && !mutation.isPending) closeDialog() })(false)} footer={null} centered destroyOnHidden width={672} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body">
         {createdBatch ? <>
-          <DialogHeader>
+          <div className="console-modal-header">
             <div className="flex flex-wrap items-center gap-2">
-              <DialogTitle>
+              <h2 className="console-modal-title">
                 {op?.state === 'completed'
                   ? `已批量创建 ${createdBatch.users.length} 位用户`
                   : op?.state === 'failed'
@@ -237,15 +234,15 @@ export function BatchCreateUsersButton() {
                     : op?.state === 'partial'
                       ? `已创建 ${createdBatch.users.length} 位用户（部分节点待同步）`
                       : `正在批量下发 ${createdBatch.users.length} 位用户…`}
-              </DialogTitle>
+              </h2>
               {op && <StatusBadge status={op.state} />}
             </div>
-            <DialogDescription>
+            <p className="console-modal-desc">
               {op?.state === 'completed'
-                ? '节点凭据与公开订阅已生成，可直接一键复制全部门户/订阅链接或导出 CSV 分发。'
+                ? '节点凭据与公开订阅已就绪，支持复制全部门户/订阅链接或导出 CSV 分发。'
                 : '同一节点已合并下发，通常 1~3 秒完成；关闭弹窗不会中断后台任务。'}
-            </DialogDescription>
-          </DialogHeader>
+            </p>
+          </div>
           <div className="space-y-4">
             {totalTargets > 0 && (
               <div className="space-y-1.5">
@@ -274,10 +271,10 @@ export function BatchCreateUsersButton() {
                     <CheckCircle2 size={15} />已就绪 {readyCount}/{deliveries.length} 位用户的订阅链接
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    <Button type="button" size="sm" variant="outline" disabled={readyCount === 0} onClick={copyAllDeliveries}>
-                      <Copy size={13} />一键复制全部
+                    <Button htmlType="button" size="small" disabled={readyCount === 0} onClick={copyAllDeliveries}>
+                      <Copy size={13} />复制全部
                     </Button>
-                    <Button type="button" size="sm" variant="outline" disabled={readyCount === 0} onClick={exportCsv}>
+                    <Button htmlType="button" size="small" disabled={readyCount === 0} onClick={exportCsv}>
                       <Download size={13} />导出 CSV
                     </Button>
                   </div>
@@ -292,30 +289,20 @@ export function BatchCreateUsersButton() {
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                         {d.portal_url && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            onClick={() => {
+                          <Button htmlType="button" size="small" onClick={() => {
                               void copyText(d.portal_url).then(ok => {
                                 if (ok) toast.success(`已复制「${d.display_name}」的自助门户链接`)
                               })
-                            }}
-                          >
+                            }}>
                             <Globe size={12} />门户
                           </Button>
                         )}
                         {d.adaptive_url && (
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
+                          <Button htmlType="button" size="small" color="default" variant="filled" onClick={() => {
                               void copyText(d.adaptive_url).then(ok => {
                                 if (ok) toast.success(`已复制「${d.display_name}」的订阅链接`)
                               })
-                            }}
-                          >
+                            }}>
                             <Copy size={12} />订阅
                           </Button>
                         )}
@@ -326,17 +313,17 @@ export function BatchCreateUsersButton() {
               </div>
             )}
           </div>
-          <DialogFooter className="gap-2 sm:justify-between">
+          <div className={`console-modal-footer ${"gap-2 sm:justify-between"}`}>
             <Link to="/operations/$operationId" params={{ operationId: createdBatch.opId }} search={{}} onClick={closeDialog} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-primary hover:underline">
               查看操作详情<ArrowRight size={13} />
             </Link>
-            <Button type="button" onClick={closeDialog}>完成</Button>
-          </DialogFooter>
+            <Button type="primary" htmlType="button" onClick={closeDialog}>完成</Button>
+          </div>
         </> : <>
-          <DialogHeader>
-            <DialogTitle>批量添加用户（单次最多 50 位）</DialogTitle>
-            <DialogDescription>同一节点合并下发，完成后直接在弹窗内汇总所有订阅与自助门户链接。</DialogDescription>
-          </DialogHeader>
+          <div className="console-modal-header">
+            <h2 className="console-modal-title">批量添加用户（单次最多 50 位）</h2>
+            <p className="console-modal-desc">同一节点合并下发，完成后直接在弹窗内汇总所有订阅与自助门户链接。</p>
+          </div>
           <form onSubmit={handleSubmit} className="space-y-4">
             <UserPlanPresetBar
               groups={groups.data ?? []}
@@ -396,14 +383,13 @@ export function BatchCreateUsersButton() {
             <QuotaResetDayField id="batch-quota-reset-day" value={quotaResetDay} onChange={setQuotaResetDay} />
             {(formError || mutation.error) && <p role="alert" className="field-error">{formError || mutation.error?.message}</p>}
             {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后使用页面上的“找回操作”。</p>}
-            <DialogFooter>
-              <Button type="button" variant="outline" disabled={mutation.isPending} onClick={closeDialog}>取消</Button>
-              <Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <UsersIcon size={15} />}批量创建并下发</Button>
-            </DialogFooter>
+            <div className="console-modal-footer">
+              <Button htmlType="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button>
+              <Button type="primary" htmlType="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <UsersIcon size={15} />}批量创建并下发</Button>
+            </div>
           </form>
         </>}
-      </DialogContent>
-    </Dialog>
+      </div></Modal>
   </>
 }
 
@@ -443,7 +429,7 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
     },
   })
   return <>
-    <Button size="sm" variant="outline" disabled={!users.length || users.length > 100} onClick={() => {
+    <Button size="small" disabled={!users.length || users.length > 100} onClick={() => {
       setSetExpires(false)
       setPermanent(false)
       setExpiresLocal('')
@@ -461,12 +447,11 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
     }}>
       <SlidersHorizontal size={14} />批量调整到期/配额 ({users.length})
     </Button>
-    <Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>批量调整 {users.length} 位用户的到期时间 / 流量配额</DialogTitle>
-          <DialogDescription>仅修改勾选启用的字段，未勾选字段保留各用户当前设置。</DialogDescription>
-        </DialogHeader>
+    <Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={512} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">批量调整 {users.length} 位用户的到期时间 / 流量配额</h2>
+          <p className="console-modal-desc">仅修改勾选启用的字段，未勾选字段保留各用户当前设置。</p>
+        </div>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); mutation.mutate() }}>
           <div className="rounded-lg border p-3.5 space-y-2">
             <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
@@ -520,14 +505,13 @@ export function BatchEditUsersButton({ users, onDone }: { users: User[]; onDone?
             <Input id="batch-edit-reason" maxLength={256} value={reason} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} />
           </div>
           {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
-            <Button type="submit" disabled={mutation.isPending || (!setExpires && !setQuota && !setResetDay) || (setExpires && !permanent && !expiresLocal)}>
+          <div className="console-modal-footer">
+            <Button htmlType="button" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
+            <Button type="primary" htmlType="submit" disabled={mutation.isPending || (!setExpires && !setQuota && !setResetDay) || (setExpires && !permanent && !expiresLocal)}>
               {mutation.isPending && <LoaderCircle size={14} className="animate-spin" />}确认批量更新
             </Button>
-          </DialogFooter>
+          </div>
         </form>
-      </DialogContent>
-    </Dialog>
+      </div></Modal>
   </>
 }

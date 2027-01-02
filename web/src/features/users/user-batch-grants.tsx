@@ -1,12 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Segmented } from 'antd'
+import { Button, Modal, Segmented } from 'antd'
 import { Network } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { DataState } from '@/shared/ui/common'
@@ -93,14 +91,14 @@ function BatchGrantsDialogBody({
 
   return (
     <form className="space-y-4" onSubmit={handleSubmit}>
-      <DialogHeader>
-        <DialogTitle>批量调整授权（已选 {users.length} 位用户）</DialogTitle>
-        <DialogDescription>
+      <div className="console-modal-header">
+        <h2 className="console-modal-title">批量调整授权（已选 {users.length} 位用户）</h2>
+        <p className="console-modal-desc">
           {disabledCount > 0
             ? `其中 ${activeCount} 位活跃用户将生效，${disabledCount} 位已禁用或已归档用户会自动跳过。`
             : '对选中的多位用户一次性追加、移除或统一替换节点与协议权限。'}
-        </DialogDescription>
-      </DialogHeader>
+        </p>
+      </div>
 
       <div className="space-y-1.5">
         <Segmented
@@ -186,12 +184,12 @@ function BatchGrantsDialogBody({
 
       {formError && <p role="alert" className="field-error">{formError}</p>}
 
-      <DialogFooter className="gap-2">
-        <Button type="button" variant="outline" disabled={mutation.isPending} onClick={onClose}>取消</Button>
-        <Button type="submit" variant={mode === 'remove' ? 'destructive' : 'default'} disabled={mutation.isPending || activeCount === 0}>
+      <div className={`console-modal-footer ${"gap-2"}`}>
+        <Button htmlType="button" disabled={mutation.isPending} onClick={onClose}>取消</Button>
+        <Button htmlType="submit" type="primary" danger={mode === 'remove'} disabled={mutation.isPending || activeCount === 0}>
           {mutation.isPending ? '正在下发…' : `确认${mode === 'add' ? '追加' : mode === 'remove' ? '移除' : '替换'} (${activeCount} 位)`}
         </Button>
-      </DialogFooter>
+      </div>
     </form>
   )
 }
@@ -199,13 +197,11 @@ function BatchGrantsDialogBody({
 export function BatchGrantsUsersButton({ users, onDone }: { users: User[]; onDone: () => void }) {
   const [open, setOpen] = useState(false)
   return <>
-    <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+    <Button size="small" onClick={() => setOpen(true)}>
       <Network size={14} />批量调整授权
     </Button>
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="sm:max-w-2xl">
+    <Modal open={open} onCancel={() => (setOpen)(false)} footer={null} centered destroyOnHidden width={672} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
         {open && <BatchGrantsDialogBody users={users} onDone={onDone} onClose={() => setOpen(false)} />}
-      </DialogContent>
-    </Dialog>
+      </div></Modal>
   </>
 }

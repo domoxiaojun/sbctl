@@ -135,7 +135,7 @@ export function UserQuickExtendBar({ user, compact = false }: { user: User; comp
       })}
       {canAutoReenable && (
         <AntCheckbox
-          className="!ml-1 text-xs"
+          className="ml-1 text-xs"
           checked={autoReenable}
           disabled={mutation.isPending}
           onChange={e => setReenableState({ userId: user.id, value: e.target.checked })}

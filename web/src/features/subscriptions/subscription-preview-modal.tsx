@@ -216,13 +216,13 @@ export function SubscriptionPreviewModal({
             </Space>
             {data && (
               <Space size={6} wrap>
-                <Tag color={data.syntax_ok ? 'success' : 'warning'} className="!m-0">
+                <Tag color={data.syntax_ok ? 'success' : 'warning'} className="m-0">
                   {data.syntax_ok ? '语法校验通过' : '当前筛选无匹配节点'}
                 </Tag>
-                <Tag className="!m-0 tabular-nums">
+                <Tag className="m-0 tabular-nums">
                   匹配 {data.node_count} / {data.total_node_count} 条入口
                 </Tag>
-                {data.redacted && <Tag color="blue" className="!m-0">已脱敏</Tag>}
+                {data.redacted && <Tag color="blue" className="m-0">已脱敏</Tag>}
               </Space>
             )}
           </div>

@@ -1,13 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate } from '@tanstack/react-router'
-import { Progress } from 'antd'
+import { Button, Modal, Progress } from 'antd'
 import { ArrowRight, CheckCircle2, LoaderCircle, Plus, ShieldCheck, ShieldOff } from '@/shared/ui/icons'
 import { ApiError, api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 type EndpointGrant = Schema['EndpointGrant']
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
@@ -166,15 +164,15 @@ export function CreateUserButton() {
   const totalTargets = op?.targets.length ?? 0
   const verifiedTargets = op?.targets.filter(t => t.state === 'verified').length ?? 0
   const problemTargets = op?.targets.filter(t => t.state === 'failed' || t.state === 'unreachable' || t.state === 'revoke_blocked') ?? []
-  return <><Button onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; resetForm(); mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Dialog open={open} onOpenChange={value => { if (!value && !mutation.isPending) closeDialog() }}><DialogContent className="sm:max-w-2xl" showCloseButton={!mutation.isPending}>
+  return <><Button type="primary" onClick={() => { setCreatedOpId(''); setLinks(null); fetchedForRef.current = ''; resetForm(); mutation.reset(); fetchLinks.reset(); setOpen(true) }}><Plus size={16} />添加用户</Button><Modal open={open} onCancel={() => (value => { if (!value && !mutation.isPending) closeDialog() })(false)} footer={null} centered destroyOnHidden width={672} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body">
     {createdOpId ? <>
-      <DialogHeader>
+      <div className="console-modal-header">
         <div className="flex flex-wrap items-center gap-2">
-          <DialogTitle>{op?.state === 'completed' ? `已添加「${op.subject}」` : op?.state === 'failed' ? `添加「${op.subject}」失败` : op?.state === 'partial' ? `「${op.subject}」部分节点待同步` : '正在下发节点配置与订阅…'}</DialogTitle>
+          <h2 className="console-modal-title">{op?.state === 'completed' ? `已添加「${op.subject}」` : op?.state === 'failed' ? `添加「${op.subject}」失败` : op?.state === 'partial' ? `「${op.subject}」部分节点待同步` : '正在下发节点配置与订阅…'}</h2>
           {op && <StatusBadge status={op.state} />}
         </div>
-        <DialogDescription>{op?.state === 'completed' ? '节点配置已生效，可直接复制下方订阅链接发给用户。' : op?.state === 'partial' ? '在线节点已生效，离线节点恢复后会自动补发。' : op?.state === 'failed' ? '下发过程中出现异常，请点击下方查看操作详情排查。' : '通常只需 1~2 秒，请稍候；关闭弹窗不会中断后台下发。'}</DialogDescription>
-      </DialogHeader>
+        <p className="console-modal-desc">{op?.state === 'completed' ? '节点配置已生效，可直接复制下方订阅链接发给用户。' : op?.state === 'partial' ? '在线节点已生效，离线节点恢复后会自动补发。' : op?.state === 'failed' ? '下发过程中出现异常，请查看操作详情排查。' : '通常只需 1~2 秒，请稍候；关闭弹窗不会中断后台下发。'}</p>
+      </div>
       <div className="space-y-4">
         {!op ? <div className="flex items-center gap-2 py-4 text-sm text-muted-foreground"><LoaderCircle size={16} className="animate-spin" />正在查询下发进度…</div> : <>
           {totalTargets > 0 && <div className="space-y-1.5">
@@ -204,7 +202,7 @@ export function CreateUserButton() {
           {links && <div className="space-y-3">
             <p className="flex items-center gap-1.5 text-sm font-medium text-success"><CheckCircle2 size={16} />订阅链接已就绪（直接复制或扫码即可使用）</p>
             <div className="grid gap-3 sm:grid-cols-2">
-              {links.portal_url && <SubscriptionLinkCard format="用户自助门户（查流量 / 一键导入）" url={links.portal_url} />}
+              {links.portal_url && <SubscriptionLinkCard format="用户自助门户（用量查询 / 客户端导入）" url={links.portal_url} />}
               {links.adaptive_url && <SubscriptionLinkCard format="自适应节点列表（自动识别客户端）" url={links.adaptive_url} />}
               <SubscriptionLinkCard format="Surge Proxy List" url={links.url} />
               {links.mihomo_url && <SubscriptionLinkCard format="Clash & Mihomo" url={links.mihomo_url} />}
@@ -219,15 +217,15 @@ export function CreateUserButton() {
           </div>}
         </>}
       </div>
-      <DialogFooter className="gap-2 sm:justify-between">
+      <div className={`console-modal-footer ${"gap-2 sm:justify-between"}`}>
         <div className="flex flex-wrap items-center gap-3">
           <Link to="/operations/$operationId" params={{ operationId: createdOpId }} search={{}} onClick={closeDialog} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-primary hover:underline">查看操作详情<ArrowRight size={13} /></Link>
           {op?.user_id && <Link to="/users/$userId" params={{ userId: op.user_id }} search={{ user_view: 'access' }} onClick={closeDialog} className="inline-flex items-center gap-1 text-sm text-primary font-medium hover:underline">查看用户详情 →</Link>}
         </div>
-        <Button type="button" onClick={closeDialog}>完成</Button>
-      </DialogFooter>
+        <Button type="primary" htmlType="button" onClick={closeDialog}>完成</Button>
+      </div>
     </> : <>
-      <DialogHeader><DialogTitle>添加用户</DialogTitle><DialogDescription>创建新用户并分配可用节点，完成后直接生成订阅链接。</DialogDescription></DialogHeader>
+      <div className="console-modal-header"><h2 className="console-modal-title">添加用户</h2><p className="console-modal-desc">创建新用户并分配可用节点，完成后直接生成订阅链接。</p></div>
       <form onSubmit={handleSubmit} className="space-y-5">
         <UserPlanPresetBar
           groups={groups.data ?? []}
@@ -303,10 +301,10 @@ export function CreateUserButton() {
         <div className="field"><Label htmlFor="user-note">备注 <span className="text-muted-foreground font-normal">可选</span></Label><Textarea id="user-note" placeholder="记录用途，便于日后管理" value={note} onChange={e => { setNote(e.target.value); if (errors.note) setErrors(prev => ({ ...prev, note: undefined })) }} /><p className="field-error" role="alert">{errors.note}</p></div>
         {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
         {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
-        <DialogFooter><Button variant="outline" type="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}创建用户</Button></DialogFooter>
+        <div className="console-modal-footer"><Button htmlType="button" disabled={mutation.isPending} onClick={closeDialog}>取消</Button><Button type="primary" htmlType="submit" disabled={mutation.isPending || !!pending || (!groups.data?.length && !nodesQuery.data?.length)}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <Plus />}创建用户</Button></div>
       </form>
     </>}
-  </DialogContent></Dialog></>
+  </div></Modal></>
 }
 export function DisableUserButton({ user, size }: { user: User; size?: 'sm' | 'default' }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState('')
@@ -321,7 +319,7 @@ export function DisableUserButton({ user, size }: { user: User; size?: 'sm' | 'd
       }
     },
   })
-  return <><Button variant="destructive" size={size} disabled={user.status === 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldOff size={size === 'sm' ? 14 : 15} />禁用用户</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>禁用「{user.display_name}」？</DialogTitle><DialogDescription>将撤销其在 {user.node_count} 个节点的访问权限并立即失效订阅。节点重载时现有连接可能短暂中断，离线节点恢复后自动清理。</DialogDescription></DialogHeader><div className="field"><Label htmlFor="disable-reason">停用备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="disable-reason" placeholder="默认：管理员停用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button color="danger" variant="filled" size={size === 'sm' ? 'small' : undefined} disabled={user.status === 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldOff size={size === 'sm' ? 14 : 15} />禁用用户</Button><Modal open={open} onCancel={() => (value => { if (!mutation.isPending) setOpen(value) })(false)} footer={null} centered destroyOnHidden width={440} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">禁用「{user.display_name}」？</h2><p className="console-modal-desc">将撤销其在 {user.node_count} 个节点的访问权限并立即失效订阅。节点重载时现有连接可能短暂中断，离线节点恢复后自动清理。</p></div><div className="field"><Label htmlFor="disable-reason">停用备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="disable-reason" placeholder="默认：管理员停用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<div className="console-modal-footer"><Button disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button color="danger" variant="filled" disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认禁用</Button></div></div></Modal></>
 }
 export function EnableUserButton({ user, size }: { user: User; size?: 'sm' | 'default' }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState('')
@@ -348,11 +346,11 @@ export function EnableUserButton({ user, size }: { user: User; size?: 'sm' | 'de
       }
     },
   })
-  return <><Button size={size} disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={size === 'sm' ? 14 : 16} />重新启用</Button><Dialog open={open} onOpenChange={value => { if (!mutation.isPending) setOpen(value) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>重新启用「{user.display_name}」？</DialogTitle><DialogDescription>保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。</DialogDescription></DialogHeader>
+  return <><Button type="primary" size={size === 'sm' ? 'small' : undefined} disabled={user.status !== 'disabled'} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}><ShieldCheck size={size === 'sm' ? 14 : 16} />重新启用</Button><Modal open={open} onCancel={() => (value => { if (!mutation.isPending) setOpen(value) })(false)} footer={null} centered destroyOnHidden width={440} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">重新启用「{user.display_name}」？</h2><p className="console-modal-desc">保留账号和历史流量，自动生成全新节点密码与订阅链接（旧链接不会恢复，启用后请将新链接发给用户）。失联节点上的旧凭据仍需等待撤销。</p></div>
     {groups.isPending || groups.error ? <DataState loading={groups.isPending} error={groups.error} retry={() => groups.refetch()} /> : <div className="notice"><p>按当前授权范围恢复：{selectedGroups.length > 0 ? `分组「${selectedGroups.map(group => group.name).join('、')}」` : ''}{selectedGroups.length > 0 && directGrants.length > 0 ? ' + ' : ''}{directGrants.length > 0 ? `直选 ${directGrants.length} 项` : ''}{selectedGroups.length === 0 && directGrants.length === 0 ? '无可用授权' : ''}，共 {nodeCount} 个节点。{nodeCount === 0 && '请先检查授权组的节点配置。'}</p></div>}
     <div className="field"><Label htmlFor="enable-reason">启用原因 <span className="text-muted-foreground font-normal">可选</span></Label><Input id="enable-reason" placeholder="默认：管理员重新启用" value={reason} onChange={e => setReason(e.target.value)} maxLength={160} /></div>
     {mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}
     {pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}
-    <DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending || !!pending || !nodeCount || !!groups.error} onClick={() => mutation.mutate()}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认重新启用</Button></DialogFooter>
-  </DialogContent></Dialog></>
+    <div className="console-modal-footer"><Button disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button type="primary" disabled={mutation.isPending || !!pending || !nodeCount || !!groups.error} onClick={() => mutation.mutate()}>{mutation.isPending ? <LoaderCircle className="animate-spin" /> : <ShieldCheck />}确认重新启用</Button></div>
+  </div></Modal></>
 }

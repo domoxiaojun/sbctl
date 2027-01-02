@@ -128,7 +128,7 @@ export function NodeBindingDrawer({
                         <span className={isDisabled ? 'line-through text-muted-foreground' : 'text-foreground'}>
                           {r.name || r.id}
                         </span>
-                        <Tag className="!m-0 !text-[10px]">{t.name}</Tag>
+                        <Tag className="m-0 text-xs">{t.name}</Tag>
                       </span>
                       <span className="text-muted-foreground shrink-0">
                         {r.action === 'route' ? `→ ${r.outbound}` : r.action}
@@ -145,7 +145,7 @@ export function NodeBindingDrawer({
           <div className="flex items-center justify-between">
             <div>
               <h4 className="text-xs font-semibold text-foreground">4. 本节点专属自定义规则（优先于模板执行）</h4>
-              <p className="text-[11.5px] text-muted-foreground mt-0.5">只对该节点生效，用于单机特殊分流或自定义白名单。</p>
+              <p className="text-xs text-muted-foreground mt-0.5">只对该节点生效，用于单机特殊分流或自定义白名单。</p>
             </div>
             <AntButton
               size="small"
@@ -164,7 +164,7 @@ export function NodeBindingDrawer({
                   <div className="flex flex-wrap items-center gap-2">
                     <Input
                       size="small"
-                      className="!w-36"
+                      className="w-36"
                       value={rule.name ?? ''}
                       onChange={e => setCustomRules(list => list.map((r, i) => (i === idx ? { ...r, name: e.target.value } : r)))}
                       placeholder="规则名称"
@@ -186,7 +186,7 @@ export function NodeBindingDrawer({
                     {rule.action === 'route' && (
                       <Input
                         size="small"
-                        className="!w-32"
+                        className="w-32"
                         value={rule.outbound ?? ''}
                         onChange={e => setCustomRules(list => list.map((r, i) => (i === idx ? { ...r, outbound: e.target.value } : r)))}
                         placeholder="出站 tag"

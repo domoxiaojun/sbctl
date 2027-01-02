@@ -311,9 +311,9 @@ export function NodeBatchConfigModal({
                     onChange={e => setSelectedIds(prev => e.target.checked ? [...new Set([...prev, n.id])] : prev.filter(id => id !== n.id))}
                   />
                   <span className="truncate font-medium">{n.name}</span>
-                  <code className="text-[11px] text-muted-foreground">{n.id}</code>
+                  <code className="text-xs text-muted-foreground">{n.id}</code>
                 </span>
-                <Tag color={n.agent_state === 'online' ? 'success' : 'default'} className="!m-0 text-[10px]">
+                <Tag color={n.agent_state === 'online' ? 'success' : 'default'} className="m-0 text-xs">
                   {n.agent_state === 'online' ? '在线' : '离线'}
                 </Tag>
               </label>

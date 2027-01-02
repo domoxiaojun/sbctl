@@ -15,13 +15,13 @@ export function UserSubscriptionAccess({ userId }: { userId: string }) {
     <div className="flex flex-wrap items-center justify-between gap-2">
       <h2 id={title}>订阅拉取与防泄露审计</h2>
       {data && <div className="flex flex-wrap gap-1.5 text-xs">
-        <Tag className="!m-0 tabular-nums">24h 独立 IP：{data.unique_ips_24h}</Tag>
+        <Tag className="m-0 tabular-nums">24h 独立 IP：{data.unique_ips_24h}</Tag>
         {(data.unique_locations_24h ?? 0) > 0 && (
-          <Tag color={(data.unique_locations_24h ?? 0) >= 3 ? 'warning' : 'blue'} className="!m-0 tabular-nums">
+          <Tag color={(data.unique_locations_24h ?? 0) >= 3 ? 'warning' : 'blue'} className="m-0 tabular-nums">
             24h 归属地：{data.unique_locations_24h} 处
           </Tag>
         )}
-        {data.blocked_count > 0 && <Tag color="error" className="!m-0 tabular-nums">已拦截爬虫 {data.blocked_count} 次</Tag>}
+        {data.blocked_count > 0 && <Tag color="error" className="m-0 tabular-nums">已拦截爬虫 {data.blocked_count} 次</Tag>}
       </div>}
     </div>
     {data?.leak_warning && <Alert className="mt-3" type="warning" showIcon
@@ -41,10 +41,10 @@ export function UserSubscriptionAccess({ userId }: { userId: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
             <code className="text-xs break-all">{item.ip || '未知 IP'}</code>
-            {item.ip_location ? <Tag color="geekblue" className="!m-0 text-[11px]">{item.ip_location}</Tag> : <IPGeoBadge ip={item.ip} />}
-            {item.client_name && <Tag color="cyan" className="!m-0 text-[11px]">{item.client_name}</Tag>}
-            <Tag className="!m-0 text-[11px]">{item.format}</Tag>
-            {item.status === 'blocked_bot' && <Tag color="error" className="!m-0 text-[11px]">爬虫拦截</Tag>}
+            {item.ip_location ? <Tag color="geekblue" className="m-0 text-xs">{item.ip_location}</Tag> : <IPGeoBadge ip={item.ip} />}
+            {item.client_name && <Tag color="cyan" className="m-0 text-xs">{item.client_name}</Tag>}
+            <Tag className="m-0 text-xs">{item.format}</Tag>
+            {item.status === 'blocked_bot' && <Tag color="error" className="m-0 text-xs">爬虫拦截</Tag>}
           </div>
           <time dateTime={item.at} className="text-xs text-muted-foreground">{formatTime(item.at, true)}</time>
         </div>

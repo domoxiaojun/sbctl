@@ -234,12 +234,12 @@ export function NocWallboard({
               <span className="truncate text-sm font-semibold tracking-tight text-white">
                 <span className="hidden sm:inline">SBCTL </span>监控大屏
               </span>
-              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[10.5px] font-medium text-emerald-400">
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-xs font-medium text-emerald-400">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                 {isStreamLive ? '实时推送' : '定时刷新'}
               </span>
               {scopeLabel && (
-                <span className="hidden truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-[11px] text-zinc-400 md:inline">
+                <span className="hidden truncate rounded-md border border-white/[0.08] bg-white/[0.04] px-2 py-0.5 text-xs text-zinc-400 md:inline">
                   {scopeLabel}
                 </span>
               )}
@@ -250,7 +250,7 @@ export function NocWallboard({
         {/* 4 Aligned KPI Columns */}
         <div className="flex shrink-0 items-center gap-2.5 tabular-nums sm:gap-6">
           <div className="text-right">
-            <div className="text-[10.5px] text-zinc-400">实时总速率</div>
+            <div className="text-xs text-zinc-400">实时总速率</div>
             <div className="font-mono text-base font-semibold text-white sm:text-lg">{formatRate(totalBps)}</div>
           </div>
           <div className="hidden h-7 w-px bg-white/[0.08] sm:block" />
@@ -266,12 +266,12 @@ export function NocWallboard({
           </div>
           <div className="hidden h-7 w-px bg-white/[0.08] md:block" />
           <div className="hidden text-right md:block">
-            <div className="text-[10.5px] text-zinc-400">活跃连接</div>
+            <div className="text-xs text-zinc-400">活跃连接</div>
             <div className="font-mono text-sm font-semibold text-zinc-100">{(live?.active_connections ?? 0).toLocaleString()}</div>
           </div>
           <div className="hidden h-7 w-px bg-white/[0.08] md:block" />
           <div className="hidden text-right md:block">
-            <div className="text-[10.5px] text-zinc-400">在线节点</div>
+            <div className="text-xs text-zinc-400">在线节点</div>
             <div className="font-mono text-sm font-semibold text-zinc-100">
               {live?.fresh_node_count ?? 0}
               <span className="text-zinc-500"> / {live?.expected_node_count ?? 0} 台</span>
@@ -279,7 +279,7 @@ export function NocWallboard({
           </div>
           <div className="hidden h-7 w-px bg-white/[0.08] lg:block" />
           <div className="hidden text-right lg:block">
-            <div className="text-[10.5px] text-zinc-400">{tzLabel}</div>
+            <div className="text-xs text-zinc-400">{tzLabel}</div>
             <div className="font-mono text-xs font-medium text-zinc-300">{displayClock}</div>
           </div>
           <button
@@ -299,15 +299,15 @@ export function NocWallboard({
         {/* Compact KPI strip for phones & narrow tablets (<768px) */}
         <div className="grid shrink-0 grid-cols-3 gap-2 md:hidden tabular-nums">
           <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
-            <div className="text-[10px] text-zinc-400">下载</div>
+            <div className="text-xs text-zinc-400">下载</div>
             <div className="mt-0.5 font-mono text-xs font-semibold text-blue-400">{formatRate(live?.download_bps ?? 0)}</div>
           </div>
           <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
-            <div className="text-[10px] text-zinc-400">上传</div>
+            <div className="text-xs text-zinc-400">上传</div>
             <div className="mt-0.5 font-mono text-xs font-semibold text-teal-400">{formatRate(live?.upload_bps ?? 0)}</div>
           </div>
           <div className="rounded-xl border border-white/[0.08] bg-[#11151d] px-3 py-2">
-            <div className="text-[10px] text-zinc-400">连接 · 节点</div>
+            <div className="text-xs text-zinc-400">连接 · 节点</div>
             <div className="mt-0.5 font-mono text-xs font-semibold text-zinc-100">{(live?.active_connections ?? 0).toLocaleString()} · {live?.fresh_node_count ?? 0}</div>
           </div>
         </div>
@@ -315,7 +315,7 @@ export function NocWallboard({
         {/* Left: 3D Globe + 3-Minute Throughput Waveform */}
         <div className="flex shrink-0 flex-col gap-3 sm:gap-4 lg:min-h-0 lg:shrink">
           <div data-wallboard-panel="globe" className="relative flex h-[300px] shrink-0 flex-col overflow-hidden rounded-xl border border-white/[0.08] bg-[#0e121a] sm:h-[360px] lg:h-auto lg:min-h-[340px] lg:flex-1 lg:shrink">
-            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.06] bg-[#0d1119]/90 px-4 py-2.5 text-[11.5px] text-zinc-400">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-white/[0.06] bg-[#0d1119]/90 px-4 py-2.5 text-xs text-zinc-400">
               <span className="font-medium text-zinc-200">{`实时连接路径 · ${arcs.length} 条`}</span>
               <div className="flex flex-wrap items-center gap-3">
                 <span className="inline-flex items-center gap-1.5">
@@ -330,7 +330,7 @@ export function NocWallboard({
               <button
                 type="button"
                 onClick={() => setView(defaultView)}
-                className="absolute bottom-3.5 right-3.5 z-10 rounded-lg border border-white/[0.10] bg-[#11151d]/90 px-2.5 py-1 text-[11px] text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
+                className="absolute bottom-3.5 right-3.5 z-10 rounded-lg border border-white/[0.10] bg-[#11151d]/90 px-2.5 py-1 text-xs text-zinc-300 transition-colors hover:border-white/[0.20] hover:text-white"
               >
                 重置视角
               </button>
@@ -361,7 +361,7 @@ export function NocWallboard({
                 <Activity size={13} className="text-blue-400" />
                 近 3 分钟实时速率
               </span>
-              <span className="truncate font-mono text-[11px] text-zinc-400 tabular-nums">
+              <span className="truncate font-mono text-xs text-zinc-400 tabular-nums">
                 <span className="hidden sm:inline">峰值 </span>↓ {formatRate(series.peakDown)} · ↑ {formatRate(series.peakUp)}
               </span>
             </header>
@@ -404,7 +404,7 @@ export function NocWallboard({
                 <Laptop size={13} className="text-zinc-400" />
                 活跃来源 IP
               </span>
-              <span className="text-[11px] text-zinc-400 tabular-nums">
+              <span className="text-xs text-zinc-400 tabular-nums">
                 {topSources.total > topSources.rows.length
                   ? `共 ${topSources.total} 个 · 前 ${topSources.rows.length}`
                   : `${topSources.total} 个来源 IP`}
@@ -415,16 +415,16 @@ export function NocWallboard({
                 const geoLine = row.geo ? [formatGeoLocation(row.geo), formatGeoNetwork(row.geo, true)].filter(Boolean).join(' · ') : '未知归属地'
                 return (
                   <li key={row.ip} className="grid grid-cols-[20px_minmax(0,1fr)_88px] items-center gap-x-2.5 px-4 py-2 text-xs transition-colors hover:bg-white/[0.025]">
-                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
+                    <span className="font-mono text-xs text-zinc-500 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
                     <div className="min-w-0">
-                      <code className="block truncate font-mono text-[12px] font-medium text-zinc-100">{row.ip}</code>
-                      <div className="mt-0.5 truncate text-[11px] text-zinc-400">{geoLine}</div>
+                      <code className="block truncate font-mono text-xs font-medium text-zinc-100">{row.ip}</code>
+                      <div className="mt-0.5 truncate text-xs text-zinc-400">{geoLine}</div>
                     </div>
                     <div className="text-right tabular-nums">
-                      <div className="font-mono text-[12px] font-medium text-blue-400">
+                      <div className="font-mono text-xs font-medium text-blue-400">
                         {row.bps > 0 ? formatRate(row.bps) : formatBytes(row.bytes.toString())}
                       </div>
-                      <div className="mt-0.5 text-[11px] text-zinc-500">{row.conns} 条活跃</div>
+                      <div className="mt-0.5 text-xs text-zinc-500">{row.conns} 条活跃</div>
                     </div>
                   </li>
                 )
@@ -439,7 +439,7 @@ export function NocWallboard({
                 <GlobeIcon size={13} className="text-zinc-400" />
                 热门访问域名
               </span>
-              <span className="text-[11px] text-zinc-400">按实时速率</span>
+              <span className="text-xs text-zinc-400">按实时速率</span>
             </header>
             <ol className="divide-y divide-white/[0.06]">
               {topDomains.length > 0 ? topDomains.map((row, idx) => {
@@ -447,16 +447,16 @@ export function NocWallboard({
                 const rate = row.upload_bps + row.download_bps
                 return (
                   <li key={row.name} className="grid grid-cols-[20px_minmax(0,1fr)_88px] items-center gap-x-2.5 px-4 py-2 text-xs transition-colors hover:bg-white/[0.025]">
-                    <span className="font-mono text-[11px] text-zinc-500 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
+                    <span className="font-mono text-xs text-zinc-500 tabular-nums">{String(idx + 1).padStart(2, '0')}</span>
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate font-medium text-zinc-200">{row.name}</span>
                       {svc && (
-                        <span className={`shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(svc.tone, true)}`}>
+                        <span className={`shrink-0 rounded border px-1.5 py-0 text-xs font-medium ${serviceToneClass(svc.tone, true)}`}>
                           {svc.name}
                         </span>
                       )}
                     </div>
-                    <span className="text-right font-mono text-[12px] font-medium text-teal-400 tabular-nums">
+                    <span className="text-right font-mono text-xs font-medium text-teal-400 tabular-nums">
                       {rate > 0 ? formatRate(rate) : `${row.active_connections} 条`}
                     </span>
                   </li>
@@ -472,7 +472,7 @@ export function NocWallboard({
                 <Server size={13} className="text-zinc-400" />
                 节点实时速率
               </span>
-              <span className="text-[11px] text-zinc-400 tabular-nums">
+              <span className="text-xs text-zinc-400 tabular-nums">
                 {nodePulse.total > topNodes.length
                   ? `共 ${nodePulse.total} 台在线 · 前 ${topNodes.length}`
                   : `${nodePulse.total} 台在线`}
@@ -488,10 +488,10 @@ export function NocWallboard({
                     <div className="h-1.5 overflow-hidden rounded-full bg-white/[0.08]">
                       <div className="h-full rounded-full bg-blue-500" style={{ width: `${pct}%` }} />
                     </div>
-                    <span className="whitespace-nowrap text-right font-mono text-[11.5px] font-medium text-zinc-200 tabular-nums">
+                    <span className="whitespace-nowrap text-right font-mono text-xs font-medium text-zinc-200 tabular-nums">
                       {formatRate(rate)}
                     </span>
-                    <span className="whitespace-nowrap text-right font-mono text-[11px] text-zinc-500 tabular-nums">
+                    <span className="whitespace-nowrap text-right font-mono text-xs text-zinc-500 tabular-nums">
                       {n.active_connections}
                     </span>
                   </li>

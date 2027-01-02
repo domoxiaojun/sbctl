@@ -60,15 +60,15 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
               24 小时延迟
             </h2>
             {summary.avgMs !== null && (
-              <Tag color={summary.avgMs > 350 ? 'warning' : 'success'} className="!m-0 tabular-nums">
+              <Tag color={summary.avgMs > 350 ? 'warning' : 'success'} className="m-0 tabular-nums">
                 均值 {summary.avgMs} ms
               </Tag>
             )}
             {summary.minMs !== null && (
-              <Tag className="!m-0 tabular-nums">最低 {summary.minMs} ms</Tag>
+              <Tag className="m-0 tabular-nums">最低 {summary.minMs} ms</Tag>
             )}
             {summary.availability !== null && (
-              <Tag color={summary.availability < 95 ? 'error' : 'blue'} className="!m-0 tabular-nums">
+              <Tag color={summary.availability < 95 ? 'error' : 'blue'} className="m-0 tabular-nums">
                 可用率 {summary.availability}%
               </Tag>
             )}
@@ -92,7 +92,7 @@ export function NodeProbeChart({ nodeId, active }: { nodeId: string; active: boo
       ) : chartData.length === 0 ? (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description="近 24 小时尚无巡检采样，可点击上方「测延迟」立即记录首条数据。"
+          description="近 24 小时尚无巡检采样，执行「测延迟」可采集首条数据。"
         />
       ) : (
         <div className="h-48 w-full" aria-label="节点 24 小时延迟折线图">

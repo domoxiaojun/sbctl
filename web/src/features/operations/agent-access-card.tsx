@@ -40,7 +40,7 @@ export function AgentAccessCard() {
       }, generateIdempotencyKey())
     },
     onSuccess: async res => {
-      toast.success('Agent 访问控制已热更新生效，无需重启主控')
+      toast.success('Agent 访问控制已热更新生效')
       setAllowAnyDraft(null)
       setAutoDraft(null)
       setCidrsDraft(null)
@@ -55,7 +55,7 @@ export function AgentAccessCard() {
     <section className="panel mt-4" aria-label="Agent 访问控制">
       <SettingsHeader
         title="Agent 访问控制与来源白名单"
-        description="默认凭节点通信 Token 直接接入，无需手动维护 IP 白名单；如需额外按来源 IP 限制可在此随时切换。"
+        description="默认凭节点通信 Token 接入，可按需启用来源 IP 白名单。"
         action={
           switchingToStrict ? (
             <Popconfirm
@@ -103,7 +103,7 @@ export function AgentAccessCard() {
                   <span>允许任意来源 IP 凭 Token 接入（推荐）</span>
                 </div>
                 <p className="text-xs text-muted-foreground">
-                  开启后，节点凭通信 Token 或集群接入码即可直接连接，更换 IP、切换双栈或新增节点都无需手动加白名单。
+                  开启后，节点凭通信 Token 或集群接入码直接连接，不校验来源 IP 白名单。
                 </p>
               </div>
               <Switch checked={effectiveAllowAny} onChange={setAllowAnyDraft} aria-label="允许任意来源 IP 凭 Token 直连" />
@@ -129,7 +129,7 @@ export function AgentAccessCard() {
                     <span className="text-muted-foreground">当前已登记节点管理 IP（{data.registered_node_ips.length}）：</span>
                     <div className="flex flex-wrap gap-1.5">
                       {data.registered_node_ips.map(ip => (
-                        <Tag key={ip} color={effectiveAuto ? 'success' : 'default'} className="!m-0 font-mono">{ip}</Tag>
+                        <Tag key={ip} color={effectiveAuto ? 'success' : 'default'} className="m-0 font-mono">{ip}</Tag>
                       ))}
                     </div>
                   </div>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button, Collapse, Input, Popconfirm, Select, Switch } from 'antd'
+import { Button, Collapse, Input, Popconfirm, Select, Switch } from 'antd'
 import { Check, Copy, RefreshCw, Save, Zap } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
@@ -73,7 +73,7 @@ export function ClusterJoinPanel() {
       setRegionDraft(null)
       setControlUrlDraft(null)
       client.setQueryData(['cluster-join-settings'], res)
-      if (overrides?.rotate) toast.success('集群通用接入码已重置，旧码立即失效（已接入节点不受影响）')
+      if (overrides?.rotate) toast.success('集群通用接入码已重置，旧码立即失效')
       else if (res.enabled) toast.success('集群快速接入已保存并开启')
       else toast.success('已暂停集群快速接入')
     },
@@ -123,7 +123,7 @@ export function ClusterJoinPanel() {
           {data.enabled && (
             <Popconfirm
               title="确认重置集群通用接入码？"
-              description="旧接入码将立即失效，但已注册接入的节点不受影响。"
+              description="旧接入码立即失效，已注册节点保持连接。"
               okText="立即重置"
               cancelText="取消"
               onConfirm={() => saveMutation.mutate({ enabled: true, rotate: true })}
@@ -182,12 +182,9 @@ export function ClusterJoinPanel() {
       </div>
 
       {!data.enabled ? (
-        <Alert
-          type="info"
-          showIcon
-          title="集群快速接入当前未开启"
-          description="打开右上角开关即可生成通用接入码；全部机器接入完毕后，你也可以随时关闭或重置接入码。"
-        />
+        <div role="status" className="surface-well rounded-[10px] px-4 py-3 text-xs text-muted-foreground">
+          集群接入码未开启。开启开关后生成通用接入码，机器接入后可随时关闭或重置。
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="rounded-xl border border-primary/25 bg-primary/5 p-4 space-y-2">
@@ -212,7 +209,7 @@ export function ClusterJoinPanel() {
               <div>
                 <div className="text-sm font-semibold text-foreground">方式 A：已有定制 sing-box 容器快速接入（最常用）</div>
                 <p className="text-xs text-muted-foreground">
-                  把下面 3 行加到现有机器的 <code>docker-compose.yml</code> 中，执行 <code>docker compose up -d</code> 即可自动上线并识别已有协议（无需填写 <code>SBCTL_NODE_ID</code>）。
+                  将以下 3 行加入现有机器的 <code>docker-compose.yml</code>，执行 <code>docker compose up -d</code> 即可自动上线并识别已有协议（不必填写 <code>SBCTL_NODE_ID</code>）。
                 </p>
               </div>
               <Button

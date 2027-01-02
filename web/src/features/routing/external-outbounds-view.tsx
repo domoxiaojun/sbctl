@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button as AntButton, Empty, Input as AntInput, Modal, Popconfirm, Select, Space, Table, Tag } from 'antd'
-import { Activity, Edit3, Globe, Plus, RefreshCw, Send, Trash2, Upload } from '@/shared/ui/icons'
+import { Button as AntButton, Empty, Input as AntInput, Modal, Popconfirm, Popover, Select, Space, Table, Tag } from 'antd'
+import { Activity, Edit3, Globe, Info, Plus, RefreshCw, Send, Trash2, Upload } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { formatTime, generateIdempotencyKey } from '@/shared/lib/format'
@@ -12,14 +12,14 @@ type ExternalOutboundItem = Schema['ExternalOutboundItem']
 type NodeItem = Schema['Node']
 
 function probeBadge(item: ExternalOutboundItem) {
-  if (!item.last_probe_status) return <Tag className="!m-0">未探测</Tag>
+  if (!item.last_probe_status) return <Tag className="m-0">未探测</Tag>
   if (item.last_probe_status === 'ok') {
-    return <Tag color="success" className="!m-0">{item.last_probe_latency_ms != null ? `${item.last_probe_latency_ms} ms` : '可达'}</Tag>
+    return <Tag color="success" className="m-0">{item.last_probe_latency_ms != null ? `${item.last_probe_latency_ms} ms` : '可达'}</Tag>
   }
   if (item.last_probe_status === 'udp_skipped') {
-    return <Tag color="warning" className="!m-0" title={item.last_probe_error || undefined}>跳过探测</Tag>
+    return <Tag color="warning" className="m-0" title={item.last_probe_error || undefined}>跳过探测</Tag>
   }
-  return <Tag color="error" className="!m-0" title={item.last_probe_error || undefined}>不可达</Tag>
+  return <Tag color="error" className="m-0" title={item.last_probe_error || undefined}>不可达</Tag>
 }
 
 export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem[] }) {
@@ -174,7 +174,7 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
             <span>全局外部落地节点池（{listQuery.data?.total ?? 0}）</span>
           </h2>
           <p className="mt-0.5 text-xs text-muted-foreground">
-            统一收纳家宽、住宅代理或第三方落地节点（支持 URI / Base64 / Clash YAML / sing-box JSON 批量导入），凭据经 AES-GCM 加密入库，可随时测速并一键下发至任意受管节点作为转发出口。
+            集中管理第三方落地出站（支持 URI / Base64 / Clash YAML / sing-box JSON 批量导入），凭据经 AES-GCM 加密入库，支持测速与下发至受管节点。
           </p>
         </div>
         <Space wrap size={8}>
@@ -234,7 +234,7 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
               render: (_, it) => (
                 <div className="space-y-0.5">
                   <div className="font-medium text-foreground">{it.name}</div>
-                  <div className="font-mono text-[11px] text-muted-foreground">tag: {it.tag}</div>
+                  <div className="font-mono text-xs text-muted-foreground">tag: {it.tag}</div>
                 </div>
               ),
             },
@@ -242,7 +242,7 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
               title: '协议',
               dataIndex: 'protocol',
               width: 110,
-              render: (v: string) => <Tag color="geekblue" className="!m-0 uppercase">{v}</Tag>,
+              render: (v: string) => <Tag color="geekblue" className="m-0 uppercase">{v}</Tag>,
             },
             {
               title: '落地地址',
@@ -256,7 +256,7 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
               render: (_, it) => (
                 <div className="space-y-0.5">
                   {probeBadge(it)}
-                  {it.last_probe_at && <div className="text-[11px] text-muted-foreground">{formatTime(it.last_probe_at, true)}</div>}
+                  {it.last_probe_at && <div className="text-xs text-muted-foreground">{formatTime(it.last_probe_at, true)}</div>}
                 </div>
               ),
             },
@@ -344,12 +344,22 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
         }
       >
         <div className="space-y-3 text-xs">
-          <Alert
-            type="info"
-            showIcon
-            title="支持自动识别多种节点格式（纯本地解析，不发起外部网络请求）"
-            description="支持粘贴单条或多条分享链接（vless / vmess / trojan / ss / hysteria2 / tuic / anytls / socks5 / http）、Base64 订阅内容、Clash/Mihomo YAML（proxies 段）或 sing-box JSON（outbounds 段）。"
-          />
+          <div className="flex items-center justify-between gap-2 text-muted-foreground">
+            <span>粘贴节点链接、订阅或配置文本（纯本地解析，不发起外部请求）</span>
+            <Popover
+              placement="bottomRight"
+              title="支持的输入格式"
+              content={
+                <div className="max-w-xs text-xs leading-5 text-muted-foreground">
+                  单条或多条分享链接（<code>vless / vmess / trojan / ss / hysteria2 / tuic / anytls / socks5 / http</code>）、Base64 订阅文本、Clash/Mihomo YAML（<code>proxies</code> 段）或 sing-box JSON（<code>outbounds</code> 段）。
+                </div>
+              }
+            >
+              <button type="button" className="inline-flex items-center gap-1 text-primary hover:underline">
+                <Info size={13} />支持格式
+              </button>
+            </Popover>
+          </div>
           <AntInput.TextArea
             rows={7}
             className="font-mono text-xs"
@@ -365,13 +375,13 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
           {parsed && (
             <div className="space-y-2 rounded-lg border bg-muted/20 p-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium">识别格式：<Tag color="blue" className="!m-0">{parsed.source_type}</Tag> · 成功解析 {parsed.items.length} 项{parsed.skipped.length > 0 ? ` · 跳过 ${parsed.skipped.length} 项` : ''}</span>
+                <span className="font-medium">识别格式：<Tag color="blue" className="m-0">{parsed.source_type}</Tag> · 成功解析 {parsed.items.length} 项{parsed.skipped.length > 0 ? ` · 跳过 ${parsed.skipped.length} 项` : ''}</span>
               </div>
               {parsed.items.length > 0 && (
-                <ul className="max-h-44 space-y-1 overflow-auto font-mono text-[11px]">
+                <ul className="max-h-44 space-y-1 overflow-auto font-mono text-xs">
                   {parsed.items.map((it, idx) => (
                     <li key={idx} className="flex flex-wrap items-center gap-2 rounded bg-background px-2 py-1">
-                      <Tag color="geekblue" className="!m-0 uppercase">{it.protocol}</Tag>
+                      <Tag color="geekblue" className="m-0 uppercase">{it.protocol}</Tag>
                       <span className="font-medium">{it.name}</span>
                       <span className="text-muted-foreground">tag={it.tag}</span>
                       <span className="text-muted-foreground">{it.server}:{it.port}</span>
@@ -380,7 +390,7 @@ export function ExternalOutboundsView({ nodes: initialNodes }: { nodes: NodeItem
                 </ul>
               )}
               {parsed.skipped.length > 0 && (
-                <div className="text-[11px] text-amber-600 dark:text-amber-400">
+                <div className="text-xs text-amber-600 dark:text-amber-400">
                   跳过条目：{parsed.skipped.slice(0, 5).map(s => `${s.input}（${s.error}）`).join('；')}
                 </div>
               )}

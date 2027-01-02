@@ -1,11 +1,10 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Button as AntButton, Descriptions, Divider, Drawer, Progress, Space, Statistic, Tag } from 'antd'
+import { Button, Button as AntButton, Descriptions, Divider, Drawer, Progress, Space, Statistic, Tag } from 'antd'
 import { ArrowRight, Copy, Eye, Globe, LoaderCircle } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Filters, User } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { QuickSubscriptionButton } from '@/features/subscriptions'
 import { StatusBadge } from '@/shared/ui/status'
 import { DisableUserButton, EnableUserButton } from './user-actions'
@@ -45,7 +44,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
       title={<div className="flex flex-wrap items-center gap-2 pr-4">
         <span className="truncate font-semibold">{user.display_name}</span>
         <StatusBadge status={user.status} />
-        {user.archived && <Tag className="!m-0">已归档</Tag>}
+        {user.archived && <Tag className="m-0">已归档</Tag>}
       </div>}
       extra={<Link to="/users/$userId" params={{ userId: user.id }} search={search} onClick={() => setOpen(false)} className="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline">
         完整详情 <ArrowRight size={13} />
@@ -95,7 +94,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
             <div className="flex flex-wrap items-center gap-2">
               <QuickSubscriptionButton user={user} search={search} />
               {user.status === 'active' && user.subscription_state === 'published' && (
-                <Button size="sm" variant="outline" disabled={copyPortal.isPending} onClick={() => copyPortal.mutate()}>
+                <Button size="small" disabled={copyPortal.isPending} onClick={() => copyPortal.mutate()}>
                   {copyPortal.isPending ? <LoaderCircle size={14} className="animate-spin" /> : <Globe size={14} />}
                   复制门户链接
                 </Button>
@@ -109,7 +108,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
           </div>
         )}
 
-        <Divider className="!my-2" />
+        <Divider className="my-2" />
 
         <Descriptions column={1} size="small" bordered>
           <Descriptions.Item label="用户 ID">
@@ -122,7 +121,7 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
           </Descriptions.Item>
           <Descriptions.Item label="授权节点组"><UserGroupNames user={user} /></Descriptions.Item>
           <Descriptions.Item label="有效期至">{user.expires_at ? formatTime(user.expires_at, true) : '永久有效'}</Descriptions.Item>
-          <Descriptions.Item label="自动重置">{(user.quota_reset_day ?? 0) > 0 ? <Tag color="blue" className="!m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag> : '未开启'}</Descriptions.Item>
+          <Descriptions.Item label="自动重置">{(user.quota_reset_day ?? 0) > 0 ? <Tag color="blue" className="m-0">每月 {user.quota_reset_day} 日（UTC+8）</Tag> : '未开启'}</Descriptions.Item>
           <Descriptions.Item label="上传 / 下载">
             {usageKnown ? <span className="tabular-nums">↑ {formatBytes(user.quota_upload_bytes)} · ↓ {formatBytes(user.quota_download_bytes)}</span> : '暂不可用'}
           </Descriptions.Item>
@@ -150,11 +149,11 @@ export function UserQuickDrawerButton({ user, search, stale }: { user: User; sea
                       <Link to="/nodes/$nodeId" params={{ nodeId: group.node_id }} search={{ node_view: 'config' }} onClick={() => setOpen(false)} className="text-primary hover:underline">
                         {group.node_name}
                       </Link>
-                      <code className="text-[11px] font-normal text-muted-foreground">{group.node_id}</code>
+                      <code className="text-xs font-normal text-muted-foreground">{group.node_id}</code>
                     </div>
                     <div className="mt-1.5 flex flex-wrap gap-1.5">
                       {group.items.map(ep => (
-                        <Tag key={ep.inbound_id} color={ep.verified ? 'geekblue' : 'processing'} className="!m-0 !text-[11px]">
+                        <Tag key={ep.inbound_id} color={ep.verified ? 'geekblue' : 'processing'} className="m-0 text-xs">
                           {ep.protocol.toUpperCase()} · {ep.tag}{ep.port > 0 ? `:${ep.port}` : ''}
                         </Tag>
                       ))}

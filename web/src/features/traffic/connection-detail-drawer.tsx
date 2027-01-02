@@ -53,7 +53,7 @@ function FilterChipButton({ label, onClick }: { label: string; onClick: () => vo
     <button
       type="button"
       onClick={onClick}
-      className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/8 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:border-primary/60 hover:bg-primary/15"
+      className="inline-flex items-center gap-1 rounded-full border border-primary/30 bg-primary/8 px-2 py-0.5 text-xs font-medium text-primary transition-colors hover:border-primary/60 hover:bg-primary/15"
     >
       <Filter size={10} />
       {label}
@@ -74,8 +74,8 @@ function GeoDetailBlock({ label, geo, ip }: { label: string; geo?: Schema['IPGeo
         <MapPin size={12} className="shrink-0 text-primary" aria-hidden />
         <span>{location}</span>
       </div>
-      {network && <div className="pl-4 text-[11px] text-muted-foreground">{network}</div>}
-      {source && <div className="pl-4 text-[11px] text-muted-foreground/85">{source}</div>}
+      {network && <div className="pl-4 text-xs text-muted-foreground">{network}</div>}
+      {source && <div className="pl-4 text-xs text-muted-foreground/85">{source}</div>}
     </div>
   )
 }
@@ -162,18 +162,18 @@ export function ConnectionDetailDrawer({
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="truncate font-semibold text-foreground" title={titleText}>{titleText}</span>
             {appMatch && (
-              <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+              <span className={`inline-flex shrink-0 items-center rounded-full border px-2 py-0.5 text-xs font-medium ${serviceToneClass(appMatch.tone)}`}>
                 {appMatch.name}
               </span>
             )}
             {row.destination_port && (
-              <Tag className="!m-0 font-mono text-[11px] tabular-nums">:{row.destination_port}</Tag>
+              <Tag className="m-0 font-mono text-xs tabular-nums">:{row.destination_port}</Tag>
             )}
-            {svc && <Tag color={svc.sensitive ? 'error' : 'blue'} className="!m-0 text-[11px]">{svc.name}</Tag>}
-            {isL4Forward && <Tag color="orange" className="!m-0 text-[11px]">L4 转发</Tag>}
-            {blocked && <Tag color="error" className="!m-0 text-[11px]">已拦截</Tag>}
+            {svc && <Tag color={svc.sensitive ? 'error' : 'blue'} className="m-0 text-xs">{svc.name}</Tag>}
+            {isL4Forward && <Tag color="orange" className="m-0 text-xs">L4 转发</Tag>}
+            {blocked && <Tag color="error" className="m-0 text-xs">已拦截</Tag>}
           </div>
-          <div className="text-[11px] font-normal text-muted-foreground tabular-nums">
+          <div className="text-xs font-normal text-muted-foreground tabular-nums">
             {`连接详情 · 第 ${index + 1} / ${total} 条（支持 ↑ / ↓ 切换）`}
           </div>
         </div>
@@ -217,7 +217,7 @@ export function ConnectionDetailDrawer({
                 <ShieldBan size={14} className="shrink-0" />
                 <span>拦截原因诊断</span>
               </h3>
-              <Tag color="error" className="!m-0 text-[11px]">{blockReason.categoryLabel}</Tag>
+              <Tag color="error" className="m-0 text-xs">{blockReason.categoryLabel}</Tag>
             </div>
             <p className="text-sm font-semibold leading-snug text-foreground">
               {blockReason.summary}
@@ -233,7 +233,7 @@ export function ConnectionDetailDrawer({
                 {blockReason.tags.map((tag, i) => (
                   <span
                     key={`${tag}-${i}`}
-                    className="inline-flex items-center rounded-md border border-destructive/25 bg-card/80 px-2 py-0.5 text-[11px] font-medium text-foreground"
+                    className="inline-flex items-center rounded-md border border-destructive/25 bg-card/80 px-2 py-0.5 text-xs font-medium text-foreground"
                   >
                     {tag}
                   </span>
@@ -242,14 +242,14 @@ export function ConnectionDetailDrawer({
             )}
             {blockReason.rawRule ? (
               <div className="space-y-1.5 pt-0.5">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
                   <span>完整命中规则表达式</span>
                   <div className="flex items-center gap-1.5">
                     <FilterChipButton label="按此规则筛选" onClick={() => applyFilter({ conn_rule: blockReason.rawRule })} />
                     <CopyMiniButton value={blockReason.rawRule} label="命中规则" />
                   </div>
                 </div>
-                <pre className="m-0 max-h-36 overflow-y-auto whitespace-pre-wrap break-all rounded-xl border border-border/70 bg-card/90 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground">
+                <pre className="m-0 max-h-36 overflow-y-auto whitespace-pre-wrap break-all rounded-xl border border-border/70 bg-card/90 px-3 py-2 font-mono text-xs leading-relaxed text-foreground">
                   {blockReason.rawRule}
                 </pre>
               </div>
@@ -303,7 +303,7 @@ export function ConnectionDetailDrawer({
               </div>
             </div>
           </div>
-          <div className="text-[11px] text-muted-foreground/85">{TRAFFIC_DIRECTION_HINT}</div>
+          <div className="text-xs text-muted-foreground/85">{TRAFFIC_DIRECTION_HINT}</div>
         </section>
 
         {/* Card 2: 时间线与标识 */}
@@ -313,22 +313,22 @@ export function ConnectionDetailDrawer({
               <Clock size={14} className="text-primary" />
               时间线与标识
             </h3>
-            {duration && <Tag color="processing" className="!m-0 text-[11px] tabular-nums">持续 {duration}</Tag>}
+            {duration && <Tag color="processing" className="m-0 text-xs tabular-nums">持续 {duration}</Tag>}
           </div>
           <div className="grid gap-2 sm:grid-cols-2 text-xs">
             <div className="rounded-xl bg-muted/30 px-3 py-2">
-              <div className="text-[11px] text-muted-foreground">建立时间</div>
+              <div className="text-xs text-muted-foreground">建立时间</div>
               <div className="mt-0.5 font-mono font-medium tabular-nums text-foreground">{formatTime(row.started_at, true)}</div>
             </div>
             <div className="rounded-xl bg-muted/30 px-3 py-2">
-              <div className="text-[11px] text-muted-foreground">结束时间</div>
+              <div className="text-xs text-muted-foreground">结束时间</div>
               <div className="mt-0.5 font-mono font-medium tabular-nums text-foreground">{row.closed_at ? formatTime(row.closed_at, true) : '—'}</div>
             </div>
           </div>
           <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-1.5 text-xs">
             <span className="text-muted-foreground shrink-0">连接 ID</span>
             <div className="flex min-w-0 items-center gap-1">
-              <code className="truncate font-mono text-[11px] text-foreground">{row.connection_id}</code>
+              <code className="truncate font-mono text-xs text-foreground">{row.connection_id}</code>
               <CopyMiniButton value={row.connection_id} label="连接 ID" />
             </div>
           </div>
@@ -341,7 +341,7 @@ export function ConnectionDetailDrawer({
               <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
                 <span className="truncate font-medium text-foreground">{userDisplay}</span>
                 {userDisplay !== row.user_id && (
-                  <code className="truncate font-mono text-[11px] text-muted-foreground">{row.user_id}</code>
+                  <code className="truncate font-mono text-xs text-muted-foreground">{row.user_id}</code>
                 )}
                 <FilterChipButton label="筛选用户" onClick={() => applyFilter({ user_id: row.user_id })} />
                 {isManagedUser && (
@@ -350,7 +350,7 @@ export function ConnectionDetailDrawer({
                     params={{ userId: row.user_id }}
                     search={{}}
                     onClick={onClose}
-                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
+                    className="inline-flex items-center gap-0.5 text-xs font-medium text-primary hover:underline"
                   >
                     <span>详情</span>
                     <ArrowUpRight size={11} />
@@ -358,7 +358,7 @@ export function ConnectionDetailDrawer({
                 )}
               </div>
             ) : (
-              <span className="text-[11px] text-muted-foreground">
+              <span className="text-xs text-muted-foreground">
                 {isL4Forward ? '未归属（端口转发不携带用户凭据）' : '未归属（匿名、共享密码或节点未上报用户）'}
               </span>
             )}
@@ -374,7 +374,7 @@ export function ConnectionDetailDrawer({
 
           <div className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">来源端 (Client)</span>
+              <span className="text-xs font-medium uppercase tracking-wide text-muted-foreground">来源端 (Client)</span>
               <div className="flex flex-wrap items-center gap-1.5">
                 {srcIp && onInspectSourceIp && (
                   <FilterChipButton
@@ -393,18 +393,18 @@ export function ConnectionDetailDrawer({
               {srcIp && <CopyMiniButton value={srcIp} label="来源 IP" />}
             </div>
             {row.source && row.source !== srcIp && (
-              <div className="text-[11px] text-muted-foreground break-all">原始来源：<code className="font-mono">{row.source}</code></div>
+              <div className="text-xs text-muted-foreground break-all">原始来源：<code className="font-mono">{row.source}</code></div>
             )}
             <GeoDetailBlock label="来源 IP" geo={row.source_geo} ip={srcIp} />
           </div>
 
           <div className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-muted-foreground">
                 <Globe size={12} className="text-primary" />
                 目标端 (Target)
                 {row.domain_source && (
-                  <Tag className="!m-0 text-[10px] leading-4">{domainSources[row.domain_source] ?? row.domain_source}</Tag>
+                  <Tag className="m-0 text-xs leading-4">{domainSources[row.domain_source] ?? row.domain_source}</Tag>
                 )}
               </span>
               <div className="flex flex-wrap items-center gap-1">
@@ -430,10 +430,10 @@ export function ConnectionDetailDrawer({
               </div>
             )}
             {row.requested_destination && row.requested_destination !== row.domain && (
-              <div className="text-[11px] text-muted-foreground break-all">原始请求：<code className="font-mono">{row.requested_destination}</code></div>
+              <div className="text-xs text-muted-foreground break-all">原始请求：<code className="font-mono">{row.requested_destination}</code></div>
             )}
             {row.destination && row.destination !== row.requested_destination && (
-              <div className="text-[11px] text-muted-foreground break-all">路由目标：<code className="font-mono">{row.destination}</code></div>
+              <div className="text-xs text-muted-foreground break-all">路由目标：<code className="font-mono">{row.destination}</code></div>
             )}
             <GeoDetailBlock label="目标 IP" geo={row.destination_geo} ip={dstIp} />
           </div>
@@ -454,13 +454,13 @@ export function ConnectionDetailDrawer({
             {row.inbound && (
               <>
                 <ArrowRight size={12} className="text-muted-foreground" />
-                <span className="rounded-md border bg-card px-2 py-0.5 font-mono text-[11px] text-foreground">{row.inbound}</span>
+                <span className="rounded-md border bg-card px-2 py-0.5 font-mono text-xs text-foreground">{row.inbound}</span>
               </>
             )}
             {(row.chain.length > 0 ? row.chain : (row.outbound ? [row.outbound] : [])).map((hop, idx) => (
               <span key={`${hop}-${idx}`} className="inline-flex items-center gap-1.5">
                 <ArrowRight size={12} className="text-muted-foreground" />
-                <span className={`rounded-md border px-2 py-0.5 font-mono text-[11px] ${blocked ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-primary/30 bg-primary/10 text-primary'}`}>
+                <span className={`rounded-md border px-2 py-0.5 font-mono text-xs ${blocked ? 'border-destructive/40 bg-destructive/10 text-destructive' : 'border-primary/30 bg-primary/10 text-primary'}`}>
                   {hop}
                 </span>
               </span>
@@ -470,34 +470,34 @@ export function ConnectionDetailDrawer({
           <div className="grid gap-2 sm:grid-cols-2 text-xs">
             <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-2">
               <div>
-                <div className="text-[11px] text-muted-foreground">节点</div>
+                <div className="text-xs text-muted-foreground">节点</div>
                 <div className="mt-0.5 font-medium text-foreground">{nodeName}</div>
               </div>
               <FilterChipButton label="筛选" onClick={() => applyFilter({ node: row.node_id })} />
             </div>
             <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[11px] text-muted-foreground">入站 / 协议</div>
+                <div className="text-xs text-muted-foreground">入站 / 协议</div>
                 <div className="mt-0.5 truncate font-medium text-foreground">
                   {row.inbound || '—'}
-                  {row.inbound_type && <span className="ml-1 font-mono text-[11px] uppercase text-muted-foreground">· {row.inbound_type}</span>}
+                  {row.inbound_type && <span className="ml-1 font-mono text-xs uppercase text-muted-foreground">· {row.inbound_type}</span>}
                 </div>
               </div>
               {row.inbound && <FilterChipButton label="筛选" onClick={() => applyFilter({ conn_inbound: row.inbound })} />}
             </div>
             <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-2">
               <div className="min-w-0">
-                <div className="text-[11px] text-muted-foreground">出站 / 传输层</div>
+                <div className="text-xs text-muted-foreground">出站 / 传输层</div>
                 <div className="mt-0.5 truncate font-medium text-foreground">
                   {row.outbound || '—'}
-                  {row.network && <span className="ml-1 font-mono text-[11px] uppercase text-muted-foreground">· {row.network}</span>}
+                  {row.network && <span className="ml-1 font-mono text-xs uppercase text-muted-foreground">· {row.network}</span>}
                 </div>
               </div>
               {row.outbound && <FilterChipButton label="筛选" onClick={() => applyFilter({ outbound: row.outbound })} />}
             </div>
             <div className="sm:col-span-2 rounded-xl bg-muted/25 px-3 py-2 space-y-1">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-[11px] text-muted-foreground">命中规则</span>
+                <span className="text-xs text-muted-foreground">命中规则</span>
                 {row.rule && (
                   <div className="flex items-center gap-1">
                     <FilterChipButton label="筛选此规则" onClick={() => applyFilter({ conn_rule: row.rule })} />
@@ -505,7 +505,7 @@ export function ConnectionDetailDrawer({
                   </div>
                 )}
               </div>
-              <div className="break-all font-mono text-[11px] font-medium leading-relaxed text-foreground">
+              <div className="break-all font-mono text-xs font-medium leading-relaxed text-foreground">
                 {row.rule || (blocked ? blockReason.summary : '未记录（走默认路由）')}
               </div>
             </div>

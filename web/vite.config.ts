@@ -1,12 +1,27 @@
 import { fileURLToPath, URL } from 'node:url'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
 const apiTarget = process.env.SBCTL_API_TARGET || 'http://127.0.0.1:8080'
 
+/**
+ * Strips unused Phosphor icon weight entries (thin, light, fill) from @phosphor-icons/react
+ * definition modules so unifying all UI icons onto Phosphor keeps only regular/duotone/bold.
+ */
+function phosphorWeightPrune(): Plugin {
+  return {
+    name: 'sbctl-phosphor-weight-prune',
+    transform(code, id) {
+      if (!id.includes('@phosphor-icons') || !/dist[\\/]defs[\\/].*\.es\.js$/.test(id)) return null
+      const pruned = code.replace(/\[\s*"(?:thin|light|fill)"[\s\S]*?\n {2}\],?/g, '')
+      return pruned === code ? null : { code: pruned, map: null }
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), phosphorWeightPrune()],
   resolve: {
     dedupe: ['react', 'react-dom'],
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },

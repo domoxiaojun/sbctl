@@ -200,8 +200,7 @@ function MobileDrawerNav({ pathname, onNavigate, account, openAlertCount }: {
               <item.icon size={17} weight={selected ? 'duotone' : 'regular'} />
               <span className="flex-1">{m.nav[item.key]}</span>
               {item.key === 'alerts' && openAlertCount > 0 && (
-                /* lint-exempt: numeric counter badge without CJK glyphs */
-                <span className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums">
+                <span className="rounded-full bg-destructive px-1.5 py-0.5 text-xs font-semibold leading-none text-white tabular-nums">
                   {openAlertCount > 99 ? '99+' : openAlertCount}
                 </span>
               )}
@@ -309,8 +308,7 @@ function ConsoleLayout(account: AccountProps) {
                   <item.icon size={15} weight={selected ? 'duotone' : 'regular'} />
                   <span>{m.nav[item.key]}</span>
                   {item.key === 'alerts' && openAlertCount > 0 && (
-                    /* lint-exempt: numeric counter badge without CJK glyphs */
-                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
+                    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-xs font-semibold leading-none text-white tabular-nums">
                       {openAlertCount > 99 ? '99+' : openAlertCount}
                     </span>
                   )}
@@ -330,8 +328,7 @@ function ConsoleLayout(account: AccountProps) {
           >
             <IconSearch size={14} />
             <span className="hide-small">{m.app.search}</span>
-            {/* lint-exempt: ASCII shortcut keycap without CJK glyphs */}
-            <kbd className="hide-small rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
+            <kbd className="hide-small rounded bg-background/80 px-1.5 py-0.5 font-mono text-xs text-muted-foreground">⌘K</kbd>
           </button>
           <Dropdown
             trigger={['click']}
@@ -396,21 +393,23 @@ function ConsoleLayout(account: AccountProps) {
             const shownName = rawName === '管理员' ? m.app.admin : rawName
             const monogram = Array.from(shownName)[0]?.toUpperCase() ?? (locale === 'en-US' ? 'A' : '管')
             return (
-            <div className="dock-account-chip">
-              <span className="console-account-monogram" aria-hidden="true" data-no-i18n="">{monogram}</span>
-              <span className="hide-small hide-tablet max-w-20 truncate" data-no-i18n="">{shownName}</span>
+            <>
+              <div className="dock-account-chip px-2.5">
+                <span className="console-account-monogram" aria-hidden="true" data-no-i18n="">{monogram}</span>
+                <span className="hide-small hide-tablet max-w-20 truncate" data-no-i18n="">{shownName}</span>
+              </div>
               <Tooltip title={m.app.logout}>
                 <button
                   type="button"
-                  className="dock-icon-btn !h-7 !min-w-7 !p-0"
+                  className="dock-icon-btn px-2"
                   aria-label={m.app.logout}
                   disabled={account.loggingOut}
                   onClick={account.onLogout}
                 >
-                  <IconLogout size={14} />
+                  <IconLogout size={15} />
                 </button>
               </Tooltip>
-            </div>
+            </>
             )
           })()}
         </div>
@@ -483,8 +482,7 @@ function ConsoleLayout(account: AccountProps) {
             <span className="relative inline-flex">
               <IconMenu size={20} />
               {openAlertCount > 0 && (
-                /* lint-exempt: mobile bottom-bar numeric dot without CJK glyphs */
-                <span className="absolute -right-2 -top-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold leading-none text-white tabular-nums">
+                <span className="absolute -right-2 -top-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-xs font-bold leading-none text-white tabular-nums">
                   {openAlertCount > 99 ? '99+' : openAlertCount}
                 </span>
               )}

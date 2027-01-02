@@ -142,7 +142,7 @@ export function NodeRouteSimulator({
       {simulateMutation.data && (
         <div className="rounded-md border bg-background p-3 space-y-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <Tag color={simulateMutation.data.action === 'reject' ? 'error' : simulateMutation.data.outbound === 'direct' ? 'success' : 'blue'} className="!m-0">
+            <Tag color={simulateMutation.data.action === 'reject' ? 'error' : simulateMutation.data.outbound === 'direct' ? 'success' : 'blue'} className="m-0">
               {simulateMutation.data.action === 'reject'
                 ? (simulateMutation.data.audit_blocked ? '全局审计封禁 (reject)' : '拦截 (reject)')
                 : `出站 → ${simulateMutation.data.outbound || simulateMutation.data.final_outbound}${simulateMutation.data.outbound_type ? ` (${simulateMutation.data.outbound_type})` : ''}`}
@@ -156,10 +156,10 @@ export function NodeRouteSimulator({
             {simulateMutation.data.ip_geo && lastQueriedTarget && <IPGeoBadge ip={lastQueriedTarget} geo={simulateMutation.data.ip_geo} />}
           </div>
           {simulateMutation.data.warnings.length > 0 && (
-            <p className="text-[11px] text-amber-600 dark:text-amber-400">{simulateMutation.data.warnings.join('；')}</p>
+            <p className="text-xs text-amber-600 dark:text-amber-400">{simulateMutation.data.warnings.join('；')}</p>
           )}
           {simulateMutation.data.trace.length > 0 && (
-            <details className="text-[11px] text-muted-foreground">
+            <details className="text-xs text-muted-foreground">
               <summary className="cursor-pointer hover:text-foreground">展开逐条匹配过程（共检查 {simulateMutation.data.trace.length} 条规则）</summary>
               <ul className="mt-1.5 space-y-0.5 pl-2 font-mono">
                 {simulateMutation.data.trace.map(step => (

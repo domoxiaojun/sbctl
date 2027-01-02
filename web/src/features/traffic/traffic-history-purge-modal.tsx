@@ -122,7 +122,7 @@ function PurgeModalContent({
     {
       key: 'trends',
       title: '分日 / 分时流量趋势',
-      description: '清除趋势柱状图、小时分布及按日用户用量明细；保留节点月度计费网卡统计不受影响。',
+      description: '清除趋势柱状图、小时分布及按日用户用量明细，保留节点月度网卡计费统计。',
       countText: summary
         ? `${summary.history_days_count} 天 · ${summary.history_hours_count} 小时 · ${summary.managed_usage_days_count} 条用户记录`
         : '—',
@@ -236,7 +236,7 @@ function PurgeModalContent({
                     <span className={`text-sm font-medium ${item.danger ? 'text-destructive' : ''}`}>
                       {item.title}
                     </span>
-                    <Tag color={item.danger ? 'red' : checked ? 'blue' : 'default'} className="!m-0 !text-[11px]">
+                    <Tag color={item.danger ? 'red' : checked ? 'blue' : 'default'} className="m-0 text-xs">
                       {item.countText}
                     </Tag>
                   </div>

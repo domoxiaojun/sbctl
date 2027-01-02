@@ -64,9 +64,9 @@ export function ConnectionColumnSettings({
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="text-sm font-semibold">自定义显示列</div>
-          <div className="text-[11px] text-muted-foreground">勾选显隐 · 拖拽或点箭头调整顺序</div>
+          <div className="text-xs text-muted-foreground">勾选显隐 · 拖拽或点箭头调整顺序</div>
         </div>
-        <Tag color="blue" className="!m-0 !text-[11px]">
+        <Tag color="blue" className="m-0 text-xs">
           {prefs.visible.length}/{CONN_COLUMNS.length}
         </Tag>
       </div>

@@ -32,7 +32,7 @@ export function RankingList({
           <h2 className="text-sm font-semibold">{title}</h2>
           <span className="text-xs text-muted-foreground">{`${rows.length} 项`}</span>
         </div>
-        {headerExtra ?? <span className="text-[11px] text-muted-foreground">点击筛选</span>}
+        {headerExtra ?? <span className="text-xs text-muted-foreground">点击筛选</span>}
       </div>
       {rows.length ? (
         <>
@@ -68,7 +68,7 @@ export function RankingList({
                         <span style={{ width: `${Math.max(0, 100 - upRatio)}%`, background: 'var(--chart-1)' }} />
                       </span>
                     </span>
-                    <span className="mt-1 ml-6 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground tabular-nums">
+                    <span className="mt-1 ml-6 flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
                       <span>↑ {formatBytes(row.upload_bytes)}</span>
                       <span>↓ {formatBytes(row.download_bytes)}</span>
                     </span>
@@ -142,7 +142,7 @@ export function TrafficRegionDistribution({ report, scope }: {
                 <span style={{ width: `${upPct}%`, background: 'var(--chart-2)' }} />
                 <span style={{ width: `${Math.max(0, 100 - upPct)}%`, background: 'var(--chart-1)' }} />
               </div>
-              <div className="flex items-center justify-between gap-1 text-[11px] text-muted-foreground tabular-nums">
+              <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground tabular-nums">
                 <span>{formatBytes(regTotal.toString())}</span>
                 <span>↑{formatBytes(reg.upload_bytes)} / ↓{formatBytes(reg.download_bytes)}</span>
               </div>

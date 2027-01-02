@@ -114,7 +114,7 @@ export function UserPlanPresetBar({
           <Sparkles size={13} className="text-primary" />
           快捷套餐模板
         </span>
-        <AntButton size="small" type="link" className="!px-1 !h-6 text-xs" onClick={() => { resetEditor(); setManageOpen(true) }}>
+        <AntButton size="small" type="link" className="px-1 h-6 text-xs" onClick={() => { resetEditor(); setManageOpen(true) }}>
           管理模板
         </AntButton>
       </div>
@@ -133,7 +133,7 @@ export function UserPlanPresetBar({
           ))}
         </div>
       ) : (
-        <p className="text-xs text-muted-foreground">尚未创建套餐模板；点击右侧「管理模板」可预设常用有效期、流量配额与节点组，开号时一键填充。</p>
+        <p className="text-xs text-muted-foreground">尚未创建套餐模板；在「管理模板」中预设有效期、流量配额与节点组后可快速填充。</p>
       )}
     </div>
 
@@ -154,9 +154,9 @@ export function UserPlanPresetBar({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <strong className="text-sm text-foreground">{plan.name}</strong>
-                      {plan.duration_days > 0 ? <Tag className="!m-0">{plan.duration_days} 天</Tag> : <Tag className="!m-0">长期</Tag>}
-                      {plan.quota_limit_bytes !== '0' ? <Tag color="blue" className="!m-0">{formatBytes(plan.quota_limit_bytes)}</Tag> : <Tag className="!m-0">不限流量</Tag>}
-                      {plan.quota_reset_day > 0 && <Tag color="geekblue" className="!m-0">每月 {plan.quota_reset_day} 日重置</Tag>}
+                      {plan.duration_days > 0 ? <Tag className="m-0">{plan.duration_days} 天</Tag> : <Tag className="m-0">长期</Tag>}
+                      {plan.quota_limit_bytes !== '0' ? <Tag color="blue" className="m-0">{formatBytes(plan.quota_limit_bytes)}</Tag> : <Tag className="m-0">不限流量</Tag>}
+                      {plan.quota_reset_day > 0 && <Tag color="geekblue" className="m-0">每月 {plan.quota_reset_day} 日重置</Tag>}
                     </div>
                     {plan.description && <p className="mt-0.5 text-muted-foreground">{plan.description}</p>}
                   </div>
@@ -190,7 +190,7 @@ export function UserPlanPresetBar({
           <div className="grid gap-3 sm:grid-cols-3">
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="plan-days">有效天数（0=长期）</label>
-              <InputNumber id="plan-days" className="!w-full" min={0} max={3650} value={durationDays} onChange={v => setDurationDays(Number(v ?? 0))} />
+              <InputNumber id="plan-days" className="w-full" min={0} max={3650} value={durationDays} onChange={v => setDurationDays(Number(v ?? 0))} />
             </div>
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="plan-quota">流量配额 GiB（0=不限）</label>
@@ -198,7 +198,7 @@ export function UserPlanPresetBar({
             </div>
             <div className="space-y-1">
               <label className="text-xs text-muted-foreground" htmlFor="plan-reset">每月重置日（0=关闭）</label>
-              <InputNumber id="plan-reset" className="!w-full" min={0} max={31} value={quotaResetDay} onChange={v => setQuotaResetDay(Number(v ?? 0))} />
+              <InputNumber id="plan-reset" className="w-full" min={0} max={31} value={quotaResetDay} onChange={v => setQuotaResetDay(Number(v ?? 0))} />
             </div>
           </div>
           <div className="space-y-1">

@@ -107,9 +107,9 @@ export function TemplateEditorModal({
           <div className="flex items-center justify-between gap-2">
             <div>
               <h4 className="text-xs font-semibold text-foreground">引用的 sing-box 规则集（.srs）</h4>
-              <p className="text-[11.5px] text-muted-foreground mt-0.5">点击常用官方规则集一键加入，规则里通过 rule_set 标签直接引用。</p>
+              <p className="text-xs text-muted-foreground mt-0.5">选择官方规则集加入列表，规则内通过 rule_set 标签引用。</p>
             </div>
-            <Tag className="!m-0">已选 {draft.rule_sets.length} 个</Tag>
+            <Tag className="m-0">已选 {draft.rule_sets.length} 个</Tag>
           </div>
           <div className="flex flex-wrap gap-2">
             {catalog.map(item => {
@@ -126,7 +126,7 @@ export function TemplateEditorModal({
                   }`}
                 >
                   <span>{item.name}</span>
-                  <span className="text-[10px] opacity-70">{item.category}</span>
+                  <span className="text-xs opacity-70">{item.category}</span>
                 </button>
               )
             })}
@@ -158,7 +158,7 @@ export function TemplateEditorModal({
                     />
                     <Input
                       size="small"
-                      className="!w-44"
+                      className="w-44"
                       value={rule.name ?? ''}
                       onChange={e => updateRule(idx, { name: e.target.value })}
                       placeholder="规则备注"
@@ -180,7 +180,7 @@ export function TemplateEditorModal({
                     {rule.action === 'route' && (
                       <Input
                         size="small"
-                        className="!w-36"
+                        className="w-36"
                         value={rule.outbound ?? ''}
                         onChange={e => updateRule(idx, { outbound: e.target.value })}
                         placeholder="direct 或 {{unlock}}"

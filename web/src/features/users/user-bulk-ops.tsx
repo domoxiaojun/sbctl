@@ -1,11 +1,10 @@
 import { useState } from 'react'
+import { Button, Modal } from 'antd'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { LoaderCircle, RotateCcw, ShieldCheck, ShieldOff } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { User } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { generateIdempotencyKey } from '@/shared/lib/format'
@@ -84,25 +83,19 @@ export function BatchToggleUsersButton({
   if (!eligible.length) return null
 
   return <>
-    <Button
-      size="sm"
-      variant="outline"
-      className={isDisable ? 'text-destructive' : undefined}
-      onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}
-    >
+    <Button size="small" className={isDisable ? 'text-destructive' : undefined} onClick={() => { setReason(''); mutation.reset(); setOpen(true) }}>
       {isDisable ? <ShieldOff size={14} /> : <ShieldCheck size={14} />}
       {isDisable ? `批量禁用 (${eligible.length})` : `批量启用 (${eligible.length})`}
     </Button>
-    <Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}>
-      <DialogContent showCloseButton={!mutation.isPending}>
-        <DialogHeader>
-          <DialogTitle>{isDisable ? `批量禁用 ${eligible.length} 位用户？` : `批量重新启用 ${eligible.length} 位用户？`}</DialogTitle>
-          <DialogDescription>
+    <Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">{isDisable ? `批量禁用 ${eligible.length} 位用户？` : `批量重新启用 ${eligible.length} 位用户？`}</h2>
+          <p className="console-modal-desc">
             {isDisable
               ? '将撤销所选活跃用户的全部节点访问密码并立即失效订阅。'
               : '将为所选已禁用用户签发新密码与新订阅链接（已到期或配额仍耗尽的账号将跳过并提示）。'}
-          </DialogDescription>
-        </DialogHeader>
+          </p>
+        </div>
         <ul className="max-h-44 overflow-auto text-sm space-y-1.5">
           {eligible.map(u => <li key={u.id} className="flex items-center justify-between gap-2">
             <span className="truncate font-medium">{u.display_name}</span>
@@ -119,20 +112,14 @@ export function BatchToggleUsersButton({
             onChange={e => setReason(e.target.value)}
           />
         </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
-          <Button
-            type="button"
-            variant={isDisable ? 'destructive' : 'default'}
-            disabled={mutation.isPending}
-            onClick={() => mutation.mutate()}
-          >
+        <div className="console-modal-footer">
+          <Button htmlType="button" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
+          <Button htmlType="button" type="primary" danger={isDisable} disabled={mutation.isPending} onClick={() => mutation.mutate()}>
             {mutation.isPending && <LoaderCircle size={14} className="animate-spin" />}
             {isDisable ? '确认批量禁用' : '确认批量启用'}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </div></Modal>
   </>
 }
 
@@ -177,15 +164,14 @@ export function BatchResetUsersQuotaButton({ users, onDone }: { users: User[]; o
   if (!eligible.length) return null
 
   return <>
-    <Button size="sm" variant="outline" onClick={() => { setReason(''); setAutoReenable(allDisabledQuotaExceeded); mutation.reset(); setOpen(true) }}>
+    <Button size="small" onClick={() => { setReason(''); setAutoReenable(allDisabledQuotaExceeded); mutation.reset(); setOpen(true) }}>
       <RotateCcw size={14} />批量重置流量 ({eligible.length})
     </Button>
-    <Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}>
-      <DialogContent showCloseButton={!mutation.isPending}>
-        <DialogHeader>
-          <DialogTitle>批量重置 {eligible.length} 位用户的已用流量？</DialogTitle>
-          <DialogDescription>重置后所选用户的已用流量将从 0 重新计算，不影响历史流量报表。</DialogDescription>
-        </DialogHeader>
+    <Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">批量重置 {eligible.length} 位用户的已用流量？</h2>
+          <p className="console-modal-desc">重置后所选用户的已用流量将从 0 重新计算，不影响历史流量报表。</p>
+        </div>
         <div className="field">
           <Label htmlFor="bulk-reset-quota-reason">备注 <span className="text-muted-foreground font-normal">可选</span></Label>
           <Input
@@ -202,14 +188,13 @@ export function BatchResetUsersQuotaButton({ users, onDone }: { users: User[]; o
             <span>重置后自动重新启用所选已禁用用户（签发新密码与订阅链接）</span>
           </label>
         )}
-        <DialogFooter>
-          <Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
-          <Button type="button" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
+        <div className="console-modal-footer">
+          <Button htmlType="button" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button>
+          <Button type="primary" htmlType="button" disabled={mutation.isPending} onClick={() => mutation.mutate()}>
             {mutation.isPending && <LoaderCircle size={14} className="animate-spin" />}
             确认批量重置
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </div></Modal>
   </>
 }

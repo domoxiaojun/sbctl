@@ -291,7 +291,7 @@ export function TrafficAppTreemap({
           {hovered ? (
             <>
               <span className="font-semibold text-foreground">{hovered.name}</span>
-              <span className="rounded-full bg-muted px-2 py-0.5 text-[10.5px] text-muted-foreground">{hovered.categoryLabel}</span>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">{hovered.categoryLabel}</span>
               <span className="font-semibold text-primary tabular-nums">
                 {formatBytes(hovered.bytes.toString())} ({sharePercent(hovered.bytes, totalBytesBig)}%)
               </span>
@@ -299,12 +299,12 @@ export function TrafficAppTreemap({
                 ↓ {formatBytes(hovered.download.toString())} · ↑ {formatBytes(hovered.upload.toString())} · {hovered.connections.toLocaleString()} 条
               </span>
               {hovered.domains.length > 1 && (
-                <span className="hidden text-[11px] text-muted-foreground md:inline">
+                <span className="hidden text-xs text-muted-foreground md:inline">
                   含 {hovered.domains.slice(0, 3).join('、')}{hovered.domains.length > 3 ? ` 等 ${hovered.domains.length} 个域名` : ''}
                 </span>
               )}
               {hovered.filterHint && (
-                <span className="hidden text-[11px] text-primary/90 lg:inline">· {hovered.filterHint}</span>
+                <span className="hidden text-xs text-primary/90 lg:inline">· {hovered.filterHint}</span>
               )}
             </>
           ) : (
@@ -314,7 +314,7 @@ export function TrafficAppTreemap({
                 应用流量版图
               </span>
               {categoryBreakdown.slice(0, 5).map(cat => (
-                <span key={cat.label} className="inline-flex items-center gap-1.5 text-[11px] tabular-nums">
+                <span key={cat.label} className="inline-flex items-center gap-1.5 text-xs tabular-nums">
                   <span className="h-2 w-2 rounded-sm" style={{ background: toneFills[cat.tone].accent }} />
                   <span>{cat.label}</span>
                   <strong className="text-foreground">{sharePercent(cat.bytes, totalBytesBig)}%</strong>
@@ -336,7 +336,7 @@ export function TrafficAppTreemap({
         />
       </div>
 
-      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整矩形树图，点击色块下钻筛选 →</div>
+      <div className="text-xs text-muted-foreground sm:hidden">← 左右滑动查看完整矩形树图，点击色块下钻筛选 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-1.5">
         <svg viewBox="0 0 960 290" className="h-[250px] w-full min-w-[540px] select-none sm:h-[290px]" role="img" aria-label="应用与域名流量矩形树图">
           {rects.map(tile => {
@@ -392,11 +392,11 @@ export function TrafficAppTreemap({
                     <text x={tx + 10} y={ty + 22} className="fill-foreground text-[13px] font-semibold">
                       {label}
                     </text>
-                    <text x={tx + 10} y={ty + 39} className="fill-foreground/90 text-[11.5px] font-medium tabular-nums">
+                    <text x={tx + 10} y={ty + 39} className="fill-foreground/90 text-xs font-medium tabular-nums">
                       {`${formatBytes(tile.bytes.toString())} · ${pct}%`}
                     </text>
                     {th >= 76 && (
-                      <text x={tx + 10} y={ty + 55} className="fill-muted-foreground text-[10.5px]">
+                      <text x={tx + 10} y={ty + 55} className="fill-muted-foreground text-xs">
                         {`${tile.categoryLabel} · ${tile.connections.toLocaleString()} 连接`}
                       </text>
                     )}
@@ -404,10 +404,10 @@ export function TrafficAppTreemap({
                 )}
                 {showMedium && (
                   <>
-                    <text x={tx + 8} y={ty + 17} className="fill-foreground text-[11px] font-semibold">
+                    <text x={tx + 8} y={ty + 17} className="fill-foreground text-xs font-semibold">
                       {label}
                     </text>
-                    <text x={tx + 8} y={ty + 31} className="fill-muted-foreground text-[10px] tabular-nums">
+                    <text x={tx + 8} y={ty + 31} className="fill-muted-foreground text-xs tabular-nums">
                       {`${pct}%`}
                     </text>
                   </>

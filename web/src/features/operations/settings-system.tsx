@@ -162,45 +162,45 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
       {h && <>
         <div className="grid grid-cols-2 gap-2.5 bg-[var(--surface-well)] p-3 sm:gap-3 sm:p-5 xl:grid-cols-4 border-b border-[var(--soft-border)] text-xs">
           <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent="primary">
-            <div className="text-[11px] font-medium text-muted-foreground">主控版本与运行时长</div>
+            <div className="text-xs font-medium text-muted-foreground">主控版本与运行时长</div>
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
               <strong className="text-base font-bold text-foreground">v{h.version}</strong>
               <span className="text-muted-foreground">{formatUptime(h.uptime_seconds, '未知')}</span>
             </div>
-            <div className="text-[11px] text-muted-foreground tabular-nums">SQLite {h.sqlite} ({h.journal.toUpperCase()}) · {h.counts.nodes} 节点 / {h.counts.users} 用户</div>
+            <div className="text-xs text-muted-foreground tabular-nums">{`SQLite ${h.sqlite} (${h.journal.toUpperCase()}) · ${h.counts.nodes} 节点 / ${h.counts.users} 用户`}</div>
           </div>
           <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent={h.worker_running && h.worker_alive ? 'emerald' : 'amber'}>
-            <div className="text-[11px] font-medium text-muted-foreground">后台任务进程</div>
+            <div className="text-xs font-medium text-muted-foreground">后台任务进程</div>
             <div className="flex items-center gap-2">
               <span className="status-dot" data-tone={h.worker_running && h.worker_alive ? 'ok' : 'warn'} />
               <strong className={`text-sm font-bold ${h.worker_running && h.worker_alive ? 'text-success' : 'text-warning'}`}>
                 {h.worker_running ? (h.worker_alive ? '运行正常' : '心跳超期') : '未启动'}
               </strong>
             </div>
-            <div className="text-[11px] text-muted-foreground tabular-nums">
+            <div className="text-xs text-muted-foreground tabular-nums">
               {h.worker_last_beat ? `最近心跳 ${formatTime(h.worker_last_beat, true)}` : '暂无心跳记录'}
             </div>
           </div>
           <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent="cyan">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">Agent 通道</span>
-              {h.agents.online < h.agents.total && <Link to="/nodes" search={{}} className="text-[11px] text-primary hover:underline">核对</Link>}
+              <span className="text-xs font-medium text-muted-foreground">Agent 通道</span>
+              {h.agents.online < h.agents.total && <Link to="/nodes" search={{}} className="text-xs text-primary hover:underline">核对</Link>}
             </div>
             <div className="flex items-baseline gap-1.5 tabular-nums">
               <strong className="text-base font-bold text-foreground">{h.agents.online}</strong>
-              <span className="text-muted-foreground">/ {h.agents.total} 在线</span>
+              <span className="text-muted-foreground">{`/ ${h.agents.total} 在线`}</span>
             </div>
-            <div className="text-[11px] text-muted-foreground tabular-nums">离线 {h.agents.offline} · 待登记 {h.agents.unregistered}</div>
+            <div className="text-xs text-muted-foreground tabular-nums">{`离线 ${h.agents.offline} · 待登记 ${h.agents.unregistered}`}</div>
           </div>
           <div className="kpi-tile px-3.5 py-3 sm:px-4 sm:py-3.5 space-y-1.5 min-w-0" data-accent={h.open_alerts > 0 ? 'amber' : 'slate'}>
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-medium text-muted-foreground">存储与告警</span>
-              <Link to="/alerts" search={{ status: 'open' }} className="text-[11px] text-primary hover:underline">{h.open_alerts} 条告警</Link>
+              <span className="text-xs font-medium text-muted-foreground">存储与告警</span>
+              <Link to="/alerts" search={{ status: 'open' }} className="text-xs text-primary hover:underline">{`${h.open_alerts} 条告警`}</Link>
             </div>
             <div className="text-base font-bold text-foreground tabular-nums">
               {formatBytes(String(h.storage.control_db_bytes + h.storage.traffic_db_bytes))}
             </div>
-            <div className="text-[11px] text-muted-foreground tabular-nums truncate" title={`control.db ${formatBytes(String(h.storage.control_db_bytes))} · traffic.db ${formatBytes(String(h.storage.traffic_db_bytes))}`}>
+            <div className="text-xs text-muted-foreground tabular-nums truncate" title={`control.db ${formatBytes(String(h.storage.control_db_bytes))} · traffic.db ${formatBytes(String(h.storage.traffic_db_bytes))}`}>
               control {formatBytes(String(h.storage.control_db_bytes))} · traffic {formatBytes(String(h.storage.traffic_db_bytes))}
             </div>
           </div>
@@ -245,8 +245,8 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                 <IconStorage size={15} className="text-primary shrink-0" />
                 <span>流量库留存与空间清理</span>
               </h3>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                连接明细保留 <strong className="text-foreground tabular-nums">{currentRetention}</strong> 天，调整后立即清理过期记录并回收空闲页。
+              <p className="mt-0.5 text-xs text-muted-foreground tabular-nums">
+                {`连接明细保留 ${currentRetention} 天，调整后立即清理过期记录并回收空闲页。`}
               </p>
             </div>
             <Space wrap size={8} align="center">
@@ -351,7 +351,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                 <span>定时备份与轮转</span>
               </h3>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                按周期自动备份并清理旧文件，无需在服务器额外配置定时任务。
+                按周期自动执行备份与过期文件清理。
               </p>
             </div>
             <Button
@@ -424,8 +424,8 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
           {restore.state === 'verified' || restore.state === 'old' ? <div className="space-y-1 text-xs">
             <p>已验证备份的数据时间：<time dateTime={restore.backupAt}>{formatTime(restore.backupAt, true)}</time></p>
             <p>测试完成时间：<time dateTime={restore.verifiedAt}>{formatTime(restore.verifiedAt, true)}</time></p>
-            {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时窗口，可点击右上角「执行恢复测试」。</p>}
-          </div> : <p className="text-xs text-warning">{operational ? restoreLabel : '尚未执行过恢复测试，可点击右上角「执行恢复测试」发起检验'}。</p>}
+            {restore.state === 'old' && <p className="text-warning">已验证的备份超过建议的 {restorePointHours} 小时窗口，可执行「执行恢复测试」。</p>}
+          </div> : <p className="text-xs text-warning">{operational ? restoreLabel : '尚未执行过恢复测试，可执行「执行恢复测试」验证可用性'}。</p>}
           {verifyMutation.error && <Alert type="error" showIcon title={verifyMutation.error.message} />}
           {verifyNotice && <Alert type="success" role="status" showIcon title={verifyNotice} />}
           <p className="text-xs leading-5 text-muted-foreground">在临时目录模拟还原最新备份并校验数据完整性，不影响线上运行，完成后自动清理。</p>
@@ -466,7 +466,7 @@ export function SystemMaintenance({ view, adminId }: { view: 'health' | 'backup'
                   : `显示最近 10 份（共 ${h.backups.length} 份）`}
               </span>
               {h.backups.length > 10 && (
-                <Button size="small" type="link" className="!px-0 !h-auto text-xs" onClick={() => setShowAllBackups(v => !v)}>
+                <Button size="small" type="link" className="px-0 h-auto text-xs" onClick={() => setShowAllBackups(v => !v)}>
                   {showAllBackups ? '仅看最近 10 份' : `展开全部 (${h.backups.length} 份)`}
                 </Button>
               )}

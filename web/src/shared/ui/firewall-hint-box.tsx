@@ -67,7 +67,7 @@ export function FirewallHintBox({
           <ShieldAlert size={14} className="text-warning shrink-0" />
           <span className="font-medium text-foreground">{title}</span>
           {rules.slice(0, mode === 'compact' ? 4 : 12).map(r => (
-            <Tag key={r.port} color="gold" className="!m-0 font-mono text-[11px]">
+            <Tag key={r.port} color="gold" className="m-0 font-mono text-xs">
               {r.port}/{r.transports.map(t => t.toUpperCase()).join('+')}
               {mode === 'compact' ? ` · ${listenStackLabel(r.stack)}` : ''}
             </Tag>
@@ -90,7 +90,7 @@ export function FirewallHintBox({
 
       <pre
         aria-label="VPS 防火墙放行命令"
-        className={`overflow-auto rounded-md border bg-background/90 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground select-all ${
+        className={`overflow-auto rounded-md border bg-background/90 px-3 py-2 font-mono text-xs leading-relaxed text-foreground select-all ${
           mode === 'compact' ? 'max-h-32' : 'max-h-60'
         }`}
       >
@@ -98,7 +98,7 @@ export function FirewallHintBox({
       </pre>
 
       {result.notes.length > 0 && (
-        <ul className="space-y-0.5 text-[11px] leading-relaxed text-muted-foreground">
+        <ul className="space-y-0.5 text-xs leading-relaxed text-muted-foreground">
           {result.notes.map((note, idx) => (
             <li key={idx}>• {note}</li>
           ))}

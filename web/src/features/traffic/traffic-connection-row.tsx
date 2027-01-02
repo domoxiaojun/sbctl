@@ -16,12 +16,12 @@ export function GeoHint({ label, geo, compact = false }: { label: string; geo: S
   const location = formatGeoLocation(geo)
   const network = formatGeoNetwork(geo, compact)
   if (compact) {
-    return <span className="text-[11px] text-muted-foreground">{[location, network].filter(Boolean).join(' · ')}</span>
+    return <span className="text-xs text-muted-foreground">{[location, network].filter(Boolean).join(' · ')}</span>
   }
   const source = formatGeoSource(geo)
   return <span className="text-xs text-muted-foreground"><span className="text-foreground">{label}归属</span> {location}
-    {network && <span className="ml-1 inline-block text-[11px] text-foreground/80">[{network}]</span>}
-    {source && <span className="ml-1 inline-block text-[11px]">（{source}）</span>}
+    {network && <span className="ml-1 inline-block text-xs text-foreground/80">[{network}]</span>}
+    {source && <span className="ml-1 inline-block text-xs">（{source}）</span>}
   </span>
 }
 
@@ -97,7 +97,7 @@ export function ConnectionRow({
           <td key={col.id} className="whitespace-nowrap px-3 py-2.5 tabular-nums">
             <div className="text-xs font-medium text-foreground">{formatTime(row.started_at, true)}</div>
             {showInlineDuration && duration && (
-              <div className="mt-0.5 text-[11px] text-muted-foreground">{duration}</div>
+              <div className="mt-0.5 text-xs text-muted-foreground">{duration}</div>
             )}
           </td>
         )
@@ -138,7 +138,7 @@ export function ConnectionRow({
               {appMatch && (
                 <span
                   title={`${appMatch.name} · ${appMatch.categoryLabel}`}
-                  className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0 text-[10px] font-medium leading-4 ${serviceToneClass(appMatch.tone)}`}
+                  className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-0 text-xs font-medium leading-4 ${serviceToneClass(appMatch.tone)}`}
                 >
                   {appMatch.name}
                 </span>
@@ -147,13 +147,13 @@ export function ConnectionRow({
                 <Tag
                   color="orange"
                   title="端口转发（direct 入站）无法解析隧道内部流量，此处仅显示下一跳地址"
-                  className="!m-0 shrink-0 text-[10px] leading-4"
+                  className="m-0 shrink-0 text-xs leading-4"
                 >
                   转发
                 </Tag>
               )}
-              {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
-              {svc?.sensitive && appMatch && <Tag color="error" className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+              {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
+              {svc?.sensitive && appMatch && <Tag color="error" className="m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
               {!blocked && (
                 <span
                   className="shrink-0 transition-opacity sm:opacity-0 sm:group-hover/row:opacity-100 sm:focus-within:opacity-100"
@@ -164,7 +164,7 @@ export function ConnectionRow({
               )}
             </div>
             {subParts.length > 0 && (
-              <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums" title={subParts.join(' · ')}>
+              <div className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums" title={subParts.join(' · ')}>
                 {subParts.join(' · ')}
               </div>
             )}
@@ -189,7 +189,7 @@ export function ConnectionRow({
             {row.destination_port ? (
               <div className="inline-flex items-center gap-1.5">
                 <DrillButton label="目标端口" value={String(row.destination_port)} mono onClick={() => onFilter({ conn_port: String(row.destination_port) })} />
-                {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 text-[10px] leading-4">{svc.name}</Tag>}
+                {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="m-0 text-xs leading-4">{svc.name}</Tag>}
               </div>
             ) : (
               <span className="text-muted-foreground">—</span>
@@ -226,11 +226,11 @@ export function ConnectionRow({
                 <span className="text-muted-foreground">—</span>
               )}
               {row.relay_node_name && (
-                <Tag color="geekblue" className="!m-0 shrink-0 text-[10px] leading-4">中转 · {row.relay_node_name}</Tag>
+                <Tag color="geekblue" className="m-0 shrink-0 text-xs leading-4">中转 · {row.relay_node_name}</Tag>
               )}
             </div>
             {(showInlineUser || (showInlineSrcGeo && srcGeoShort)) && (
-              <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
+              <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-muted-foreground">
                 {showInlineUser && row.user_id && (
                   <button
                     type="button"
@@ -239,7 +239,7 @@ export function ConnectionRow({
                       onFilter({ user_id: row.user_id })
                     }}
                     title={`点击按用户「${userDisplay}」筛选`}
-                    className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary hover:bg-primary/20"
+                    className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1 py-0 text-xs font-medium text-primary hover:bg-primary/20"
                   >
                     <User size={9} className="shrink-0" aria-hidden />
                     <span className="truncate">{userDisplay}</span>
@@ -262,14 +262,14 @@ export function ConnectionRow({
                   <DrillButton label="用户" value={userDisplay} onClick={() => onFilter({ user_id: row.user_id })} />
                 </div>
                 {userDisplay !== row.user_id && (
-                  <div className="mt-0.5 truncate pl-3.5 font-mono text-[10.5px] text-muted-foreground" title={row.user_id}>
+                  <div className="mt-0.5 truncate pl-3.5 font-mono text-xs text-muted-foreground" title={row.user_id}>
                     {row.user_id}
                   </div>
                 )}
               </>
             ) : (
               <span
-                className="text-[11px] text-muted-foreground/80"
+                className="text-xs text-muted-foreground/80"
                 title={isL4Forward ? '端口转发（direct 入站）不携带用户凭据' : '匿名、共享密码连接或节点未上报用户标识'}
               >
                 {isL4Forward ? '端口转发' : '未归属'}
@@ -302,11 +302,11 @@ export function ConnectionRow({
         ].filter(Boolean).join(' · ')
         return (
           <td key={col.id} className="max-w-40 px-3 py-2.5">
-            <div className="truncate text-xs font-medium">
+            <div className="truncate text-xs font-medium" data-no-i18n="">
               <DrillButton label="节点" value={nodeName} onClick={() => onFilter({ node: row.node_id })} />
             </div>
             {subMeta && (
-              <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={subMeta}>
+              <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={subMeta}>
                 {subMeta}
               </div>
             )}
@@ -333,7 +333,7 @@ export function ConnectionRow({
                   e.stopPropagation()
                   onFilter({ protocol: row.inbound_type })
                 }}
-                className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] uppercase hover:border-primary/40 hover:text-primary"
+                className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-xs uppercase hover:border-primary/40 hover:text-primary"
               >
                 {row.inbound_type}
               </button>
@@ -352,7 +352,7 @@ export function ConnectionRow({
                   e.stopPropagation()
                   onFilter({ conn_network: row.network === 'udp' ? 'udp' : 'tcp' })
                 }}
-                className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] uppercase hover:border-primary/40 hover:text-primary"
+                className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-xs uppercase hover:border-primary/40 hover:text-primary"
               >
                 {row.network}
               </button>
@@ -370,17 +370,17 @@ export function ConnectionRow({
               ) : (
                 <span className="text-muted-foreground">—</span>
               )}
-              {blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px]">拦截</Tag>}
+              {blocked && <Tag color="error" className="m-0 shrink-0 text-xs">拦截</Tag>}
             </div>
             {blocked ? (
               <div
-                className="mt-0.5 truncate text-[11px] font-medium text-destructive/90"
+                className="mt-0.5 truncate text-xs font-medium text-destructive/90"
                 title={blockReason.rawRule ? `${blockReason.summary}\n原始规则：${blockReason.rawRule}` : blockReason.summary}
               >
                 {blockReason.summary}
               </div>
             ) : showInlineRule && row.rule ? (
-              <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={row.rule}>
+              <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={row.rule}>
                 {row.rule}
               </div>
             ) : null}
@@ -401,11 +401,11 @@ export function ConnectionRow({
           >
             {row.rule ? (
               <div className="space-y-0.5">
-                {blocked && <div className="truncate text-[11px] font-medium text-destructive/90">{blockReason.summary}</div>}
+                {blocked && <div className="truncate text-xs font-medium text-destructive/90">{blockReason.summary}</div>}
                 <DrillButton label="命中规则" value={row.rule} mono onClick={() => onFilter({ conn_rule: row.rule })} />
               </div>
             ) : blocked ? (
-              <span className="text-[11px] font-medium text-destructive/85">{blockReason.summary}</span>
+              <span className="text-xs font-medium text-destructive/85">{blockReason.summary}</span>
             ) : (
               <span>—</span>
             )}
@@ -431,7 +431,7 @@ export function ConnectionRow({
         )
       case 'connection_id':
         return (
-          <td key={col.id} className="max-w-28 truncate px-3 py-2.5 font-mono text-[11px] text-muted-foreground" title={row.connection_id}>
+          <td key={col.id} className="max-w-28 truncate px-3 py-2.5 font-mono text-xs text-muted-foreground" title={row.connection_id}>
             {row.connection_id}
           </td>
         )

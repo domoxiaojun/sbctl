@@ -221,7 +221,7 @@ export function NodeOutboundBuilder({
         </div>
         {outboundTemplates.length > 0 && (
           <Space size={4} wrap>
-            <span className="text-[11px] text-muted-foreground">出站模板：</span>
+            <span className="text-xs text-muted-foreground">出站模板：</span>
             {outboundTemplates.slice(0, 4).map(t => (
               <AntButton
                 key={t.id}
@@ -261,8 +261,8 @@ export function NodeOutboundBuilder({
 
       {builderMode === 'import' ? (
         <div className="space-y-2.5">
-          <div className="text-[11px] text-muted-foreground">
-            直接粘贴单条/多条分享链接（vless/vmess/trojan/ss/hy2/tuic/anytls/socks5/http）、Base64 订阅、Clash YAML 或 sing-box JSON，解析后一键下发为本节点出站。
+          <div className="text-xs text-muted-foreground">
+            直接粘贴单条/多条分享链接（vless/vmess/trojan/ss/hy2/tuic/anytls/socks5/http）、Base64 订阅、Clash YAML 或 sing-box JSON，解析后直接下发为本节点出站。
           </div>
           <AntInput.TextArea
             rows={4}
@@ -284,7 +284,7 @@ export function NodeOutboundBuilder({
             return (
               <div className="space-y-2 rounded-md border bg-muted/15 p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-medium">已识别 <Tag color="blue" className="!m-0">{parsedImport.source_type}</Tag> · 共 {parsedImport.items.length} 条</span>
+                  <span className="font-medium">已识别 <Tag color="blue" className="m-0">{parsedImport.source_type}</Tag> · 共 {parsedImport.items.length} 条</span>
                   {parsedImport.items.length > 1 && (
                     <Select
                       size="small"
@@ -298,7 +298,7 @@ export function NodeOutboundBuilder({
                     />
                   )}
                 </div>
-                <pre className="max-h-40 overflow-auto rounded border bg-background p-2 font-mono text-[11px] leading-relaxed">
+                <pre className="max-h-40 overflow-auto rounded border bg-background p-2 font-mono text-xs leading-relaxed">
                   {JSON.stringify(chosen.outbound, null, 2)}
                 </pre>
                 {onPushOutbound && (
@@ -333,13 +333,13 @@ export function NodeOutboundBuilder({
         </div>
       ) : builderMode === 'pool' ? (
         <div className="space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
             <span>从全局外部落地池选择一个已有节点，直接下发为本节点的转发出口（凭据由后端解密安全下发）。</span>
             <span className="inline-flex items-center gap-1"><Globe size={12} />共 {externalPoolQuery.data?.total ?? 0} 个外部节点</span>
           </div>
           <div className="grid gap-2.5 sm:grid-cols-[minmax(0,1fr)_180px_auto] items-end">
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">选择全局外部落地节点</div>
+              <div className="mb-1 text-xs text-muted-foreground">选择全局外部落地节点</div>
               <Select
                 size="small"
                 className="w-full"
@@ -358,7 +358,7 @@ export function NodeOutboundBuilder({
               />
             </div>
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">本节点出站标签 (tag)</div>
+              <div className="mb-1 text-xs text-muted-foreground">本节点出站标签 (tag)</div>
               <AntInput size="small" value={poolTagOverride} onChange={e => setPoolTagOverride(e.target.value)} placeholder="默认沿用池内 tag" />
             </div>
             <AntButton
@@ -376,7 +376,7 @@ export function NodeOutboundBuilder({
       ) : builderMode === 'relay' ? (
         <div className="grid gap-2.5 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <div className="mb-1 flex items-center justify-between text-[11px] text-muted-foreground">
+            <div className="mb-1 flex items-center justify-between text-xs text-muted-foreground">
               <span>目标落地托管节点与入口（自动填充服务器/端口/SNI）</span>
               {nodesQuery.error && (
                 <button type="button" onClick={() => { void nodesQuery.refetch() }} className="text-destructive hover:underline">
@@ -399,11 +399,11 @@ export function NodeOutboundBuilder({
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">出站标签 (tag)</div>
+            <div className="mb-1 text-xs text-muted-foreground">出站标签 (tag)</div>
             <AntInput size="small" value={obTag} onChange={e => setObTag(e.target.value)} placeholder="relay-us-01" />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">链式前置出站 detour（可选）</div>
+            <div className="mb-1 text-xs text-muted-foreground">链式前置出站 detour（可选）</div>
             <Select
               size="small"
               allowClear
@@ -417,23 +417,23 @@ export function NodeOutboundBuilder({
           {selectedRelay?.ep.protocol === 'tuic' ? (
             <>
               <div>
-                <div className="mb-1 text-[11px] text-muted-foreground">TUIC UUID（目标节点用户 UUID）</div>
+                <div className="mb-1 text-xs text-muted-foreground">TUIC UUID（目标节点用户 UUID）</div>
                 <AntInput size="small" value={obUuid} onChange={e => setObUuid(e.target.value)} placeholder="粘贴用户 UUID" />
               </div>
               <div>
-                <div className="mb-1 text-[11px] text-muted-foreground">TUIC 密码</div>
+                <div className="mb-1 text-xs text-muted-foreground">TUIC 密码</div>
                 <AntInput size="small" value={obPass} onChange={e => setObPass(e.target.value)} placeholder="粘贴用户密码" />
               </div>
             </>
           ) : (
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">凭据 UUID / 密码（填入目标节点任一有效用户凭据）</div>
+              <div className="mb-1 text-xs text-muted-foreground">凭据 UUID / 密码（填入目标节点任一有效用户凭据）</div>
               <AntInput size="small" value={obPass || obUuid} onChange={e => { setObPass(e.target.value); setObUuid(e.target.value) }} placeholder="粘贴目标落地节点的 UUID 或密码" />
             </div>
           )}
           {selectedRelay?.ep.protocol === 'shadowsocks' && (
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">Shadowsocks 加密套件</div>
+              <div className="mb-1 text-xs text-muted-foreground">Shadowsocks 加密套件</div>
               <Select
                 size="small"
                 className="w-full"
@@ -452,7 +452,7 @@ export function NodeOutboundBuilder({
           )}
           {(!selectedRelay || selectedRelay.ep.protocol === 'vless') && (
             <div>
-              <div className="mb-1 text-[11px] text-muted-foreground">Reality 公钥 / ShortID（VLESS Reality 必填）</div>
+              <div className="mb-1 text-xs text-muted-foreground">Reality 公钥 / ShortID（VLESS Reality 必填）</div>
               <Space.Compact size="small" className="w-full">
                 <AntInput value={obRealityPub} onChange={e => setObRealityPub(e.target.value)} placeholder="public_key" />
                 <AntInput value={obRealitySid} onChange={e => setObRealitySid(e.target.value)} placeholder="short_id" style={{ width: 110 }} />
@@ -463,7 +463,7 @@ export function NodeOutboundBuilder({
       ) : (
         <div className="grid gap-2.5 sm:grid-cols-3">
           <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">落地协议类型</div>
+            <div className="mb-1 text-xs text-muted-foreground">落地协议类型</div>
             <Select
               size="small"
               className="w-full"
@@ -488,11 +488,11 @@ export function NodeOutboundBuilder({
             />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">出站标签 (tag)</div>
+            <div className="mb-1 text-xs text-muted-foreground">出站标签 (tag)</div>
             <AntInput size="small" value={obTag} onChange={e => setObTag(e.target.value)} placeholder="warp-out" />
           </div>
           <div>
-            <div className="mb-1 text-[11px] text-muted-foreground">前置链式 detour（可选）</div>
+            <div className="mb-1 text-xs text-muted-foreground">前置链式 detour（可选）</div>
             <Select
               size="small"
               allowClear
@@ -506,7 +506,7 @@ export function NodeOutboundBuilder({
           </div>
           {(obKind === 'urltest' || obKind === 'selector') ? (
             <div className="sm:col-span-3">
-              <div className="mb-1 text-[11px] text-muted-foreground">策略组成员出站（多选）</div>
+              <div className="mb-1 text-xs text-muted-foreground">策略组成员出站（多选）</div>
               <Select
                 mode="multiple"
                 size="small"
@@ -520,11 +520,11 @@ export function NodeOutboundBuilder({
           ) : (
             <>
               <div className="sm:col-span-2">
-                <div className="mb-1 text-[11px] text-muted-foreground">目标服务器地址</div>
+                <div className="mb-1 text-xs text-muted-foreground">目标服务器地址</div>
                 <AntInput size="small" value={obServer} onChange={e => setObServer(e.target.value)} placeholder="例如：1.2.3.4 或 engage.cloudflareclient.com" />
               </div>
               <div>
-                <div className="mb-1 text-[11px] text-muted-foreground">端口</div>
+                <div className="mb-1 text-xs text-muted-foreground">端口</div>
                 <InputNumber size="small" min={1} max={65535} style={{ width: '100%' }} value={obPort} onChange={v => setObPort(Number(v) || 443)} />
               </div>
             </>
@@ -532,11 +532,11 @@ export function NodeOutboundBuilder({
           {(obKind === 'socks' || obKind === 'http') && (
             <>
               <div>
-                <div className="mb-1 text-[11px] text-muted-foreground">用户名（可选）</div>
+                <div className="mb-1 text-xs text-muted-foreground">用户名（可选）</div>
                 <AntInput size="small" value={obUser} onChange={e => setObUser(e.target.value)} />
               </div>
               <div className="sm:col-span-2">
-                <div className="mb-1 text-[11px] text-muted-foreground">密码（可选）</div>
+                <div className="mb-1 text-xs text-muted-foreground">密码（可选）</div>
                 <AntInput size="small" value={obPass} onChange={e => setObPass(e.target.value)} />
               </div>
             </>
@@ -544,14 +544,14 @@ export function NodeOutboundBuilder({
           {obKind === 'wireguard' && (
             <>
               <div className="sm:col-span-2">
-                <div className="mb-1 text-[11px] text-muted-foreground">WireGuard 私钥</div>
+                <div className="mb-1 text-xs text-muted-foreground">WireGuard 私钥</div>
                 <Space.Compact size="small" className="w-full">
-                  <AntInput value={obWgPriv} onChange={e => setObWgPriv(e.target.value)} placeholder="私钥或点击右侧生成" />
+                  <AntInput value={obWgPriv} onChange={e => setObWgPriv(e.target.value)} placeholder="输入私钥或自动生成" />
                   <AntButton icon={<KeyRound size={11} />} loading={wgKeygenMutation.isPending} onClick={() => wgKeygenMutation.mutate()}>生成</AntButton>
                 </Space.Compact>
               </div>
               <div>
-                <div className="mb-1 text-[11px] text-muted-foreground">对端公钥</div>
+                <div className="mb-1 text-xs text-muted-foreground">对端公钥</div>
                 <AntInput size="small" value={obWgPeerPub} onChange={e => setObWgPeerPub(e.target.value)} placeholder="peer_public_key" />
               </div>
             </>
@@ -560,25 +560,25 @@ export function NodeOutboundBuilder({
             <>
               {(obKind === 'tuic' || obKind === 'vless_reality') && (
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">UUID</div>
+                  <div className="mb-1 text-xs text-muted-foreground">UUID</div>
                   <AntInput size="small" value={obUuid} onChange={e => setObUuid(e.target.value)} placeholder="粘贴或输入 UUID" />
                 </div>
               )}
               {(obKind === 'naive' || obKind === 'ssh') && (
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">用户名</div>
+                  <div className="mb-1 text-xs text-muted-foreground">用户名</div>
                   <AntInput size="small" value={obUser} onChange={e => setObUser(e.target.value)} placeholder={obKind === 'ssh' ? 'root' : '用户名'} />
                 </div>
               )}
               {obKind !== 'vless_reality' && (
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">{obKind === 'ssh' ? '密码（可选）' : '密码'}</div>
+                  <div className="mb-1 text-xs text-muted-foreground">{obKind === 'ssh' ? '密码（可选）' : '密码'}</div>
                   <AntInput size="small" value={obPass} onChange={e => setObPass(e.target.value)} placeholder="输入连接密码" />
                 </div>
               )}
               {obKind === 'shadowsocks' && (
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">加密套件</div>
+                  <div className="mb-1 text-xs text-muted-foreground">加密套件</div>
                   <Select
                     size="small"
                     className="w-full"
@@ -597,13 +597,13 @@ export function NodeOutboundBuilder({
               )}
               {obKind !== 'ssh' && obKind !== 'shadowsocks' && (
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">TLS SNI（可选）</div>
+                  <div className="mb-1 text-xs text-muted-foreground">TLS SNI（可选）</div>
                   <AntInput size="small" value={obSni} onChange={e => setObSni(e.target.value)} placeholder="www.microsoft.com" />
                 </div>
               )}
               {obKind === 'vless_reality' && (
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">Reality 公钥 / ShortID</div>
+                  <div className="mb-1 text-xs text-muted-foreground">Reality 公钥 / ShortID</div>
                   <Space.Compact size="small" className="w-full">
                     <AntInput value={obRealityPub} onChange={e => setObRealityPub(e.target.value)} placeholder="public_key" />
                     <AntInput value={obRealitySid} onChange={e => setObRealitySid(e.target.value)} placeholder="sid" style={{ width: 90 }} />
@@ -630,7 +630,7 @@ export function NodeOutboundBuilder({
               {onPushOutbound && (
                 <Popconfirm
                   title={`确认直接下发出站「${String(generatedOutbound.object.tag ?? obTag).trim()}」？`}
-                  description="将执行 sing-box 预检并重启服务生效（预检失败会自动回滚）。"
+                  description="预检通过后重启生效，预检未通过不生效。"
                   okText="确认下发"
                   cancelText="取消"
                   disabled={busy || stale || !String(generatedOutbound.object.tag ?? '').trim()}
@@ -655,7 +655,7 @@ export function NodeOutboundBuilder({
               )}
             </Space>
           </div>
-          <pre className="max-h-44 overflow-auto rounded-md border bg-muted/30 p-2.5 font-mono text-[11px] leading-relaxed select-all">
+          <pre className="max-h-44 overflow-auto rounded-md border bg-muted/30 p-2.5 font-mono text-xs leading-relaxed select-all">
             {generatedOutbound.json}
           </pre>
         </div>

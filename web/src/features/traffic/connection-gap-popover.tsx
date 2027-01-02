@@ -90,7 +90,7 @@ export function ConnectionGapPopover({
               全部忽略
             </AntButton>
           </div>
-          <p className="text-[11px] leading-relaxed text-muted-foreground">
+          <p className="text-xs leading-relaxed text-muted-foreground">
             以下节点在当前查询时段内存在未确认的连接记录缺口，仅影响明细与排行审计，不影响流量总账与用户配额。
           </p>
           {gapDetails.length > 0 && (
@@ -113,11 +113,11 @@ export function ConnectionGapPopover({
                         >
                           {label}
                         </button>
-                        <Tag color="warning" className="!m-0 text-[10px] leading-4">
+                        <Tag color="warning" className="m-0 text-xs leading-4">
                           {formatGapReason(item.reason)}
                         </Tag>
                       </div>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
                         {item.last_at && <span>最近：{formatTime(item.last_at)}</span>}
                         {item.count > 1 && <span>共 {item.count} 次</span>}
                         {item.missing_estimate > 0 && <span>约缺 {item.missing_estimate.toLocaleString()} 条</span>}
@@ -126,7 +126,7 @@ export function ConnectionGapPopover({
                     <AntButton
                       size="small"
                       type="text"
-                      className="shrink-0 !px-1.5 text-[11px] text-muted-foreground hover:!text-foreground"
+                      className="shrink-0 !px-1.5 text-xs text-muted-foreground hover:!text-foreground"
                       loading={isPending}
                       disabled={ackGapMutation.isPending}
                       onClick={() =>
@@ -144,7 +144,7 @@ export function ConnectionGapPopover({
               })}
             </div>
           )}
-          <p className="text-[11px] text-muted-foreground">
+          <p className="text-xs text-muted-foreground">
             忽略后历史提示不再反复出现；若短期内再次触发，请检查该节点短连接并发或与主控的网络连通性。
           </p>
         </div>
@@ -153,7 +153,7 @@ export function ConnectionGapPopover({
       <button
         type="button"
         aria-pressed={activeNode ? gapDetails.some(d => d.node_id === activeNode) : undefined}
-        className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
+        className="inline-flex items-center gap-1 rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-600 transition-colors hover:bg-amber-500/15 dark:text-amber-300"
       >
         <AlertTriangle size={11} />
         <span>{gapDetails.length > 0 ? `采集缺口 (${gapDetails.length})` : '采集缺口'}</span>

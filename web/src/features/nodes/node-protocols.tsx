@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Popconfirm } from 'antd'
+import { Button, Modal, Popconfirm } from 'antd'
 import { Activity, CheckCircle2, ChevronDown, ChevronRight, LoaderCircle, Plus, RefreshCw, Search, Shield, ShieldAlert, UserMinus, UserPlus, Users } from '@/shared/ui/icons'
 import type { Node, Schema } from '@/api/types'
 import { api } from '@/api/client'
 import { Input } from '@/shared/ui/input'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DataTable, type DisplayColumn } from '@/shared/ui/data-table'
 import { FilterSelect, Pagination } from '@/shared/ui/common'
 import { addressFamilyLabel, collectFirewallRules, formatHostPort } from '@/shared/lib/firewall-hint'
@@ -148,14 +146,14 @@ export function NodeProtocols({ node }: { node: Node }) {
   }
   const actions = (i: Item) => <div className="flex flex-wrap gap-2" onClick={e => e.stopPropagation()}>
     {canManageUsers(i) && (
-      <Button variant="secondary" size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}>
+      <Button color="default" variant="filled" size="small" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(i)}>
         <UserPlus size={14} />管理用户{(i.managed_users?.length ?? 0) > 0 ? ` (${i.managed_users!.length})` : ''}
       </Button>
     )}
-    <Button variant="ghost" size="sm" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
-    <Button variant="outline" size="sm" title={!catalog ? '请先点击「读取协议配置」同步后即可编辑' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
-    <Button variant="outline" size="sm" title={!catalog ? '请先点击「读取协议配置」同步后即可操作' : i.referenced ? '路由规则正在引用此入口' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
-    <Button variant="ghost" size="sm" className="text-destructive" title={!catalog ? '请先点击「读取协议配置」同步后即可删除' : i.referenced ? '路由规则正在引用此入口' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin('delete', i)}>删除</Button>
+    <Button type="text" size="small" onClick={() => toggleSelected(i)}>{selectedId === itemKey(i) ? '收起' : '详情'}</Button>
+    <Button size="small" title={!catalog ? '请先点击「读取协议配置」同步后即可编辑' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement} onClick={() => begin('edit', i)}>编辑</Button>
+    <Button size="small" title={!catalog ? '请先点击「读取协议配置」同步后即可操作' : i.referenced ? '路由规则正在引用此入口' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin(i.enabled ? 'disable' : 'enable', i)}>{i.enabled ? '停用' : '启用'}</Button>
+    <Button type="text" size="small" className="text-destructive" title={!catalog ? '请先点击「读取协议配置」同步后即可删除' : i.referenced ? '路由规则正在引用此入口' : undefined} disabled={!catalog || !!config.error || busy || !!i.retirement || i.referenced} onClick={() => begin('delete', i)}>删除</Button>
   </div>
   const columns: DisplayColumn<Item>[] = [
     { id: 'tag', label: '入口标签', defaultSortDir: 'asc', sortValue: sortGetters.tag, render: i => <span className="inline-flex items-center gap-1.5">{selectedId === itemKey(i) ? <ChevronDown size={14} className="text-muted-foreground shrink-0" /> : <ChevronRight size={14} className="text-muted-foreground shrink-0" />}<code className="break-all">{i.tag}</code></span> },
@@ -182,15 +180,15 @@ export function NodeProtocols({ node }: { node: Node }) {
           <p className="text-sm text-muted-foreground mt-1.5">{known ? `当前启用 ${current.length} 个入口（${protocols.length} 种协议）` : '尚未收到节点协议列表。'}{catalog && items.length > current.length ? `，已停用 ${items.length - current.length} 个。` : known ? '。' : ''}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant={catalog ? 'outline' : 'default'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />{unreadId ? '状态待确认' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
-          <Button size="sm" variant="outline" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={14} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
-          <Button size="sm" variant="outline" disabled={!allEnabledFirewallRules.length} onClick={() => setFirewallOpen(true)}><Shield size={14} />放行命令</Button>
-          <Button size="sm" variant={catalog ? 'default' : 'outline'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={14} />新增协议入口</Button>
+          <Button size="small" type={catalog ? 'default' : 'primary'} disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />{unreadId ? '状态待确认' : busy ? '正在同步…' : catalog ? '刷新协议配置' : '读取协议配置'}</Button>
+          <Button size="small" disabled={probeMutation.isPending || (!current.length && !node.inbounds.length)} onClick={() => probeMutation.mutate()}><Activity size={14} className={probeMutation.isPending ? 'animate-pulse' : ''} />{probeMutation.isPending ? '巡检中…' : '延迟巡检'}</Button>
+          <Button size="small" disabled={!allEnabledFirewallRules.length} onClick={() => setFirewallOpen(true)}><Shield size={14} />放行命令</Button>
+          <Button size="small" type={catalog ? 'primary' : 'default'} disabled={!catalog || !!config.error || busy} onClick={() => begin('create')}><Plus size={14} />新增协议入口</Button>
         </div>
       </div>
       {!catalog && <div className="notice flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm">当前仅展示基础运行入口；读取完整协议清单后即可编辑、停用、删除原版配置入口或分配用户。</p>
-        <Button size="sm" disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />立即读取协议配置</Button>
+        <Button type="primary" size="small" disabled={!config.data || busy} onClick={loadProtocols}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} />立即读取协议配置</Button>
       </div>}
       {catalog && <p className="text-xs text-muted-foreground tabular-nums">同步于 {formatTime(catalog.checked_at, true)}{node.endpoint_probe?.checked_at ? ` · 巡检于 ${formatTime(node.endpoint_probe.checked_at, true)}` : ''} · 代理入口默认进入可用订阅列表，点「管理用户」即可分配。</p>}
       {(submit.error || config.error) && <p role="alert" className="field-error">{submit.error?.message ?? config.error?.message}</p>}
@@ -206,13 +204,13 @@ export function NodeProtocols({ node }: { node: Node }) {
         {protocolJob.state === 'completed' && protocolJob.kind === 'protocol_change' && (
           <div className="flex flex-wrap gap-1.5">
             {allEnabledFirewallRules.length > 0 && (
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setFirewallOpen(true)}><Shield size={12} />查看放行命令</Button>
+              <Button size="small" className="h-7 text-xs" onClick={() => setFirewallOpen(true)}><Shield size={12} />查看放行命令</Button>
             )}
-            <Button size="sm" variant="outline" className="h-7 text-xs" disabled={probeMutation.isPending} onClick={() => probeMutation.mutate()}><Activity size={12} />立即巡检</Button>
+            <Button size="small" className="h-7 text-xs" disabled={probeMutation.isPending} onClick={() => probeMutation.mutate()}><Activity size={12} />立即巡检</Button>
           </div>
         )}
       </div>}
-      <div className="flex flex-wrap items-center gap-3"><div className="relative grow basis-48"><Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} /><Input className="pl-9 h-10" aria-label="搜索协议入口" placeholder="搜索入口标签、协议或端口" value={q} onChange={e => { setQ(e.target.value); setPage(1) }} /></div><div className="grow sm:grow-0 basis-40"><FilterSelect label="入口协议类型" value={protocol} onChange={v => { setProtocol(v); setPage(1) }} options={[{ value: 'all', label: '全部协议' }, ...protocols.map(p => ({ value: p, label: p.toUpperCase() }))]} /></div>{colSort && <Button variant="ghost" className="h-10" onClick={() => { setColSort(null); setPage(1) }}>恢复默认排序</Button>}{(q || protocol !== 'all') && <Button variant="ghost" className="h-10" onClick={() => { setQ(''); setProtocol('all'); setPage(1) }}>清除筛选</Button>}</div>
+      <div className="flex flex-wrap items-center gap-3"><div className="relative grow basis-48"><Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" size={16} /><Input className="pl-9 h-10" aria-label="搜索协议入口" placeholder="搜索入口标签、协议或端口" value={q} onChange={e => { setQ(e.target.value); setPage(1) }} /></div><div className="grow sm:grow-0 basis-40"><FilterSelect label="入口协议类型" value={protocol} onChange={v => { setProtocol(v); setPage(1) }} options={[{ value: 'all', label: '全部协议' }, ...protocols.map(p => ({ value: p, label: p.toUpperCase() }))]} /></div>{colSort && <Button type="text" className="h-10" onClick={() => { setColSort(null); setPage(1) }}>恢复默认排序</Button>}{(q || protocol !== 'all') && <Button type="text" className="h-10" onClick={() => { setQ(''); setProtocol('all'); setPage(1) }}>清除筛选</Button>}</div>
     </div>
     {rows.length ? <>
       <div className="desktop-table"><DataTable data={visible} columns={columns} rowId={itemKey} selectedRowId={selectedId} onRowClick={toggleSelected} sort={colSort} onSort={handleColumnSort} /></div>
@@ -234,10 +232,10 @@ export function NodeProtocols({ node }: { node: Node }) {
             </p>
           </div>
           <div className="flex flex-wrap gap-2">
-            {canManageUsers(selected) && <Button size="sm" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}><UserPlus size={14} />添加 / 管理用户</Button>}
-            <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!selected.retirement} onClick={() => begin('edit', selected)}>编辑此入口</Button>
-            <Button variant="outline" size="sm" disabled={!catalog || !!config.error || busy || !!selected.retirement || selected.referenced} onClick={() => begin(selected.enabled ? 'disable' : 'enable', selected)}>{selected.enabled ? '停用' : '启用'}</Button>
-            <Button variant="ghost" size="sm" onClick={() => setSelectedId(null)}>关闭详情</Button>
+            {canManageUsers(selected) && <Button type="primary" size="small" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}><UserPlus size={14} />添加 / 管理用户</Button>}
+            <Button size="small" disabled={!catalog || !!config.error || busy || !!selected.retirement} onClick={() => begin('edit', selected)}>编辑此入口</Button>
+            <Button size="small" disabled={!catalog || !!config.error || busy || !!selected.retirement || selected.referenced} onClick={() => begin(selected.enabled ? 'disable' : 'enable', selected)}>{selected.enabled ? '停用' : '启用'}</Button>
+            <Button type="text" size="small" onClick={() => setSelectedId(null)}>关闭详情</Button>
           </div>
         </div>
         {selectedProbeFailed && selectedProbe && (
@@ -251,7 +249,7 @@ export function NodeProtocols({ node }: { node: Node }) {
               </span>
             </div>
             {allEnabledFirewallRules.length > 0 && (
-              <Button size="sm" variant="outline" className="h-7 text-xs shrink-0" onClick={() => setFirewallOpen(true)}>
+              <Button size="small" className="h-7 text-xs shrink-0" onClick={() => setFirewallOpen(true)}>
                 <Shield size={12} />查看放行命令
               </Button>
             )}
@@ -262,7 +260,7 @@ export function NodeProtocols({ node }: { node: Node }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />已授权用户 ({selected.managed_users?.length ?? 0})</div>
               {canManageUsers(selected) ? (
-                <Button size="sm" variant="outline" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}>
+                <Button size="small" disabled={!!config.error || busy || node.enabled === false} onClick={() => setUsersModalItem(selected)}>
                   <UserPlus size={13} />管理用户
                 </Button>
               ) : (
@@ -284,7 +282,7 @@ export function NodeProtocols({ node }: { node: Node }) {
                       cancelText="取消"
                       onConfirm={() => quickRemoveUser.mutate({ inboundId: selected.inbound_id!, userId: u.id, tag: selected.tag })}
                     >
-                      <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-destructive" disabled={quickRemoveUser.isPending || node.enabled === false} aria-label={`移除用户 ${u.display_name}`}>
+                      <Button type="text" size="small" className="h-7 px-2 text-xs text-destructive" disabled={quickRemoveUser.isPending || node.enabled === false} aria-label={`移除用户 ${u.display_name}`}>
                         <UserMinus size={13} />移除
                       </Button>
                     </Popconfirm>
@@ -297,7 +295,7 @@ export function NodeProtocols({ node }: { node: Node }) {
             <div className="rounded-lg border bg-background p-4 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-sm font-medium"><Users size={15} />配置文件静态账号 ({localCountOf(selected)})</div>
-                <span className="text-[11px] text-muted-foreground">保留原配置 · 只读展示</span>
+                <span className="text-xs text-muted-foreground">保留原配置 · 只读展示</span>
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {(selected.local_users ?? []).map(name => <code key={name} className="rounded border bg-muted/40 px-2 py-1 text-xs">{name}</code>)}
@@ -309,18 +307,18 @@ export function NodeProtocols({ node }: { node: Node }) {
       <Pagination data={{ page, page_size: 10, total: rows.length }} onChange={next => setPage(next.page ?? 1)} />
     </> : <p role="status" className="px-5 pb-6 text-sm text-muted-foreground">{items.length ? '没有匹配筛选条件的协议入口。' : '当前节点暂无协议入口，点击「新增协议入口」即可创建。'}</p>}
     {editor && <ProtocolEditor key={`${editor.action}:${editor.item?.tag ?? 'new'}`} config={config.data?.protocol_catalog ? config.data : editor.config} action={editor.action} item={editor.item} stale={stale} onClose={() => setEditor(null)} />}
-    <Dialog open={firewallOpen} onOpenChange={setFirewallOpen}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader>
-          <DialogTitle>节点端口防火墙放行命令</DialogTitle>
-          <DialogDescription>汇总「{node.name}」当前全部 {current.length} 个已启用入口的监听端口与协议（已自动合并去重），复制后在 VPS 终端执行。</DialogDescription>
-        </DialogHeader>
+    <Modal open={firewallOpen} onCancel={() => setFirewallOpen(false)} footer={null} centered destroyOnHidden width={672} closable={{ 'aria-label': '关闭' }}>
+      <div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">节点端口防火墙放行命令</h2>
+          <p className="console-modal-desc">汇总「{node.name}」当前全部 {current.length} 个已启用入口的监听端口与协议（已自动合并去重），复制后在 VPS 终端执行。</p>
+        </div>
         <FirewallHintBox rules={allEnabledFirewallRules} mode="panel" title={`共 ${allEnabledFirewallRules.length} 个端口`} />
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => setFirewallOpen(false)}>关闭</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <div className="console-modal-footer">
+          <Button htmlType="button" onClick={() => setFirewallOpen(false)}>关闭</Button>
+        </div>
+      </div>
+    </Modal>
     <InboundUsersModal
       key={usersModalItem ? `${node.id}:${itemKey(usersModalItem)}:${usersModalItem.managed_users?.length ?? 0}` : 'closed'}
       node={node}

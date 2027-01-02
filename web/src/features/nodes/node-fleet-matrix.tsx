@@ -192,8 +192,8 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
             <AlertTriangle size={15} className={kpi.quotaWarn + kpi.drift > 0 ? 'text-warning' : 'text-muted-foreground'} />
           </div>
           <div className="mt-2 flex flex-wrap gap-2 text-xs">
-            <Tag color={kpi.quotaWarn > 0 ? 'warning' : 'default'} className="!m-0">配额预警 {kpi.quotaWarn}</Tag>
-            <Tag color={kpi.drift > 0 ? 'error' : 'default'} className="!m-0">配置不同步 {kpi.drift}</Tag>
+            <Tag color={kpi.quotaWarn > 0 ? 'warning' : 'default'} className="m-0">配额预警 {kpi.quotaWarn}</Tag>
+            <Tag color={kpi.drift > 0 ? 'error' : 'default'} className="m-0">配置不同步 {kpi.drift}</Tag>
           </div>
         </div>
       </div>
@@ -249,13 +249,13 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                       {groupMode === 'region' ? <Server size={15} className="text-primary" /> : <Layers size={15} className="text-primary" />}
                       <strong className="text-sm">{bucket.title}</strong>
                       <span className="text-xs text-muted-foreground">{bucket.subtitle}</span>
-                      <Tag color={pct === 100 ? 'success' : pct >= 50 ? 'warning' : 'error'} className="!m-0 tabular-nums">
+                      <Tag color={pct === 100 ? 'success' : pct >= 50 ? 'warning' : 'error'} className="m-0 tabular-nums">
                         在线 {onlineInBucket}/{bucket.nodes.length} ({pct}%)
                       </Tag>
                     </div>
                     <Space size={4} wrap>
                       {versions.map(ver => (
-                        <Tag key={ver} color={ver === latestEngine ? 'blue' : 'orange'} className="!m-0 text-[11px]">
+                        <Tag key={ver} color={ver === latestEngine ? 'blue' : 'orange'} className="m-0 text-xs">
                           sing-box {ver}{ver !== latestEngine ? ' (待升级)' : ''}
                         </Tag>
                       ))}
@@ -278,7 +278,7 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                           <div className="flex min-w-0 items-start justify-between gap-2">
                             <div className="min-w-0 flex-1">
                               <div className="truncate text-sm font-medium text-foreground">{node.name}</div>
-                              <div className="truncate text-[11px] text-muted-foreground">
+                              <div className="truncate text-xs text-muted-foreground">
                                 <code>{node.id}</code> · {node.users_count} 位用户
                               </div>
                             </div>
@@ -288,22 +288,22 @@ export function NodeFleetMatrix({ listSearch }: { listSearch: Filters }) {
                           <div className="mt-2.5 flex min-h-6 flex-wrap items-center gap-1.5">
                             <NodeLatencySummaryBadge probe={node.endpoint_probe} />
                             {hasDrift && (
-                              <Tag color="error" className="!m-0 inline-flex items-center gap-1 text-[11px]">
+                              <Tag color="error" className="m-0 inline-flex items-center gap-1 text-xs">
                                 <GitBranch size={10} />配置漂移
                               </Tag>
                             )}
-                            {versionBehind && <Tag color="orange" className="!m-0 text-[11px]">版本落后</Tag>}
-                            {node.agent_state !== 'online' && <Tag color="default" className="!m-0 text-[11px]">Agent {node.agent_state === 'offline' ? '失联' : '未登记'}</Tag>}
+                            {versionBehind && <Tag color="orange" className="m-0 text-xs">版本落后</Tag>}
+                            {node.agent_state !== 'online' && <Tag color="default" className="m-0 text-xs">Agent {node.agent_state === 'offline' ? '失联' : '未登记'}</Tag>}
                           </div>
 
-                          <div className="mt-auto space-y-1.5 pt-3 text-[11px] text-muted-foreground">
+                          <div className="mt-auto space-y-1.5 pt-3 text-xs text-muted-foreground">
                             <div className="flex items-center justify-between tabular-nums">
                               <span>{node.live_fresh && node.live_rate_valid !== false ? `↓ ${formatRate(node.download_bps)} / ↑ ${formatRate(node.upload_bps)}` : '暂无实时速率'}</span>
                               <span>{node.active_connections} 连接</span>
                             </div>
                             {quotaConfigured && (
                               node.billing.completeness === 'unavailable' ? (
-                                <div className="text-[11px] text-muted-foreground">月配额：用量未知</div>
+                                <div className="text-xs text-muted-foreground">月配额：用量未知</div>
                               ) : (
                                 <div>
                                   <div className="flex justify-between tabular-nums">

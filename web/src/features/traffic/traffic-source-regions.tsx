@@ -142,29 +142,29 @@ export function TrafficSourceRegionsPanel({
       {/* Compact 4-card regional overview */}
       <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
         <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="primary">
-          <div className="text-[11px] text-muted-foreground">独立来源 IP 总数</div>
+          <div className="text-xs text-muted-foreground">独立来源 IP 总数</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
             <span className="text-lg font-bold text-foreground">{summary.totalUniqueIps.toLocaleString()}</span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               IPv4 {summary.totalIpv4.toLocaleString()} · IPv6 {summary.totalIpv6.toLocaleString()}
             </span>
           </div>
         </div>
 
         <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="cyan">
-          <div className="text-[11px] text-muted-foreground">
+          <div className="text-xs text-muted-foreground">
             {groupMode === 'province' ? '覆盖地区（省 / 国家）' : '覆盖国家 / 地区'}
           </div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
             <span className="text-lg font-bold text-foreground">{grouped.length.toLocaleString()}</span>
-            <span className="text-[11px] text-muted-foreground">
+            <span className="text-xs text-muted-foreground">
               {groupMode === 'province' ? `细分 ${summary.totalCities.toLocaleString()} 个城市/区县` : `细分 ${summary.totalCities.toLocaleString()} 个下级区域`}
             </span>
           </div>
         </div>
 
         <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="emerald">
-          <div className="text-[11px] text-muted-foreground">独立 IP 最集中地区</div>
+          <div className="text-xs text-muted-foreground">独立 IP 最集中地区</div>
           <div className="mt-1 space-y-0.5">
             <div className="truncate text-sm font-bold text-foreground" title={summary.topByIps?.label}>
               {summary.topByIps?.label ?? '—'}
@@ -178,10 +178,10 @@ export function TrafficSourceRegionsPanel({
         </div>
 
         <div className="kpi-tile px-3 py-2.5 sm:px-3.5" data-accent="slate">
-          <div className="text-[11px] text-muted-foreground">已归属总流量 / 连接</div>
+          <div className="text-xs text-muted-foreground">已归属总流量 / 连接</div>
           <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5 tabular-nums">
             <span className="text-base font-bold text-foreground">{formatBytes(summary.totalBytes.toString())}</span>
-            <span className="text-[11px] text-muted-foreground">{summary.totalConns.toLocaleString()} 条</span>
+            <span className="text-xs text-muted-foreground">{summary.totalConns.toLocaleString()} 条</span>
           </div>
         </div>
       </div>
@@ -282,17 +282,17 @@ export function TrafficSourceRegionsPanel({
                         <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center text-muted-foreground group-hover:text-primary">
                           {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                         </span>
-                        <span className={`w-5 shrink-0 text-[11px] tabular-nums ${index < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                        <span className={`w-5 shrink-0 text-xs tabular-nums ${index < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
                           {String(index + 1).padStart(2, '0')}
                         </span>
                         <span className="truncate text-xs font-semibold text-foreground group-hover:text-primary">
                           {reg.label}
                         </span>
-                        <Tag className="!m-0 shrink-0 text-[10px] leading-4" color={reg.country_code === 'CN' ? 'cyan' : reg.country_code === 'PRIVATE' ? 'default' : reg.country_code === 'UNKNOWN' ? 'warning' : 'blue'}>
+                        <Tag className="m-0 shrink-0 text-xs leading-4" color={reg.country_code === 'CN' ? 'cyan' : reg.country_code === 'PRIVATE' ? 'default' : reg.country_code === 'UNKNOWN' ? 'warning' : 'blue'}>
                           {reg.country_code}
                         </Tag>
                         {reg.cities.length > 0 && (
-                          <span className="hidden shrink-0 text-[11px] text-muted-foreground sm:inline">
+                          <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
                             {reg.cities.length} {groupMode === 'country' ? '个子区域' : '个城市/区县'}
                           </span>
                         )}
@@ -301,16 +301,16 @@ export function TrafficSourceRegionsPanel({
                       <div className="flex shrink-0 items-center gap-2 tabular-nums sm:gap-3">
                         <span className="inline-flex items-baseline gap-1 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-semibold text-primary sm:px-2.5">
                           <span>{reg.unique_ips.toLocaleString()}</span>
-                          <span className="text-[10px] font-medium">IP</span>
-                          <span className="ml-0.5 text-[10px] font-normal text-primary/80">{ipShare}%</span>
+                          <span className="text-xs font-medium">IP</span>
+                          <span className="ml-0.5 text-xs font-normal text-primary/80">{ipShare}%</span>
                         </span>
-                        <span className="hidden text-[11px] text-muted-foreground md:inline">
+                        <span className="hidden text-xs text-muted-foreground md:inline">
                           {`v4 ${reg.ipv4_ips} / v6 ${reg.ipv6_ips}`}
                         </span>
                         <span className="w-auto text-right text-xs font-medium text-foreground sm:w-20">
                           {formatBytes(regBytes.toString())}
                         </span>
-                        <span className="hidden w-16 text-right text-[11px] text-muted-foreground sm:inline">
+                        <span className="hidden w-16 text-right text-xs text-muted-foreground sm:inline">
                           {reg.connections.toLocaleString()} 条
                         </span>
                       </div>
@@ -352,7 +352,7 @@ export function TrafficSourceRegionsPanel({
                   <div className="space-y-3 border-t border-border/50 bg-muted/20 px-3 py-3 text-xs sm:px-4 sm:pl-10">
                     {reg.cities.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
                           <Globe size={12} className="text-primary" />
                           <span>{groupMode === 'country' ? '下级省 / 城市独立 IP 分布' : '城市 / 区县独立 IP 分布'}</span>
                         </div>
@@ -370,10 +370,10 @@ export function TrafficSourceRegionsPanel({
                                 className="inline-flex items-center gap-1.5 rounded-lg border border-border/75 bg-background px-2.5 py-1 text-xs transition-colors hover:border-primary/45 hover:text-primary"
                               >
                                 <span className="font-medium text-foreground">{city.label}</span>
-                                <span className="rounded bg-primary/12 px-1.5 py-0 text-[10px] font-semibold text-primary tabular-nums">
+                                <span className="rounded bg-primary/12 px-1.5 py-0 text-xs font-semibold text-primary tabular-nums">
                                   {city.unique_ips} IP
                                 </span>
-                                <span className="text-[10px] text-muted-foreground tabular-nums">
+                                <span className="text-xs text-muted-foreground tabular-nums">
                                   {formatBytes(cBytes.toString())}
                                 </span>
                               </button>
@@ -385,9 +385,9 @@ export function TrafficSourceRegionsPanel({
 
                     {reg.top_ips.length > 0 && (
                       <div className="space-y-1.5">
-                        <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
+                        <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
                           <span>该地区主要来源 IP（按流量前 {reg.top_ips.length} / 共 {reg.unique_ips} 个）</span>
-                          <span className="text-[10px]">点击 IP 筛选明细，点击右侧图标查看详情</span>
+                          <span className="text-xs">点击 IP 筛选明细，展开行尾图标查看详情</span>
                         </div>
                         <div className="divide-y divide-border/50 overflow-hidden rounded-lg border border-border/70 bg-background">
                           {reg.top_ips.map(entry => {
@@ -404,7 +404,7 @@ export function TrafficSourceRegionsPanel({
                                     className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-primary"
                                   >
                                     <code className="font-mono text-xs font-medium text-foreground">{entry.ip}</code>
-                                    <span className="rounded bg-muted px-1 py-0 text-[10px] uppercase text-muted-foreground">
+                                    <span className="rounded bg-muted px-1 py-0 text-xs uppercase text-muted-foreground">
                                       {entry.family}
                                     </span>
                                   </button>
@@ -413,22 +413,22 @@ export function TrafficSourceRegionsPanel({
                                       type="button"
                                       title={`对应用户：${uFull}（点击按用户「${resolveUserDisplay(firstUser.id, firstUser.name, userNames)}」筛选）`}
                                       onClick={() => onFilter({ user_id: firstUser.id })}
-                                      className="inline-flex max-w-36 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0 text-[10px] font-medium text-primary hover:bg-primary/20"
+                                      className="inline-flex max-w-36 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0 text-xs font-medium text-primary hover:bg-primary/20"
                                     >
                                       <User size={9} className="shrink-0" aria-hidden />
                                       <span className="truncate">{uCompact}</span>
                                     </button>
                                   )}
                                   {entry.location && (
-                                    <span className="truncate text-[11px] text-muted-foreground">{entry.location}</span>
+                                    <span className="truncate text-xs text-muted-foreground">{entry.location}</span>
                                   )}
                                   {entry.network && (
-                                    <span className="truncate text-[11px] text-muted-foreground/80">· {entry.network}</span>
+                                    <span className="truncate text-xs text-muted-foreground/80">· {entry.network}</span>
                                   )}
                                 </div>
                                 <div className="flex shrink-0 items-center gap-2 tabular-nums">
                                   <span className="text-xs font-medium text-foreground">{formatBytes(eBytes.toString())}</span>
-                                  <span className="hidden text-[11px] text-muted-foreground sm:inline">{entry.connections.toLocaleString()} 条</span>
+                                  <span className="hidden text-xs text-muted-foreground sm:inline">{entry.connections.toLocaleString()} 条</span>
                                   <button
                                     type="button"
                                     title={`查看 ${entry.ip} 来源 IP 详情`}

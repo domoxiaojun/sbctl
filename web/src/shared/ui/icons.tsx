@@ -104,6 +104,7 @@ import {
   Table,
   TerminalWindow,
   Trash,
+  Tray,
   UploadSimple,
   User as PhUser,
   UserMinus as PhUserMinus,
@@ -163,6 +164,7 @@ export const IconTraffic = wrap(ArrowsDownUp, 'duotone')
 export const IconAlerts = wrap(BellSimple, 'duotone')
 export const IconOperations = wrap(PhListChecks, 'duotone')
 export const IconSettings = wrap(PhSlidersHorizontal, 'duotone')
+export const IconEmpty = wrap(Tray, 'duotone')
 
 export const IconRefresh = wrap(ArrowClockwise, 'regular')
 export const IconUpgrade = wrap(RocketLaunch, 'duotone')

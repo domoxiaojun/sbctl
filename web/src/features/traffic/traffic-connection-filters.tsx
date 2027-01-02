@@ -62,15 +62,12 @@ export function ConnectionFilterBar({
   const [addDimension, setAddDimension] = useState<FilterDimension>(defaultDimension === 'source_ips' ? 'domains' : defaultDimension)
   const [input, setInput] = useState('')
   const [sourceSearch, setSourceSearch] = useState('')
-  const [fuzzyDraft, setFuzzyDraft] = useState(search.conn_q ?? '')
-  const [externalFuzzy, setExternalFuzzy] = useState(search.conn_q ?? '')
+  const externalFuzzy = search.conn_q ?? ''
+  const [fuzzyState, setFuzzyState] = useState<{ base: string; value: string } | null>(null)
+  const fuzzyDraft = fuzzyState && fuzzyState.base === externalFuzzy ? fuzzyState.value : externalFuzzy
+  const setFuzzyDraft = (value: string) => setFuzzyState({ base: externalFuzzy, value })
   const [inputError, setInputError] = useState('')
   const [popoverOpen, setPopoverOpen] = useState(false)
-
-  if (externalFuzzy !== (search.conn_q ?? '')) {
-    setExternalFuzzy(search.conn_q ?? '')
-    setFuzzyDraft(search.conn_q ?? '')
-  }
 
   const sourceIpSelectOptions = useMemo(() => {
     const seen = new Set<string>()
@@ -96,18 +93,18 @@ export function ConnectionFilterBar({
               <div className="flex min-w-0 items-center gap-1.5">
                 <code className="truncate font-mono font-medium text-foreground">{row.name}</code>
                 {userCompact && (
-                  <span className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0 text-[10px] font-medium text-primary" title={userFull}>
+                  <span className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0 text-xs font-medium text-primary" title={userFull}>
                     <User size={9} className="shrink-0" aria-hidden />
                     <span className="truncate">{userCompact}</span>
                   </span>
                 )}
               </div>
-              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {bytesStr} · {row.connections.toLocaleString()} 条
               </span>
             </div>
             {geoLine && (
-              <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{geoLine}</div>
+              <div className="mt-0.5 truncate text-xs text-muted-foreground">{geoLine}</div>
             )}
           </div>
         ),
@@ -154,9 +151,9 @@ export function ConnectionFilterBar({
             <div className="flex items-center justify-between gap-2 text-xs">
               <div className="min-w-0 truncate">
                 <span className="font-medium text-foreground">{title}</span>
-                {title !== c.value && <code className="ml-1.5 font-mono text-[10.5px] text-muted-foreground">{c.value}</code>}
+                {title !== c.value && <code className="ml-1.5 font-mono text-xs text-muted-foreground">{c.value}</code>}
               </div>
-              {c.sub && <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{c.sub}</span>}
+              {c.sub && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.sub}</span>}
             </div>
           ),
         })
@@ -171,7 +168,7 @@ export function ConnectionFilterBar({
           label: (
             <div className="flex items-center justify-between gap-2 text-xs">
               <span className="truncate font-medium text-foreground">{title}</span>
-              {title !== u.id && <code className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{u.id}</code>}
+              {title !== u.id && <code className="shrink-0 font-mono text-xs text-muted-foreground">{u.id}</code>}
             </div>
           ),
         })
@@ -185,7 +182,7 @@ export function ConnectionFilterBar({
         label: (
           <div className="flex items-center justify-between gap-2 text-xs">
             <span className="truncate font-medium">{n.name}</span>
-            <code className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{n.id}</code>
+            <code className="shrink-0 font-mono text-xs text-muted-foreground">{n.id}</code>
           </div>
         ),
       }))
@@ -209,7 +206,7 @@ export function ConnectionFilterBar({
       label: (
         <div className="flex items-center justify-between gap-3 text-xs">
           <span className="truncate font-mono">{c.label}</span>
-          {c.sub && <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{c.sub}</span>}
+          {c.sub && <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{c.sub}</span>}
         </div>
       ),
     }))
@@ -310,7 +307,7 @@ export function ConnectionFilterBar({
       <div className="space-y-2">
         <FilterSelect
           label="连接筛选维度"
-          triggerClassName="!h-9 !min-h-9 w-full text-xs"
+          triggerClassName="h-9 min-h-9 w-full text-xs"
           value={addDimension}
           onChange={v => {
             setAddDimension(v as FilterDimension)
@@ -407,7 +404,7 @@ export function ConnectionFilterBar({
               </button>
             )}
           </div>
-          <AntButton htmlType="submit" size="middle" className="!text-xs">搜索</AntButton>
+          <AntButton htmlType="submit" size="middle" className="text-xs">搜索</AntButton>
         </form>
 
         <Popover
@@ -417,7 +414,7 @@ export function ConnectionFilterBar({
           onOpenChange={setPopoverOpen}
           content={exactPopoverContent}
         >
-          <AntButton size="middle" icon={<Plus size={13} />} className="!text-xs">
+          <AntButton size="middle" icon={<Plus size={13} />} className="text-xs">
             精确条件
           </AntButton>
         </Popover>
@@ -426,7 +423,7 @@ export function ConnectionFilterBar({
       {/* Row 2: 紧凑快捷场景胶囊（高信噪比，有异常命中或已激活才突出） */}
       {auditPresets.length > 0 && (
         <div className="mobile-scroll-x flex flex-nowrap items-center gap-1.5 sm:flex-wrap" role="group" aria-label="连接快捷筛选">
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
             <SlidersHorizontal size={11} aria-hidden />
             快筛
           </span>
@@ -444,13 +441,13 @@ export function ConnectionFilterBar({
                 type="button"
                 aria-pressed={preset.active}
                 onClick={preset.apply}
-                className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-[11px] font-medium transition-colors sm:h-6 ${
+                className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2.5 text-xs font-medium transition-colors sm:h-6 ${
                   preset.active ? activeClass : toneClass
                 }`}
               >
                 <span>{preset.label}</span>
                 {hasHits && (
-                  <span className={`rounded-full px-1 text-[10px] tabular-nums ${
+                  <span className={`rounded-full px-1 text-xs tabular-nums ${
                     preset.active ? 'bg-primary-foreground/20 text-primary-foreground' : 'bg-muted/80 text-foreground/85'
                   }`}>
                     {preset.count!.toLocaleString()}
@@ -470,7 +467,7 @@ export function ConnectionFilterBar({
               type="button"
               onClick={() => onChange({ conn_from_ts: undefined, conn_to_ts: undefined })}
               aria-label="解除时段筛选"
-              className="inline-flex h-6 items-center gap-1 rounded-full border border-primary/45 bg-primary/15 px-2.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+              className="inline-flex h-6 items-center gap-1 rounded-full border border-primary/45 bg-primary/15 px-2.5 text-xs font-medium text-primary hover:bg-primary/20"
             >
               <Clock size={11} />
               <span className="tabular-nums">
@@ -524,7 +521,7 @@ export function ConnectionFilterBar({
             <button
               type="button"
               onClick={clearLocalFilters}
-              className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-primary"
+              className="ml-auto inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-primary"
             >
               <RotateCcw size={11} />
               清除连接筛选
@@ -542,7 +539,7 @@ function FilterToken({ label, onRemove }: { label: string; onRemove: () => void 
       type="button"
       onClick={onRemove}
       aria-label={`移除 ${label}`}
-      className="inline-flex h-6 max-w-full items-center gap-1 rounded-full border border-border/80 bg-card px-2.5 text-[11px] font-medium text-foreground transition-colors hover:border-destructive/50 hover:text-destructive"
+      className="inline-flex h-6 max-w-full items-center gap-1 rounded-full border border-border/80 bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-destructive/50 hover:text-destructive"
     >
       <span className="truncate">{label}</span>
       <X size={11} className="shrink-0 opacity-70" />

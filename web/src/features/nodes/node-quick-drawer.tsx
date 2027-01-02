@@ -83,7 +83,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
             {billing.completeness === 'unavailable' ? (
               <div className="text-xs text-muted-foreground">
                 用量未知（本周期暂无采样记录）
-                {billing.auto_drained && <Tag color="error" className="!ml-2 !m-0">已自动熔断</Tag>}
+                {billing.auto_drained && <Tag color="error" className="ml-2 m-0">已自动熔断</Tag>}
               </div>
             ) : (
               <>
@@ -95,7 +95,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
                 />
                 <div className="text-xs text-muted-foreground tabular-nums">
                   已用 {billing.completeness === 'partial' ? '≥' : ''}{formatBytes(billing.used_bytes)} / {formatBytes(billing.quota_bytes)}
-                  {billing.auto_drained && <Tag color="error" className="!ml-2 !m-0">已自动熔断</Tag>}
+                  {billing.auto_drained && <Tag color="error" className="ml-2 m-0">已自动熔断</Tag>}
                 </div>
               </>
             )}
@@ -128,7 +128,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
             </Descriptions.Item>
           )}
           <Descriptions.Item label="订阅地址模式">
-            <Tag color="blue" className="!m-0">{addressModeLabels[node.subscription_address_mode ?? 'dual_stack'] ?? node.subscription_address_mode}</Tag>
+            <Tag color="blue" className="m-0">{addressModeLabels[node.subscription_address_mode ?? 'dual_stack'] ?? node.subscription_address_mode}</Tag>
           </Descriptions.Item>
           <Descriptions.Item label="连接状态">
             {node.agent_state === 'online' ? '在线' : node.agent_state === 'offline' ? '失联' : '未登记'}
@@ -138,7 +138,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
           <Descriptions.Item label="授权用户">{node.users_count} 位</Descriptions.Item>
         </Descriptions>
 
-        <Divider className="!my-2" />
+        <Divider className="my-2" />
 
         <div>
           <div className="mb-2 text-xs font-medium text-muted-foreground">活跃协议入口（{activeInbounds.length}）</div>
@@ -147,7 +147,7 @@ export function NodeQuickDrawerButton({ node, listSearch }: { node: Node; listSe
               {activeInbounds.map(inb => (
                 <li key={`${inb.tag}-${inb.port}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
                   <Space size={6}>
-                    <Tag color="geekblue" className="!m-0">{inb.protocol.toUpperCase()}</Tag>
+                    <Tag color="geekblue" className="m-0">{inb.protocol.toUpperCase()}</Tag>
                     <strong className="font-medium">{inb.tag}</strong>
                     {inb.port > 0 && <code className="text-muted-foreground">:{inb.port}</code>}
                   </Space>

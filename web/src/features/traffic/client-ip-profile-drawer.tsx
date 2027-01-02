@@ -168,9 +168,9 @@ export function ClientIPProfileDrawer({
           <div className="flex flex-wrap items-center gap-2">
             <Laptop size={15} className="shrink-0 text-primary" />
             <code className="truncate font-mono text-sm font-semibold text-foreground">{ip ?? ''}</code>
-            {ip && <Tag color={isV6 ? 'purple' : 'blue'} className="!m-0 text-[10.5px]">{isV6 ? 'IPv6' : 'IPv4'}</Tag>}
+            {ip && <Tag color={isV6 ? 'purple' : 'blue'} className="m-0 text-xs">{isV6 ? 'IPv6' : 'IPv4'}</Tag>}
             {profile?.resolvedRelay && (
-              <Tag color="geekblue" className="!m-0 text-[10.5px]">中转节点 · {profile.resolvedRelay}</Tag>
+              <Tag color="geekblue" className="m-0 text-xs">中转节点 · {profile.resolvedRelay}</Tag>
             )}
             {ip && (
               <button
@@ -185,7 +185,7 @@ export function ClientIPProfileDrawer({
               </button>
             )}
           </div>
-          <div className="text-[11.5px] font-normal text-muted-foreground">
+          <div className="text-xs font-normal text-muted-foreground">
             来源 IP 详情 · {fromTs && toTs ? formatSliceRange(fromTs, toTs) : from && to ? `${from} ~ ${to}` : '最近 24 小时'}
             {node ? ` · ${node.split(',').map(id => nodeNames.get(id.trim()) ?? id.trim()).join('、')}` : ''}
           </div>
@@ -236,7 +236,7 @@ export function ClientIPProfileDrawer({
                 归属地与运营商
               </span>
               {profile.geo && (
-                <span className="text-[11px] text-muted-foreground">{formatGeoSource(profile.geo)}</span>
+                <span className="text-xs text-muted-foreground">{formatGeoSource(profile.geo)}</span>
               )}
             </div>
             {profile.geo ? (
@@ -264,11 +264,11 @@ export function ClientIPProfileDrawer({
                       onFilter({ user_id: u.id })
                       onClose()
                     }}
-                    className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20"
+                    className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary transition-colors hover:bg-primary/20"
                   >
                     <span>{u.label}</span>
                     {u.connections > 0 && (
-                      <span className="text-[10px] opacity-80 tabular-nums">{formatBytes(u.bytes)}</span>
+                      <span className="text-xs opacity-80 tabular-nums">{formatBytes(u.bytes)}</span>
                     )}
                   </button>
                 ))}
@@ -290,7 +290,7 @@ export function ClientIPProfileDrawer({
                 <span style={{ width: `${profile.downPct}%`, background: 'var(--chart-1)' }} />
                 <span style={{ width: `${profile.upPct}%`, background: 'var(--chart-2)' }} />
               </div>
-              <div className="flex items-center justify-between text-[11.5px] text-muted-foreground tabular-nums">
+              <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
                 <span className="inline-flex items-center gap-1"><ArrowDown size={11} className="text-[var(--chart-1)]" />{formatBytes(profile.down.toString())}</span>
                 <span className="inline-flex items-center gap-1"><ArrowUp size={11} className="text-[var(--chart-2)]" />{formatBytes(profile.up.toString())}</span>
               </div>
@@ -302,22 +302,22 @@ export function ClientIPProfileDrawer({
                   <ShieldAlert size={13} className={profile.anomalies > 0 ? 'text-amber-500' : 'text-emerald-500'} />
                   异常与拦截统计
                 </span>
-                <Tag color={profile.anomalies > 0 ? 'warning' : 'success'} className="!m-0 text-[10.5px]">
+                <Tag color={profile.anomalies > 0 ? 'warning' : 'success'} className="m-0 text-xs">
                   {profile.anomalies > 0 ? '需关注' : '正常'}
                 </Tag>
               </div>
               <div className="grid grid-cols-3 divide-x divide-[var(--soft-border)] rounded-lg bg-[var(--surface-well)] py-2 text-center text-xs tabular-nums">
                 <div className="px-2">
                   <div className="font-semibold text-foreground">{profile.insights?.blocked_connections ?? 0}</div>
-                  <div className="mt-0.5 text-[10.5px] text-muted-foreground">被拦截</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">被拦截</div>
                 </div>
                 <div className="px-2">
                   <div className="font-semibold text-foreground">{profile.insights?.sensitive_port_connections ?? 0}</div>
-                  <div className="mt-0.5 text-[10.5px] text-muted-foreground">敏感端口</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">敏感端口</div>
                 </div>
                 <div className="px-2">
                   <div className="font-semibold text-foreground">{profile.insights?.upload_heavy_connections ?? 0}</div>
-                  <div className="mt-0.5 text-[10.5px] text-muted-foreground">高上传</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">高上传</div>
                 </div>
               </div>
             </div>
@@ -330,7 +330,7 @@ export function ClientIPProfileDrawer({
                 <Activity size={13} className="text-primary" />
                 {`24 小时活跃分布（${tzLabel}）`}
               </span>
-              <span className="text-[11px] text-muted-foreground">颜色越深表示该时段流量越多</span>
+              <span className="text-xs text-muted-foreground">颜色越深表示该时段流量越多</span>
             </div>
             <div className="grid grid-cols-24 gap-1">
               {profile.rhythm.map((val, hour) => {
@@ -348,7 +348,7 @@ export function ClientIPProfileDrawer({
                       }}
                     />
                     {hour % 4 === 0 && (
-                      <div className="font-mono text-[9.5px] text-muted-foreground tabular-nums">{String(hour).padStart(2, '0')}</div>
+                      <div className="font-mono text-xs text-muted-foreground tabular-nums">{String(hour).padStart(2, '0')}</div>
                     )}
                   </div>
                 )
@@ -370,13 +370,13 @@ export function ClientIPProfileDrawer({
                     return (
                       <li key={app.id} className="space-y-1">
                         <div className="grid grid-cols-[minmax(0,1fr)_auto_38px] items-center gap-x-2">
-                          <span className={`justify-self-start truncate rounded border px-1.5 py-0 text-[10.5px] font-medium ${serviceToneClass(app.tone)}`}>
+                          <span className={`justify-self-start truncate rounded border px-1.5 py-0 text-xs font-medium ${serviceToneClass(app.tone)}`}>
                             {app.name}
                           </span>
                           <span className="font-medium tabular-nums text-foreground">
                             {formatBytes(app.bytes.toString())}
                           </span>
-                          <span className="text-right text-[10.5px] tabular-nums text-muted-foreground">
+                          <span className="text-right text-xs tabular-nums text-muted-foreground">
                             {pct.toFixed(1)}%
                           </span>
                         </div>
@@ -407,7 +407,7 @@ export function ClientIPProfileDrawer({
                         <div className="grid grid-cols-[minmax(0,1fr)_auto_48px] items-center gap-x-2">
                           <span className="truncate font-medium text-foreground">{nodeNames.get(n.name) ?? n.name}</span>
                           <span className="tabular-nums text-foreground">{formatBytes(b.toString())}</span>
-                          <span className="text-right text-[10.5px] tabular-nums text-muted-foreground">{n.connections} 条</span>
+                          <span className="text-right text-xs tabular-nums text-muted-foreground">{n.connections} 条</span>
                         </div>
                         <div className="h-1 overflow-hidden rounded-full bg-muted">
                           <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
@@ -429,7 +429,7 @@ export function ClientIPProfileDrawer({
                 <Globe size={13} className="text-primary" />
                 高流量连接
               </span>
-              <span className="text-[11px] text-muted-foreground">按总流量降序前 {profile.topItems.length} 条</span>
+              <span className="text-xs text-muted-foreground">按总流量降序前 {profile.topItems.length} 条</span>
             </div>
             {profile.topItems.length > 0 ? (
               <div className="divide-y divide-[var(--soft-border)]">
@@ -447,12 +447,12 @@ export function ClientIPProfileDrawer({
                         <div className="flex items-center gap-1.5">
                           <span className="truncate font-medium text-foreground">{row.domain || row.destination_ip || '未知目标'}</span>
                           {svc && (
-                            <span className={`shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(svc.tone)}`}>
+                            <span className={`shrink-0 rounded border px-1.5 py-0 text-xs font-medium ${serviceToneClass(svc.tone)}`}>
                               {svc.name}
                             </span>
                           )}
                         </div>
-                        <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+                        <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
                           {formatAxisTime(row.started_at)} · {nodeNames.get(row.node_id) ?? row.node_id} · {row.outbound || '—'}
                         </div>
                       </div>

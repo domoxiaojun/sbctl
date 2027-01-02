@@ -1,13 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Button as AntButton, Segmented, Select, Tag } from 'antd'
+import { Button, Button as AntButton, Segmented, Select, Tag } from 'antd'
 import {
   Activity, ChevronDown, ChevronRight,
   Laptop, Maximize2, Pause, Play, Radio, Search, User, X,
 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { FilterSelect } from '@/shared/ui/common'
 import { Input } from '@/shared/ui/input'
 import { IPGeoBadge } from '@/shared/ui/ip-geo-badge'
@@ -37,6 +36,7 @@ function parseBytesSafe(raw?: string): bigint {
     return 0n
   }
 }
+
 
 type LiveNodeRef = { id: string; name: string; region?: string; enabled?: boolean }
 type LiveProps = {
@@ -280,17 +280,17 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               <div className="flex min-w-0 items-center gap-1.5">
                 <code className="truncate font-mono font-medium">{entry.ip}</code>
                 {uCompact && (
-                  <span className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary">
+                  <span className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1 py-0 text-xs font-medium text-primary">
                     <User size={9} aria-hidden />
                     <span className="truncate">{uCompact}</span>
                   </span>
                 )}
               </div>
-              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+              <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                 {entry.rate > 0 ? `${formatRate(entry.rate)} · ` : ''}{entry.count} 条
               </span>
             </div>
-            {entry.geo && <div className="truncate text-[11px] text-muted-foreground">{entry.geo}</div>}
+            {entry.geo && <div className="truncate text-xs text-muted-foreground">{entry.geo}</div>}
           </div>
         ),
       }
@@ -377,7 +377,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4 text-sm text-muted-foreground" aria-live="polite">
         <span>{!online ? '网络已断开，无法获取实时数据' : fallback.isError ? `实时数据暂时无法连接${fallback.error?.message ? `（${fallback.error.message}）` : ''}` : '正在连接实时数据…'}</span>
         {online && fallback.isError && (
-          <Button type="button" size="sm" variant="outline" onClick={() => { void fallback.refetch() }}>重试连接</Button>
+          <Button htmlType="button" size="small" onClick={() => { void fallback.refetch() }}>重试连接</Button>
         )}
       </section>
     )
@@ -397,7 +397,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
           <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             <Radio size={15} className={streamConnected && !frozenData ? 'text-primary' : 'text-muted-foreground'} aria-hidden />
             <h2 className="text-sm font-semibold">实时监控</h2>
-            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+            <span className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${
               streamConnected && !frozenData
                 ? 'border-[var(--chart-2)]/35 bg-[var(--chart-2)]/10 text-foreground'
                 : 'border-border/70 bg-muted/60 text-muted-foreground'
@@ -481,7 +481,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 ]}
               />
               {userId && (
-                <Tag color="blue" closable onClose={() => update({ user_id: undefined })} className="!m-0 text-[11px]">
+                <Tag color="blue" closable onClose={() => update({ user_id: undefined })} className="m-0 text-xs">
                   <span className="inline-flex items-center gap-1">
                     <User size={11} />
                     用户：{activeUserName}（实时速率与排行已按该用户聚合）
@@ -532,7 +532,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               </div>
               <FilterSelect
                 label="实时传输层过滤"
-                triggerClassName="!h-8 !min-h-8 text-xs"
+                triggerClassName="h-8 min-h-8 text-xs"
                 value={activeNet}
                 onChange={v => setActiveNet(v as 'all' | 'tcp' | 'udp')}
                 options={[{ value: 'all', label: 'TCP/UDP' }, { value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]}
@@ -540,7 +540,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
               <AntButton
                 size="middle"
                 type={hideDirect ? 'primary' : 'default'}
-                className="w-full !text-xs sm:w-auto"
+                className="w-full text-xs sm:w-auto"
                 onClick={() => setHideDirect(v => !v)}
               >
                 隐藏端口转发
@@ -570,22 +570,22 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                             <div className="flex flex-wrap items-center gap-2">
                               <code className="truncate font-mono text-xs font-semibold text-foreground">{group.ip}</code>
                               {[...group.users.entries()].slice(0, 3).map(([uid, label]) => (
-                                <Tag key={uid} color="blue" className="!m-0 inline-flex items-center gap-0.5 text-[10px] leading-4">
+                                <Tag key={uid} color="blue" className="m-0 inline-flex items-center gap-0.5 text-xs leading-4">
                                   <User size={9} className="inline shrink-0" aria-hidden />
                                   <span>{label}</span>
                                 </Tag>
                               ))}
                               {group.users.size > 3 && (
-                                <Tag className="!m-0 text-[10px] leading-4">+{group.users.size - 3} 人</Tag>
+                                <Tag className="m-0 text-xs leading-4">+{group.users.size - 3} 人</Tag>
                               )}
-                              <Tag className="!m-0 text-[10.5px] tabular-nums">{group.rows.length} 活跃</Tag>
+                              <Tag className="m-0 text-xs tabular-nums">{group.rows.length} 活跃</Tag>
                               {[...group.services.values()].slice(0, 4).map(s => (
-                                <span key={s.id} className={`rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(s.tone)}`}>
+                                <span key={s.id} className={`rounded-full border px-1.5 py-0 text-xs font-medium ${serviceToneClass(s.tone)}`}>
                                   {s.name}
                                 </span>
                               ))}
                             </div>
-                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 text-[11px] text-muted-foreground">
+                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-3 text-xs text-muted-foreground">
                               {geoLine && <span className="min-w-0 max-w-full truncate">{geoLine}</span>}
                               <span className="min-w-0 max-w-full truncate">{[...group.nodes].slice(0, 3).join('、')}</span>
                             </div>
@@ -594,7 +594,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                         <div className="flex shrink-0 items-center gap-3 text-right text-xs tabular-nums">
                           <div>
                             <div className="font-semibold text-foreground">{rate > 0 ? formatRate(rate) : formatBytes(group.bytes.toString())}</div>
-                            <div className="text-[11px] text-muted-foreground">↓ {formatRate(group.downBps)} · ↑ {formatRate(group.upBps)}</div>
+                            <div className="text-xs text-muted-foreground">↓ {formatRate(group.downBps)} · ↑ {formatRate(group.upBps)}</div>
                           </div>
                           {group.ip !== '未记录来源 IP' && (
                             <div className="flex items-center gap-1.5">
@@ -622,7 +622,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                               >
                                 <div className="flex min-w-0 items-center gap-2">
                                   <span className="truncate font-medium text-foreground">{item.domain || dstIp || '未知目标'}</span>
-                                  <span className="text-[11px] text-muted-foreground">
+                                  <span className="text-xs text-muted-foreground">
                                     {nodeNames.get(item.node_id) ?? item.node_id} · {item.outbound || '—'}
                                   </span>
                                 </div>
@@ -674,28 +674,28 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                               {item.domain || dstIp || '目标未知'}
                             </span>
                             {appMatch && (
-                              <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                              <span className={`shrink-0 rounded-full border px-1.5 py-0 text-xs font-medium ${serviceToneClass(appMatch.tone)}`}>
                                 {appMatch.name}
                               </span>
                             )}
-                            {isL4Forward && <Tag color="orange" className="!m-0 shrink-0 text-[10px] leading-4">L4</Tag>}
-                            {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+                            {isL4Forward && <Tag color="orange" className="m-0 shrink-0 text-xs leading-4">L4</Tag>}
+                            {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
                           </div>
                         </div>
                         <div className="shrink-0 text-right tabular-nums">
                           <div className="font-semibold text-foreground">
                             {itemRate > 0 ? formatRate(itemRate) : totalBytesStr}
                           </div>
-                          <div className="text-[10.5px] text-muted-foreground">
+                          <div className="text-xs text-muted-foreground">
                             {itemRate > 0 ? totalBytesStr : formatClockTime(item.started_at)}
                           </div>
                         </div>
                       </div>
-                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
+                      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
                         <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 truncate">
                           <code className="font-mono text-primary">{srcIp || '未记录'}</code>
                           {item.user_id && (
-                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary">
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0 text-xs font-medium text-primary">
                               <User size={9} aria-hidden />
                               {resolveUserDisplay(item.user_id, item.user_name, userNames)}
                             </span>
@@ -704,11 +704,11 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                         </span>
                         <span className="inline-flex min-w-0 max-w-full items-center gap-1 tabular-nums" title={`${nodeLabel} → ${item.outbound || '—'}`}>
                           <span className="min-w-0 truncate">{nodeLabel} → {item.outbound || '—'}</span>
-                          {blockReason.blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px] leading-4">拦截</Tag>}
+                          {blockReason.blocked && <Tag color="error" className="m-0 shrink-0 text-xs leading-4">拦截</Tag>}
                         </span>
                       </div>
                       {blockReason.blocked && (
-                        <div className="truncate text-[11px] font-medium text-destructive/90">
+                        <div className="truncate text-xs font-medium text-destructive/90">
                           {blockReason.summary}
                         </div>
                       )}
@@ -771,7 +771,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                             </button>
                           ) : <span className="text-muted-foreground">未记录</span>}
                           {item.source_geo ? (
-                            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">{formatGeoLocation(item.source_geo)}</div>
+                            <div className="mt-0.5 truncate text-xs text-muted-foreground">{formatGeoLocation(item.source_geo)}</div>
                           ) : srcIp ? (
                             <div className="mt-0.5"><IPGeoBadge ip={srcIp} label="来源 IP" /></div>
                           ) : null}
@@ -789,11 +789,11 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                                 <span className="truncate">{userDisplay}</span>
                               </button>
                               {userDisplay !== item.user_id && (
-                                <div className="mt-0.5 truncate pl-3.5 font-mono text-[10.5px] text-muted-foreground">{item.user_id}</div>
+                                <div className="mt-0.5 truncate pl-3.5 font-mono text-xs text-muted-foreground">{item.user_id}</div>
                               )}
                             </>
                           ) : (
-                            <span className="text-[11px] text-muted-foreground/80">
+                            <span className="text-xs text-muted-foreground/80">
                               {isL4Forward ? '端口转发' : '未归属'}
                             </span>
                           )}
@@ -814,17 +814,17 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                               )}
                             </span>
                             {appMatch && (
-                              <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                              <span className={`shrink-0 rounded-full border px-1.5 py-0 text-xs font-medium ${serviceToneClass(appMatch.tone)}`}>
                                 {appMatch.name}
                               </span>
                             )}
-                            {isL4Forward && <Tag color="orange" className="!m-0 shrink-0 text-[10px] leading-4">L4</Tag>}
-                            {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+                            {isL4Forward && <Tag color="orange" className="m-0 shrink-0 text-xs leading-4">L4</Tag>}
+                            {svc && !appMatch && <Tag color={svc.sensitive ? 'error' : 'default'} className="m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
                             <span className="shrink-0 transition-opacity sm:opacity-0 sm:group-hover/row:opacity-100 sm:focus-within:opacity-100" onClick={e => e.stopPropagation()}>
                               <QuickBlockTrigger domain={item.domain} destinationIp={dstIp} destinationPort={item.destination_port} nodeId={item.node_id} />
                             </span>
                           </div>
-                          <div className="mt-0.5 truncate text-[11px] text-muted-foreground tabular-nums">
+                          <div className="mt-0.5 truncate text-xs text-muted-foreground tabular-nums">
                             {[
                               dstIp && item.domain ? dstIp : '',
                               item.destination_port ? `:${item.destination_port}` : '',
@@ -834,24 +834,24 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                         </td>
                         <td className="whitespace-nowrap px-3 py-2">
                           <div className="font-medium text-foreground">{nodeLabel}</div>
-                          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                          <div className="mt-0.5 font-mono text-xs text-muted-foreground">
                             {item.inbound || '—'}{item.inbound_type ? ` · ${item.inbound_type.toUpperCase()}` : ''}
                           </div>
                         </td>
                         <td className="max-w-52 px-3 py-2">
                           <div className="flex items-center gap-1.5">
                             <span className="truncate font-medium text-foreground">{item.outbound || '—'}</span>
-                            {blockReason.blocked && <Tag color="error" className="!m-0 shrink-0 text-[10px]">拦截</Tag>}
+                            {blockReason.blocked && <Tag color="error" className="m-0 shrink-0 text-xs">拦截</Tag>}
                           </div>
                           {blockReason.blocked ? (
                             <div
-                              className="mt-0.5 truncate text-[11px] font-medium text-destructive/90"
+                              className="mt-0.5 truncate text-xs font-medium text-destructive/90"
                               title={blockReason.rawRule ? `${blockReason.summary}\n原始规则：${blockReason.rawRule}` : blockReason.summary}
                             >
                               {blockReason.summary}
                             </div>
                           ) : (
-                            <div className="mt-0.5 truncate font-mono text-[11px] text-muted-foreground" title={item.rule || undefined}>
+                            <div className="mt-0.5 truncate font-mono text-xs text-muted-foreground" title={item.rule || undefined}>
                               {item.rule || '—'}
                             </div>
                           )}
@@ -860,13 +860,13 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                           {item.upload_bps !== undefined || item.download_bps !== undefined ? (
                             <>
                               <div className="font-semibold text-foreground">↓ {formatRate(item.download_bps ?? 0)}</div>
-                              <div className="text-[11px] text-muted-foreground">↑ {formatRate(item.upload_bps ?? 0)}</div>
+                              <div className="text-xs text-muted-foreground">↑ {formatRate(item.upload_bps ?? 0)}</div>
                             </>
                           ) : <span className="text-muted-foreground">采样中</span>}
                         </td>
                         <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
                           <div className="font-semibold text-foreground">{formatBytes(String(parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes)))}</div>
-                          <div className="text-[11px] text-muted-foreground">{formatClockTime(item.started_at)}</div>
+                          <div className="text-xs text-muted-foreground">{formatClockTime(item.started_at)}</div>
                         </td>
                         <td className="w-9 px-2 py-2 text-right">
                           <button

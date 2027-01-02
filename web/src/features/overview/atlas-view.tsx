@@ -4,7 +4,6 @@ import { Link } from '@tanstack/react-router'
 import { Button, Select } from 'antd'
 import { IconArrowRight, IconChevronLeft, IconChevronRight, IconCrosshair, IconGlobe, IconPin, Sparkles } from '@/shared/ui/icons'
 import { api } from '@/api/client'
-
 import { generateIdempotencyKey } from '@/shared/lib/format'
 import { useI18n } from '@/shared/lib/i18n'
 import { toast } from '@/shared/lib/toast'
@@ -131,7 +130,7 @@ export function AtlasView({ regions, arcs, paused = false }: { regions: Region[]
             <Button
               size="small"
               type="link"
-              className="!h-auto !px-1 !py-0 !text-[11px]"
+              className="h-auto px-1 py-0 text-xs"
               icon={<Sparkles size={11} />}
               loading={detectRegions.isPending}
               onClick={() => detectRegions.mutate()}

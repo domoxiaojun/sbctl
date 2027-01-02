@@ -1,9 +1,9 @@
 import { useId, useState } from 'react'
+import { Button } from 'antd'
 import { useQuery } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, RefreshCw } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { DataState } from '@/shared/ui/common'
 import { formatTime } from '@/shared/lib/format'
 
@@ -42,21 +42,21 @@ export function SubscriptionPublications({ userId }: { userId: string }) {
     refetchInterval: q => open && !revision && q.state.data?.pending.length ? 5000 : false })
   const data = result.data, version = data?.version
   return <div className="mt-5 border-t pt-3">
-    <Button variant="ghost" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+    <Button type="text" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
       <ChevronDown className={open ? 'rotate-180' : ''} />发布明细与版本差异
     </Button>
     <div id={id}>{open && (!data || result.error ? <DataState loading={result.isPending} error={result.error} retry={() => result.refetch()} /> :
       <div className="mt-3 space-y-4 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2"><strong>{!data.index_known ? '当前订阅状态待核对' : data.live_revision ? `当前订阅 v${data.live_revision}` : '当前没有可下载的订阅'}</strong>
-          <Button size="sm" variant="ghost" onClick={() => result.refetch()} disabled={result.isFetching}><RefreshCw />刷新明细</Button></div>
+          <Button size="small" type="text" onClick={() => result.refetch()} disabled={result.isFetching}><RefreshCw />刷新明细</Button></div>
         {data.pending.length > 0 && <section aria-label="当前待处理入口" className="rounded-lg border p-3"><h4 className="mb-2 font-medium">当前待处理入口 · {data.pending.length}</h4>
           <ul className="space-y-2 break-all">{data.pending.map(e => <li key={entryKey(e)}>{entryLabel(e)}<span className="block text-xs text-muted-foreground">{reasons[e.reason]}</span></li>)}</ul>
         </section>}
         {version ? <>
           <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" variant="outline" disabled={!data.previous_revision} onClick={() => setRevision(data.previous_revision ?? undefined)}><ChevronLeft />上一版</Button>
-            <Button size="sm" variant="outline" disabled={!data.next_revision} onClick={() => setRevision(data.next_revision === data.latest_revision ? undefined : data.next_revision ?? undefined)}>下一版<ChevronRight /></Button>
-            {revision !== undefined && <Button size="sm" variant="ghost" onClick={() => setRevision(undefined)}>回到最新</Button>}
+            <Button size="small" disabled={!data.previous_revision} onClick={() => setRevision(data.previous_revision ?? undefined)}><ChevronLeft />上一版</Button>
+            <Button size="small" disabled={!data.next_revision} onClick={() => setRevision(data.next_revision === data.latest_revision ? undefined : data.next_revision ?? undefined)}>下一版<ChevronRight /></Button>
+            {revision !== undefined && <Button size="small" type="text" onClick={() => setRevision(undefined)}>回到最新</Button>}
           </div>
           <section aria-label="版本入口清单" className="space-y-2">
             <h4 className="font-medium">v{version.revision} · {version.kind === 'withdrawn' ? '订阅已撤下' : `已发布 ${version.entries.length} 个入口`}</h4>

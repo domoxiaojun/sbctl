@@ -109,12 +109,10 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
 
         {metricsQuery.error && <Alert type="error" showIcon title={metricsQuery.error.message} />}
         {metrics && !metrics.available && (
-          <Alert
-            type="info"
-            showIcon
-            title={metrics.supported ? '等待节点上报主机资源' : '当前节点镜像暂未启用主机资源上报'}
-            description={metrics.message || '升级节点配套 sing-box 镜像后将随心跳自动采集 CPU、内存、磁盘与进程 RSS 指标。'}
-          />
+          <div role="status" className="surface-well rounded-[10px] px-3.5 py-2.5 text-xs text-muted-foreground">
+            <strong className="font-medium text-foreground">{metrics.supported ? '等待节点上报主机资源' : '当前节点镜像未启用主机资源上报'}</strong>
+            <span className="ml-2">{metrics.message || '升级配套 sing-box 镜像后将随心跳采集 CPU、内存、磁盘与 RSS 指标。'}</span>
+          </div>
         )}
         {latest && (
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -163,7 +161,7 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
                   / {latest.fd_limit || '—'} FD
                 </span>
               </div>
-              <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+              <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
                 <span>占用 {fdPct}%</span>
                 <span>运行 {formatUptime(latest.uptime_sec)}</span>
               </div>
@@ -184,15 +182,15 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
                   <div key={cert.inbound_tag} className="rounded-lg border bg-muted/15 px-3.5 py-2.5 text-xs space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-foreground truncate">{cert.domains.join(', ') || cert.inbound_tag}</span>
-                      <Tag color={color} className="!m-0 shrink-0">{label}</Tag>
+                      <Tag color={color} className="m-0 shrink-0">{label}</Tag>
                     </div>
-                    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center justify-between gap-1 text-xs text-muted-foreground">
                       <span>入站 {cert.inbound_tag}{cert.issuer ? ` · ${cert.issuer}` : ''}</span>
                       {typeof cert.days_left === 'number' && cert.not_after && (
                         <span className="tabular-nums">剩余 {cert.days_left} 天</span>
                       )}
                     </div>
-                    {cert.error && <div className="text-[11px] text-destructive">{cert.error}</div>}
+                    {cert.error && <div className="text-xs text-destructive">{cert.error}</div>}
                   </div>
                 )
               })}
@@ -281,12 +279,10 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
 
               {logsQuery.error && <Alert type="error" showIcon title={logsQuery.error.message} />}
               {logsQuery.data && !logsQuery.data.supported && (
-                <Alert
-                  type="info"
-                  showIcon
-                  title="当前节点镜像暂不支持远程日志拉取"
-                  description={logsQuery.data.message}
-                />
+                <div role="status" className="surface-well rounded-[10px] px-3.5 py-2.5 text-xs text-muted-foreground">
+                  <strong className="font-medium text-foreground">当前节点镜像不支持远程日志拉取</strong>
+                  {logsQuery.data.message && <span className="ml-2">{logsQuery.data.message}</span>}
+                </div>
               )}
               {logsQuery.data?.supported && (
                 <div
@@ -300,11 +296,11 @@ export function NodeDiagnosticsPanel({ nodeId, active }: { nodeId: string; activ
                       {logLines.map((line, idx) => (
                         <li key={`${line.timestamp}-${idx}`} className="flex items-start gap-2 break-all">
                           {line.timestamp && (
-                            <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                            <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                               {formatTime(line.timestamp, true)}
                             </span>
                           )}
-                          <Tag color={levelColor(line.level)} className="!m-0 shrink-0 !text-[10px] !leading-4">
+                          <Tag color={levelColor(line.level)} className="m-0 shrink-0 text-xs leading-4">
                             {line.level.toUpperCase()}
                           </Tag>
                           <span className="min-w-0 flex-1">{line.message}</span>

@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button as AntButton, Empty, Input as AntInput, Popconfirm, Select, Space, Tag } from 'antd'
+import { Button as AntButton, Empty, Input as AntInput, Popconfirm, Select, Space, Tag } from 'antd'
 import { ArrowDown, ArrowUp, Network, Plus, Route, Sparkles, Trash2 } from '@/shared/ui/icons'
 import { fetchAllUsers } from '@/shared/lib/grants'
 import type { Schema } from '@/api/types'
@@ -217,7 +217,7 @@ export function NodeRoutingEditor({
             const deletable = !!onDeleteOutbound && !!ob.tag && ob.tag !== 'direct' && ob.tag !== 'block'
             return (
               <span key={ob.tag || ob.type} className="inline-flex items-center gap-1">
-                <Tag color={ob.tag === finalOutbound ? 'blue' : ob.type === 'direct' ? 'success' : ob.type === 'block' ? 'error' : 'geekblue'} className="!m-0">
+                <Tag color={ob.tag === finalOutbound ? 'blue' : ob.type === 'direct' ? 'success' : ob.type === 'block' ? 'error' : 'geekblue'} className="m-0">
                   {ob.tag || '未命名'} · {ob.type}{ob.tag === finalOutbound ? ' (默认)' : ''}
                 </Tag>
                 {deletable && (
@@ -228,7 +228,7 @@ export function NodeRoutingEditor({
                     cancelText="取消"
                     onConfirm={() => onDeleteOutbound(ob.tag)}
                   >
-                    <AntButton size="small" type="text" danger icon={<Trash2 size={11} />} aria-label={`删除出站 ${ob.tag}`} disabled={busy || stale} className="!h-5 !w-5 !p-0" />
+                    <AntButton size="small" type="text" danger icon={<Trash2 size={11} />} aria-label={`删除出站 ${ob.tag}`} disabled={busy || stale} className="h-5 w-5 p-0" />
                   </Popconfirm>
                 )}
               </span>
@@ -236,7 +236,7 @@ export function NodeRoutingEditor({
           }) : <span className="text-xs text-muted-foreground">未发现可用出站定义。</span>}
         </Space>
         <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2.5">
-          <span className="text-[11px] text-muted-foreground">需要新增住宅代理、WARP 或跨节点中转落地出站？展开下方生成器一键构造并复用模板。</span>
+          <span className="text-xs text-muted-foreground">展开生成器可构造住宅代理、WARP 或跨节点中转落地出站并复用模板。</span>
           <AntButton size="small" icon={<Network size={12} />} onClick={() => setBuilderOpen(v => !v)}>
             {builderOpen ? '收起出站构建器' : '新建中转 / 落地出站'}
           </AntButton>
@@ -371,7 +371,7 @@ export function NodeRoutingEditor({
                 <li key={idx} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5 text-xs">
                   <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
                     <span className="w-6 shrink-0 font-mono text-muted-foreground tabular-nums">#{idx + 1}</span>
-                    <Tag color={info.actionColor} className="!m-0 shrink-0">{info.actionText}</Tag>
+                    <Tag color={info.actionColor} className="m-0 shrink-0">{info.actionText}</Tag>
                     <span className="min-w-0 break-all text-foreground">{info.matchText}</span>
                   </div>
                   <Space size={4} className="shrink-0">
@@ -384,12 +384,9 @@ export function NodeRoutingEditor({
             })}
           </ul>
         )}
-        <Alert
-          type="info"
-          showIcon
-          title="可视化编辑与 JSON 源码双向同步"
-          description="所有增删改都会保留原有高级字段（如 rule_set / auto_detect_interface），保存时通过 sing-box check 预检后生效，校验失败会自动回滚。"
-        />
+        <p className="text-xs text-muted-foreground">
+          增删改保留原有高级字段（如 <code>rule_set</code> / <code>auto_detect_interface</code>）· 预检未通过不生效。
+        </p>
       </div>
 
       <NodeRouteSimulator

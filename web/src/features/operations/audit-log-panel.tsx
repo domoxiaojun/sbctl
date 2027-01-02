@@ -220,7 +220,7 @@ export function AuditLogPanel() {
       key: 'actor',
       width: 120,
       render: (v: string) => (
-        <Tag color={['system', 'worker', 'maintenance'].includes(v) ? 'blue' : v === 'agent' ? 'cyan' : v === 'telegram-bot' ? 'geekblue' : 'default'} className="!m-0 font-mono text-xs">
+        <Tag color={['system', 'worker', 'maintenance'].includes(v) ? 'blue' : v === 'agent' ? 'cyan' : v === 'telegram-bot' ? 'geekblue' : 'default'} className="m-0 font-mono text-xs">
           {v}
         </Tag>
       ),
@@ -230,7 +230,7 @@ export function AuditLogPanel() {
       dataIndex: 'action',
       key: 'action',
       width: 155,
-      render: (v: string) => <Tag className="!m-0 text-xs" title={v}>{ACTION_LABELS[v] ?? v}</Tag>,
+      render: (v: string) => <Tag className="m-0 text-xs" title={v}>{ACTION_LABELS[v] ?? v}</Tag>,
     },
     {
       title: '目标',
@@ -298,7 +298,7 @@ export function AuditLogPanel() {
           scroll={{ x: 760 }}
           locale={{ emptyText: '没有匹配的审计日志' }}
           pagination={{
-            className: '!px-5 !my-3',
+            className: 'px-5 my-3',
             current: query.data.page,
             pageSize: query.data.page_size,
             total: query.data.total,

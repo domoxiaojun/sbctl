@@ -212,7 +212,7 @@ export function LiveRanksPanel({
                               </span>
                               <code className="truncate font-mono font-medium text-foreground group-hover:text-primary">{row.ip}</code>
                               {row.users.length > 0 && (
-                                <Tag color="blue" title={row.users.join('、')} className="!m-0 shrink-0 font-sans text-xs leading-4">
+                                <Tag color="blue" title={row.users.join('、')} className="m-0 shrink-0 font-sans text-xs leading-4">
                                   {row.users.length === 1 ? row.users[0] : `${row.users[0]} 等 ${row.users.length} 人`}
                                 </Tag>
                               )}
@@ -224,7 +224,7 @@ export function LiveRanksPanel({
                           <div className="ml-6 mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
                             <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
                           </div>
-                          <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                          <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground">
                             <span className="truncate">{geoLine || '未知归属地'}</span>
                             <span className="shrink-0 tabular-nums">{`${row.conns} 活跃 · ${formatBytes(row.bytes.toString())}`}</span>
                           </div>
@@ -243,7 +243,7 @@ export function LiveRanksPanel({
                   })}
                 </ol>
                 {filteredLiveSourceRows.length > 30 && (
-                  <div className="flex items-center justify-between border-t border-border/50 pt-1.5 text-[11px] text-muted-foreground tabular-nums">
+                  <div className="flex items-center justify-between border-t border-border/50 pt-1.5 text-xs text-muted-foreground tabular-nums">
                     <span>已显示 {visibleLiveSourceRows.length} / {filteredLiveSourceRows.length} 个在线来源 IP</span>
                     <button
                       type="button"
@@ -267,7 +267,7 @@ export function LiveRanksPanel({
       {dimension === 'source_regions' && (
         liveSourceRegions.length > 0 ? (
           <div className="space-y-2">
-            <div className="flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+            <div className="flex items-center justify-between text-xs text-muted-foreground tabular-nums">
               <span>当前在线 {totalLiveUniqueIps.toLocaleString()} 个独立来源 IP · 覆盖 {liveSourceRegions.length} 个地区</span>
               <span>点击展开地区 IP</span>
             </div>
@@ -288,19 +288,19 @@ export function LiveRanksPanel({
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex min-w-0 items-center gap-1.5">
                           <span className="text-muted-foreground">{expanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}</span>
-                          <span className={`w-4 shrink-0 text-[11px] tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                          <span className={`w-4 shrink-0 text-xs tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
                             {String(idx + 1).padStart(2, '0')}
                           </span>
                           <span className="truncate font-medium text-foreground group-hover:text-primary">{reg.label}</span>
                         </div>
-                        <span className="shrink-0 rounded-full bg-primary/12 px-2 py-0 text-[11px] font-semibold text-primary tabular-nums">
+                        <span className="shrink-0 rounded-full bg-primary/12 px-2 py-0 text-xs font-semibold text-primary tabular-nums">
                           {reg.uniqueIps} IP · {share}%
                         </span>
                       </div>
                       <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
                         <div className="h-full rounded-full bg-[var(--chart-1)]/80" style={{ width: `${pct}%` }} />
                       </div>
-                      <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                      <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                         <span className="truncate">
                           {reg.cities.length > 0
                             ? reg.cities.slice(0, 3).map(c => `${c.label}(${c.uniqueIps})`).join(' · ')
@@ -312,7 +312,7 @@ export function LiveRanksPanel({
                     {expanded && (
                       <div className="ml-6 mt-1.5 space-y-1 rounded-lg border border-border/60 bg-muted/20 p-2">
                         {(expandedAllRegionIps[reg.key] ? reg.ips : reg.ips.slice(0, 8)).map(item => (
-                          <div key={item.ip} className="flex items-center justify-between gap-1.5 text-[11px]">
+                          <div key={item.ip} className="flex items-center justify-between gap-1.5 text-xs">
                             <button
                               type="button"
                               onClick={() => onSelectSourceIp(item.ip)}
@@ -338,7 +338,7 @@ export function LiveRanksPanel({
                           <button
                             type="button"
                             onClick={() => setExpandedAllRegionIps(prev => ({ ...prev, [reg.key]: !prev[reg.key] }))}
-                            className="pt-0.5 text-[11px] font-medium text-primary hover:underline"
+                            className="pt-0.5 text-xs font-medium text-primary hover:underline"
                           >
                             {expandedAllRegionIps[reg.key] ? '收起' : `展开该地区全部 ${reg.ips.length} 个 IP`}
                           </button>
@@ -371,7 +371,7 @@ export function LiveRanksPanel({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className={`w-4 shrink-0 text-[11px] tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                        <span className={`w-4 shrink-0 text-xs tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <Server size={12} className="shrink-0 text-primary/80" />
@@ -384,7 +384,7 @@ export function LiveRanksPanel({
                     <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
                       <div className="h-full rounded-full bg-primary/80" style={{ width: `${pct}%` }} />
                     </div>
-                    <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                       <span>↓ {formatRate(n.download_bps)} · ↑ {formatRate(n.upload_bps)}</span>
                       <span>{n.active_connections} 活跃连接</span>
                     </div>
@@ -421,14 +421,14 @@ export function LiveRanksPanel({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className={`w-4 shrink-0 text-[11px] tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                        <span className={`w-4 shrink-0 text-xs tabular-nums ${idx < 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
                           {String(idx + 1).padStart(2, '0')}
                         </span>
                         <span className={`truncate font-medium text-foreground group-hover:text-primary ${isDomain ? '' : 'font-mono'}`} title={row.name}>
                           {row.name}
                         </span>
                         {appMatch && (
-                          <span className={`shrink-0 rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                          <span className={`shrink-0 rounded-full border px-1.5 py-0 text-xs font-medium ${serviceToneClass(appMatch.tone)}`}>
                             {appMatch.name}
                           </span>
                         )}
@@ -440,7 +440,7 @@ export function LiveRanksPanel({
                     <div className="ml-6 mt-1 h-1 overflow-hidden rounded-full bg-muted">
                       <div className="h-full rounded-full bg-[var(--chart-1)]/75" style={{ width: `${pct}%` }} />
                     </div>
-                    <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <div className="ml-6 mt-1 flex items-center justify-between gap-2 text-xs text-muted-foreground tabular-nums">
                       <span className="truncate">
                         {!isDomain && row.geo ? formatGeoLocation(row.geo) : `↓ ${formatRate(row.download_bps)} · ↑ ${formatRate(row.upload_bps)}`}
                       </span>

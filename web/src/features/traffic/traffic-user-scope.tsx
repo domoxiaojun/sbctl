@@ -73,7 +73,7 @@ function BucketListCard({
                     <span style={{ width: `${Math.max(0, 100 - upPct)}%`, background: 'var(--chart-1)' }} />
                   </span>
                 </span>
-                <span className="mt-1 ml-6 flex flex-wrap gap-x-3 text-[11px] text-muted-foreground tabular-nums">
+                <span className="mt-1 ml-6 flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
                   <span>↑ {formatBytes(item.upload_bytes)}</span>
                   <span>↓ {formatBytes(item.download_bytes)}</span>
                   {item.connections > 0 && <span>{item.connections.toLocaleString()} 连接</span>}
@@ -207,11 +207,11 @@ export function TrafficUserScopeView({
               </h2>
               <span className="font-mono text-xs text-muted-foreground">{userId}</span>
               {user?.status && (
-                <Tag color={user.status === 'active' ? 'green' : 'default'} className="!m-0 !text-[11px]">
+                <Tag color={user.status === 'active' ? 'green' : 'default'} className="m-0 text-xs">
                   {user.status === 'active' ? '已启用' : '已禁用'}
                 </Tag>
               )}
-              <Tag color="blue" className="!m-0 !text-[11px]">
+              <Tag color="blue" className="m-0 text-xs">
                 {selectedNodes.length === 0
                   ? '全部节点（含历史）'
                   : selectedNodes.length === 1
@@ -350,7 +350,7 @@ export function TrafficUserScopeView({
               <div className="numeric mt-1 text-2xl font-semibold" title={exactBytes(sumUp)}>
                 {formatBytes(sumUp)}
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">占 {upPct}%</div>
+              <div className="mt-1 text-xs text-muted-foreground tabular-nums">占 {upPct}%</div>
             </div>
             <div className="rounded-xl border bg-card px-4 py-3">
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -360,14 +360,14 @@ export function TrafficUserScopeView({
               <div className="numeric mt-1 text-2xl font-semibold" title={exactBytes(sumDown)}>
                 {formatBytes(sumDown)}
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">占 {(100 - upPct).toFixed(1)}%</div>
+              <div className="mt-1 text-xs text-muted-foreground tabular-nums">占 {(100 - upPct).toFixed(1)}%</div>
             </div>
             <div className="rounded-xl border bg-card px-4 py-3">
               <div className="text-xs text-muted-foreground">活跃节点 / 连接数</div>
               <div className="numeric mt-1 text-2xl font-semibold">
                 {summary?.active_nodes ?? 0} <span className="text-sm font-normal text-muted-foreground">台</span>
               </div>
-              <div className="mt-1 text-[11px] text-muted-foreground tabular-nums">
+              <div className="mt-1 text-xs text-muted-foreground tabular-nums">
                 {`${(summary?.connection_count ?? 0).toLocaleString()} 条连接`}
               </div>
             </div>
@@ -435,7 +435,7 @@ export function TrafficUserScopeView({
                               </span>
                               <strong className="text-foreground">{formatBytes(p.upload_bytes)}</strong>
                             </div>
-                            <div className="mt-1 border-t border-border/50 pt-1 text-[11px] text-muted-foreground">
+                            <div className="mt-1 border-t border-border/50 pt-1 text-xs text-muted-foreground">
                               合计 {formatBytes(p.total_bytes)}
                             </div>
                           </div>

@@ -181,7 +181,7 @@ export function ConnectionGroupedView({
 
   return (
     <div className="space-y-2">
-      <div className="text-[11px] text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         {`基于当前页 ${items.length} 条连接自动聚合成 ${groups.length} 个${mode === 'by_user' ? '用户分组' : mode === 'by_source' ? '发起客户端画像' : '目标服务分组'}；展开卡片可点击任意子连接查看完整详情。`}
       </div>
       <div className="grid gap-2.5">
@@ -216,22 +216,22 @@ export function ConnectionGroupedView({
                         {group.title}
                       </span>
                       {group.service && (
-                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10.5px] font-medium ${serviceToneClass(group.service.tone)}`}>
+                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-medium ${serviceToneClass(group.service.tone)}`}>
                           {group.service.categoryLabel}
                         </span>
                       )}
                       {mode !== 'by_user' && group.users.slice(0, 3).map(u => (
-                        <Tag key={u.id} color="blue" className="!m-0 inline-flex items-center gap-1 text-[10.5px]">
+                        <Tag key={u.id} color="blue" className="m-0 inline-flex items-center gap-1 text-xs">
                           <User size={10} className="inline shrink-0" aria-hidden />
                           <span>{u.label}</span>
                         </Tag>
                       ))}
                       {mode !== 'by_user' && group.users.length > 3 && (
-                        <Tag className="!m-0 text-[10.5px]">+{group.users.length - 3} 人</Tag>
+                        <Tag className="m-0 text-xs">+{group.users.length - 3} 人</Tag>
                       )}
-                      <Tag className="!m-0 text-[11px] tabular-nums">{group.rows.length} 条连接</Tag>
+                      <Tag className="m-0 text-xs tabular-nums">{group.rows.length} 条连接</Tag>
                     </div>
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
                       {group.subtitle && <span className={`truncate ${mode === 'by_user' ? 'font-mono' : ''}`}>{group.subtitle}</span>}
                       {mode === 'by_user' && group.sourceIps.length > 0 && (
                         <span className="inline-flex items-center gap-1 font-mono">
@@ -248,7 +248,7 @@ export function ConnectionGroupedView({
                           {group.topServices.map(s => (
                             <span
                               key={s.id}
-                              className={`inline-flex items-center rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(s.tone)}`}
+                              className={`inline-flex items-center rounded-full border px-1.5 py-0 text-xs font-medium ${serviceToneClass(s.tone)}`}
                             >
                               {s.name}
                             </span>
@@ -269,7 +269,7 @@ export function ConnectionGroupedView({
                       <span style={{ width: `${downPct}%`, background: 'var(--chart-1)' }} />
                       <span style={{ width: `${upPct}%`, background: 'var(--chart-2)' }} />
                     </div>
-                    <div className="mt-0.5 text-[10.5px] text-muted-foreground">
+                    <div className="mt-0.5 text-xs text-muted-foreground">
                       ↓ {formatBytes(group.download.toString())} · ↑ {formatBytes(group.upload.toString())}
                     </div>
                   </div>
@@ -312,14 +312,14 @@ export function ConnectionGroupedView({
                           className="flex w-full flex-wrap items-center justify-between gap-2 py-2 text-left text-xs transition-colors hover:text-primary"
                         >
                           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
-                            <span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+                            <span className="shrink-0 font-mono text-xs text-muted-foreground tabular-nums">
                               {formatTime(row.started_at, true)}
                             </span>
                             {mode === 'by_user' && srcIp && (
-                              <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{srcIp}</span>
+                              <span className="shrink-0 font-mono text-xs text-muted-foreground">{srcIp}</span>
                             )}
                             {mode !== 'by_user' && rowUser && (
-                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0 text-[10px] font-medium text-primary">
+                              <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0 text-xs font-medium text-primary">
                                 <User size={9} aria-hidden />
                                 {rowUser}
                               </span>
@@ -330,16 +330,16 @@ export function ConnectionGroupedView({
                                 : (row.domain || dstIp || '未记录目标')}
                             </span>
                             {mode === 'by_target' && (row.domain || dstIp) && (
-                              <span className="truncate font-mono text-[11px] text-muted-foreground">
+                              <span className="truncate font-mono text-xs text-muted-foreground">
                                 → {row.domain || dstIp}
                               </span>
                             )}
                             {svc && mode !== 'by_target' && (
-                              <span className={`rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(svc.tone)}`}>
+                              <span className={`rounded-full border px-1.5 py-0 text-xs font-medium ${serviceToneClass(svc.tone)}`}>
                                 {svc.name}
                               </span>
                             )}
-                            <span className="text-[11px] text-muted-foreground">
+                            <span className="text-xs text-muted-foreground">
                               {nodeNames.get(row.node_id) ?? row.node_id} · {row.outbound || row.outbound_type || '—'}
                             </span>
                           </div>

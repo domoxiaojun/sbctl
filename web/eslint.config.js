@@ -30,6 +30,14 @@ export default [
             name: 'class-variance-authority',
             message: 'class-variance-authority has been removed. Use typed variant records or antd v6.',
           },
+          {
+            name: '@/shared/ui/button',
+            message: 'Use Ant Design Button instead of legacy @/shared/ui/button.',
+          },
+          {
+            name: '@/shared/ui/dialog',
+            message: 'Use Ant Design Modal instead of legacy @/shared/ui/dialog.',
+          },
         ],
         patterns: [
           {

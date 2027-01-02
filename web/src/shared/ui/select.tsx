@@ -168,7 +168,7 @@ export function SelectTrigger({
       {...props}
     >
       {children}
-      <ChevronDownIcon className="pointer-events-none size-4 text-muted-foreground" />
+      <ChevronDownIcon size={13} className="pointer-events-none text-muted-foreground" />
     </button>
   )
 }
@@ -246,7 +246,7 @@ export function SelectItem({
       <span className="flex flex-1 shrink-0 gap-2 whitespace-nowrap">{children}</span>
       {selected && (
         <span className="pointer-events-none absolute right-2 flex size-4 items-center justify-center">
-          <CheckIcon className="pointer-events-none size-4" />
+          <CheckIcon size={13} className="pointer-events-none" />
         </span>
       )}
     </div>

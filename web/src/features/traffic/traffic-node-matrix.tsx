@@ -129,7 +129,7 @@ export function TrafficNodeHealthMatrix({
             <span className="font-mono text-muted-foreground tabular-nums">{formatAxisTime(hovered.slotMs, timeZone)}</span>
             <span className="font-semibold text-primary tabular-nums">{formatBytes(hovered.bytes)}</span>
             <span className="text-muted-foreground tabular-nums">{hovered.connections.toLocaleString()} 条连接</span>
-            <span className="text-[11px] text-muted-foreground">· 点击筛选 / 再次点击取消</span>
+            <span className="text-xs text-muted-foreground">· 点击筛选 / 再次点击取消</span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
@@ -142,10 +142,10 @@ export function TrafficNodeHealthMatrix({
         )}
       </div>
 
-      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整节点分时流量 →</div>
+      <div className="text-xs text-muted-foreground sm:hidden">← 左右滑动查看完整节点分时流量 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/50 p-3">
         <div className="min-w-[660px] space-y-1.5">
-          <div className="grid grid-cols-[132px_repeat(24,minmax(0,1fr))_68px] items-center gap-1 text-[10px] text-muted-foreground tabular-nums">
+          <div className="grid grid-cols-[132px_repeat(24,minmax(0,1fr))_68px] items-center gap-1 text-xs text-muted-foreground tabular-nums">
             <span>节点</span>
             {model.hourSlots.map((slot, i) => (
               <span key={slot.iso} className="text-center font-mono">
@@ -162,7 +162,7 @@ export function TrafficNodeHealthMatrix({
                 <button
                   type="button"
                   onClick={() => onSelectNode(node.id)}
-                  className={`flex min-w-0 items-center gap-1 text-left text-[11.5px] font-medium hover:text-primary ${isNodeSelected ? 'text-primary' : 'text-foreground'}`}
+                  className={`flex min-w-0 items-center gap-1 text-left text-xs font-medium hover:text-primary ${isNodeSelected ? 'text-primary' : 'text-foreground'}`}
                   title={node.hasGap ? `点击按节点「${node.name}」筛选（当前时段存在连接采集缺口）` : `点击按节点「${node.name}」筛选`}
                 >
                   {node.hasGap && <AlertTriangle size={11} className="shrink-0 text-amber-500" aria-label="当前时段存在连接采集缺口" />}
@@ -205,7 +205,7 @@ export function TrafficNodeHealthMatrix({
                   )
                 })}
 
-                <span className="text-right font-mono text-[11px] font-medium text-muted-foreground tabular-nums">
+                <span className="text-right font-mono text-xs font-medium text-muted-foreground tabular-nums">
                   {node.total > 0n ? formatBytes(node.total.toString()) : '—'}
                 </span>
               </div>

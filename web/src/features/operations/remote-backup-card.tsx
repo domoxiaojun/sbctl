@@ -165,7 +165,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-medium text-foreground">直接复用「通知与订阅」已配置的 Telegram Bot</div>
-                <p className="text-xs text-muted-foreground">开启后无需重复填写，直接将加密的 .tar.gz 备份发送到同一 Chat ID（单文件上限 49 MiB，恢复仍需另行保管 master.key）。</p>
+                <p className="text-xs text-muted-foreground">复用已保存的 Telegram 通知凭据，将加密 .tar.gz 备份发送至同一 Chat ID（单文件上限 49 MiB，恢复仍需另行保管 master.key）。</p>
               </div>
               <Switch size="small" checked={useNotifTg} disabled={busy} onChange={setUseNotifTg} />
             </div>
@@ -239,13 +239,13 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
         )}
 
         {isDirty && (
-          <Alert type="info" showIcon title="异地备份配置有未保存修改，请点击右上角「保存异地变更」生效。" />
+          <p role="status" className="text-xs text-warning">异地备份配置有未保存修改，保存后生效。</p>
         )}
 
         {data.last_sync_at && (
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
             <span>最近推送：</span>
-            <Tag color={data.last_sync_status === 'ok' ? 'success' : 'error'} className="!m-0">
+            <Tag color={data.last_sync_status === 'ok' ? 'success' : 'error'} className="m-0">
               {data.last_sync_status === 'ok' ? '同步成功' : '同步失败'}
             </Tag>
             <code className="text-foreground">{data.last_sync_snapshot}</code>
@@ -270,7 +270,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
           <div className="space-y-2.5 rounded-lg border bg-muted/15 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <div className="text-sm font-medium text-foreground">远端快照清单与一键拉回</div>
+                <div className="text-sm font-medium text-foreground">远端快照清单与拉回</div>
                 <p className="text-xs text-muted-foreground">列出 {data.provider.toUpperCase()} 存储中的历史备份压缩包，可直接拉回本地备份目录并执行完整性校验。</p>
               </div>
               <Button
@@ -300,7 +300,7 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
                   <div key={item.file_name} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
                     <div className="min-w-0">
                       <code className="text-xs font-medium text-foreground">{item.name}</code>
-                      <div className="text-[11px] text-muted-foreground tabular-nums">
+                      <div className="text-xs text-muted-foreground tabular-nums">
                         {formatBytes(String(item.size_bytes))}
                         {item.modified_at ? ` · ${Number.isFinite(Date.parse(item.modified_at)) ? formatTime(item.modified_at, true) : item.modified_at}` : ''}
                       </div>

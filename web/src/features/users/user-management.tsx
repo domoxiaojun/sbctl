@@ -1,16 +1,14 @@
 import { useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { Empty } from 'antd'
+import { Button, Empty, Modal } from 'antd'
 import { Archive, LoaderCircle, Pencil, RefreshCw, RotateCcw, Trash2 } from '@/shared/ui/icons'
 import type { User } from '@/api/types'
 import { ApiError, api } from '@/api/client'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { Textarea } from '@/shared/ui/textarea'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DataState } from '@/shared/ui/common'
 import { DateTimeField, ExpiryQuickChips, QuotaQuickChips, QuotaResetDayField } from './user-quota-controls'
 import { formatBytes, formatTime, generateIdempotencyKey } from '@/shared/lib/format'
@@ -90,18 +88,12 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
     setOpen(true)
   }
   return <>
-    <Button
-      variant="outline"
-      size={size ?? (compact ? 'sm' : 'default')}
-      aria-label={compact ? `编辑用户：${user.display_name}` : undefined}
-      onClick={openEditor}
-    ><Pencil size={14} />编辑</Button>
-    <Dialog open={open} onOpenChange={v => { if (!edit.isPending) setOpen(v) }}>
-      <DialogContent className="sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle>编辑用户资料</DialogTitle>
-          <DialogDescription>修改「{user.display_name}」的资料、有效期与订阅配额信息；身份和已有授权不变。</DialogDescription>
-        </DialogHeader>
+    <Button size={(size ?? (compact ? 'sm' : 'default')) === 'sm' ? 'small' : undefined} aria-label={compact ? `编辑用户：${user.display_name}` : undefined} onClick={openEditor}><Pencil size={14} />编辑</Button>
+    <Modal open={open} onCancel={() => (v => { if (!edit.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={512} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">编辑用户资料</h2>
+          <p className="console-modal-desc">修改「{user.display_name}」的资料、有效期与订阅配额信息；身份和已有授权不变。</p>
+        </div>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (!stale && !edit.isPending && name.trim()) edit.mutate() }}>
           <div className="field">
             <Label htmlFor={`${id}-name`}>用户名称</Label>
@@ -161,20 +153,19 @@ export function EditUserButton({ user, compact = false, size }: { user: User; co
             </label>
           )}
           {stale ? <p role="alert" className="field-error">用户资料已变化，请关闭后重新打开编辑。</p> : edit.error && <p role="alert" className="field-error">{edit.error.message}</p>}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={edit.isPending} onClick={() => setOpen(false)}>取消</Button>
-            <Button disabled={stale || edit.isPending || !name.trim()} type="submit">{edit.isPending ? '正在保存…' : '保存资料'}</Button>
-          </DialogFooter>
+          <div className="console-modal-footer">
+            <Button htmlType="button" disabled={edit.isPending} onClick={() => setOpen(false)}>取消</Button>
+            <Button type="primary" disabled={stale || edit.isPending || !name.trim()} htmlType="submit">{edit.isPending ? '正在保存…' : '保存资料'}</Button>
+          </div>
         </form>
-      </DialogContent>
-    </Dialog>
+      </div></Modal>
   </>
 }
 export function ArchiveUsersButton({ users, restore = false, onDone }: { users: User[]; restore?: boolean; onDone?: () => void }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), refresh = useUserRefresh()
   const mutation = useMutation({ mutationFn: () => api.archiveUsers({ users: users.map(u => ({ id: u.id, version: u.metadata_version, revision: u.revision })), archived: !restore }, key), onSuccess: async () => { setOpen(false); toast.success(restore ? '已恢复归档用户' : '已归档用户'); onDone?.(); await refresh() }, onError: err => { if (isRevisionConflict(err)) void refresh() } })
   const label = restore ? '恢复归档' : users.length > 1 ? `归档所选 ${users.length} 位` : '归档'
-  return <><Button variant="outline" disabled={!users.length} onClick={() => { setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}>{restore ? <RotateCcw size={14} /> : <Archive size={14} />}{label}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>{restore ? '恢复归档用户' : '归档用户'}</DialogTitle><DialogDescription>{restore ? '恢复到用户列表，仍保持禁用状态。需要访问时再单独重新启用。' : '从默认列表收起已禁用且撤销完成的用户，保留身份和操作记录。可在“已归档”中恢复。'}</DialogDescription></DialogHeader><ul className="max-h-60 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在保存…' : restore ? '确认恢复' : '确认归档'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button disabled={!users.length} onClick={() => { setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}>{restore ? <RotateCcw size={14} /> : <Archive size={14} />}{label}</Button><Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">{restore ? '恢复归档用户' : '归档用户'}</h2><p className="console-modal-desc">{restore ? '恢复到用户列表，仍保持禁用状态。需要访问时再单独重新启用。' : '从默认列表收起已禁用且撤销完成的用户，保留身份和操作记录。可在“已归档”中恢复。'}</p></div><ul className="max-h-60 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<div className="console-modal-footer"><Button disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button type="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在保存…' : restore ? '确认恢复' : '确认归档'}</Button></div></div></Modal></>
 }
 export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: () => void | Promise<unknown> }) {
   const [open, setOpen] = useState(false), [confirmation, setConfirmation] = useState(''), [key, setKey] = useState(''), [archiveKey, setArchiveKey] = useState('')
@@ -210,7 +201,7 @@ export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: (
       if (isRevisionConflict(err)) void refresh()
     },
   })
-  return <><Button variant="outline" className="text-destructive" disabled={!ready} onClick={() => { setConfirmation(''); setArchiveKey(generateIdempotencyKey()); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>永久删除用户？</DialogTitle><DialogDescription>删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</DialogDescription></DialogHeader><ul className="max-h-48 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button variant="destructive" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button className="text-destructive" disabled={!ready} onClick={() => { setConfirmation(''); setArchiveKey(generateIdempotencyKey()); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">永久删除用户？</h2><p className="console-modal-desc">删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</p></div><ul className="max-h-48 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<div className="console-modal-footer"><Button disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button color="danger" variant="filled" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></div></div></Modal></>
 }
 export function ResetUserQuotaButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), [autoReenable, setAutoReenable] = useState(false), refresh = useUserRefresh(), id = useId()
@@ -232,8 +223,9 @@ export function ResetUserQuotaButton({ user }: { user: User }) {
       if (isRevisionConflict(err)) void refresh()
     },
   })
-  return <><Button variant="outline" size="sm" disabled={user.archived} onClick={() => { setReason(''); setAutoReenable(canAutoReenable && user.quota_state === 'exceeded'); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><RotateCcw size={14} />重置已用流量</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent><DialogHeader><DialogTitle>重置「{user.display_name}」的已用流量？</DialogTitle><DialogDescription>当前已用 {formatBytes(user.quota_used_bytes)}{hasLimit ? `（上限 ${formatBytes(user.quota_limit_bytes)}）` : ''}。重置后已用流量将从 0 重新计算，不影响历史统计。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置已用流量" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} /></div>{canAutoReenable && <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" /><span>重置后自动重新启用此用户（签发新密码与订阅链接）</span></label>}{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在重置…' : '确认重置'}</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button size="small" disabled={user.archived} onClick={() => { setReason(''); setAutoReenable(canAutoReenable && user.quota_state === 'exceeded'); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><RotateCcw size={14} />重置已用流量</Button><Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">重置「{user.display_name}」的已用流量？</h2><p className="console-modal-desc">当前已用 {formatBytes(user.quota_used_bytes)}{hasLimit ? `（上限 ${formatBytes(user.quota_limit_bytes)}）` : ''}。重置后已用流量将从 0 重新计算，不影响历史统计。</p></div><div className="field"><Label htmlFor={id}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={id} placeholder="默认：管理员重置已用流量" value={reason} maxLength={160} onChange={e => { setReason(e.target.value); setKey(generateIdempotencyKey()) }} /></div>{canAutoReenable && <label htmlFor={`${id}-reenable`} className="flex items-start gap-2.5 rounded-lg border bg-muted/20 px-3 py-2.5 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reenable`} checked={autoReenable} onCheckedChange={v => { setAutoReenable(v === true); setKey(generateIdempotencyKey()) }} className="mt-1" /><span>重置后自动重新启用此用户（签发新密码与订阅链接）</span></label>}{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<div className="console-modal-footer"><Button htmlType="button" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button type="primary" disabled={mutation.isPending} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在重置…' : '确认重置'}</Button></div></div></Modal></>
 }
+
 export function RotateCredentialsButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [reason, setReason] = useState(''), [resetSub, setResetSub] = useState(true)
   const client = useQueryClient(), navigate = useNavigate(), pending = usePendingRequest(), id = useId()
@@ -250,7 +242,7 @@ export function RotateCredentialsButton({ user }: { user: User }) {
       await navigate({ to: '/operations/$operationId', params: { operationId: result.operation_id } })
     },
   })
-  return <><Button variant="outline" disabled={user.status === 'disabled' || user.archived} onClick={() => { setReason(''); setResetSub(true); mutation.reset(); setOpen(true) }}><RefreshCw size={14} />轮换密码</Button><Dialog open={open} onOpenChange={v => { if (!mutation.isPending) setOpen(v) }}><DialogContent showCloseButton={!mutation.isPending}><DialogHeader><DialogTitle>轮换「{user.display_name}」的节点密码？</DialogTitle><DialogDescription>向节点下发新密码/UUID 并撤销旧密码，建议同时作废旧订阅链接。节点重载时连接可能短暂中断。</DialogDescription></DialogHeader><div className="field"><Label htmlFor={`${id}-reason`}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={`${id}-reason`} placeholder="默认：管理员轮换节点密码" value={reason} maxLength={160} onChange={e => setReason(e.target.value)} /></div><label htmlFor={`${id}-reset`} className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reset`} checked={resetSub} onCheckedChange={v => setResetSub(v === true)} className="mt-1" /><span>同时重置订阅链接并立即作废旧订阅地址</span></label>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<DialogFooter><Button type="button" variant="outline" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认轮换密码</Button></DialogFooter></DialogContent></Dialog></>
+  return <><Button disabled={user.status === 'disabled' || user.archived} onClick={() => { setReason(''); setResetSub(true); mutation.reset(); setOpen(true) }}><RefreshCw size={14} />轮换密码</Button><Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">轮换「{user.display_name}」的节点密码？</h2><p className="console-modal-desc">向节点下发新密码/UUID 并撤销旧密码，建议同时作废旧订阅链接。节点重载时连接可能短暂中断。</p></div><div className="field"><Label htmlFor={`${id}-reason`}>备注 <span className="text-muted-foreground font-normal">可选</span></Label><Input id={`${id}-reason`} placeholder="默认：管理员轮换节点密码" value={reason} maxLength={160} onChange={e => setReason(e.target.value)} /></div><label htmlFor={`${id}-reset`} className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id={`${id}-reset`} checked={resetSub} onCheckedChange={v => setResetSub(v === true)} className="mt-1" /><span>同时重置订阅链接并立即作废旧订阅地址</span></label>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}{pending && !mutation.isPending && <p role="status" className="text-sm text-muted-foreground">上次提交的结果尚未确认，请关闭弹窗后点击页面上的“找回操作”。</p>}<div className="console-modal-footer"><Button htmlType="button" disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button type="primary" disabled={mutation.isPending || !!pending} onClick={() => mutation.mutate()}>{mutation.isPending && <LoaderCircle className="animate-spin" />}确认轮换密码</Button></div></div></Modal></>
 }
 export function UserGroupNames({ user, groupMap }: { user: User; groupMap?: Map<string, string> }) {
   const groups = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal), staleTime: 60_000, enabled: !groupMap })

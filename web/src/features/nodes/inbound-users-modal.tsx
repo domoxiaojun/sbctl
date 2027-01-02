@@ -197,7 +197,7 @@ export function InboundUsersModal({
         <div className="flex flex-wrap items-center gap-2 pr-6">
           <UserPlus size={16} className="text-primary" />
           <span>管理协议授权用户</span>
-          <Tag color="geekblue" className="!m-0">{item.protocol.toUpperCase()}</Tag>
+          <Tag color="geekblue" className="m-0">{item.protocol.toUpperCase()}</Tag>
           <code className="text-xs font-normal text-muted-foreground">{item.tag}:{item.port}</code>
         </div>
       }
@@ -258,7 +258,7 @@ export function InboundUsersModal({
             {quickOpen && (
               <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_110px_minmax(0,1fr)_auto] items-end pt-1">
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">用户名</div>
+                  <div className="mb-1 text-xs text-muted-foreground">用户名</div>
                   <AntInput
                     size="small"
                     placeholder="例如：alice-hk"
@@ -268,7 +268,7 @@ export function InboundUsersModal({
                   />
                 </div>
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">流量配额 (GiB)</div>
+                  <div className="mb-1 text-xs text-muted-foreground">流量配额 (GiB)</div>
                   <InputNumber
                     size="small"
                     min={0}
@@ -281,7 +281,7 @@ export function InboundUsersModal({
                   />
                 </div>
                 <div>
-                  <div className="mb-1 text-[11px] text-muted-foreground">备注（可选）</div>
+                  <div className="mb-1 text-xs text-muted-foreground">备注（可选）</div>
                   <AntInput
                     size="small"
                     placeholder="可选备注"
@@ -349,16 +349,16 @@ export function InboundUsersModal({
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <strong className="truncate font-medium">{u.display_name}</strong>
-                        <code className="text-[11px] text-muted-foreground">{u.id}</code>
+                        <code className="text-xs text-muted-foreground">{u.id}</code>
                       </div>
                       {u.note && <div className="truncate text-xs text-muted-foreground">{u.note}</div>}
                     </div>
                   </div>
                   <Space size={4} className="shrink-0">
-                    {isDisabled && <Tag className="!m-0">已禁用</Tag>}
-                    {!isDisabled && willAdd && <Tag color="blue" className="!m-0">+ 新增</Tag>}
-                    {!isDisabled && willRemove && <Tag color="error" className="!m-0">- 移除</Tag>}
-                    {!isDisabled && wasAuthorized && checked && <Tag color="success" className="!m-0">已授权</Tag>}
+                    {isDisabled && <Tag className="m-0">已禁用</Tag>}
+                    {!isDisabled && willAdd && <Tag color="blue" className="m-0">+ 新增</Tag>}
+                    {!isDisabled && willRemove && <Tag color="error" className="m-0">- 移除</Tag>}
+                    {!isDisabled && wasAuthorized && checked && <Tag color="success" className="m-0">已授权</Tag>}
                   </Space>
                 </label>
               )

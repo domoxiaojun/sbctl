@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Alert, Button as AntButton, Modal, Segmented, Space, Tag } from 'antd'
+import { Button as AntButton, Modal, Segmented, Space, Tag } from 'antd'
 import { ArrowUpCircle, Check, Copy } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Node } from '@/api/types'
@@ -71,11 +71,11 @@ export function NodeUpgradeButton({ node, image, configDir = '/etc/sing-box', la
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
             <span>当前内核：</span>
-            <Tag color="blue" className="!m-0">sing-box {node.version || '未知'}</Tag>
+            <Tag color="blue" className="m-0">sing-box {node.version || '未知'}</Tag>
             {latestVersion && latestVersion !== node.version && (
               <>
                 <span>→ 最新基准：</span>
-                <Tag color="success" className="!m-0">sing-box {latestVersion}</Tag>
+                <Tag color="success" className="m-0">sing-box {latestVersion}</Tag>
               </>
             )}
           </div>
@@ -90,21 +90,16 @@ export function NodeUpgradeButton({ node, image, configDir = '/etc/sing-box', la
           />
         </div>
         {releases.data?.agent_image && (
-          <div className="rounded-md border bg-muted/20 px-3 py-2 text-[11px] text-muted-foreground">
+          <div className="rounded-md border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
             <span className="font-medium text-foreground">配套节点镜像：</span>
             <code className="break-all">{releases.data.agent_image}</code>
           </div>
         )}
-        <Alert
-          type="info"
-          showIcon
-          title={mode === 'manual' ? '保留配置升级步骤' : '节点自动更新（按需开启）'}
-          description={
-            mode === 'manual'
-              ? '命令会自动备份 config.json 并拉取官方固定摘要镜像重建容器；Agent 启动后自动重连主控，用户授权与流量账本不受影响。'
-              : '通过 Watchtower --label-enable 仅自动跟踪标记的 sing-box 容器，无需开放 SSH 或向主控暴露节点宿主机 root 权限。'
-          }
-        />
+        <p className="text-xs text-muted-foreground leading-5">
+          {mode === 'manual'
+            ? '自动备份 config.json 并拉取固定摘要镜像重建容器，Agent 启动后自动重连主控。'
+            : '通过 Watchtower --label-enable 仅跟踪带标签的 sing-box 容器。'}
+        </p>
         <pre className="max-h-72 overflow-auto rounded-lg border bg-muted/35 p-3 font-mono text-xs leading-5 select-all">{activeCmd}</pre>
       </div>
     </Modal>

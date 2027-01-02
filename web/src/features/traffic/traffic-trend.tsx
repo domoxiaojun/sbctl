@@ -93,10 +93,10 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
             {report.trend_from} ~ {report.trend_to}
           </span>
           {cumulativeWindowHint && (
-            <Tag color="blue" className="!m-0 !text-[11px]">{cumulativeWindowHint}</Tag>
+            <Tag color="blue" className="m-0 text-xs">{cumulativeWindowHint}</Tag>
           )}
           {partial > 0 && (
-            <Tag color="warning" className="!m-0 !text-[11px]">{`${partial} ${unit}记录不完整`}</Tag>
+            <Tag color="warning" className="m-0 text-xs">{`${partial} ${unit}记录不完整`}</Tag>
           )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -105,7 +105,7 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
               type="button"
               aria-pressed={visible.download}
               onClick={() => toggleSeries('download')}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-all ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium transition-all ${
                 visible.download ? 'border-[var(--chart-1)]/45 bg-[var(--chart-1)]/12 text-foreground' : 'border-border/60 text-muted-foreground opacity-55 hover:opacity-100'
               }`}
             >
@@ -115,7 +115,7 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
               type="button"
               aria-pressed={visible.upload}
               onClick={() => toggleSeries('upload')}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-all ${
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium transition-all ${
                 visible.upload ? 'border-[var(--chart-2)]/45 bg-[var(--chart-2)]/12 text-foreground' : 'border-border/60 text-muted-foreground opacity-55 hover:opacity-100'
               }`}
             >
@@ -197,7 +197,7 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
                     <div className="min-w-44 rounded-xl border border-border/80 bg-card/94 px-3 py-2.5 text-xs shadow-lg backdrop-blur-xl">
                       <div className="mb-1.5 flex items-center justify-between gap-2 border-b border-border/60 pb-1.5">
                         <strong className="font-mono text-foreground tabular-nums">{shown(point.date)}</strong>
-                        <span className="text-[10.5px] text-muted-foreground">{status(point)}</span>
+                        <span className="text-xs text-muted-foreground">{status(point)}</span>
                       </div>
                       <div className="space-y-1 tabular-nums">
                         <div className="flex items-center justify-between gap-4">
@@ -213,7 +213,7 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
                           <strong className="text-foreground">{point.upload_bytes === null ? '未知' : formatBytes(point.upload_bytes)}</strong>
                         </div>
                         {totalStr && (
-                          <div className="mt-1 flex items-center justify-between gap-4 border-t border-border/50 pt-1 text-[11px] text-muted-foreground">
+                          <div className="mt-1 flex items-center justify-between gap-4 border-t border-border/50 pt-1 text-xs text-muted-foreground">
                             <span>合计 {formatBytes(totalStr)}</span>
                             <span className="text-primary">点击定位{target}</span>
                           </div>
@@ -255,7 +255,7 @@ export default function TrafficTrend({ report, onSelect, onGranularity, hourlyDi
               )}
             </BarChart>
           </ChartContainer>
-          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 px-2 pb-1 text-[11px] text-muted-foreground">
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-2 px-2 pb-1 text-xs text-muted-foreground">
             <span>{`点击任意柱形可下钻查看${target}用量 · 虚线为区间均值`}</span>
             {missing > 0 && <span>{missing} {unit}无明细（已留空）</span>}
           </div>

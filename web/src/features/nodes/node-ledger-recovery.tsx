@@ -1,11 +1,9 @@
 import { useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Alert, Button as AntButton } from 'antd'
+import { Alert, Button, Button as AntButton, Modal } from 'antd'
 import { AlertTriangle } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Node, Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { KeyValue } from '@/shared/ui/common'
 import { formatTime, generateIdempotencyKey } from '@/shared/lib/format'
 
@@ -49,25 +47,23 @@ export function LedgerRecovery({ node, ledger, readError, showDetails, onViewSta
       </div>} />
     </section>}
     {replace.data && <Alert type="success" role="status" showIcon title="已确认新流量记录" description="原有历史流量已保留，后续将继续累加新统计数据。" />}
-    <Dialog open={!!intent} onOpenChange={open => { if (!open && !replace.isPending) setIntent(null) }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>确认续记「{node.name}」的流量统计？</DialogTitle>
-          <DialogDescription>原有历史流量会完整保留，确认后主控将采纳新的节点计数继续累加。</DialogDescription>
-        </DialogHeader>
+    <Modal open={!!intent} onCancel={() => (open => { if (!open && !replace.isPending) setIntent(null) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">确认续记「{node.name}」的流量统计？</h2>
+          <p className="console-modal-desc">原有历史流量会完整保留，确认后主控将采纳新的节点计数继续累加。</p>
+        </div>
         {intent && <dl className="text-xs">
           <KeyValue label="原记录 ID"><code className="wrap-anywhere">{intent.snapshot.previous_ledger_id}</code></KeyValue>
           <KeyValue label="新记录 ID"><code className="wrap-anywhere">{intent.snapshot.new_ledger_id}</code></KeyValue>
         </dl>}
         {stale && <p role="alert" className="field-error">统计记录状态已变化，请关闭后重新核对。</p>}
         {replace.error && <p role="alert" className="field-error">{replace.error.message}</p>}
-        <DialogFooter>
-          <Button variant="outline" disabled={replace.isPending} onClick={() => setIntent(null)}>取消</Button>
-          <Button disabled={!intent || stale || replace.isPending} onClick={() => { if (intent && !stale && !replace.isPending) replace.mutate(intent) }}>
+        <div className="console-modal-footer">
+          <Button disabled={replace.isPending} onClick={() => setIntent(null)}>取消</Button>
+          <Button type="primary" disabled={!intent || stale || replace.isPending} onClick={() => { if (intent && !stale && !replace.isPending) replace.mutate(intent) }}>
             {replace.isPending ? '正在确认…' : '确认续记历史流量'}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </div></Modal>
   </div>
 }

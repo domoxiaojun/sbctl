@@ -29,10 +29,10 @@ function renderCertAddress(e: CertificateEntry) {
     <div className="space-y-0.5">
       <div className="inline-flex flex-wrap items-center gap-1.5">
         <code className="break-all">{dialTarget}</code>
-        {fam && fam !== '域名' && <Tag color={fam === 'IPv6' ? 'purple' : 'default'} className="!m-0 text-[10px] leading-4">{fam}</Tag>}
+        {fam && fam !== '域名' && <Tag color={fam === 'IPv6' ? 'purple' : 'default'} className="m-0 text-xs leading-4">{fam}</Tag>}
       </div>
       {hasSeparateSni && (
-        <div className="text-[11px] text-muted-foreground break-all">SNI: <code>{e.sni}</code></div>
+        <div className="text-xs text-muted-foreground break-all">SNI: <code>{e.sni}</code></div>
       )}
     </div>
   )
@@ -119,8 +119,8 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
           description={isIPHost
             ? (suggestedDomain
               ? `探测与订阅当前实际拨号的是 ${node.public_host} 而非 ${suggestedDomain}；建议在「配置与协议 → 编辑信息」中将公网主域名改为 ${suggestedDomain}。`
-              : '请在「配置与协议 → 编辑信息」中将公网主域名改为证书绑定的域名，或点击上方「续签指南」重新签发。')
-            : '点击上方「续签指南」可一键复制 acme.sh 续签命令或切换 sing-box 原生自动续签配置。'}
+              : '请在「配置与协议 → 编辑信息」中将公网主域名改为证书绑定的域名，或查看「续签指南」重新签发。')
+            : '打开「续签指南」复制 acme.sh 续签命令或切换 sing-box 原生自动续签配置。'}
           action={
             <Space size={6}>
               {onConfigure && isIPHost && (
@@ -138,7 +138,7 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
           items={[
             {
               key: 'acme-sh',
-              label: `方案一：宿主机 acme.sh 一键签发/续签并写入 /etc/sing-box（${domain}）`,
+              label: `方案一：宿主机 acme.sh 签发/续签并写入 /etc/sing-box（${domain}）`,
               children: <div className="space-y-2">
                 <pre className="overflow-auto rounded-md border bg-muted/35 p-3 font-mono text-xs leading-5">{acmeShellCmd}</pre>
                 <AntButton size="small" icon={copiedKey === 'acme-sh' ? <Check size={12} /> : <Copy size={12} />} onClick={() => copy(acmeShellCmd, '已复制 acme.sh 续签命令')}>

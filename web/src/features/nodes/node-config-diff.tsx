@@ -263,7 +263,7 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           {rollbackSection && Boolean(rollbackContent) && baseItem && targetItem && baseItem.id !== targetItem.id && (
             <Popconfirm
               title={`恢复基准快照 #${baseItem.event_seq} 的「${rollbackSectionLabel}」配置？`}
-              description="将先执行 sing-box 配置预检，通过后重启服务生效（连接会短暂中断）；预检失败会自动回滚。"
+              description="预检通过后重启生效，预检未通过不生效。"
               okText="确认恢复"
               cancelText="取消"
               onConfirm={() => rollback.mutate([rollbackSection])}
@@ -275,14 +275,14 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           )}
           {section === 'all' && changedSafeSections.length > 0 && baseItem && (
             <Popconfirm
-              title={`一键回滚基准快照 #${baseItem.event_seq} 的 ${changedSafeSections.length} 个差异片段？`}
+              title={`回滚基准快照 #${baseItem.event_seq} 的 ${changedSafeSections.length} 个差异片段？`}
               description={`将依次校验并恢复：${changedSafeSections.map(s => SECTION_OPTIONS.find(o => o.value === s)?.label ?? s).join('、')}。`}
-              okText="确认一键回滚"
+              okText="确认回滚"
               cancelText="取消"
               onConfirm={() => rollback.mutate(changedSafeSections)}
             >
               <AntButton size="small" type="primary" ghost icon={<RotateCcw size={12} />} loading={rollback.isPending}>
-                一键回滚差异片段 ({changedSafeSections.length})
+                回滚差异片段 ({changedSafeSections.length})
               </AntButton>
             </Popconfirm>
           )}
@@ -337,13 +337,13 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
         <div className="flex flex-wrap items-center gap-3 text-xs">
           <Space size={4}>
             {items.length < 2 ? (
-              <Tag className="!m-0">当前仅 1 份基准快照</Tag>
+              <Tag className="m-0">当前仅 1 份基准快照</Tag>
             ) : added === 0 && removed === 0 ? (
-              <Tag color="default" className="!m-0">所选范围无差异</Tag>
+              <Tag color="default" className="m-0">所选范围无差异</Tag>
             ) : (
               <>
-                <Tag color="success" className="!m-0 tabular-nums">+{added} 行</Tag>
-                <Tag color="error" className="!m-0 tabular-nums">-{removed} 行</Tag>
+                <Tag color="success" className="m-0 tabular-nums">+{added} 行</Tag>
+                <Tag color="error" className="m-0 tabular-nums">-{removed} 行</Tag>
               </>
             )}
           </Space>
@@ -358,7 +358,7 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
         {displayLines.map(entry => {
           if (entry.type === 'gap') {
             return (
-              <div key={entry.key} className="border-y bg-muted/45 px-3 py-1 text-center text-[11px] text-muted-foreground">
+              <div key={entry.key} className="border-y bg-muted/45 px-3 py-1 text-center text-xs text-muted-foreground">
                 ··· 已折叠 {entry.skipped} 行相同内容 ···
               </div>
             )
@@ -373,8 +373,8 @@ export function NodeConfigDiff({ nodeId }: { nodeId: string }) {
           const marker = line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '
           return (
             <div key={entry.key} className={`grid grid-cols-[2.75rem_2.75rem_1.25rem_minmax(0,1fr)] px-2 ${rowClass}`}>
-              <span className="select-none pr-2 text-right text-[10px] text-muted-foreground/70">{line.leftNo ?? ''}</span>
-              <span className="select-none pr-2 text-right text-[10px] text-muted-foreground/70">{line.rightNo ?? ''}</span>
+              <span className="select-none pr-2 text-right text-xs text-muted-foreground/70">{line.leftNo ?? ''}</span>
+              <span className="select-none pr-2 text-right text-xs text-muted-foreground/70">{line.rightNo ?? ''}</span>
               <span className="select-none font-semibold">{marker}</span>
               <span className="whitespace-pre-wrap break-all">{line.text}</span>
             </div>

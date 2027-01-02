@@ -227,14 +227,14 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
           placeholder="搜索页面、节点、用户或快捷操作…"
           className="w-full bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
         />
-        <kbd className="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground sm:inline-block">ESC</kbd>
+        <kbd className="hidden shrink-0 rounded border bg-muted px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline-block">ESC</kbd>
       </div>
       <div ref={listRef} id="command-palette-list" role="listbox" className="max-h-96 overflow-y-auto p-2">
         {filtered.length === 0 ? (
           <div className="py-8 text-center text-sm text-muted-foreground">没有找到匹配的页面、节点或用户</div>
         ) : grouped.map(([group, entries]) => (
           <div key={group} role="group" aria-label={group}>
-            <div className="px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">{group}</div>
+            <div className="px-3 py-1.5 text-xs font-semibold text-muted-foreground">{group}</div>
             {entries.map(({ item, index }) => (
               <div
                 key={item.id}
@@ -252,7 +252,7 @@ export function CommandPalette({ open, onOpenChange }: { open: boolean; onOpenCh
           </div>
         ))}
       </div>
-      <div className="flex items-center justify-between border-t bg-muted/25 px-3.5 py-2 text-[11px] text-muted-foreground">
+      <div className="flex items-center justify-between border-t bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground">
         <span>↑↓ 选择 · Enter 跳转 · Esc 关闭</span>
         <span>⌘K / Ctrl+K</span>
       </div>

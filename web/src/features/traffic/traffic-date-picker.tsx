@@ -148,7 +148,7 @@ export function TrafficDatePicker({ from = '', to = '', mode = 'ledger', onChang
           size="small"
           type={isCustom || isYesterday ? 'primary' : 'default'}
           ghost={isCustom || isYesterday}
-          className="!h-8 shrink-0 !rounded-lg !px-2.5 !text-xs"
+          className="h-8 shrink-0 rounded-lg px-2.5 text-xs"
           aria-label={`选择统计日期：${label}`}
           icon={<CalendarDays size={14} />}
         >

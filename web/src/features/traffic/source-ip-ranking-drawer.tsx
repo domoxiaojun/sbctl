@@ -124,7 +124,7 @@ export function SourceIpRankingDrawer({
         <div className="flex flex-wrap items-center gap-2 pr-2">
           <Maximize2 size={15} className="text-primary shrink-0" />
           <span className="font-semibold">全量来源 IP 排行</span>
-          <Tag color="blue" className="!m-0 tabular-nums">
+          <Tag color="blue" className="m-0 tabular-nums">
             {rawRows.length === shownTotal
               ? `全量 ${shownTotal.toLocaleString()} 个`
               : `已载入 ${rawRows.length.toLocaleString()} / ${shownTotal.toLocaleString()} 个`}
@@ -245,16 +245,16 @@ export function SourceIpRankingDrawer({
                     >
                       {row.name}
                     </button>
-                    <Tag className="!m-0 !px-1 !text-[10px] !leading-4 shrink-0">
+                    <Tag className="m-0 px-1 text-xs leading-4 shrink-0">
                       {row.isIpv6 ? 'v6' : 'v4'}
                     </Tag>
                     {row.relay_node_name && (
-                      <Tag color="geekblue" className="!m-0 !px-1.5 !text-[10px] !leading-4 shrink-0">
+                      <Tag color="geekblue" className="m-0 px-1.5 text-xs leading-4 shrink-0">
                         中转 · {row.relay_node_name}
                       </Tag>
                     )}
                   </div>
-                  <div className="truncate text-[11px] text-muted-foreground">
+                  <div className="truncate text-xs text-muted-foreground">
                     {row.geoLocation || row.geoNetwork
                       ? [row.geoLocation, row.geoNetwork].filter(Boolean).join(' · ')
                       : <IPGeoBadge ip={row.name} />}
@@ -269,7 +269,7 @@ export function SourceIpRankingDrawer({
               render: (_, row) => {
                 const list = row.users ?? []
                 if (!list.length) {
-                  return <span className="text-[11px] text-muted-foreground">—</span>
+                  return <span className="text-xs text-muted-foreground">—</span>
                 }
                 const extra = Math.max(0, (row.user_count ?? list.length) - Math.min(2, list.length))
                 const fullText = formatUserRefsFull(list, row.user_count, userNames)
@@ -285,7 +285,7 @@ export function SourceIpRankingDrawer({
                             onSelectUser?.(u.id)
                             onClose()
                           }}
-                          className="inline-flex max-w-32 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+                          className="inline-flex max-w-32 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0.5 text-xs font-medium text-primary hover:bg-primary/20"
                         >
                           <User size={10} className="shrink-0" aria-hidden />
                           <span className="truncate">{label}</span>
@@ -293,7 +293,7 @@ export function SourceIpRankingDrawer({
                       )
                     })}
                     {extra > 0 && (
-                      <span className="text-[10.5px] text-muted-foreground tabular-nums">+{extra}</span>
+                      <span className="text-xs text-muted-foreground tabular-nums">+{extra}</span>
                     )}
                   </div>
                 )
@@ -318,13 +318,13 @@ export function SourceIpRankingDrawer({
                       <span className="font-semibold text-foreground" title={primaryTitle}>
                         {primaryLabel}
                       </span>
-                      <span className="text-[11px] text-muted-foreground">{pct.toFixed(1)}%</span>
+                      <span className="text-xs text-muted-foreground">{pct.toFixed(1)}%</span>
                     </div>
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--track-bg)]">
                       <div className="h-full rounded-full bg-primary/80" style={{ width: `${Math.max(2, Math.min(100, pct))}%` }} />
                     </div>
                     {metric !== 'bytes' && (
-                      <div className="text-[10.5px] text-muted-foreground">
+                      <div className="text-xs text-muted-foreground">
                         总流量 {formatBytes(row.totalBytesBig.toString())}
                       </div>
                     )}

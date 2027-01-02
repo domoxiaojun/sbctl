@@ -137,7 +137,7 @@ function AlertChannelCard({
       <SettingsHeader
         title="告警推送通道"
         description="节点离线、证书临期、入口不可达等告警实时推送，凭据均加密存储。"
-        action={<Tag color={data.enabled ? 'success' : 'default'} className="!m-0 whitespace-nowrap">{data.enabled ? '已开启' : '未开启'} · {sourceLabel}</Tag>}
+        action={<Tag color={data.enabled ? 'success' : 'default'} className="m-0 whitespace-nowrap">{data.enabled ? '已开启' : '未开启'} · {sourceLabel}</Tag>}
       />
       <form className="flex-1 space-y-4 p-5 sm:p-6" onSubmit={e => { e.preventDefault(); setSaveNotice(''); saveAlertMutation.mutate() }}>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3.5 py-2.5">
@@ -220,7 +220,7 @@ function AlertChannelCard({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <div className="text-xs font-medium text-foreground">Telegram 双向运维机器人（长轮询）</div>
-                <p className="text-[11px] text-muted-foreground">主控主动拉取消息，无需额外开放公网端口，仅响应上方已绑定的 Chat ID 指令。</p>
+                <p className="text-xs text-muted-foreground">主控主动拉取消息，不占用公网入站端口，仅响应已绑定的 Chat ID 指令。</p>
               </div>
               <Switch
                 size="small"
@@ -230,19 +230,19 @@ function AlertChannelCard({
                 onChange={checked => { setTelegramBotEnabled(checked); setSaveNotice('') }}
               />
             </div>
-            <div className="flex flex-wrap gap-1.5 pt-0.5 text-[11px]">
+            <div className="flex flex-wrap gap-1.5 pt-0.5 text-xs">
               {['/status', '/nodes', '/users', '/user <名>', '/reset <名>', '/enable', '/disable', '/block <目标>', '/costs', '/alerts', '/ackall', '/probe', '/backup', '/ip <地址>'].map(c => (
-                <Tag key={c} className="!m-0 font-mono text-[10px]">{c}</Tag>
+                <Tag key={c} className="m-0 font-mono text-xs">{c}</Tag>
               ))}
             </div>
-            <p className="text-[11px] text-muted-foreground">支持 Telegram 快捷按钮（巡检、备份、流量重置、告警确认）。</p>
+            <p className="text-xs text-muted-foreground">支持 Telegram 快捷按钮（巡检、备份、流量重置、告警确认）。</p>
           </div>
         )}
 
         <div className="rounded-lg border bg-[var(--surface-well)] p-3.5 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-medium text-foreground">推送事件与每日运维日报</span>
-            {data.last_digest_at && <span className="text-[11px] text-muted-foreground">上次发送：{formatTime(data.last_digest_at, true)}</span>}
+            {data.last_digest_at && <span className="text-xs text-muted-foreground">上次发送：{formatTime(data.last_digest_at, true)}</span>}
           </div>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
             <Checkbox checked={events.alerts} disabled={busy} onChange={e => { setEvents(prev => ({ ...prev, alerts: e.target.checked })); setSaveNotice('') }}>故障告警与恢复（含详情）</Checkbox>
@@ -271,7 +271,7 @@ function AlertChannelCard({
             <Label htmlFor="notif-secret">HMAC-SHA256 签名密钥 <span className="font-normal text-muted-foreground">可选</span></Label>
             {data.has_secret && !clearSecret && (
               <Space size={6}>
-                <Tag className="!m-0">已设置密钥</Tag>
+                <Tag className="m-0">已设置密钥</Tag>
                 <Button size="small" type="link" danger disabled={busy} onClick={() => { setClearSecret(true); setSecretInput('') }}>清除</Button>
               </Space>
             )}
@@ -377,9 +377,9 @@ function SubscriptionNodelistCard({
           <div className="rounded-lg border bg-muted/20 p-3 space-y-2 text-xs">
             <div className="font-medium text-foreground">客户端显示效果预览</div>
             <Space wrap size={[8, 8]}>
-              <Tag color="blue" className="!m-0">{naming === 'node_name' ? '香港 01 · AnyTLS' : 'node_hk-ANYTLS'}</Tag>
-              <Tag color="cyan" className="!m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv4' : 'node_jp-VLESS-IPv4'}</Tag>
-              <Tag color="geekblue" className="!m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv6' : 'node_jp-VLESS-IPv6'}</Tag>
+              <Tag color="blue" className="m-0">{naming === 'node_name' ? '香港 01 · AnyTLS' : 'node_hk-ANYTLS'}</Tag>
+              <Tag color="cyan" className="m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv4' : 'node_jp-VLESS-IPv4'}</Tag>
+              <Tag color="geekblue" className="m-0">{naming === 'node_name' ? '东京 02 · VLESS-IPv6' : 'node_jp-VLESS-IPv6'}</Tag>
             </Space>
           </div>
         </div>

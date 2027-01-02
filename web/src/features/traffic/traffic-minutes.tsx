@@ -72,18 +72,18 @@ function MinuteGraph({
     <div className="space-y-3.5">
       <div className="grid gap-2.5 sm:grid-cols-3">
         <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
-          <div className="text-[11px] text-muted-foreground">区间下载峰值 / 均值</div>
+          <div className="text-xs text-muted-foreground">区间下载峰值 / 均值</div>
           <div className="mt-1 text-base font-semibold tabular-nums text-foreground">
             {formatRate(stats.peakDown)}
             <span className="ml-2 text-xs font-normal text-muted-foreground">均 {formatRate(stats.avgDown)}</span>
           </div>
         </div>
         <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
-          <div className="text-[11px] text-muted-foreground">区间上传峰值</div>
+          <div className="text-xs text-muted-foreground">区间上传峰值</div>
           <div className="mt-1 text-base font-semibold tabular-nums text-foreground">{formatRate(stats.peakUp)}</div>
         </div>
         <div className="rounded-xl border border-border/70 bg-muted/20 px-3.5 py-2.5">
-          <div className="text-[11px] text-muted-foreground">峰值活跃连接 / 采样覆盖</div>
+          <div className="text-xs text-muted-foreground">峰值活跃连接 / 采样覆盖</div>
           <div className="mt-1 text-base font-semibold tabular-nums text-foreground">
             {Math.round(stats.peakConn)}
             <span className="ml-2 text-xs font-normal text-muted-foreground">

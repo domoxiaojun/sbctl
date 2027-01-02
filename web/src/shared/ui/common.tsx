@@ -1,12 +1,10 @@
-import { Alert, Button as AntButton } from 'antd'
+import { Alert, Button, Button as AntButton } from 'antd'
 import { IconChevronLeft, IconChevronRight, IconRefresh, IconSearch, IconTraffic, X } from '@/shared/ui/icons'
-
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate, useSearch } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { api } from '@/api/client'
 import type { Filters } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/shared/ui/select'
 import { formatRegionName } from '@/shared/lib/regions'
@@ -71,7 +69,7 @@ export function StaleErrorBanner({ error, onRetry }: { error?: Error | null; onR
       type="warning"
       role="alert"
       showIcon
-      className="!mb-4"
+      className="mb-4"
       title={`后台刷新失败（当前展示最近一次成功快照）：${error.message}`}
       action={onRetry ? <AntButton size="small" icon={<IconRefresh size={13} />} onClick={onRetry}>立即重试</AntButton> : undefined}
     />
@@ -131,12 +129,9 @@ export function FilterSelect({ label, value, onChange, options, icon, triggerCla
 export function FilterBar({ placeholder, filters, onChange, statuses = [], regions = false, sort = true, archive = false, extra, hasExtraFilters = false, onResetExtra }: { placeholder: string; filters: Filters; onChange: (filters: Partial<Filters>) => void; statuses?: [string, string][]; regions?: boolean | { value: string; label: string }[]; sort?: boolean; archive?: boolean; extra?: ReactNode; hasExtraFilters?: boolean; onResetExtra?: () => void }) {
   const { m } = useI18n()
   const externalQ = filters.q ?? ''
-  const [prevExternalQ, setPrevExternalQ] = useState(externalQ)
-  const [draftQ, setDraftQ] = useState(externalQ)
-  if (prevExternalQ !== externalQ) {
-    setPrevExternalQ(externalQ)
-    setDraftQ(externalQ)
-  }
+  const [draftState, setDraftState] = useState<{ base: string; value: string } | null>(null)
+  const draftQ = draftState && draftState.base === externalQ ? draftState.value : externalQ
+  const setDraftQ = (value: string) => setDraftState({ base: externalQ, value })
 
   const composingRef = useRef(false)
   const timerRef = useRef<number | undefined>(undefined)
@@ -166,7 +161,6 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
     onChange({ q: composingRef.current ? externalQ : draftQ, ...next })
   }
   return <div role="search" aria-label="列表筛选" className="filter-bar"><div className="search-field"><IconSearch size={15} /><Input
-    className="pl-10 pr-9"
     aria-label={placeholder}
     value={draftQ}
     placeholder={placeholder}
@@ -193,7 +187,7 @@ export function FilterBar({ placeholder, filters, onChange, statuses = [], regio
       onChange={value => applyFilter({ archived: value as Filters['archived'] })}
       options={[{ value: 'false', label: '未归档用户' }, { value: 'true', label: '已归档用户' }, { value: 'all', label: '全部用户' }]} />}
     {extra}
-    {hasFilters && <Button variant="ghost" className="filter-reset" onClick={() => {
+    {hasFilters && <Button type="text" className="filter-reset" onClick={() => {
       window.clearTimeout(timerRef.current)
       setDraftQ('')
       onResetExtra?.()
@@ -254,7 +248,7 @@ export function Pagination({ data, onChange, showPageSize = false }: { data: { p
         onBlur={handleJump}
       />
     )}
-    <div className="pagination-step"><Button aria-label={m.common.prevPage} variant="outline" size="icon" disabled={data.page <= 1} onClick={() => onChange({ page: outOfRange ? pages : data.page - 1 })}><IconChevronLeft size={14} /></Button><Button aria-label={m.common.nextPage} variant="outline" size="icon" disabled={data.page >= pages} onClick={() => onChange({ page: data.page + 1 })}><IconChevronRight size={14} /></Button></div>
+    <div className="pagination-step"><Button aria-label={m.common.prevPage} disabled={data.page <= 1} onClick={() => onChange({ page: outOfRange ? pages : data.page - 1 })}><IconChevronLeft size={14} /></Button><Button aria-label={m.common.nextPage} disabled={data.page >= pages} onClick={() => onChange({ page: data.page + 1 })}><IconChevronRight size={14} /></Button></div>
   </div></nav>
 }
 

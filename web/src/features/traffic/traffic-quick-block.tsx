@@ -146,8 +146,8 @@ export function QuickBlockTrigger({
         danger
         loading={blockMutation.isPending}
         icon={<ShieldBan size={12} />}
-        className="!h-6 !px-1.5 text-[11px]"
-        aria-label={`一键屏蔽 ${cleanDom || cleanIp}`}
+        className="h-6 px-1.5 text-xs"
+        aria-label={`屏蔽 ${cleanDom || cleanIp}`}
       >
         屏蔽
       </Button>

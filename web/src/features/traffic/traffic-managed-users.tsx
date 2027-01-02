@@ -1,10 +1,9 @@
 import { Fragment, useEffect, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { Progress, Tag } from 'antd'
+import { Button, Progress, Tag } from 'antd'
 import { ArrowLeft, ChevronDown, ChevronRight, Download, Search } from '@/shared/ui/icons'
 import { api } from '@/api/client'
-import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { csvSafeCell, exactBytes, formatBytes, totalBytes } from '@/shared/lib/format'
 import { sharePercent } from '@/shared/lib/connection-analysis'
@@ -85,7 +84,7 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedge
       <div>
         <div className="flex flex-wrap items-center gap-2">
           {onBackToLedger && (
-            <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={onBackToLedger}>
+            <Button htmlType="button" size="small" type="text" className="h-7 px-2 text-xs" onClick={onBackToLedger}>
               <ArrowLeft size={13} />返回用量账本
             </Button>
           )}
@@ -106,7 +105,7 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedge
         </div>
         <FilterSelect
           label="按用户状态筛选"
-          triggerClassName="!h-8 !min-h-8 text-xs"
+          triggerClassName="h-8 min-h-8 text-xs"
           value={statusFilter}
           onChange={setStatusFilter}
           options={[
@@ -117,7 +116,7 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedge
         />
         <FilterSelect
           label="按配额状态筛选"
-          triggerClassName="!h-8 !min-h-8 text-xs"
+          triggerClassName="h-8 min-h-8 text-xs"
           value={quotaFilter}
           onChange={setQuotaFilter}
           options={[
@@ -126,7 +125,7 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedge
           ]}
         />
         {sortedRows.length > 0 && (
-          <Button type="button" size="sm" variant="outline" className="h-8 text-xs" onClick={exportCsv}>
+          <Button htmlType="button" size="small" className="h-8 text-xs" onClick={exportCsv}>
             <Download size={13} />导出用户 CSV
           </Button>
         )}
@@ -196,13 +195,13 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedge
                       <button
                         type="button"
                         onClick={() => onSelectUser(row.user_id)}
-                        className="text-[11px] font-medium text-primary hover:underline"
+                        className="text-xs font-medium text-primary hover:underline"
                       >
                         单用户分析 ↗
                       </button>
                     )}
-                    {row.status === 'disabled' && <Tag className="!m-0 text-[10px]">已禁用</Tag>}
-                    {hasBreakdown && <span className="text-[11px] text-muted-foreground">· {row.node_breakdown!.length} 节点</span>}
+                    {row.status === 'disabled' && <Tag className="m-0 text-xs">已禁用</Tag>}
+                    {hasBreakdown && <span className="text-xs text-muted-foreground">· {row.node_breakdown!.length} 节点</span>}
                   </div>
                   <small className="mt-0.5 block text-muted-foreground">{row.user_id} · 占比 {totalShare}%</small>
                   <div className="mt-1.5 h-1.5 max-w-xs overflow-hidden rounded-full bg-muted" aria-hidden>
@@ -246,7 +245,7 @@ export function ManagedUserTraffic({ node, from, to, onSelectUser, onBackToLedge
                               <div className="h-1 overflow-hidden rounded-full bg-muted" aria-hidden>
                                 <div className="h-full rounded-full bg-primary/65" style={{ width: `${nbShare}%` }} />
                               </div>
-                              <div className="text-[11px] text-muted-foreground tabular-nums">
+                              <div className="text-xs text-muted-foreground tabular-nums">
                                 ↑ {formatBytes(nb.upload_bytes)} · ↓ {formatBytes(nb.download_bytes)}
                               </div>
                             </div>

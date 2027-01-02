@@ -1,12 +1,10 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Popconfirm } from 'antd'
+import { Button, Modal, Popconfirm } from 'antd'
 import { Layers, Plus, Trash2 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Node } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { DataState } from '@/shared/ui/common'
@@ -63,15 +61,14 @@ export function GroupManagerButton({ nodes = [] }: { nodes?: Node[] }) {
   })
 
   return <>
-    <Button variant="outline" onClick={() => { setOpen(true); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}><Layers size={15} />节点组管理</Button>
-    <Dialog open={open} onOpenChange={v => { if (!saveGroup.isPending && !removeGroup.isPending) setOpen(v) }}>
-      <DialogContent className="sm:max-w-3xl">
-        <DialogHeader><DialogTitle>多节点组编排与自动同步</DialogTitle><DialogDescription>调整各节点组的节点成员。分组节点增减后将自动为授权用户补发或撤销凭据，并刷新公开订阅。</DialogDescription></DialogHeader>
+    <Button onClick={() => { setOpen(true); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}><Layers size={15} />节点组管理</Button>
+    <Modal open={open} onCancel={() => (v => { if (!saveGroup.isPending && !removeGroup.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={768} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header"><h2 className="console-modal-title">多节点组编排与自动同步</h2><p className="console-modal-desc">调整各节点组的节点成员。分组节点增减后将自动为授权用户补发或撤销凭据，并刷新公开订阅。</p></div>
         {groupsQuery.isPending || groupsQuery.error ? <DataState loading={groupsQuery.isPending} error={groupsQuery.error} retry={() => groupsQuery.refetch()} /> : <div className="grid gap-5 md:grid-cols-5">
           <div className="md:col-span-2 space-y-2 border-r pr-4">
             <div className="flex items-center justify-between mb-2">
               <strong className="text-sm">现有分组</strong>
-              <Button type="button" size="sm" variant="outline" onClick={() => { setIsNew(true); setGroupId(''); setGroupName(''); setSelectedNodes([]); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}><Plus size={13} />新建</Button>
+              <Button htmlType="button" size="small" onClick={() => { setIsNew(true); setGroupId(''); setGroupName(''); setSelectedNodes([]); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}><Plus size={13} />新建</Button>
             </div>
             <div className="space-y-1.5 max-h-72 overflow-y-auto">
               {groupsQuery.data.map(g => <button key={g.id} type="button" className={`w-full text-left rounded-lg border px-3 py-2 text-sm transition-colors ${!isNew && groupId === g.id ? 'border-primary bg-primary/5' : 'hover:bg-muted/50'}`} onClick={() => { setIsNew(false); setGroupId(g.id); setGroupName(g.name); setSelectedNodes(g.node_ids); setNotice(''); saveGroup.reset(); removeGroup.reset(); setSaveKey(generateIdempotencyKey()) }}>
@@ -89,8 +86,8 @@ export function GroupManagerButton({ nodes = [] }: { nodes?: Node[] }) {
               <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
                 <Label>包含节点（已选 {selectedNodes.length} 个）</Label>
                 <div className="flex items-center gap-1.5">
-                  <Button type="button" size="sm" variant="ghost" disabled={!filteredPool.length} onClick={() => { setSelectedNodes(prev => [...new Set([...prev, ...filteredPool.map(n => n.id)])]); setSaveKey(generateIdempotencyKey()) }}>全选匹配</Button>
-                  <Button type="button" size="sm" variant="ghost" disabled={!selectedNodes.length} onClick={() => { setSelectedNodes([]); setSaveKey(generateIdempotencyKey()) }}>清空</Button>
+                  <Button htmlType="button" size="small" type="text" disabled={!filteredPool.length} onClick={() => { setSelectedNodes(prev => [...new Set([...prev, ...filteredPool.map(n => n.id)])]); setSaveKey(generateIdempotencyKey()) }}>全选匹配</Button>
+                  <Button htmlType="button" size="small" type="text" disabled={!selectedNodes.length} onClick={() => { setSelectedNodes([]); setSaveKey(generateIdempotencyKey()) }}>清空</Button>
                 </div>
               </div>
               <Input className="mb-2 h-8 text-xs" placeholder="搜索节点名称、ID 或地区…" value={nodeSearch} onChange={e => setNodeSearch(e.target.value)} />
@@ -104,7 +101,7 @@ export function GroupManagerButton({ nodes = [] }: { nodes?: Node[] }) {
             </div>
             {notice && <p role="status" className="text-xs text-primary">{notice}</p>}
             {(saveGroup.error || removeGroup.error) && <p role="alert" className="field-error">{(saveGroup.error ?? removeGroup.error)?.message}</p>}
-            <DialogFooter className="gap-2">
+            <div className={`console-modal-footer ${"gap-2"}`}>
               {!isNew && groupId && (
                 <Popconfirm
                   title={`确认删除分组「${groupName || groupId}」？`}
@@ -113,15 +110,14 @@ export function GroupManagerButton({ nodes = [] }: { nodes?: Node[] }) {
                   cancelText="取消"
                   onConfirm={() => removeGroup.mutate(groupId)}
                 >
-                  <Button type="button" variant="outline" className="text-destructive mr-auto" disabled={removeGroup.isPending || saveGroup.isPending}><Trash2 size={14} />删除分组</Button>
+                  <Button htmlType="button" className="text-destructive mr-auto" disabled={removeGroup.isPending || saveGroup.isPending}><Trash2 size={14} />删除分组</Button>
                 </Popconfirm>
               )}
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>关闭</Button>
-              <Button type="submit" disabled={saveGroup.isPending || !groupId.trim() || !groupName.trim()}>{saveGroup.isPending ? '保存并同步…' : '保存分组并同步'}</Button>
-            </DialogFooter>
+              <Button htmlType="button" onClick={() => setOpen(false)}>关闭</Button>
+              <Button type="primary" htmlType="submit" disabled={saveGroup.isPending || !groupId.trim() || !groupName.trim()}>{saveGroup.isPending ? '保存并同步…' : '保存分组并同步'}</Button>
+            </div>
           </form>
         </div>}
-      </DialogContent>
-    </Dialog>
+      </div></Modal>
   </>
 }

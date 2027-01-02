@@ -80,7 +80,7 @@ function PreferencesSettings() {
       <div className="flex flex-1 flex-col p-4 sm:p-6">
         <dl>
           <KeyValue label="数据来源">管理 API</KeyValue>
-          <KeyValue label="数据刷新">页面数据自动刷新，无需手动重载</KeyValue>
+          <KeyValue label="数据刷新">页面数据自动同步更新</KeyValue>
           <KeyValue label="时间显示">{label}</KeyValue>
         </dl>
         <div className="mt-auto flex flex-wrap gap-x-4 gap-y-2 border-t border-border/50 pt-3.5 text-xs text-primary">

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
-import { Button as AntButton, Popover, Progress, Tag } from 'antd'
+import { Button, Button as AntButton, Popover, Progress, Tag } from 'antd'
 import { ArrowLeft, ArrowRight, BarChart3, ChevronRight, MoreHorizontal } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Filters, User, UserAttentionFilter, UserSubStateFilter } from '@/api/types'
@@ -19,7 +19,6 @@ import { UserGrantsButton } from '@/features/users'
 import { UserSubscriptionAccess } from '@/features/subscriptions'
 import { QuickSubscriptionButton, SubscriptionDelivery } from '@/features/subscriptions'
 import { StatusBadge } from '@/shared/ui/status'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { ArchiveUsersButton, DeleteUsersButton, EditUserButton, ResetUserQuotaButton, RotateCredentialsButton, UserAudit, UserGroupNames } from '@/features/users'
 import { UserQuickDrawerButton } from '@/features/users'
@@ -71,10 +70,10 @@ function UserLimit({ user, evaluatedAt }: { user: User; evaluatedAt: number }) {
       : user.quota_used_bytes !== '0' ? formatBytes(user.quota_used_bytes) + ' · 不限' : '不限流量'}</div>
     {user.quota_state === 'exceeded' && <div className="text-destructive">配额已用完</div>}
     {user.quota_state === 'warning' && <div className="text-warning">接近配额上限</div>}
-    {(user.quota_reset_day ?? 0) > 0 && <div className="text-muted-foreground">每月 {user.quota_reset_day} 日重置</div>}
+    {(user.quota_reset_day ?? 0) > 0 && <div className="text-muted-foreground">{`每月 ${user.quota_reset_day} 日重置`}</div>}
     {((user.max_online_ips ?? 0) > 0 || (user.online_ip_count ?? 0) > 0) && (
       <div className={(user.max_online_ips ?? 0) > 0 && (user.online_ip_count ?? 0) > (user.max_online_ips ?? 0) ? 'text-destructive tabular-nums' : 'text-muted-foreground tabular-nums'}>
-        在线 IP {user.online_ip_count ?? 0}{(user.max_online_ips ?? 0) > 0 ? ` / ${user.max_online_ips}` : ''}
+        {`在线 IP ${user.online_ip_count ?? 0}${(user.max_online_ips ?? 0) > 0 ? ` / ${user.max_online_ips}` : ''}`}
       </div>
     )}
     <div className={expired ? 'text-destructive' : 'text-muted-foreground'}>
@@ -180,7 +179,7 @@ function UserRecords({ items, search, stale, filterKey, evaluatedAt }: { items: 
     {selectedUsers.length > 0 && (
       <div className="flex flex-wrap items-center gap-2 border-b border-[var(--soft-border)] bg-[var(--surface-well)] px-4 py-2.5 sm:px-6" role="group" aria-label="批量选择">
         <span className="mr-1 text-xs font-medium text-foreground" aria-live="polite">已选 <strong className="tabular-nums">{selectedUsers.length}</strong> 位</span>
-        {!!toArchive.length && !allSelected && <Button size="sm" variant="ghost" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
+        {!!toArchive.length && !allSelected && <Button size="small" type="text" disabled={stale} onClick={() => setSelected(toArchive.map(user => user.id))}>
           {search.archived === 'true' ? '选择本页已归档用户' : '选择本页可归档用户'}
         </Button>}
         {selectedUsers.length > 0 && <>
@@ -191,7 +190,7 @@ function UserRecords({ items, search, stale, filterKey, evaluatedAt }: { items: 
           {!stale && <BatchToggleUsersButton users={selectedUsers} mode="disable" onDone={clear} />}
           {!stale && (restore || archive) && <ArchiveUsersButton users={selectedUsers} restore={restore} onDone={clear} />}
           {!stale && canDeleteSelected && <DeleteUsersButton users={selectedUsers} onDone={clear} />}
-          <Button size="sm" variant="ghost" onClick={clear}>清空选择</Button>
+          <Button size="small" type="text" onClick={clear}>清空选择</Button>
         </>}
       </div>
     )}

@@ -52,7 +52,7 @@ export function ConnectionKpiStrip({
             <span className="truncate">总流量</span>
             <Info size={11} className="shrink-0 opacity-65" aria-hidden />
           </span>
-          <span className="hidden shrink-0 text-[11px] tabular-nums sm:inline">↓ {downloadPct}% / ↑ {uploadPct}%</span>
+          <span className="hidden shrink-0 text-xs tabular-nums sm:inline">↓ {downloadPct}% / ↑ {uploadPct}%</span>
         </div>
         <div className="mt-1 text-xl font-bold tracking-tight text-foreground tabular-nums" title={exactBytes(totalBig.toString())}>
           {formatBytes(totalBig.toString())}
@@ -61,7 +61,7 @@ export function ConnectionKpiStrip({
           <span style={{ width: `${downloadPct}%`, background: 'var(--chart-1)' }} />
           <span style={{ width: `${uploadPct}%`, background: 'var(--chart-2)' }} />
         </div>
-        <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+        <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground tabular-nums">
           <span title={exactBytes(report.download_bytes ?? '0')}>↓ {formatBytes(report.download_bytes ?? '0')}</span>
           <span title={exactBytes(report.upload_bytes ?? '0')}>↑ {formatBytes(report.upload_bytes ?? '0')}</span>
         </div>
@@ -97,11 +97,11 @@ export function ConnectionKpiStrip({
           {report.total.toLocaleString()}
           <span className="ml-1.5 text-xs font-normal text-muted-foreground">条</span>
         </div>
-        <div className="mt-2 text-[11px] text-muted-foreground tabular-nums">
+        <div className="mt-2 text-xs text-muted-foreground tabular-nums">
           {`均值 ${report.total > 0 ? formatBytes(averageBytes(totalBig, report.total)) : '—'} / 条`}
         </div>
         {insights && (
-          <div className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+          <div className="mt-0.5 text-xs text-muted-foreground tabular-nums">
             {`${insights.unique_domains.toLocaleString()} 域名 · ${insights.unique_destination_ips.toLocaleString()} 目标 IP`}
           </div>
         )}
@@ -114,13 +114,13 @@ export function ConnectionKpiStrip({
             <button
               type="button"
               onClick={onOpenRegions}
-              className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary tabular-nums hover:underline"
+              className="inline-flex items-center gap-0.5 text-xs font-medium text-primary tabular-nums hover:underline"
             >
               <MapPin size={10} />
               <span>{report.source_ip_regions!.length} 个地区</span>
             </button>
           ) : (
-            <span className="text-[11px] tabular-nums">IPv6 {ipv6Pct}%</span>
+            <span className="text-xs tabular-nums">IPv6 {ipv6Pct}%</span>
           )}
         </div>
         <div className="mt-1 flex items-baseline justify-between gap-2">
@@ -135,7 +135,7 @@ export function ConnectionKpiStrip({
                 if (dimension !== 'source_ips') onChange({ conn_dimension: 'source_ips' })
                 onOpenFullSourceIps()
               }}
-              className="shrink-0 text-[11px] font-medium text-primary hover:underline"
+              className="shrink-0 text-xs font-medium text-primary hover:underline"
             >
               全量排行 →
             </button>
@@ -145,7 +145,7 @@ export function ConnectionKpiStrip({
           <span style={{ width: `${100 - ipv6Pct}%`, background: 'var(--primary)' }} />
           <span style={{ width: `${ipv6Pct}%`, background: 'var(--chart-2)' }} />
         </div>
-        <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground tabular-nums">
+        <div className="mt-1 flex items-center justify-between text-xs text-muted-foreground tabular-nums">
           <span>TCP {(insights?.tcp_connections ?? 0).toLocaleString()}</span>
           <span>UDP {(insights?.udp_connections ?? 0).toLocaleString()}</span>
         </div>
@@ -157,7 +157,7 @@ export function ConnectionKpiStrip({
             <ShieldAlert size={12} className={`shrink-0 ${anomalyTotal > 0 ? 'text-amber-500' : 'text-muted-foreground'}`} />
             <span className="truncate">异常与拦截</span>
           </span>
-          <span className="shrink-0 whitespace-nowrap text-[11px] tabular-nums">保留 {report.retention_days} 天</span>
+          <span className="shrink-0 whitespace-nowrap text-xs tabular-nums">保留 {report.retention_days} 天</span>
         </div>
         <div className="mt-1 text-xl font-bold tracking-tight text-foreground tabular-nums">
           {anomalyTotal.toLocaleString()}
@@ -165,7 +165,7 @@ export function ConnectionKpiStrip({
             {anomalyTotal > 0 ? '条需关注' : '无异常命中'}
           </span>
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] tabular-nums">
+        <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs tabular-nums">
           <button
             type="button"
             onClick={() => onChange({ conn_outbound_type: search.conn_outbound_type === 'block' ? undefined : 'block' })}

@@ -1,10 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button as AntButton } from 'antd'
+import { Button, Button as AntButton, Modal } from 'antd'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { RefreshCw } from '@/shared/ui/icons'
 import { useNodeCommand } from '@/shared/lib/node-jobs'
 import { nodeCheck } from '@/shared/lib/node-check'
@@ -23,27 +21,25 @@ export function RestartNodeButton({ config }: { config: Schema['NodeConfiguratio
     submit.mutate({ key: intent.key, input: { kind: 'restart', draft: config.draft, expected_version: config.version, inspection_id: '' } }, { onSuccess: () => setIntent(null) })
   }
   return <>
-    <Button variant="outline" disabled={busy} onClick={() => { submit.reset(); setIntent({ config, key: generateIdempotencyKey() }) }}><RefreshCw size={14} />重启 sing-box</Button>
-    <Dialog open={!!intent} onOpenChange={open => { if (!open && !submit.isPending) setIntent(null) }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>重启 sing-box？</DialogTitle>
-          <DialogDescription>将重启「{intent?.config.draft.name}」的 sing-box 服务并检查运行状态，连接会短暂中断。现有配置、凭据和统计数据均保留。</DialogDescription>
-        </DialogHeader>
+    <Button disabled={busy} onClick={() => { submit.reset(); setIntent({ config, key: generateIdempotencyKey() }) }}><RefreshCw size={14} />重启 sing-box</Button>
+    <Modal open={!!intent} onCancel={() => (open => { if (!open && !submit.isPending) setIntent(null) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">重启 sing-box？</h2>
+          <p className="console-modal-desc">将重启「{intent?.config.draft.name}」的 sing-box 服务并检查运行状态，连接会短暂中断。现有配置、凭据和统计数据均保留。</p>
+        </div>
         {stale ? <p role="alert" className="field-error">节点配置已变化，请取消后重新核对。</p>
           : submit.error && <p role="alert" className="field-error">{uncertainNodeWrite(submit.error)
             ? '提交结果未确认，可能已保存。请核对管理任务；在此窗口再次确认将沿用原请求标识。'
             : submit.error.message}</p>}
-        <DialogFooter>
-          <Button variant="outline" disabled={submit.isPending} onClick={() => setIntent(null)}>取消</Button>
-          <Button disabled={stale || busy} onClick={confirm}>确认重启</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        <div className="console-modal-footer">
+          <Button disabled={submit.isPending} onClick={() => setIntent(null)}>取消</Button>
+          <Button type="primary" disabled={stale || busy} onClick={confirm}>确认重启</Button>
+        </div>
+      </div></Modal>
     {unreadId && <div role="alert" className="notice notice-warning flex basis-full flex-wrap items-center gap-2">
       <p className="min-w-0 flex-1 basis-64 wrap-anywhere">任务 {unreadId} 已接收，但暂时读不到回执。请先核对「管理任务」，停止跟踪不会取消任务。</p>
-      <Button variant="outline" disabled={job.isFetching} onClick={() => { void job.refetch() }}>重新读取回执</Button>
-      <Button variant="ghost" disabled={job.isFetching} onClick={stopTracking}>已核对，停止跟踪</Button>
+      <Button disabled={job.isFetching} onClick={() => { void job.refetch() }}>重新读取回执</Button>
+      <Button type="text" disabled={job.isFetching} onClick={stopTracking}>已核对，停止跟踪</Button>
     </div>}
     {!unreadId && job.data && job.data.kind === 'restart' && <span role="status" className="text-xs text-muted-foreground">重启任务：{job.data.state === 'completed' ? '已完成' : job.data.state === 'failed' ? '失败，见「管理任务」' : '正在执行'}</span>}
   </>
@@ -75,21 +71,19 @@ function CheckReceipt({ job, onClose }: { job: Job; onClose: () => void }) {
       return nodeCheck(detail.result)
     },
   })
-  return <Dialog open onOpenChange={open => { if (!open) onClose() }}>
-    <DialogContent>
-      <DialogHeader>
-        <DialogTitle>检查结果</DialogTitle>
-        <DialogDescription className="wrap-anywhere">{job.node_id} · {formatTime(job.updated_at, true)}<br />{job.id}</DialogDescription>
-      </DialogHeader>
+  return <Modal open={true} onCancel={() => (open => { if (!open) onClose() })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+      <div className="console-modal-header">
+        <h2 className="console-modal-title">检查结果</h2>
+        <p className={`console-modal-desc ${"wrap-anywhere"}`}>{job.node_id} · {formatTime(job.updated_at, true)}<br />{job.id}</p>
+      </div>
       {receipt.isPending || receipt.error
         ? <DataState loading={receipt.isPending} error={receipt.error} retry={() => { void receipt.refetch() }} />
         : <div className={receipt.data.attention ? 'notice notice-warning' : 'notice'} role={receipt.data.attention ? 'alert' : 'status'}>
           <p className="wrap-anywhere">{receipt.data.note}</p>
         </div>}
       <p className="text-xs text-muted-foreground">仅反映当时的节点检查，不代表当前状态、订阅下载或客户端连通性。</p>
-      <DialogFooter><Button onClick={onClose}>返回任务列表</Button></DialogFooter>
-    </DialogContent>
-  </Dialog>
+      <div className="console-modal-footer"><Button type="primary" onClick={onClose}>返回任务列表</Button></div>
+    </div></Modal>
 }
 
 const diagnosticJobs = new Set(['check', 'inspect', 'verify_inbounds', 'protocols', 'config'])
@@ -176,27 +170,25 @@ export function NodeTasks({ nodeId }: { nodeId: string }) {
     {retry.isSuccess && (query.error || !retried || matchesFailedJob(retry.variables, retried)) &&
       <p className="px-4 pb-3 text-sm text-warning sm:px-5" role="status">主控已接收重试，请刷新任务核对执行结果。</p>}
     {check && <CheckReceipt job={check} onClose={() => setCheck(null)} />}
-    <Dialog open={!!intent} onOpenChange={open => { if (!open) setIntent(null) }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>确认重试「{intent && (jobNames[intent.kind] ?? intent.kind)}」？</DialogTitle>
-          <DialogDescription>将按原任务参数在「{nodeId}」上重试，可能更改配置或中断现有连接。请确认上次失败原因已经排除。</DialogDescription>
-        </DialogHeader>
+    <Modal open={!!intent} onCancel={() => (open => { if (!open) setIntent(null) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">确认重试「{intent && (jobNames[intent.kind] ?? intent.kind)}」？</h2>
+          <p className="console-modal-desc">将按原任务参数在「{nodeId}」上重试，可能更改配置或中断现有连接。请确认上次失败原因已经排除。</p>
+        </div>
         {intent && <div className="space-y-1 rounded-lg bg-muted p-3 wrap-anywhere">
           <p>{jobMessage(intent)}</p>
           <p className="text-xs text-muted-foreground">{formatTime(intent.updated_at, true)} · {intent.id}</p>
         </div>}
         {stale && <p className="field-error" role="alert">任务状态已变化或读取失败，请取消后刷新核对。</p>}
-        <DialogFooter>
-          <Button variant="outline" onClick={() => setIntent(null)}>取消</Button>
-          <Button disabled={retryDisabled || stale} onClick={() => {
+        <div className="console-modal-footer">
+          <Button onClick={() => setIntent(null)}>取消</Button>
+          <Button type="primary" disabled={retryDisabled || stale} onClick={() => {
             if (!intent || retryDisabled || stale) return
             retry.mutate(intent)
             setIntent(null)
           }}>{query.isFetching ? '正在核对…' : '确认重试'}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </div>
+      </div></Modal>
     {query.isPending || (!query.data && query.error) ? <DataState loading={query.isPending} error={query.error} retry={() => query.refetch()} /> : <>
       {query.error && <div className="px-4 sm:px-5"><StaleErrorBanner error={query.error} onRetry={() => { void query.refetch() }} /></div>}
       {jobs.length ? <>

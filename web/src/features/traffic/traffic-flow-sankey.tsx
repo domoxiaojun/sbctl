@@ -445,7 +445,7 @@ export function TrafficFlowSankey({
             <span className="tabular-nums text-muted-foreground">
               {hoveredInfo.connections.toLocaleString()} 条连接
             </span>
-            <span className="hidden text-[11px] text-muted-foreground sm:inline">· {hoveredInfo.hint}</span>
+            <span className="hidden text-xs text-muted-foreground sm:inline">· {hoveredInfo.hint}</span>
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
@@ -457,12 +457,12 @@ export function TrafficFlowSankey({
               出站策略 <ArrowRight size={11} className="text-muted-foreground" />
               目标服务
             </span>
-            <span className="hidden text-[11px] sm:inline">· 悬停追踪整条链路，点击节点块即刻筛选</span>
+            <span className="hidden text-xs sm:inline">· 悬停追踪整条链路，点击节点块即刻筛选</span>
           </div>
         )}
       </div>
 
-      <div className="text-[11px] text-muted-foreground sm:hidden">← 左右滑动查看完整 4 阶流向图，点击节点筛选 →</div>
+      <div className="text-xs text-muted-foreground sm:hidden">← 左右滑动查看完整 4 阶流向图，点击节点筛选 →</div>
       <div className="overflow-x-auto rounded-xl border border-border/70 bg-card/60 p-2">
         <svg
           viewBox={`0 0 ${layout.W} ${layout.H}`}
@@ -495,7 +495,7 @@ export function TrafficFlowSankey({
                 x={rightAligned ? layout.colXs[col] + layout.nodeW : layout.colXs[col]}
                 y={18}
                 textAnchor={rightAligned ? 'end' : 'start'}
-                className="fill-muted-foreground text-[11px] font-medium"
+                className="fill-muted-foreground text-xs font-medium"
               >
                 {headerLabel}
               </text>
@@ -576,7 +576,7 @@ export function TrafficFlowSankey({
                       x={labelX}
                       y={showSub ? midY - 4 : midY + 4}
                       textAnchor={isRightAligned ? 'end' : 'start'}
-                      className="fill-foreground text-[11.5px] font-medium"
+                      className="fill-foreground text-xs font-medium"
                     >
                       {truncateText(node.label, maxChars)}
                     </text>
@@ -586,7 +586,7 @@ export function TrafficFlowSankey({
                       x={labelX}
                       y={midY + 10}
                       textAnchor={isRightAligned ? 'end' : 'start'}
-                      className="fill-muted-foreground text-[10px]"
+                      className="fill-muted-foreground text-xs"
                     >
                       {truncateText(`${node.subLabel} · ${formatBytes(node.bytes.toString())}`, maxChars + 4)}
                     </text>

@@ -217,7 +217,7 @@ export default function UsagePage() {
       <div className="mb-4 flex flex-col gap-2 border-b border-[var(--soft-border)] pb-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:pb-2">
         <WorkspaceTabs
           label="流量视图"
-          className="!mb-0 !border-b-0"
+          className="mb-0 !border-b-0"
           value={primaryTab}
           options={primaryTabs}
           onChange={switchPrimaryTab}

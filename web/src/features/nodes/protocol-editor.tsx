@@ -1,11 +1,9 @@
 import { useId, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button as AntButton, Popconfirm, Segmented, Space, Tag } from 'antd'
+import { Button, Button as AntButton, Modal, Popconfirm, Segmented, Space, Tag } from 'antd'
 import { BookmarkPlus, Check, Copy, KeyRound, Sparkles, Trash2 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
 import { FilterSelect } from '@/shared/ui/common'
@@ -232,10 +230,10 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
 
       {inboundTemplates.length > 0 && (
         <div className="space-y-1.5 rounded-lg border bg-muted/10 p-2.5">
-          <div className="text-[11px] font-medium text-muted-foreground">协议模板库（点击套用预设或已保存模板）</div>
+          <div className="text-xs font-medium text-muted-foreground">协议模板库（点击套用预设或已保存模板）</div>
           <div className="flex flex-wrap gap-1.5">
             {inboundTemplates.map(tpl => (
-              <span key={tpl.id} className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-[11px]">
+              <span key={tpl.id} className="inline-flex items-center gap-1 rounded border bg-background px-2 py-0.5 text-xs">
                 <button
                   type="button"
                   className="hover:text-primary"
@@ -262,7 +260,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
               </span>
             ))}
             {selectedTemplateJson && (
-              <AntButton size="small" type="link" className="!h-5 !px-1 text-[11px]" onClick={() => setSelectedTemplateJson(null)}>
+              <AntButton size="small" type="link" className="h-5 px-1 text-xs" onClick={() => setSelectedTemplateJson(null)}>
                 返回表单生成
               </AntButton>
             )}
@@ -391,7 +389,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span className="text-xs font-medium">生成的 sing-box inbound JSON</span>
-            <Tag color={overrideKeys ? 'success' : 'blue'} className="!m-0">
+            <Tag color={overrideKeys ? 'success' : 'blue'} className="m-0">
               {overrideKeys ? '后端真加密密钥' : '自动随机凭据'}
             </Tag>
           </div>
@@ -405,9 +403,9 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
           </Space>
         </div>
         {snippet.publicKey && !selectedTemplateJson && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-1.5 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/25 px-3 py-1.5 text-xs">
             <span>Reality 客户端公钥 (public_key)：<code className="font-mono text-foreground">{snippet.publicKey}</code></span>
-            <AntButton size="small" type="link" className="!h-5 !px-1 text-[11px]" onClick={() => copy(snippet.publicKey!, '已复制 Reality 公钥')}>复制公钥</AntButton>
+            <AntButton size="small" type="link" className="h-5 px-1 text-xs" onClick={() => copy(snippet.publicKey!, '已复制 Reality 公钥')}>复制公钥</AntButton>
           </div>
         )}
         <pre aria-label="生成的协议 JSON 片段" className="max-h-56 overflow-auto rounded-lg border bg-muted/35 p-3 font-mono text-xs leading-relaxed select-all">
@@ -448,14 +446,14 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
 
       <FirewallHintBox rules={firewallRules} mode="compact" title="新增端口后需在 VPS 放行防火墙" />
 
-      <DialogFooter className="gap-2">
-        <Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>关闭</Button>
+            <div className={`console-modal-footer ${"gap-2"}`}>
+        <Button htmlType="button" disabled={submit.isPending} onClick={onClose}>关闭</Button>
         {!pushed && (
-          <Button type="button" disabled={!canDirectPush} onClick={handleDirectPush}>
+          <Button type="primary" htmlType="button" disabled={!canDirectPush} onClick={handleDirectPush}>
             {submit.isPending ? '正在下发…' : '下发至节点并应用'}
           </Button>
         )}
-      </DialogFooter>
+      </div>
     </div>
   )
 }
@@ -517,8 +515,8 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
   }
   const description = isCreate
     ? '选择协议类型或从模板库套用，自动生成标准 sing-box 入站配置与密钥，预检通过后重启服务生效。'
-    : `操作入口「${item!.tag}」。${item!.managed ? '该入口已加入用户订阅，停用或删除会从用户订阅移除该入口并撤销对应密码。' : '其他入口配置不受影响。'} 校验通过后生效，失败时自动恢复。`
-  return <Dialog open onOpenChange={v => { if (!v && !submit.isPending) onClose() }}><DialogContent className="sm:max-w-xl"><DialogHeader><DialogTitle>{labels[action]}</DialogTitle><DialogDescription>{description}</DialogDescription></DialogHeader>
+    : `操作入口「${item!.tag}」。${item!.managed ? '该入口已加入用户订阅，停用或删除会从用户订阅移除该入口并撤销对应密码。' : '仅变更当前入口。'} 预检未通过不生效。`
+  return <Modal open={true} onCancel={() => (v => { if (!v && !submit.isPending) onClose() })(false)} footer={null} centered destroyOnHidden width={576} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">{labels[action]}</h2><p className="console-modal-desc">{description}</p></div>
     {isCreate ? (
       <ScratchProtocolGenerator config={config} stale={stale} onClose={onClose} />
     ) : (
@@ -540,7 +538,7 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
                 : '该原版入口尚未纳入订阅托管；填写连接地址并保存后，即可启用面板多用户授权与订阅分发（留空则仅修改监听/标签）。'}
             </p>
             {!item?.managed && defaultNodeHost && subscriptionHost !== defaultNodeHost && (
-              <AntButton size="small" type="link" className="!h-5 !px-1 text-xs" onClick={() => setSubscriptionHost(defaultNodeHost)}>
+              <AntButton size="small" type="link" className="h-5 px-1 text-xs" onClick={() => setSubscriptionHost(defaultNodeHost)}>
                 填入节点地址 ({defaultNodeHost})
               </AntButton>
             )}
@@ -555,8 +553,8 @@ export function ProtocolEditor({ config, item, action, stale, onClose }: { stale
         )}
         {validationReason && !stale && <p className="text-xs text-muted-foreground">{validationReason}</p>}
         {stale && !submit.isPending ? <p role="alert" className="field-error">协议配置读取失败，请稍后重试。</p> : submit.error && <p role="alert" className="field-error">{submit.error.message}</p>}
-        <DialogFooter><Button type="button" variant="outline" disabled={submit.isPending} onClick={onClose}>取消</Button><Button type="submit" variant={action === 'delete' ? 'destructive' : 'default'} disabled={blocked}>{submit.isPending ? '正在提交…' : `确认${labels[action].slice(0, 2)}`}</Button></DialogFooter>
+        <div className="console-modal-footer"><Button htmlType="button" disabled={submit.isPending} onClick={onClose}>取消</Button><Button htmlType="submit" type="primary" danger={action === 'delete'} disabled={blocked}>{submit.isPending ? '正在提交…' : `确认${labels[action].slice(0, 2)}`}</Button></div>
       </form>
     )}
-  </DialogContent></Dialog>
+  </div></Modal>
 }

@@ -1,14 +1,12 @@
 import { useEffect, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
-import { Collapse } from 'antd'
+import { Button, Collapse, Modal } from 'antd'
 import { ArrowLeftRight, LoaderCircle, PauseCircle, Pencil, PlayCircle, Plus, RefreshCw, Trash2, Users } from '@/shared/ui/icons'
 import { toast } from '@/shared/lib/toast'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { Button } from '@/shared/ui/button'
 import { Checkbox } from '@/shared/ui/checkbox'
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/shared/ui/dialog'
 import { DataState, FilterSelect } from '@/shared/ui/common'
 import { NodeEditDrawer } from './node-edit-drawer'
 import { RestartNodeButton } from './node-tasks'
@@ -153,34 +151,34 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         <p className="mt-0.5 text-xs text-muted-foreground">修改基础信息、月流量配额、中转与别名或执行节点维护。</p>
       </div>
       <div className="flex flex-wrap gap-2" role="group" aria-label="节点与订阅设置">
-        <Button size="sm" variant="outline" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(generateIdempotencyKey()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
-        <Button size="sm" variant="outline" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />中转与别名</Button>
-        <Button size="sm" onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
+        <Button size="small" onClick={() => { setDraft(config.data.draft); setBilling(config.data.billing); setMetadataKey(generateIdempotencyKey()); save.reset(); begin('edit') }}><Pencil size={14} />编辑信息</Button>
+        <Button size="small" onClick={() => { saveRoutes.reset(); setRoutesOpen(true); void loadRoutes() }}><ArrowLeftRight size={14} />中转与别名</Button>
+        <Button type="primary" size="small" onClick={() => navigate({ to: '/nodes/$nodeId/setup', params: { nodeId }, search: { ...listSearch, node_view: search.node_view } })}>更新绑定</Button>
       </div>
     </header>
     {!enabled && <div className="notice notice-warning" role="status"><p>该节点已暂停，不再分配给用户。如节点当前离线，旧密码将在重新上线后自动清理。</p></div>}
     <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
       <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-        <div className="text-[11px] text-muted-foreground">容器名称 / 目录</div>
+        <div className="text-xs text-muted-foreground">容器名称 / 目录</div>
         <div className="mt-0.5 font-medium text-foreground truncate" title={`${text(binding.container) || '单容器'} · ${config.data.draft.config_dir}`}>
           {text(binding.container) || '单容器（待绑定）'} · <code className="font-normal text-muted-foreground">{config.data.draft.config_dir}</code>
         </div>
       </div>
       <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-        <div className="text-[11px] text-muted-foreground">节点组</div>
+        <div className="text-xs text-muted-foreground">节点组</div>
         <div className="mt-0.5 font-medium text-foreground truncate" data-no-i18n="">
           {nodeGroups.length ? nodeGroups.map(g => g.name || g.id).join('、') : (config.data.draft.group_name || config.data.draft.group_id || '—')}
         </div>
       </div>
       <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0">
-        <div className="text-[11px] text-muted-foreground">最近检查</div>
+        <div className="text-xs text-muted-foreground">最近检查</div>
         <div className="mt-0.5 font-medium text-foreground tabular-nums">
           {formatTime(config.data.checked_at) || '尚无记录'}
           {config.data.last_check && nodeCheck(config.data.last_check).attention && <span className="ml-2 text-warning">需处理</span>}
         </div>
       </div>
       <div className="rounded-lg bg-muted/25 px-3 py-2 min-w-0 sm:col-span-2 lg:col-span-3">
-        <div className="text-[11px] text-muted-foreground">容器镜像</div>
+        <div className="text-xs text-muted-foreground">容器镜像</div>
         <code className="mt-0.5 block break-all text-foreground">{text(binding.image) || '等待确认镜像'}</code>
       </div>
     </div>
@@ -188,16 +186,16 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
           <span id="node-maintenance-actions" className="text-xs font-medium text-muted-foreground mr-1">运维操作</span>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" size={14} /> : <RefreshCw size={14} />}检查节点</Button>
-          <Button size="sm" variant="outline" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(generateIdempotencyKey()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步用户权限</Button>
-          <Button size="sm" variant="outline" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '生成中…' : '重新生成注册码'}</Button>
+          <Button size="small" disabled={busy} onClick={() => check.mutate()}>{busy ? <LoaderCircle className="animate-spin" size={14} /> : <RefreshCw size={14} />}检查节点</Button>
+          <Button size="small" disabled={!enabled || busy} onClick={() => { setReconcileReason(''); setReconcileKey(generateIdempotencyKey()); reconcile.reset(); setReconcileOpen(true) }}><Users size={14} />同步用户权限</Button>
+          <Button size="small" disabled={registerAgent.isPending} onClick={() => registerAgent.mutate()}>{registerAgent.isPending ? '生成中…' : '重新生成注册码'}</Button>
           {currentNode && <NodeUpgradeButton node={currentNode} image={text(binding.image) || undefined} configDir={config.data.draft.config_dir} />}
           <RestartNodeButton config={config.data} />
         </div>
         <div className="flex flex-wrap items-center gap-2" aria-label="节点停用与移除">
           <Link to="/nodes/$nodeId" params={{ nodeId }} search={{ ...listSearch, node_view: 'tasks' }} className="text-xs text-primary hover:underline mr-1">管理任务</Link>
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => { setLifecycleReason(''); setReconcileOnEnable(true); setLifecycleKey(generateIdempotencyKey()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停节点' : '恢复启用'}</Button>
-          {!enabled && <Button size="sm" variant="outline" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason(''); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(generateIdempotencyKey()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
+          <Button size="small" disabled={busy} onClick={() => { setLifecycleReason(''); setReconcileOnEnable(true); setLifecycleKey(generateIdempotencyKey()); toggleLifecycle.reset(); begin('lifecycle') }}>{enabled ? <PauseCircle size={14} /> : <PlayCircle size={14} />}{enabled ? '暂停节点' : '恢复启用'}</Button>
+          {!enabled && <Button size="small" className="text-destructive" disabled={busy} onClick={() => { setDeleteReason(''); setDeleteConfirm(''); setForceOffline(false); setDeleteKey(generateIdempotencyKey()); removeNode.reset(); begin('delete') }}><Trash2 size={14} />移除节点</Button>}
         </div>
       </div>
       {reconcileNotice && <div className="notice" role="status"><p>{reconcileNotice.reconciled_users > 0 ? <>已为 <strong>{reconcileNotice.reconciled_users}</strong> 位同分组活跃用户创建节点授权任务。<Link to="/operations" search={{}} className="underline ml-2">查看操作记录</Link></> : '本次未创建授权任务，请核对分组成员和可授权入口。'}</p></div>}
@@ -256,47 +254,40 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         onClose={cancel}
       />
     )}
-    <Dialog open={reconcileOpen} onOpenChange={v => { if (!reconcile.isPending) setReconcileOpen(v) }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>同步分组用户授权？</DialogTitle><DialogDescription>为分组「{config.data.draft.group_name || config.data.draft.group_id}」中尚未获取此节点权限的活跃用户自动补发密码并更新订阅，不影响已有连接。</DialogDescription></DialogHeader>
+    <Modal open={reconcileOpen} onCancel={() => (v => { if (!reconcile.isPending) setReconcileOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header"><h2 className="console-modal-title">同步分组用户授权？</h2><p className="console-modal-desc">为分组「{config.data.draft.group_name || config.data.draft.group_id}」中尚未获取此节点权限的活跃用户自动补发密码并更新订阅，不影响已有连接。</p></div>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); reconcile.mutate() }}>
           <Field name="reconcile-reason" label="备注（可选）" placeholder="默认：同步分组用户节点授权" value={reconcileReason} onChange={v => { setReconcileReason(v); setReconcileKey(generateIdempotencyKey()) }} />
           {reconcile.error && <p role="alert" className="field-error">{reconcile.error.message}</p>}
-          <DialogFooter><Button type="button" variant="outline" disabled={reconcile.isPending} onClick={() => setReconcileOpen(false)}>取消</Button><Button type="submit" disabled={reconcile.isPending}>{reconcile.isPending && <LoaderCircle className="animate-spin" />}确认同步</Button></DialogFooter>
+          <div className="console-modal-footer"><Button htmlType="button" disabled={reconcile.isPending} onClick={() => setReconcileOpen(false)}>取消</Button><Button type="primary" htmlType="submit" disabled={reconcile.isPending}>{reconcile.isPending && <LoaderCircle className="animate-spin" />}确认同步</Button></div>
         </form>
-      </DialogContent>
-    </Dialog>
-    <Dialog open={intent?.kind === 'lifecycle'} onOpenChange={v => { if (!v && !toggleLifecycle.isPending) cancel() }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{pausing ? `暂停节点「${intent?.name}」？` : `恢复启用「${intent?.name}」？`}</DialogTitle>
-          <DialogDescription>{pausing ? '暂停后将从所有用户订阅中移除此节点，并清理该节点上的用户权限（离线节点在恢复后自动清理，历史流量保留）。' : '恢复后节点重新可用，可自动为同分组活跃用户补发权限。'}</DialogDescription>
-        </DialogHeader>
+      </div></Modal>
+    <Modal open={intent?.kind === 'lifecycle'} onCancel={() => (v => { if (!v && !toggleLifecycle.isPending) cancel() })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">{pausing ? `暂停节点「${intent?.name}」？` : `恢复启用「${intent?.name}」？`}</h2>
+          <p className="console-modal-desc">{pausing ? '暂停后将从所有用户订阅中移除此节点，并清理该节点上的用户权限（离线节点在恢复后自动清理，历史流量保留）。' : '恢复后节点重新可用，可自动为同分组活跃用户补发权限。'}</p>
+        </div>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (intent?.kind === 'lifecycle' && !stale && !toggleLifecycle.isPending) toggleLifecycle.mutate(intent) }}>
           <Field name="lifecycle-reason" label={pausing ? '暂停原因' : '恢复原因'} placeholder={pausing ? '可选，默认：管理员暂停节点维护' : '可选，默认：节点恢复上线启用'} value={lifecycleReason} onChange={v => { setLifecycleReason(v); setLifecycleKey(generateIdempotencyKey()) }} />
           {!pausing && <label htmlFor="reconcile-on-enable" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="reconcile-on-enable" checked={reconcileOnEnable} onCheckedChange={v => { setReconcileOnEnable(v === true); setLifecycleKey(generateIdempotencyKey()) }} className="mt-1" /><span>恢复后立即为同分组活跃用户同步授权</span></label>}
           {staleNotice}
           {toggleLifecycle.error && <p role="alert" className="field-error">{toggleLifecycle.error.message}</p>}
-          <DialogFooter><Button type="button" variant="outline" disabled={toggleLifecycle.isPending} onClick={cancel}>取消</Button><Button type="submit" variant={pausing ? 'destructive' : 'default'} disabled={stale || toggleLifecycle.isPending}>{toggleLifecycle.isPending && <LoaderCircle className="animate-spin" />}{pausing ? '确认暂停节点' : '确认恢复启用'}</Button></DialogFooter>
+          <div className="console-modal-footer"><Button htmlType="button" disabled={toggleLifecycle.isPending} onClick={cancel}>取消</Button><Button htmlType="submit" type="primary" danger={Boolean(pausing)} disabled={stale || toggleLifecycle.isPending}>{toggleLifecycle.isPending && <LoaderCircle className="animate-spin" />}{pausing ? '确认暂停节点' : '确认恢复启用'}</Button></div>
         </form>
-      </DialogContent>
-    </Dialog>
-    <Dialog open={intent?.kind === 'delete'} onOpenChange={v => { if (!v && !removeNode.isPending) cancel() }}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>移除已暂停节点「{intent?.name}」？</DialogTitle><DialogDescription>移除后无法恢复，将清理节点绑定与任务记录，历史流量与月账单保留。</DialogDescription></DialogHeader>
+      </div></Modal>
+    <Modal open={intent?.kind === 'delete'} onCancel={() => (v => { if (!v && !removeNode.isPending) cancel() })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header"><h2 className="console-modal-title">移除已暂停节点「{intent?.name}」？</h2><p className="console-modal-desc">移除后无法恢复，将清理节点绑定与任务记录，历史流量与月账单保留。</p></div>
         <form className="space-y-4" onSubmit={e => { e.preventDefault(); if (intent?.kind === 'delete' && !stale && !removeNode.isPending && deleteConfirm === '删除') removeNode.mutate(intent) }}>
           <Field name="delete-reason" label="移除原因（可选）" placeholder="默认：下线并移除节点" value={deleteReason} onChange={v => { setDeleteReason(v); setDeleteKey(generateIdempotencyKey()) }} />
           <Field name="delete-confirm" label="输入“删除”确认" required value={deleteConfirm} onChange={setDeleteConfirm} placeholder="删除" />
           <label htmlFor="force-offline-delete" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="force-offline-delete" checked={forceOffline} onCheckedChange={v => { setForceOffline(v === true); setDeleteKey(generateIdempotencyKey()) }} className="mt-1" /><span>VPS 已永久销毁，强制移除离线节点</span></label>
           {staleNotice}
           {removeNode.error && <p role="alert" className="field-error">{removeNode.error.message}</p>}
-          <DialogFooter><Button type="button" variant="outline" disabled={removeNode.isPending} onClick={cancel}>取消</Button><Button type="submit" variant="destructive" disabled={stale || removeNode.isPending || deleteConfirm !== '删除'}>{removeNode.isPending && <LoaderCircle className="animate-spin" />}确认移除</Button></DialogFooter>
+          <div className="console-modal-footer"><Button htmlType="button" disabled={removeNode.isPending} onClick={cancel}>取消</Button><Button htmlType="submit" color="danger" variant="filled" disabled={stale || removeNode.isPending || deleteConfirm !== '删除'}>{removeNode.isPending && <LoaderCircle className="animate-spin" />}确认移除</Button></div>
         </form>
-      </DialogContent>
-    </Dialog>
-    <Dialog open={routesOpen} onOpenChange={v => { if (!saveRoutes.isPending) setRoutesOpen(v) }}>
-      <DialogContent className="sm:max-w-2xl">
-        <DialogHeader><DialogTitle>订阅中转路由与标签覆盖</DialogTitle><DialogDescription>仅调整用户公开订阅里下发的显示名称、中转接入域名/IP 和端口，不修改 VPS 上的 sing-box 真实监听配置。</DialogDescription></DialogHeader>
+      </div></Modal>
+    <Modal open={routesOpen} onCancel={() => (v => { if (!saveRoutes.isPending) setRoutesOpen(v) })(false)} footer={null} centered destroyOnHidden width={672} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
+        <div className="console-modal-header"><h2 className="console-modal-title">订阅中转路由与标签覆盖</h2><p className="console-modal-desc">仅调整用户公开订阅里下发的显示名称、中转接入域名/IP 和端口，不修改 VPS 上的 sing-box 真实监听配置。</p></div>
         {routeDrafts === null || routesQuery.error ? <DataState loading={!routesQuery.error} error={routesQuery.error} retry={loadRoutes} /> : <form className="space-y-4" onSubmit={e => { e.preventDefault(); saveRoutes.mutate(routeDrafts) }}>
           <div className="space-y-3 max-h-80 overflow-y-auto pr-1">
             {routeDrafts.map((item, idx) => <div key={idx} className="rounded-lg border p-3 space-y-3">
@@ -313,7 +304,7 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
                     ]}
                   />
                 </div>
-                <Button type="button" variant="ghost" className="text-destructive" onClick={() => editRoutes(routeDrafts.filter((_, i) => i !== idx))}><Trash2 size={14} />删除</Button>
+                <Button htmlType="button" type="text" className="text-destructive" onClick={() => editRoutes(routeDrafts.filter((_, i) => i !== idx))}><Trash2 size={14} />删除</Button>
               </div>
               <div className="grid gap-3 sm:grid-cols-3">
                 <Field name={`route-label-${idx}`} label="自定义节点名" value={item.route_label} placeholder="如 香港IEPL-01" hint="最多 60 字，不能包含 , ; [ ] =" onChange={val => editRoutes(routeDrafts.map((r, i) => i === idx ? { ...r, route_label: val } : r))} />
@@ -323,11 +314,10 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
             </div>)}
             {!routeDrafts.length && <p className="text-sm text-muted-foreground">当前未配置路由覆盖，公开订阅默认使用节点直连地址和 &lt;节点ID&gt;-&lt;协议&gt; 命名。</p>}
           </div>
-          <Button type="button" variant="outline" onClick={() => editRoutes([...routeDrafts, { inbound_id: '*', route_label: '', server_override: '', port_override: 0 }])}><Plus size={14} />新增覆盖规则</Button>
+          <Button htmlType="button" onClick={() => editRoutes([...routeDrafts, { inbound_id: '*', route_label: '', server_override: '', port_override: 0 }])}><Plus size={14} />新增覆盖规则</Button>
           {saveRoutes.error && <p role="alert" className="field-error">{saveRoutes.error.message}</p>}
-          <DialogFooter><Button type="button" variant="outline" disabled={saveRoutes.isPending} onClick={() => setRoutesOpen(false)}>取消</Button><Button type="submit" disabled={saveRoutes.isPending}>{saveRoutes.isPending ? '保存并更新订阅…' : '保存路由并刷新订阅'}</Button></DialogFooter>
+          <div className="console-modal-footer"><Button htmlType="button" disabled={saveRoutes.isPending} onClick={() => setRoutesOpen(false)}>取消</Button><Button type="primary" htmlType="submit" disabled={saveRoutes.isPending}>{saveRoutes.isPending ? '保存并更新订阅…' : '保存路由并刷新订阅'}</Button></div>
         </form>}
-      </DialogContent>
-    </Dialog>
+      </div></Modal>
   </section>
 }

@@ -66,7 +66,7 @@ function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5">
                       <span className="truncate text-xs font-medium">{item.name}</span>
-                      <Tag className="!m-0 text-[10px]">{item.protocol.toUpperCase()}</Tag>
+                      <Tag className="m-0 text-xs">{item.protocol.toUpperCase()}</Tag>
                     </div>
                   </div>
                   <Space size={4}>
@@ -92,7 +92,7 @@ function NodeSharePopover({ user, nodeId, nodeName, protocols }: {
                     <div className="rounded bg-white p-1.5">
                       <QRCodeSVG value={item.uri} size={136} title={`${item.name} 二维码`} />
                     </div>
-                    <code className="w-full truncate text-[10px] text-muted-foreground" title={item.uri}>{item.uri}</code>
+                    <code className="w-full truncate text-xs text-muted-foreground" title={item.uri}>{item.uri}</code>
                   </div>
                 )}
               </li>
@@ -173,7 +173,7 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
         <div>
           <h2 id={titleId}>已授权节点与协议</h2>
           <p className="mt-1 text-xs text-muted-foreground">
-            当前生效 {groupedActive.size} 台节点 · {activeEndpoints.length} 个协议入口（支持单节点分享扫码、一键移除单个协议，或右上角精细勾选增删）。
+            当前生效 {groupedActive.size} 台节点 · {activeEndpoints.length} 个协议入口（支持单节点扫码、单项移除或批量调整）。
           </p>
         </div>
         {!stale && !user.archived && (
@@ -206,7 +206,7 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
                       nodeName={group.node_name}
                       protocols={group.items.map(ep => ep.protocol.toLowerCase())}
                     />
-                    <Tag className="!m-0">{group.items.length} 个入口</Tag>
+                    <Tag className="m-0">{group.items.length} 个入口</Tag>
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
@@ -215,7 +215,7 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
                       key={ep.inbound_id}
                       className="inline-flex items-center gap-1 rounded-md border bg-background px-2 py-1 text-xs"
                     >
-                      <Tag color={ep.verified ? 'blue' : 'processing'} className="!m-0 !border-0 !bg-transparent !px-0">
+                      <Tag color={ep.verified ? 'blue' : 'processing'} className="m-0 !border-0 !bg-transparent px-0">
                         {ep.protocol.toUpperCase()} · {ep.tag}{ep.port > 0 ? `:${ep.port}` : ''}
                         {!ep.verified && ' (同步中)'}
                       </Tag>
@@ -253,7 +253,7 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
                     <span>{node.name}</span>
                     <code className="text-xs font-normal text-muted-foreground">{node.id}</code>
                   </span>
-                  <Tag color="warning" className="!m-0">暂无可用协议</Tag>
+                  <Tag color="warning" className="m-0">暂无可用协议</Tag>
                 </div>
                 <p className="text-xs text-muted-foreground">
                   该节点已在节点组内，但当前未检测到可用的协议入口。
@@ -273,8 +273,8 @@ export function UserEndpointsPanel({ user, stale }: { user: User; stale: boolean
       ) : (
         <Empty
           image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={user.status === 'disabled' ? '用户当前已禁用，重新启用后将恢复授权节点与协议。' : '暂未分配可用协议入口，请点击右上角「编辑节点与协议」进行分配。'}
-          className="!my-4"
+          description={user.status === 'disabled' ? '用户当前已禁用，重新启用后将恢复授权节点与协议。' : '暂未分配可用协议入口，可通过「编辑节点与协议」分配。'}
+          className="my-4"
         />
       )}
     </section>
