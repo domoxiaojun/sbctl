@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type M = kernel.M
@@ -35,8 +36,8 @@ var (
 	tokenQP                 = regexp.MustCompile(`(?i)([?&](?:token|key|secret|password|code|auth|obfs-password)=)[^&\s]+`)
 	telegramBotPath         = regexp.MustCompile(`(/bot)[0-9]{5,}:[A-Za-z0-9_-]{20,}(/)`)
 	urlUserInfoRE           = regexp.MustCompile(`(https?://)[^/\s@]+@`)
-	PinnedControllerImageRE = regexp.MustCompile(`ghcr\.io/domoxiaojun/sbctl@sha256:[a-f0-9]{64}`)
-	PinnedAgentImageRE      = regexp.MustCompile(`ghcr\.io/domoxiaojun/sing-box@sha256:[a-f0-9]{64}`)
+	PinnedControllerImageRE = regexp.MustCompile(`^ghcr\.io/domoxiaojun/sbctl@sha256:[a-f0-9]{64}$`)
+	PinnedAgentImageRE      = regexp.MustCompile(`^ghcr\.io/domoxiaojun/sing-box@sha256:[a-f0-9]{64}$`)
 )
 
 func BuildLogger() *slog.Logger {
@@ -57,6 +58,16 @@ func BuildLogger() *slog.Logger {
 	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
 }
 
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	for maxBytes > 0 && !utf8.RuneStart(s[maxBytes]) {
+		maxBytes--
+	}
+	return s[:maxBytes]
+}
+
 func SanitizeLogPath(rawPath string) string {
 	if rawPath == "/s" || strings.HasPrefix(rawPath, "/s/") {
 		rest := strings.TrimPrefix(rawPath, "/s")
@@ -65,18 +76,12 @@ func SanitizeLogPath(rawPath string) string {
 			return "/s/[redacted]"
 		}
 		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
-			suffix := rest[idx+1:]
-			if len(suffix) > 64 {
-				suffix = suffix[:64]
-			}
+			suffix := truncateUTF8(rest[idx+1:], 64)
 			return "/s/[redacted]/" + suffix
 		}
 		return "/s/[redacted]"
 	}
-	if len(rawPath) > 256 {
-		return rawPath[:256]
-	}
-	return rawPath
+	return truncateUTF8(rawPath, 256)
 }
 
 func SanitizeErrorMessage(raw string) string {
@@ -84,10 +89,7 @@ func SanitizeErrorMessage(raw string) string {
 	s = tokenQP.ReplaceAllString(s, "${1}[redacted]")
 	s = telegramBotPath.ReplaceAllString(s, "${1}[redacted]${2}")
 	s = urlUserInfoRE.ReplaceAllString(s, "${1}[redacted]@")
-	if len(s) > 1024 {
-		s = s[:1024]
-	}
-	return s
+	return truncateUTF8(s, 1024)
 }
 
 func SanitizeExternalError(err error) string {
@@ -192,13 +194,14 @@ func (b *DBLatencyBucket) Summary() DBLatencySummary {
 }
 
 type UpdaterDaemonConfig struct {
-	ListenAddr  string
-	Secret      string
-	EnvFile     string
-	ComposeFile string
-	ReadyURL    string
-	ProjectDir  string
-	Version     string
+	ListenAddr   string
+	Secret       string
+	EnvFile      string
+	ComposeFile  string
+	ComposeFiles []string
+	ReadyURL     string
+	ProjectDir   string
+	Version      string
 }
 
 type updaterUpgradePayload struct {
@@ -271,6 +274,10 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 		writeUpdaterJSON(w, 200, snap)
 	})
 	mux.HandleFunc("POST /upgrade", func(w http.ResponseWriter, r *http.Request) {
+		if strings.TrimSpace(cfg.Secret) == "" {
+			writeUpdaterJSON(w, 503, M{"code": "UPDATER_UNCONFIGURED", "message": "更新守护进程未配置签名密钥"})
+			return
+		}
 		rawBody, err := io.ReadAll(io.LimitReader(r.Body, 32*1024))
 		if err != nil {
 			writeUpdaterJSON(w, 400, M{"code": "INVALID_BODY", "message": "无法读取请求体"})
@@ -280,11 +287,7 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 		sigRaw := strings.TrimSpace(r.Header.Get("X-Sbctl-Updater-Signature"))
 		nowUnix := time.Now().UTC().Unix()
 		tsVal, err := strconv.ParseInt(tsRaw, 10, 64)
-		diff := nowUnix - tsVal
-		if diff < 0 {
-			diff = -diff
-		}
-		if err != nil || diff > 300 {
+		if err != nil || tsVal <= 0 || tsVal > nowUnix+300 || tsVal < nowUnix-300 {
 			writeUpdaterJSON(w, 401, M{"code": "TIMESTAMP_INVALID", "message": "时间戳无效或已超过 5 分钟防重放窗口"})
 			return
 		}
@@ -334,12 +337,13 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(6 * time.Minute))
 			defer func() { mu.Lock(); busy = false; mu.Unlock() }()
 			if err := execUpgrade(r.Context(), req.TargetImage, req.TargetVersion); err != nil {
+				sanitized := SanitizeErrorMessage(err.Error())
 				mu.Lock()
 				lastStatus["state"] = "failed"
-				lastStatus["error"] = SanitizeErrorMessage(err.Error())
+				lastStatus["error"] = sanitized
 				lastStatus["finished_at"] = kernel.Now()
 				mu.Unlock()
-				writeUpdaterJSON(w, 500, M{"code": "UPGRADE_FAILED", "message": err.Error()})
+				writeUpdaterJSON(w, 500, M{"code": "UPGRADE_FAILED", "message": sanitized})
 				return
 			}
 			mu.Lock()
@@ -351,16 +355,32 @@ func NewUpdaterHandler(cfg UpdaterDaemonConfig, execUpgrade func(ctx context.Con
 		}
 
 		go func() {
-			defer func() { mu.Lock(); busy = false; mu.Unlock() }()
+			defer func() {
+				if rec := recover(); rec != nil {
+					sanitized := SanitizeErrorMessage(fmt.Sprint(rec))
+					mu.Lock()
+					lastStatus["state"] = "failed"
+					lastStatus["error"] = sanitized
+					lastStatus["finished_at"] = kernel.Now()
+					busy = false
+					mu.Unlock()
+					slog.Error("sbctl_updater_panic", "target", req.TargetVersion, "error", sanitized)
+					return
+				}
+				mu.Lock()
+				busy = false
+				mu.Unlock()
+			}()
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 			defer cancel()
 			if err := execUpgrade(ctx, req.TargetImage, req.TargetVersion); err != nil {
+				sanitized := SanitizeErrorMessage(err.Error())
 				mu.Lock()
 				lastStatus["state"] = "failed"
-				lastStatus["error"] = SanitizeErrorMessage(err.Error())
+				lastStatus["error"] = sanitized
 				lastStatus["finished_at"] = kernel.Now()
 				mu.Unlock()
-				slog.Error("sbctl_updater_failed", "target", req.TargetVersion, "error", err.Error())
+				slog.Error("sbctl_updater_failed", "target", req.TargetVersion, "error", sanitized)
 			} else {
 				mu.Lock()
 				lastStatus["state"] = "succeeded"
@@ -391,33 +411,50 @@ func RunComposeUpgradeWithRollback(ctx context.Context, cfg UpdaterDaemonConfig,
 	if err := kernel.Attempt(func() { kernel.AtomicWrite(backupEnv, origEnv, envMode) }); err != nil {
 		return fmt.Errorf("backup env file: %w", err)
 	}
+	if matches, globErr := filepath.Glob(cfg.EnvFile + ".bak.*"); globErr == nil && len(matches) > 5 {
+		sort.Strings(matches)
+		for _, old := range matches[:len(matches)-5] {
+			_ = os.Remove(old)
+		}
+	}
 	nextEnv := UpdateEnvFileImage(string(origEnv), targetImage)
 	if err := kernel.Attempt(func() { kernel.AtomicWrite(cfg.EnvFile, []byte(nextEnv), envMode) }); err != nil {
 		return fmt.Errorf("write env file: %w", err)
 	}
+	composeFiles := cfg.ComposeFiles
+	if len(composeFiles) == 0 && cfg.ComposeFile != "" {
+		composeFiles = []string{cfg.ComposeFile}
+	}
 	composeWith := func(runCtx context.Context, args ...string) error {
-		cmdArgs := append([]string{"compose", "-f", cfg.ComposeFile, "--env-file", cfg.EnvFile}, args...)
+		cmdArgs := []string{"compose"}
+		for _, f := range composeFiles {
+			if strings.TrimSpace(f) != "" {
+				cmdArgs = append(cmdArgs, "-f", f)
+			}
+		}
+		cmdArgs = append(cmdArgs, "--env-file", cfg.EnvFile)
+		cmdArgs = append(cmdArgs, args...)
 		cmd := exec.CommandContext(runCtx, "docker", cmdArgs...)
 		if cfg.ProjectDir != "" {
 			cmd.Dir = cfg.ProjectDir
-		} else {
-			cmd.Dir = filepath.Dir(cfg.ComposeFile)
+		} else if len(composeFiles) > 0 {
+			cmd.Dir = filepath.Dir(composeFiles[0])
 		}
 		out, runErr := cmd.CombinedOutput()
 		if runErr != nil {
-			return fmt.Errorf("docker %v: %v (%s)", args, runErr, strings.TrimSpace(string(out)))
+			return fmt.Errorf("docker %v: %v (%s)", args, runErr, SanitizeErrorMessage(strings.TrimSpace(string(out))))
 		}
 		return nil
 	}
 	restoreEnvOnly := func(cause error) error {
-		slog.Warn("sbctl_updater_rollback_env_only", "target", targetVersion, "cause", cause.Error())
+		slog.Warn("sbctl_updater_rollback_env_only", "target", targetVersion, "cause", SanitizeErrorMessage(cause.Error()))
 		if rbErr := kernel.Attempt(func() { kernel.AtomicWrite(cfg.EnvFile, origEnv, envMode) }); rbErr != nil {
 			return fmt.Errorf("upgrade pull failed (%w) and failed to restore .env (%v)", cause, rbErr)
 		}
 		return fmt.Errorf("upgrade failed before container swap (env restored): %w", cause)
 	}
 	rollbackContainers := func(cause error) error {
-		slog.Warn("sbctl_updater_rollback", "target", targetVersion, "cause", cause.Error())
+		slog.Warn("sbctl_updater_rollback", "target", targetVersion, "cause", SanitizeErrorMessage(cause.Error()))
 		rbCtx, rbCancel := context.WithTimeout(context.Background(), 2*time.Minute)
 		defer rbCancel()
 		if rbErr := kernel.Attempt(func() { kernel.AtomicWrite(cfg.EnvFile, origEnv, envMode) }); rbErr != nil {
@@ -442,16 +479,23 @@ func RunComposeUpgradeWithRollback(ctx context.Context, cfg UpdaterDaemonConfig,
 			if ctx.Err() != nil {
 				return rollbackContainers(ctx.Err())
 			}
-			resp, reqErr := client.Get(cfg.ReadyURL)
-			if reqErr == nil {
-				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
-				resp.Body.Close()
-				if resp.StatusCode == 200 {
-					ready = true
-					break
+			req, reqBuildErr := http.NewRequestWithContext(ctx, http.MethodGet, cfg.ReadyURL, nil)
+			if reqBuildErr == nil {
+				resp, reqErr := client.Do(req)
+				if reqErr == nil {
+					_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1024))
+					resp.Body.Close()
+					if resp.StatusCode == 200 {
+						ready = true
+						break
+					}
 				}
 			}
-			time.Sleep(2 * time.Second)
+			select {
+			case <-ctx.Done():
+				return rollbackContainers(ctx.Err())
+			case <-time.After(2 * time.Second):
+			}
 		}
 		if !ready {
 			return rollbackContainers(fmt.Errorf("controller readyz did not return 200 within 45s"))

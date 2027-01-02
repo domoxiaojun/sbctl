@@ -669,8 +669,14 @@ func addFlowEdge(m map[flowPairKey]*flowEdgeAgg, src, dst string, rowU uint64, r
 	k := flowPairKey{source: src, target: dst}
 	cur := m[k]
 	if cur == nil {
-		cur = &flowEdgeAgg{}
-		m[k] = cur
+		if len(m) >= maxFlowStageDistinctKeys {
+			k = flowPairKey{source: "__other__", target: "__other__"}
+			cur = m[k]
+		}
+		if cur == nil {
+			cur = &flowEdgeAgg{}
+			m[k] = cur
+		}
 	}
 	cur.connections++
 	addRowBytesTo(&cur.bytes, rowU, rowBig)

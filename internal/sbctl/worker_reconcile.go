@@ -176,13 +176,10 @@ func (w *Worker) reconcileUserLifecycles(rawTotals map[string]rawManagedTraffic,
 
 func (w *Worker) reconcilePublicSubscriptions(quotaViews map[string]UserQuotaView) {
 	c := w.Control
-	unlock := c.Public.Lock()
-	defer unlock()
-
-	var batch *PublicIndexBatch
-	indexErr := Attempt(func() { batch = c.Public.NewIndexBatch() })
+	var liveIndex M
+	indexErr := Attempt(func() { liveIndex = c.Public.Current() })
 	var usersToPublish []M
-	var staleRevocations []string
+	var staleRevocations []M
 	var globalPubSig string
 	credsByUser := map[string][]M{}
 	grantsByUser := map[string][]string{}
@@ -196,12 +193,11 @@ func (w *Worker) reconcilePublicSubscriptions(quotaViews map[string]UserQuotaVie
 		usersToPublish = d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'")
 		// Older versions could mark a disable complete before switching
 		// the public index. Repair leftover links without duplicating history.
-		if indexErr == nil && batch.Len() > 0 {
+		if indexErr == nil && len(liveIndex) > 0 {
 			for _, row := range d.Rows("SELECT s.user_id,s.token_hash FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE u.status='disabled' AND s.state='revoked'") {
 				key := str(row["token_hash"])
-				if batch.Has(key) {
-					batch.StageRevoke(key)
-					staleRevocations = append(staleRevocations, str(row["user_id"]))
+				if liveIndex[key] != nil {
+					staleRevocations = append(staleRevocations, M{"user_id": str(row["user_id"]), "token_hash": key})
 				}
 			}
 		}
@@ -212,6 +208,7 @@ func (w *Worker) reconcilePublicSubscriptions(quotaViews map[string]UserQuotaVie
 				"group_nodes":  d.Rows("SELECT group_id,node_id FROM group_nodes ORDER BY group_id,node_id"),
 				"routes":       d.Rows("SELECT node_id,inbound_id,route_label,server_override,port_override,updated_at FROM node_subscription_routes ORDER BY node_id,inbound_id"),
 				"probes":       d.Rows("SELECT key,value FROM meta WHERE key >= 'inbound-probe:' AND key < 'inbound-probe;' ORDER BY key"),
+				"probe_lat":    d.Rows("SELECT node_id,min_latency_ms FROM node_probe_history WHERE id IN (SELECT max(id) FROM node_probe_history GROUP BY node_id) ORDER BY node_id"),
 				"isolated":     sharedPubCtx.isolatedNodes,
 				"node_order":   sharedPubCtx.nodeOrder,
 				"naming_mode":  sharedPubCtx.namingMode,
@@ -254,7 +251,7 @@ func (w *Worker) reconcilePublicSubscriptions(quotaViews map[string]UserQuotaVie
 		if indexErr == nil {
 			tokenHash := str(u["token_hash"])
 			pubRev := integer(u["publish_revision"])
-			liveEntry := batch.CurrentEntry(tokenHash)
+			liveEntry := mapping(liveIndex[tokenHash])
 			liveRev := integer(liveEntry["revision"])
 			// Content fingerprint intentionally excludes live byte counters so minor
 			// traffic increments never defeat caching or trigger YAML re-renders.
@@ -296,18 +293,21 @@ func (w *Worker) reconcilePublicSubscriptions(quotaViews map[string]UserQuotaVie
 		})
 	}
 
-	w.commitUserinfoOnlyChunks(hub, batch, userinfoOnly)
-	w.commitPendingPublicationChunks(hub, batch, indexErr, sharedPubCtx, quotaViews, pending, staleRevocations)
+	w.commitUserinfoOnlyChunks(hub, userinfoOnly)
+	w.commitPendingPublicationChunks(hub, liveIndex, indexErr, sharedPubCtx, quotaViews, pending, staleRevocations)
 }
 
 // Fast path: update Subscription-Userinfo headers without decrypting credentials or rendering YAML.
-func (w *Worker) commitUserinfoOnlyChunks(hub *AgentHub, batch *PublicIndexBatch, userinfoOnly []userinfoSyncCandidate) {
+func (w *Worker) commitUserinfoOnlyChunks(hub *AgentHub, userinfoOnly []userinfoSyncCandidate) {
 	c := w.Control
 	for len(userinfoOnly) > 0 {
 		hub.beatWorker()
 		chunk := userinfoOnly[:min(100, len(userinfoOnly))]
 		userinfoOnly = userinfoOnly[len(chunk):]
 		if err := Attempt(func() {
+			unlock := c.Public.Lock()
+			defer unlock()
+			batch := c.Public.NewIndexBatch()
 			transaction(c.Settings.ControlDB, true, func(d *DB) {
 				for _, item := range chunk {
 					row := d.One("SELECT u.status,s.token_hash FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", item.uid)
@@ -328,15 +328,16 @@ func (w *Worker) commitUserinfoOnlyChunks(hub *AgentHub, batch *PublicIndexBatch
 }
 
 // Keep writes bounded. Pre-render and fsync immutable revision files OUTSIDE
-// the control.db write lock so admin/agent writes are never blocked by disk I/O.
+// both the control.db write lock and c.Public.Lock() so concurrent admin
+// revocations/enables are never starved by batch YAML rendering or disk fsyncs.
 func (w *Worker) commitPendingPublicationChunks(
 	hub *AgentHub,
-	batch *PublicIndexBatch,
+	liveIndex M,
 	indexErr error,
 	sharedPubCtx *publishSharedContext,
 	quotaViews map[string]UserQuotaView,
 	pending []publishCandidate,
-	staleRevocations []string,
+	staleRevocations []M,
 ) {
 	c := w.Control
 	for len(pending) > 0 || len(staleRevocations) > 0 {
@@ -353,7 +354,7 @@ func (w *Worker) commitPendingPublicationChunks(
 					}
 					var pre *preRenderedPublication
 					if err := Attempt(func() {
-						pre = c.preparePublishUserOutsideTx(d, row, batch.CurrentEntry(str(row["token_hash"])), sharedPubCtx)
+						pre = c.preparePublishUserOutsideTx(d, row, mapping(liveIndex[str(row["token_hash"])]), sharedPubCtx)
 					}); err == nil && pre != nil {
 						preRendered[item.uid] = pre
 					}
@@ -370,7 +371,20 @@ func (w *Worker) commitPendingPublicationChunks(
 			}
 		}
 		if err := Attempt(func() {
+			unlock := c.Public.Lock()
+			defer unlock()
+			var batch *PublicIndexBatch
+			chunkIndexErr := Attempt(func() { batch = c.Public.NewIndexBatch() })
 			transaction(c.Settings.ControlDB, true, func(d *DB) {
+				chunkSharedCtx := loadPublishSharedContext(d)
+				if chunkIndexErr == nil && len(staleRevocations) > 0 {
+					for _, sr := range staleRevocations {
+						key := str(sr["token_hash"])
+						if batch.Has(key) {
+							batch.StageRevoke(key)
+						}
+					}
+				}
 				for _, item := range chunk {
 					uid := item.uid
 					row := d.One("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.id=? AND u.status<>'disabled'", uid)
@@ -384,8 +398,8 @@ func (w *Worker) commitPendingPublicationChunks(
 					d.Exec("SAVEPOINT publish_user")
 					var stage func()
 					if err := Attempt(func() {
-						check(indexErr)
-						stage = c.publishUserWithBatchContext(d, row, batch, sharedPubCtx, pre, quotaViews)
+						check(chunkIndexErr)
+						stage = c.publishUserWithBatchContext(d, row, batch, chunkSharedCtx, pre, quotaViews)
 					}); err != nil {
 						d.Exec("ROLLBACK TO publish_user")
 						alert(d, "subscription:"+uid, "订阅更新待重试", "授权意图已保存，订阅更新失败；旧内容可能仍可读取，节点撤销独立执行", "high", nil)
@@ -407,8 +421,8 @@ func (w *Worker) commitPendingPublicationChunks(
 				}
 				if batch != nil {
 					batch.Commit()
-					for _, uid := range staleRevocations {
-						d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+uid)
+					for _, sr := range staleRevocations {
+						d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+str(sr["user_id"]))
 					}
 					staleRevocations = nil
 					d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key='subscription:index' AND state<>'resolved'")

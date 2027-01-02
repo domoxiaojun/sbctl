@@ -121,11 +121,15 @@ func (rt *apiRouter) registerUserGroupRoutes() {
 		jsonResponse(w, 200, v.UserTrafficDetail(r.PathValue("id"), r.URL.Query()))
 	})
 	rt.auth("GET /api/v1/users/{id}/connections", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, v.UserConnectionsAudit(r.PathValue("id"), r.URL.Query(), c.geo()))
+		g, release := c.acquireGeo()
+		defer release()
+		jsonResponse(w, 200, v.UserConnectionsAudit(r.PathValue("id"), r.URL.Query(), g))
 	})
 	rt.auth("GET /api/v1/users/{id}/connections/export", func(w http.ResponseWriter, r *http.Request, a M) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		v.ExportUserConnectionsCSV(w, r.PathValue("id"), r.URL.Query(), c.geo())
+		g, release := c.acquireGeo()
+		defer release()
+		v.ExportUserConnectionsCSV(w, r.PathValue("id"), r.URL.Query(), g)
 	})
 	rt.auth("GET /api/v1/users/{id}/subscription", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.Subscription(r.PathValue("id")))

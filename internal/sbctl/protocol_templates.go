@@ -159,29 +159,40 @@ func builtInProtocolTemplates() []ProtocolTemplate {
 		},
 		{
 			ID:          "builtin-outbound-wireguard",
-			Name:        "WireGuard / WARP 落地出站",
+			Name:        "WireGuard / WARP 落地端点",
 			Category:    "outbound",
 			Protocol:    "wireguard",
-			Description: "通过 WireGuard 或 Cloudflare WARP 隧道清洗出口 IP（解锁 AI / 流媒体）。",
+			Description: "通过 WireGuard 或 Cloudflare WARP 隧道清洗出口 IP（sing-box 1.11+ endpoints[] 格式，解锁 AI / 流媒体）。",
 			BuiltIn:     true,
 			Config: M{
-				"type":           "wireguard",
-				"tag":            "warp-out",
-				"server":         "engage.cloudflareclient.com",
-				"server_port":    2408,
-				"local_address":  []string{"172.16.0.2/32", "2606:4700:110::2/128"},
-				"private_key":    "<WG_PRIVATE_KEY>",
-				"peer_public_key": "<WG_PEER_PUBLIC_KEY>",
-				"mtu":            1280,
+				"type":        "wireguard",
+				"tag":         "warp-out",
+				"address":     []string{"172.16.0.2/32", "2606:4700:110::2/128"},
+				"private_key": "<WG_PRIVATE_KEY>",
+				"mtu":         1280,
+				"peers": []M{
+					{
+						"address":     "engage.cloudflareclient.com",
+						"port":        2408,
+						"public_key":  "<WG_PEER_PUBLIC_KEY>",
+						"allowed_ips": []string{"0.0.0.0/0", "::/0"},
+					},
+				},
 			},
 		},
 	}
 }
 
-func loadCustomProtocolTemplatesTx(d *DB) []ProtocolTemplate {
+func (c *Control) loadCustomProtocolTemplatesTx(d *DB) []ProtocolTemplate {
 	out := []ProtocolTemplate{}
 	if raw := str(d.Value("SELECT value FROM meta WHERE key=?", protocolTemplatesMetaKey)); raw != "" {
-		_ = Attempt(func() { decode([]byte(raw), &out) })
+		_ = Attempt(func() {
+			if strings.HasPrefix(raw, "enc:") {
+				decode(canonical(c.Vault.Decrypt(strings.TrimPrefix(raw, "enc:"))), &out)
+			} else {
+				decode([]byte(raw), &out)
+			}
+		})
 	}
 	return out
 }
@@ -189,7 +200,7 @@ func loadCustomProtocolTemplatesTx(d *DB) []ProtocolTemplate {
 func (c *Control) ListProtocolTemplates() M {
 	items := builtInProtocolTemplates()
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
-		custom := loadCustomProtocolTemplatesTx(d)
+		custom := c.loadCustomProtocolTemplatesTx(d)
 		sort.Slice(custom, func(i, j int) bool {
 			return custom[i].CreatedAt > custom[j].CreatedAt
 		})
@@ -225,12 +236,10 @@ func (c *Control) SaveProtocolTemplate(actor, key string, in SaveProtocolTemplat
 	path := "/protocol-templates"
 	var out M
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		if key != "" {
-			if out = c.replay(d, actor, key, path, in); out != nil {
-				return
-			}
+		if out = c.replay(d, actor, key, path, in); out != nil {
+			return
 		}
-		custom := loadCustomProtocolTemplatesTx(d)
+		custom := c.loadCustomProtocolTemplatesTx(d)
 		tplID := strings.TrimSpace(in.ID)
 		if strings.HasPrefix(tplID, "builtin-") {
 			fail("INVALID_REQUEST", "不能覆盖内置模板，请另存为自定义模板", 422)
@@ -265,12 +274,10 @@ func (c *Control) SaveProtocolTemplate(actor, key string, in SaveProtocolTemplat
 			}
 			custom = append(custom, saved)
 		}
-		putMeta(d, protocolTemplatesMetaKey, string(canonical(custom)))
+		putMeta(d, protocolTemplatesMetaKey, "enc:"+c.Vault.Encrypt(custom))
 		audit(d, actor, "save_protocol_template", saved.ID, fmt.Sprintf("保存协议模板 %s（%s/%s）", saved.Name, saved.Category, saved.Protocol))
 		out = M{"item": saved}
-		if key != "" {
-			c.remember(d, actor, key, path, in, out, 200, false)
-		}
+		c.remember(d, actor, key, path, in, out, 200, false)
 	})
 	return out
 }
@@ -282,7 +289,7 @@ func (c *Control) DeleteProtocolTemplate(actor, id string) M {
 	}
 	var deleted bool
 	transaction(c.Settings.ControlDB, true, func(d *DB) {
-		custom := loadCustomProtocolTemplatesTx(d)
+		custom := c.loadCustomProtocolTemplatesTx(d)
 		next := make([]ProtocolTemplate, 0, len(custom))
 		for _, item := range custom {
 			if item.ID == id {
@@ -294,7 +301,7 @@ func (c *Control) DeleteProtocolTemplate(actor, id string) M {
 		if !deleted {
 			fail("NOT_FOUND", "指定的自定义模板不存在", 404)
 		}
-		putMeta(d, protocolTemplatesMetaKey, string(canonical(next)))
+		putMeta(d, protocolTemplatesMetaKey, "enc:"+c.Vault.Encrypt(next))
 		audit(d, actor, "delete_protocol_template", id, "删除自定义协议模板")
 	})
 	return M{"id": id, "deleted": true}

@@ -277,7 +277,20 @@ func (p *Pool) BorrowContext(ctx context.Context, path string, write bool) (*Han
 	ino := kernel.FileInode(path, info)
 	nowTime := time.Now()
 
+	var readMode string
+	if !write {
+		readMode = "rw"
+		if f, openErr := os.OpenFile(path, os.O_RDWR, 0); openErr != nil {
+			readMode = "ro"
+		} else {
+			_ = f.Close()
+		}
+	}
+
 	var toClose []*Handle
+	var invalidateHooks []func(string)
+	var evictedKeys []string
+	var borrowErr error
 	h, db := func() (*Handle, *sql.DB) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
@@ -288,6 +301,8 @@ func (p *Pool) BorrowContext(ctx context.Context, path string, write bool) (*Han
 			if h.active == 0 {
 				toClose = append(toClose, h)
 			}
+			invalidateHooks = append([]func(string){}, p.onInvalidate...)
+			evictedKeys = append(evictedKeys, path)
 			ok = false
 		}
 		if !ok {
@@ -315,6 +330,7 @@ func (p *Pool) BorrowContext(ctx context.Context, path string, write bool) (*Han
 				if evicted.active == 0 {
 					toClose = append(toClose, evicted)
 				}
+				evictedKeys = append(evictedKeys, evictKey)
 			}
 			h = &Handle{
 				path:     path,
@@ -328,18 +344,22 @@ func (p *Pool) BorrowContext(ctx context.Context, path string, write bool) (*Han
 		var chosen *sql.DB
 		if write {
 			if h.writeDB == nil {
-				h.writeDB = OpenPoolDB(path, "rw", 1, WritePragmas()...)
+				if openErr := kernel.Attempt(func() {
+					h.writeDB = OpenPoolDB(path, "rw", 1, WritePragmas()...)
+				}); openErr != nil {
+					borrowErr = openErr
+					return nil, nil
+				}
 			}
 			chosen = h.writeDB
 		} else {
 			if h.readDB == nil {
-				readMode := "rw"
-				if f, err := os.OpenFile(path, os.O_RDWR, 0); err != nil {
-					readMode = "ro"
-				} else {
-					_ = f.Close()
+				if openErr := kernel.Attempt(func() {
+					h.readDB = OpenPoolDB(path, readMode, 8, "query_only(1)", "mmap_size(67108864)")
+				}); openErr != nil {
+					borrowErr = openErr
+					return nil, nil
 				}
-				h.readDB = OpenPoolDB(path, readMode, 8, "query_only(1)", "mmap_size(67108864)")
 			}
 			chosen = h.readDB
 		}
@@ -347,8 +367,21 @@ func (p *Pool) BorrowContext(ctx context.Context, path string, write bool) (*Han
 		return h, chosen
 	}()
 
+	if len(evictedKeys) > 0 {
+		p.optMu.Lock()
+		for _, k := range evictedKeys {
+			delete(p.optLast, k)
+		}
+		p.optMu.Unlock()
+	}
+	for _, fn := range invalidateHooks {
+		fn(path)
+	}
 	for _, old := range toClose {
 		old.close()
+	}
+	if borrowErr != nil {
+		return nil, nil, nil, borrowErr
 	}
 
 	var once sync.Once
@@ -387,6 +420,9 @@ func (p *Pool) Invalidate(path string) {
 		}
 	}
 	p.mu.Unlock()
+	p.optMu.Lock()
+	delete(p.optLast, path)
+	p.optMu.Unlock()
 	for _, fn := range hooks {
 		fn(path)
 	}
@@ -424,6 +460,9 @@ func (p *Pool) Close() {
 		}
 	}
 	p.mu.Unlock()
+	p.optMu.Lock()
+	clear(p.optLast)
+	p.optMu.Unlock()
 	for _, h := range toClose {
 		h.close()
 	}
@@ -468,7 +507,9 @@ func (p *Pool) Transaction(path string, write bool, fn func(*DB)) {
 	timing.LockWait = time.Since(beginStart)
 	defer func() {
 		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+			if _, rbErr := conn.ExecContext(context.Background(), "ROLLBACK"); rbErr != nil && !strings.Contains(strings.ToLower(rbErr.Error()), "no transaction is active") {
+				p.Invalidate(path)
+			}
 		}
 	}()
 	execStart = time.Now()

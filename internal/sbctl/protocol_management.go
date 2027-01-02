@@ -2,6 +2,10 @@ package sbctl
 
 import (
 	"net/netip"
+	"net/url"
+	"path"
+	"path/filepath"
+	"sbctl/internal/kernel"
 	"strings"
 
 	"github.com/google/uuid"
@@ -103,10 +107,53 @@ func (p *ProtocolChange) Validate() {
 				}
 			}
 		}
+		checkSafeInboundPath := func(pVal, label string) {
+			if pVal == "" {
+				return
+			}
+			cleaned := path.Clean(filepath.ToSlash(pVal))
+			if strings.Contains(pVal, "..") || cleaned == "/var/lib/sing-box/sbctl" || strings.HasPrefix(cleaned, "/var/lib/sing-box/sbctl/") {
+				fail("INVALID_REQUEST", label+"路径非法或指向 Agent 私有目录", 422)
+			}
+		}
 		if tlsMap := mapping(p.RawInbound["tls"]); len(tlsMap) > 0 {
-			for _, pf := range []string{"certificate_path", "key_path"} {
-				if pVal := strings.TrimSpace(str(tlsMap[pf])); pVal != "" && strings.Contains(pVal, "..") {
-					fail("INVALID_REQUEST", "入站 TLS 证书路径不允许包含 ..", 422)
+			checkSafeInboundPath(strings.TrimSpace(str(tlsMap["certificate_path"])), "入站 TLS 证书")
+			checkSafeInboundPath(strings.TrimSpace(str(tlsMap["key_path"])), "入站 TLS 私钥")
+			if echMap := mapping(tlsMap["ech"]); len(echMap) > 0 {
+				checkSafeInboundPath(strings.TrimSpace(str(echMap["key_path"])), "入站 ECH 私钥")
+			}
+			if acmeMap := mapping(tlsMap["acme"]); len(acmeMap) > 0 {
+				checkSafeInboundPath(strings.TrimSpace(str(acmeMap["data_directory"])), "入站 ACME 目录")
+			}
+		}
+		if inType == "hysteria2" && p.RawInbound["masquerade"] != nil {
+			validateMasqURL := func(rawURL string) {
+				uStr := strings.TrimSpace(rawURL)
+				if uStr == "" {
+					return
+				}
+				if strings.HasPrefix(strings.ToLower(uStr), "file:") {
+					fail("INVALID_REQUEST", "出于安全限制，Hysteria2 masquerade 不允许使用 file:// 静态文件服务", 422)
+				}
+				u, err := url.Parse(uStr)
+				if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || kernel.IsDisallowedPublicHost(u.Hostname()) {
+					fail("INVALID_REQUEST", "Hysteria2 masquerade 目标地址必须为公开 HTTP(S) URL", 422)
+				}
+			}
+			switch mv := p.RawInbound["masquerade"].(type) {
+			case string:
+				validateMasqURL(mv)
+			case map[string]any:
+				mType := strings.ToLower(strings.TrimSpace(str(mv["type"])))
+				if mType == "file" {
+					fail("INVALID_REQUEST", "出于安全限制，Hysteria2 masquerade 不允许配置 file 静态文件目录", 422)
+				}
+				if mType == "proxy" {
+					if proxyCfg := mapping(mv["proxy"]); len(proxyCfg) > 0 {
+						validateMasqURL(str(proxyCfg["url"]))
+					} else if str(mv["url"]) != "" {
+						validateMasqURL(str(mv["url"]))
+					}
 				}
 			}
 		}

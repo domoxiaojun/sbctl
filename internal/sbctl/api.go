@@ -40,7 +40,7 @@ func shouldGzipRequest(r *http.Request) bool {
 	p := r.URL.Path
 	// /assets/ is handled by the pre-compressed immutable asset cache.
 	// Never compress SSE streams, auth/token endpoints or public subscriptions (BREACH defense), agent polling, or already-compressed binaries.
-	if strings.HasPrefix(p, "/assets/") || strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.HasPrefix(p, "/s/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
+	if strings.HasPrefix(p, "/assets/") || strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.HasPrefix(p, "/api/v1/cluster/join-token") || strings.HasPrefix(p, "/s/") || strings.Contains(p, "/subscription-link") || strings.Contains(p, "/subscription-preview") {
 		return false
 	}
 	for _, ext := range []string{".woff2", ".woff", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".ico", ".gz", ".br", ".zip"} {
@@ -164,7 +164,7 @@ func shouldETagAPIRequest(r *http.Request) bool {
 	if !strings.HasPrefix(p, "/api/v1/") {
 		return false
 	}
-	if strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasSuffix(p, ".csv") || strings.HasSuffix(p, "/export") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") {
+	if strings.HasSuffix(p, "/stream") || strings.HasSuffix(p, "/download") || strings.HasSuffix(p, ".csv") || strings.HasSuffix(p, "/export") || strings.HasPrefix(p, "/api/v1/session") || strings.HasPrefix(p, "/api/v1/agent/") || strings.HasPrefix(p, "/api/v1/cluster/join-token") {
 		return false
 	}
 	return true
@@ -576,7 +576,14 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 			}
 		}
 		if !authorized {
-			hasProxyHeaders := r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-Host") != ""
+			hasProxyHeaders := r.Header.Get("X-Forwarded-For") != "" ||
+				r.Header.Get("X-Real-IP") != "" ||
+				r.Header.Get("Forwarded") != "" ||
+				r.Header.Get("X-Forwarded-Host") != "" ||
+				r.Header.Get("X-Forwarded-Proto") != "" ||
+				r.Header.Get("Via") != "" ||
+				r.Header.Get("CF-Connecting-IP") != "" ||
+				r.Header.Get("True-Client-IP") != ""
 			hasBrowserOrigin := r.Header.Get("Origin") != "" || r.Header.Get("Referer") != "" || r.Header.Get("Sec-Fetch-Site") != ""
 			host := strings.TrimSpace(r.RemoteAddr)
 			if h, _, err := net.SplitHostPort(host); err == nil {
@@ -614,6 +621,8 @@ func buildAPI(c *Control, includeAgent bool) http.Handler {
 		path := filepath.Join(s.WebDir, "index.html")
 		if r.URL.Path == "/favicon.svg" {
 			path = filepath.Join(s.WebDir, "favicon.svg")
+		} else if r.URL.Path == "/theme-init.js" {
+			path = filepath.Join(s.WebDir, "theme-init.js")
 		}
 		if _, e := os.Stat(path); e != nil {
 			fail("NOT_FOUND", "页面不存在", 404)

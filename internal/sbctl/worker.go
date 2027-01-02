@@ -32,7 +32,7 @@ func NewWorker(c *Control, t Transport) *Worker {
 func (w *Worker) Claim() M {
 	var out M
 	ts := timestamp()
-	const claimSQL = "SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>0 AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','outbound_change','restart','verify_inbounds') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1"
+	const claimSQL = "SELECT o.* FROM outbox o WHERE o.state<>'done' AND o.next_attempt_at<=? AND o.lease_until<? AND NOT EXISTS(SELECT 1 FROM outbox busy WHERE busy.node_id=o.node_id AND busy.lease_until>0 AND busy.lease_until>=?) AND NOT EXISTS(SELECT 1 FROM node_jobs j WHERE j.node_id=o.node_id AND j.kind IN ('configure','protocol_change','config_change','outbound_change','restart','verify_inbounds','auto_adopt') AND j.state='running' AND j.lease_until>=?) ORDER BY o.priority DESC,o.next_attempt_at,o.id LIMIT 1"
 	hasCandidate := false
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
 		hasCandidate = d.One(claimSQL, ts, ts, ts, ts) != nil
@@ -271,14 +271,25 @@ func (w *Worker) Deliver(task M) {
 		if f.Code == "LOCK_BUSY" {
 			lockBusy, delay = true, 1
 		} else {
-			state, message, delay = "unreachable", "管理通道或回执暂不可用，保留任务并重试", float64(int64(1)<<min(integer(task["attempts"]), 4))
+			attempts := min(integer(task["attempts"]), 7)
+			backoff := float64(min(int64(120), int64(1)<<attempts))
+			state, message, delay = "unreachable", "管理通道或回执暂不可用，保留任务并重试", backoff
 			if f.Code != "NODE_UNREACHABLE" {
 				message = f.Message
 			}
 			if f.Code == "CONFIG_SYNC_PENDING" {
-				// The next idle dispatcher pass observes the external node edit
-				// before this task is sealed and delivered again.
-				delay = 1
+				var snapState string
+				_ = Attempt(func() {
+					transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
+						snapState = str(d.Value("SELECT state FROM node_config_snapshots WHERE node_id=?", task["node_id"]))
+					})
+				})
+				if snapState == "pending_sync" {
+					delay = 2
+				} else {
+					// conflict / pending_restart need operator intervention; avoid 1s busy-looping SQLite.
+					delay = max(10.0, backoff)
+				}
 			}
 		}
 	}
@@ -345,6 +356,7 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 	running, jobs, settled := 0, 0, false
 	syncing := false
 	syncDone := make(chan struct{}, 1)
+	var bgWG sync.WaitGroup
 	settle := func(job bool) {
 		running--
 		if job {
@@ -432,13 +444,21 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 			if !nextTLSCheckAt.IsZero() && !time.Now().Before(nextTLSCheckAt) {
 				nextTLSCheckAt = time.Now().Add(time.Duration(w.Control.Settings.TLSAutoCheckHours) * time.Hour)
 				if !w.tlsCheckRunning.Swap(true) {
-					go w.runAutoTLSCheck(ctx)
+					bgWG.Add(1)
+					go func() {
+						defer bgWG.Done()
+						w.runAutoTLSCheck(ctx)
+					}()
 				}
 			}
 			if !time.Now().Before(nextEndpointProbeAt) {
 				nextEndpointProbeAt = time.Now().Add(15 * time.Minute)
 				if !w.probeRunning.Swap(true) {
-					go w.runAutoEndpointProbe(ctx)
+					bgWG.Add(1)
+					go func() {
+						defer bgWG.Done()
+						w.runAutoEndpointProbe(ctx)
+					}()
 				}
 			}
 			if !time.Now().Before(nextLeakCheckAt) {
@@ -448,40 +468,56 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 			if !time.Now().Before(nextBackupCheckAt) {
 				nextBackupCheckAt = time.Now().Add(5 * time.Minute)
 				if w.Control.shouldRunScheduledBackup(time.Now()) && !w.backupRunning.Swap(true) {
+					bgWG.Add(1)
 					go func() {
+						defer bgWG.Done()
 						defer w.backupRunning.Store(false)
 						defer recoverRuntimePanic("worker_auto_backup")
-						w.Control.runScheduledBackup()
+						if err := Attempt(func() { w.Control.runScheduledBackup() }); err != nil {
+							logInternalError("worker_auto_backup", err)
+						}
 					}()
 				}
 			}
 			if !time.Now().Before(nextUpgradeCheckAt) {
 				nextUpgradeCheckAt = time.Now().Add(15 * time.Minute)
 				if !w.upgradeRunning.Swap(true) {
+					bgWG.Add(1)
 					go func() {
+						defer bgWG.Done()
 						defer w.upgradeRunning.Store(false)
 						defer recoverRuntimePanic("worker_auto_upgrade")
-						w.Control.maybeRunScheduledUpgrade()
+						if err := Attempt(func() { w.Control.maybeRunScheduledUpgrade() }); err != nil {
+							logInternalError("worker_auto_upgrade", err)
+						}
 					}()
 				}
 			}
 			if !time.Now().Before(nextDigestCheckAt) {
 				nextDigestCheckAt = time.Now().Add(5 * time.Minute)
 				if !w.digestRunning.Swap(true) {
+					bgWG.Add(1)
 					go func() {
+						defer bgWG.Done()
 						defer w.digestRunning.Store(false)
 						defer recoverRuntimePanic("worker_daily_digest")
-						w.Control.maybeSendScheduledDigest(time.Now())
+						if err := Attempt(func() { w.Control.maybeSendScheduledDigest(time.Now()) }); err != nil {
+							logInternalError("worker_daily_digest", err)
+						}
 					}()
 				}
 			}
 			if !time.Now().Before(nextIPGeoCheckAt) {
 				nextIPGeoCheckAt = time.Now().Add(30 * time.Minute)
 				if w.Control.shouldRunScheduledIPGeoUpdate(time.Now()) && !w.ipGeoUpdateRunning.Swap(true) {
+					bgWG.Add(1)
 					go func() {
+						defer bgWG.Done()
 						defer w.ipGeoUpdateRunning.Store(false)
 						defer recoverRuntimePanic("worker_ip_geo_update")
-						w.Control.runScheduledIPGeoUpdate()
+						if err := Attempt(func() { w.Control.runScheduledIPGeoUpdate() }); err != nil {
+							logInternalError("worker_ip_geo_update", err)
+						}
 					}()
 				}
 			}
@@ -522,6 +558,15 @@ func (w *Worker) run(ctx context.Context, parallel int, hook *alertWebhook) {
 				case <-grace:
 					return
 				}
+			}
+			bgDone := make(chan struct{})
+			go func() {
+				bgWG.Wait()
+				close(bgDone)
+			}()
+			select {
+			case <-bgDone:
+			case <-grace:
 			}
 			return
 		case <-w.Control.hub().WorkSignal():

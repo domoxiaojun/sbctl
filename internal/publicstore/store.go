@@ -302,8 +302,16 @@ func (w *asyncAccessWriter) ensureStarted() {
 	w.mu.Unlock()
 	go func() {
 		defer func() {
-			if r := recover(); r != nil && activeHooks.OnRecoverPanic != nil {
-				activeHooks.OnRecoverPanic("public-access-writer", r)
+			w.mu.Lock()
+			w.started = false
+			w.mu.Unlock()
+			if r := recover(); r != nil {
+				hooksMu.RLock()
+				fn := activeHooks.OnRecoverPanic
+				hooksMu.RUnlock()
+				if fn != nil {
+					fn("public-access-writer", r)
+				}
 			}
 		}()
 		for {
@@ -353,8 +361,8 @@ func (w *asyncAccessWriter) enqueue(store PublicStore, key, clientIP, status, li
 		}
 		w.botDedupe[botKey] = nowTime
 	}
+	var droppedCount uint64
 	if w.totalPending >= 512 {
-		dropped := false
 		for len(w.order) > 0 {
 			oldest := w.order[0]
 			w.order = w.order[1:]
@@ -365,12 +373,9 @@ func (w *asyncAccessWriter) enqueue(store PublicStore, key, clientIP, status, li
 					delete(w.pending, oldest)
 					delete(w.meta, oldest)
 				}
-				dropped = true
+				droppedCount++
 				break
 			}
-		}
-		if dropped {
-			notifyAccessDrop(1)
 		}
 	}
 	q := append(w.pending[k], line)
@@ -378,15 +383,27 @@ func (w *asyncAccessWriter) enqueue(store PublicStore, key, clientIP, status, li
 		excess := len(q) - 50
 		q = q[excess:]
 		w.totalPending -= excess
-		notifyAccessDrop(uint64(excess))
+		droppedCount += uint64(excess)
 	}
 	wasEmpty := w.totalPending == 0
 	w.pending[k] = q
 	w.meta[k] = store
+	if len(w.order) > 1024 {
+		compacted := make([]string, 0, w.totalPending+1)
+		for _, okKey := range w.order {
+			if len(w.pending[okKey]) > 0 {
+				compacted = append(compacted, okKey)
+			}
+		}
+		w.order = compacted
+	}
 	w.order = append(w.order, k)
 	w.totalPending++
 	shouldWake := wasEmpty || w.totalPending >= 32
 	w.mu.Unlock()
+	if droppedCount > 0 {
+		notifyAccessDrop(droppedCount)
+	}
 	if shouldWake {
 		select {
 		case w.wakeCh <- struct{}{}:
@@ -480,23 +497,27 @@ func (w *asyncAccessWriter) flushOnce() {
 				if len(mapping(idx[target.key])) == 0 {
 					continue
 				}
-				accessPath := filepath.Join(accessDir, target.key+".jsonl")
-				isNewFile := !exists(accessPath)
-				var lines []string
-				if !isNewFile {
-					for _, line := range strings.Split(strings.TrimSpace(string(read(accessPath))), "\n") {
-						if strings.TrimSpace(line) != "" {
-							lines = append(lines, line)
+				if targetErr := Attempt(func() {
+					accessPath := filepath.Join(accessDir, target.key+".jsonl")
+					isNewFile := !exists(accessPath)
+					var lines []string
+					if !isNewFile {
+						for _, line := range strings.Split(strings.TrimSpace(string(read(accessPath))), "\n") {
+							if strings.TrimSpace(line) != "" {
+								lines = append(lines, line)
+							}
 						}
 					}
-				}
-				lines = append(lines, target.lines...)
-				if len(lines) > 50 {
-					lines = lines[len(lines)-50:]
-				}
-				atomicWrite(accessPath, []byte(strings.Join(lines, "\n")+"\n"), 0644)
-				if isNewFile {
-					needPrune = true
+					lines = append(lines, target.lines...)
+					if len(lines) > 50 {
+						lines = lines[len(lines)-50:]
+					}
+					atomicWrite(accessPath, []byte(strings.Join(lines, "\n")+"\n"), 0644)
+					if isNewFile {
+						needPrune = true
+					}
+				}); targetErr != nil {
+					notifyError("public_access_flush", targetErr)
 				}
 			}
 			nowTime := time.Now()
@@ -817,15 +838,15 @@ func isValidPublicToken(t string) bool {
 	return true
 }
 
-func (p PublicStore) ReadWithMeta(t, name string) ([]byte, M) {
-	if !isValidPublicToken(t) || !contains(subscriptionFiles, name) {
-		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
+func (p PublicStore) HasValidToken(t string) bool {
+	if !isValidPublicToken(t) {
+		return false
 	}
 	key := hash([]byte(t))
-	entry := mapping(p.cachedCurrent()[key])
-	if len(entry) == 0 {
-		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
-	}
+	return len(mapping(p.cachedCurrent()[key])) > 0
+}
+
+func (p PublicStore) readEntryFile(key string, entry M, name string) []byte {
 	expectedHash := str(mapping(entry["files"])[name])
 	if expectedHash == "" {
 		fail("NOT_FOUND", "订阅格式未生成或不存在", 404)
@@ -839,14 +860,41 @@ func (p PublicStore) ReadWithMeta(t, name string) ([]byte, M) {
 	check(statErr)
 	ino, size, modNano := inode(info), info.Size(), info.ModTime().UnixNano()
 	if cached, ok := lookupPubFileCache(filePath, ino, size, modNano, expectedHash); ok {
-		return cached, M{"userinfo": str(entry["userinfo"])}
+		return cached
 	}
 	b := read(filePath)
 	if len(b) > 1024*1024 || hash(b) != expectedHash {
 		fail("PUBLICATION_INVALID", "订阅暂不可用", 503)
 	}
 	storePubFileCache(filePath, ino, size, modNano, expectedHash, b)
+	return b
+}
+
+func (p PublicStore) ReadWithMeta(t, name string) ([]byte, M) {
+	if !isValidPublicToken(t) || !contains(subscriptionFiles, name) {
+		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
+	}
+	key := hash([]byte(t))
+	entry := mapping(p.cachedCurrent()[key])
+	if len(entry) == 0 {
+		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
+	}
+	b := p.readEntryFile(key, entry, name)
 	return b, M{"userinfo": str(entry["userinfo"])}
+}
+
+func (p PublicStore) ReadWithMetaAndInternal(t, name string) ([]byte, M, []M) {
+	if !isValidPublicToken(t) || !contains(subscriptionFiles, name) {
+		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
+	}
+	key := hash([]byte(t))
+	entry := mapping(p.cachedCurrent()[key])
+	if len(entry) == 0 {
+		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
+	}
+	b := p.readEntryFile(key, entry, name)
+	entries := p.readInternalMetaForEntry(key, entry)
+	return b, M{"userinfo": str(entry["userinfo"])}, entries
 }
 func (p PublicStore) Read(t, name string) []byte {
 	b, _ := p.ReadWithMeta(t, name)
@@ -997,17 +1045,13 @@ func (p PublicStore) ReadAccess(key string) M {
 }
 
 
-func (p PublicStore) ReadInternalMeta(t string) []M {
-	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) {
-		return nil
-	}
-	key := hash([]byte(t))
-	entry := mapping(p.cachedCurrent()[key])
-	if len(entry) == 0 {
-		return nil
-	}
+func (p PublicStore) readInternalMetaForEntry(key string, entry M) []M {
 	rev := integer(entry["revision"])
 	if rev < 1 {
+		return nil
+	}
+	expected := str(mapping(entry["files"])[internalSubscriptionMetaFile])
+	if expected == "" {
 		return nil
 	}
 	path := filepath.Join(p.Root, "data", key, fmt.Sprint(rev), internalSubscriptionMetaFile)
@@ -1016,9 +1060,16 @@ func (p PublicStore) ReadInternalMeta(t string) []M {
 	}
 	var out []M
 	_ = Attempt(func() {
-		raw := read(path)
-		if expected := str(mapping(entry["files"])[internalSubscriptionMetaFile]); expected != "" && hash(raw) != expected {
-			return
+		info, statErr := os.Stat(path)
+		check(statErr)
+		ino, size, modNano := inode(info), info.Size(), info.ModTime().UnixNano()
+		raw, ok := lookupPubFileCache(path, ino, size, modNano, expected)
+		if !ok {
+			raw = read(path)
+			if hash(raw) != expected {
+				return
+			}
+			storePubFileCache(path, ino, size, modNano, expected, raw)
 		}
 		var list []any
 		decode(raw, &list)
@@ -1029,4 +1080,16 @@ func (p PublicStore) ReadInternalMeta(t string) []M {
 		}
 	})
 	return out
+}
+
+func (p PublicStore) ReadInternalMeta(t string) []M {
+	if !match(`^[A-Za-z0-9_-]{40,100}$`, t) {
+		return nil
+	}
+	key := hash([]byte(t))
+	entry := mapping(p.cachedCurrent()[key])
+	if len(entry) == 0 {
+		return nil
+	}
+	return p.readInternalMetaForEntry(key, entry)
 }

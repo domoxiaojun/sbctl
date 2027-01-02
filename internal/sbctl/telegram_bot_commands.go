@@ -526,7 +526,17 @@ func (c *Control) telegramCmdProbe() telegramBotReply {
 			lines = append(lines, fmt.Sprintf("• %s — 巡检失败：%s", html.EscapeString(str(n["name"])), html.EscapeString(PublicFault(err).Message)))
 			continue
 		}
-		eps, _ := res["endpoints"].([]M)
+		var eps []M
+		switch raw := res["entries"].(type) {
+		case []M:
+			eps = raw
+		case []any:
+			for _, it := range raw {
+				if m := mapping(it); len(m) > 0 {
+					eps = append(eps, m)
+				}
+			}
+		}
 		reachable, total := 0, 0
 		bestLat := int64(0)
 		for _, ep := range eps {

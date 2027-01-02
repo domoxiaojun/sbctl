@@ -73,7 +73,7 @@ export function translateActiveText(zhText: string): string {
 function shouldSkipElement(el: Element | null): boolean {
   let cur: Element | null = el
   while (cur) {
-    if (SKIP_TAGS.has(cur.tagName) || cur.hasAttribute('data-no-i18n')) return true
+    if (SKIP_TAGS.has(cur.tagName.toUpperCase()) || cur.hasAttribute('data-no-i18n')) return true
     cur = cur.parentElement
   }
   return false

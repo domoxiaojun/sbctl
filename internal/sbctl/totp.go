@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 )
@@ -99,6 +100,38 @@ func generateRecoveryCodes(count int) (plain []string, hashes []string) {
 	return plain, hashes
 }
 
+var totpChallengeRate = struct {
+	mu      sync.Mutex
+	buckets map[string][]time.Time
+}{buckets: map[string][]time.Time{}}
+
+func allowTOTPChallengePrompt(client string) bool {
+	key := strings.TrimSpace(client)
+	if key == "" {
+		key = "unknown"
+	}
+	nowT := time.Now()
+	cutoff := nowT.Add(-time.Minute)
+	totpChallengeRate.mu.Lock()
+	defer totpChallengeRate.mu.Unlock()
+	if len(totpChallengeRate.buckets) > 1024 {
+		totpChallengeRate.buckets = map[string][]time.Time{}
+	}
+	list := totpChallengeRate.buckets[key]
+	kept := list[:0]
+	for _, ts := range list {
+		if ts.After(cutoff) {
+			kept = append(kept, ts)
+		}
+	}
+	if len(kept) >= 10 {
+		totpChallengeRate.buckets[key] = kept
+		return false
+	}
+	totpChallengeRate.buckets[key] = append(kept, nowT)
+	return true
+}
+
 func reserveArgon2Slot() func() {
 	select {
 	case loginSlots <- struct{}{}:
@@ -185,8 +218,10 @@ func LoginWithTOTP(c *Control, name, password, totpCode, client string) (string,
 	if totpRow != nil {
 		trimmedCode := strings.TrimSpace(totpCode)
 		if trimmedCode == "" {
-			// Password succeeded; do not burn password failure quota for the normal 2-step TOTP prompt.
-			refundLoginAttemptOne(s, subjects)
+			// Password succeeded; avoid burning password failure quota while capping repeated empty-TOTP prompts per client.
+			if allowTOTPChallengePrompt(client) {
+				refundLoginAttemptOne(s, subjects)
+			}
 			fail("TOTP_REQUIRED", "账号已启用两步验证，请输入动态验证码或备用恢复码", 401)
 		}
 		totpAccountSubj = reserveAccountTOTPLimit(s, str(admin["id"]))

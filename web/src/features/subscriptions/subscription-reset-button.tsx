@@ -22,7 +22,7 @@ export function ResetSubscriptionButton({ user, onResetStart }: { user: User; on
       client.invalidateQueries({ queryKey: ['user-audit', user.id] }),
       client.invalidateQueries({ queryKey: ['subscription', user.id] }),
       client.invalidateQueries({ queryKey: ['subscription-publications', user.id] }),
-      client.invalidateQueries({ queryKey: ['subscription-access', user.id] }),
+      client.invalidateQueries({ queryKey: ['user-sub-access', user.id] }),
       client.invalidateQueries({ queryKey: ['overview'] }),
     ])
 

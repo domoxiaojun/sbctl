@@ -107,6 +107,9 @@ TRUSTED_PROXIES_TOML=$(format_toml_string_array "${SBCTL_TRUSTED_PROXIES:-127.0.
 [[ -n "$PUBLIC_BASE_URL" ]] || { echo "Set SBCTL_PUBLIC_BASE_URL (e.g. https://panel.example.com)." >&2; exit 1; }
 [[ "$PUBLIC_BASE_URL" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || { echo "Invalid SBCTL_PUBLIC_BASE_URL format: $PUBLIC_BASE_URL" >&2; exit 1; }
 [[ "$AGENT_CONTROL_URL" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] || { echo "Invalid SBCTL_AGENT_CONTROL_URL format: $AGENT_CONTROL_URL" >&2; exit 1; }
+for _val in "$ROOT" "$IMAGE" "$API_LISTEN" "$SUB_LISTEN" "${SBCTL_TRUSTED_PROXIES:-}"; do
+  [[ "$_val" != *$'\n'* && "$_val" != *$'\r'* ]] || { echo "Control characters/newlines are not allowed in bootstrap env values." >&2; exit 1; }
+done
 COMPOSE_SRC=${SBCTL_COMPOSE_FILE:-$SCRIPT_DIR/compose.yaml}
 [[ -f "$COMPOSE_SRC" ]] || { echo "Missing compose.yaml at $COMPOSE_SRC" >&2; exit 1; }
 
@@ -234,10 +237,22 @@ if [[ ! -f "$ROOT/data/control/control.db" ]]; then
   trap - EXIT
 fi
 
-docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d "${pull_args[@]}"
+# Run Compose strictly from the persisted .env so one-shot bootstrap shell vars
+# (such as SBCTL_AGENT_ALLOWED_CIDRS) are never baked into containers over server.toml.
+(
+  unset SBCTL_ROOT SBCTL_IMAGE SBCTL_LISTEN SBCTL_SUBSCRIPTIONS_LISTEN \
+    SBCTL_AGENT_ALLOWED_CIDRS SBCTL_TRUSTED_PROXIES SBCTL_UPDATER_URL \
+    SBCTL_UPDATER_SECRET SBCTL_BACKUP_DIR COMPOSE_PROJECT_NAME
+  docker compose --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" up -d "${pull_args[@]}"
+)
 
-sub_listen=$(docker compose --project-directory "$ROOT" --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" config --format json 2>/dev/null |
-  jq -r '.services.subscriptions as $sub | ($sub.command | index("--listen")) as $idx | if $idx != null then $sub.command[$idx + 1] else empty end' 2>/dev/null || true)
+sub_listen=$(
+  unset SBCTL_ROOT SBCTL_IMAGE SBCTL_LISTEN SBCTL_SUBSCRIPTIONS_LISTEN \
+    SBCTL_AGENT_ALLOWED_CIDRS SBCTL_TRUSTED_PROXIES SBCTL_UPDATER_URL \
+    SBCTL_UPDATER_SECRET SBCTL_BACKUP_DIR COMPOSE_PROJECT_NAME
+  docker compose --project-directory "$ROOT" --env-file "$ROOT/.env" -f "$ROOT/compose.yaml" config --format json 2>/dev/null |
+    jq -r '.services.subscriptions as $sub | ($sub.command | index("--listen")) as $idx | if $idx != null then $sub.command[$idx + 1] else empty end' 2>/dev/null || true
+)
 [[ -n "$sub_listen" ]] || sub_listen=$SUB_LISTEN
 
 probe_ready=false

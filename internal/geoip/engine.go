@@ -170,6 +170,10 @@ func connectionIP(value string) netip.Addr {
 }
 
 func publicGeoIP(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return false
+	}
+	addr = addr.Unmap()
 	if !addr.IsGlobalUnicast() || addr.IsPrivate() || (addr.Is6() && !publicV6.Contains(addr)) {
 		return false
 	}
@@ -1010,7 +1014,12 @@ func (g *Engine) lookupLocked(addr netip.Addr) Location {
 			}
 			return loc4
 		}
-		return readChinaLocation(g.china6, a)
+		loc6 := readChinaLocation(g.china6, a)
+		if g.china4 != nil && g.china4 != g.china6 && g.china4.isIPv6() {
+			loc4 := readChinaLocation(g.china4, a)
+			return mergeChinaLocations(loc6, loc4)
+		}
+		return loc6
 	}, func(a netip.Addr) (uint, string, string) {
 		return readASNMMDB(g.asnReader, a)
 	})
@@ -1100,6 +1109,7 @@ func (g *Engine) lookupAddr(addr netip.Addr) Location {
 	if g == nil || !publicGeoIP(addr) {
 		return Location{}
 	}
+	addr = addr.Unmap()
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.lookupLocked(addr)
@@ -1358,6 +1368,8 @@ func (g *Engine) China4Reader() *GeoChinaReader {
 	if g == nil {
 		return nil
 	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	return g.china4
 }
 
@@ -1365,5 +1377,7 @@ func (g *Engine) China6Reader() *GeoChinaReader {
 	if g == nil {
 		return nil
 	}
+	g.mu.RLock()
+	defer g.mu.RUnlock()
 	return g.china6
 }

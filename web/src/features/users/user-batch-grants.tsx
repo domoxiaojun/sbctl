@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Modal, Segmented } from 'antd'
+import { Alert, Button, Modal, Segmented } from 'antd'
 import { Network } from '@/shared/ui/icons'
-import { api } from '@/api/client'
+import { ApiError, api } from '@/api/client'
 import type { Schema, User } from '@/api/types'
 import { Checkbox } from '@/shared/ui/checkbox'
 import { Input } from '@/shared/ui/input'
@@ -26,10 +26,12 @@ function BatchGrantsDialogBody({
   users,
   onDone,
   onClose,
+  onPendingChange,
 }: {
   users: User[]
   onDone: () => void
   onClose: () => void
+  onPendingChange: (pending: boolean) => void
 }) {
   const [mode, setMode] = useState<Mode>('add')
   const [groupIDs, setGroupIDs] = useState<string[]>([])
@@ -37,6 +39,7 @@ function BatchGrantsDialogBody({
   const [reason, setReason] = useState('')
   const [formError, setFormError] = useState('')
   const [reqKey, setReqKey] = useState(() => generateIdempotencyKey())
+  const [doneResult, setDoneResult] = useState<Schema['BatchUserGrantsResult'] | null>(null)
   const client = useQueryClient()
 
   const groupsQuery = useQuery({ queryKey: ['groups'], queryFn: ({ signal }) => api.groups(signal) })
@@ -46,6 +49,7 @@ function BatchGrantsDialogBody({
   const activeCount = users.length - disabledCount
 
   const mutation = useMutation({
+    onMutate: () => onPendingChange(true),
     mutationFn: () => api.batchUpdateGrants({
       user_ids: users.map(u => u.id),
       mode,
@@ -66,27 +70,70 @@ function BatchGrantsDialogBody({
       if (res.skipped.length > 0) parts.push(`${res.skipped.length} 位已跳过`)
       toast.success(parts.join('，') || '批量授权已处理')
       onDone()
-      onClose()
+      if (res.skipped.length > 0) {
+        setDoneResult(res)
+      } else {
+        onClose()
+      }
     },
     onError: err => {
-      setReqKey(generateIdempotencyKey())
+      // Keep the same Idempotency-Key across network/5xx retries; only rotate on 4xx rejection.
+      if (err instanceof ApiError && err.status >= 400 && err.status < 500) {
+        setReqKey(generateIdempotencyKey())
+      }
       setFormError(err.message)
     },
+    onSettled: () => onPendingChange(false),
   })
 
   const toggleGroup = (id: string, checked: boolean) => {
     setFormError('')
+    setReqKey(generateIdempotencyKey())
     setGroupIDs(prev => checked ? (prev.includes(id) ? prev : [...prev, id]) : prev.filter(x => x !== id))
   }
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
     setFormError('')
+    if (users.length === 0 || users.length > 100) {
+      setFormError('单次批量授权支持 1 至 100 位用户。')
+      return
+    }
     if (groupIDs.length === 0 && endpoints.length === 0) {
       setFormError('请至少选择一个节点组或具体节点/协议。')
       return
     }
     mutation.mutate()
+  }
+
+  if (doneResult) {
+    return (
+      <div className="space-y-4">
+        <div className="console-modal-header">
+          <h2 className="console-modal-title">批量授权已完成（部分跳过）</h2>
+          <p className="console-modal-desc">
+            已更新 {doneResult.updated} 位，无变化 {doneResult.unchanged} 位，跳过 {doneResult.skipped.length} 位。
+          </p>
+        </div>
+        <Alert
+          type="warning"
+          showIcon
+          title={`以下 ${doneResult.skipped.length} 位用户未变更，请核对原因`}
+          description={
+            <ul className="mt-1.5 max-h-56 space-y-1 overflow-auto text-xs">
+              {doneResult.skipped.map(item => (
+                <li key={item.user_id}>
+                  <strong>{item.display_name || item.user_id}</strong>：{item.reason}
+                </li>
+              ))}
+            </ul>
+          }
+        />
+        <div className="console-modal-footer">
+          <Button type="primary" onClick={onClose}>知道了</Button>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -107,6 +154,7 @@ function BatchGrantsDialogBody({
           disabled={mutation.isPending}
           onChange={v => {
             setMode(v as Mode)
+            setReqKey(generateIdempotencyKey())
             setFormError('')
           }}
           options={[
@@ -162,6 +210,7 @@ function BatchGrantsDialogBody({
             disableGroupDetach={mode === 'remove'}
             onChange={(nextGroups, nextEndpoints) => {
               setFormError('')
+              setReqKey(generateIdempotencyKey())
               setGroupIDs(nextGroups)
               setEndpoints(nextEndpoints)
             }}
@@ -178,7 +227,10 @@ function BatchGrantsDialogBody({
           placeholder={mode === 'add' ? '例如：新增新加坡节点组授权' : mode === 'remove' ? '例如：下线测试节点权限' : '例如：统一迁移至标准套餐节点'}
           value={reason}
           disabled={mutation.isPending}
-          onChange={e => setReason(e.target.value)}
+          onChange={e => {
+            setReason(e.target.value)
+            setReqKey(generateIdempotencyKey())
+          }}
         />
       </div>
 
@@ -196,12 +248,14 @@ function BatchGrantsDialogBody({
 
 export function BatchGrantsUsersButton({ users, onDone }: { users: User[]; onDone: () => void }) {
   const [open, setOpen] = useState(false)
+  const [pending, setPending] = useState(false)
+  const overLimit = users.length > 100
   return <>
-    <Button size="small" onClick={() => setOpen(true)}>
+    <Button size="small" disabled={users.length === 0 || overLimit} title={overLimit ? '单次最多批量调整 100 位用户' : undefined} onClick={() => setOpen(true)}>
       <Network size={14} />批量调整授权
     </Button>
-    <Modal open={open} onCancel={() => (setOpen)(false)} footer={null} centered destroyOnHidden width={672} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body">
-        {open && <BatchGrantsDialogBody users={users} onDone={onDone} onClose={() => setOpen(false)} />}
+    <Modal open={open} onCancel={() => { if (!pending) setOpen(false) }} footer={null} centered destroyOnHidden width={672} mask={{ closable: false }} keyboard={!pending} closable={!pending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body">
+        {open && <BatchGrantsDialogBody users={users} onDone={onDone} onClose={() => setOpen(false)} onPendingChange={setPending} />}
       </div></Modal>
   </>
 }

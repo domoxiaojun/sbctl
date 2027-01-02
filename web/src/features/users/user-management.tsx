@@ -169,39 +169,55 @@ export function ArchiveUsersButton({ users, restore = false, onDone }: { users: 
 }
 export function DeleteUsersButton({ users, onDone }: { users: User[]; onDone?: () => void | Promise<unknown> }) {
   const [open, setOpen] = useState(false), [confirmation, setConfirmation] = useState(''), [key, setKey] = useState(''), [archiveKey, setArchiveKey] = useState('')
+  const [snapshot, setSnapshot] = useState<User[]>([]), [archivedOnFail, setArchivedOnFail] = useState(false)
   const refresh = useUserRefresh(), id = useId(), client = useQueryClient()
-  const ready = users.length > 0 && users.every(u => u.status === 'disabled' && u.subscription_state === 'revoked')
+  const overLimit = users.length > 50
+  const ready = users.length > 0 && !overLimit && users.every(u => u.status === 'disabled' && u.subscription_state === 'revoked')
+  const targets = open ? snapshot : users
   const mutation = useMutation({
     mutationFn: async () => {
-      const unarchived = users.filter(u => !u.archived)
+      const batch = snapshot
+      const unarchived = batch.filter(u => !u.archived)
       let archivedStepDone = false
       if (unarchived.length > 0) {
         await api.archiveUsers({ users: unarchived.map(u => ({ id: u.id, version: u.metadata_version, revision: u.revision })), archived: true }, archiveKey)
         archivedStepDone = true
       }
       try {
-        return await api.deleteUsers({ users: users.map(u => ({ id: u.id, version: u.archived ? u.metadata_version : u.metadata_version + 1, revision: u.revision })) }, key)
+        return await api.deleteUsers({ users: batch.map(u => ({ id: u.id, version: u.archived ? u.metadata_version : u.metadata_version + 1, revision: u.revision })) }, key)
       } catch (err) {
         if (archivedStepDone) {
-          void refresh()
+          setArchivedOnFail(true)
           const detail = err instanceof Error ? err.message : '未知错误'
-          throw new Error(`用户已完成归档但尚未彻底删除（${detail}）。请前往“已归档”视图重试永久删除。`, { cause: err })
+          const msg = `用户已完成归档但尚未彻底删除（${detail}）。请前往“已归档”视图重试永久删除。`
+          toast.error(msg)
+          throw new Error(msg, { cause: err })
         }
         throw err
       }
     },
     onSuccess: async () => {
+      const batch = snapshot
       setOpen(false)
+      setArchivedOnFail(false)
       toast.success('用户已永久删除')
       await onDone?.()
-      users.forEach(u => client.removeQueries({ queryKey: ['user', u.id], exact: true }))
+      batch.forEach(u => client.removeQueries({ queryKey: ['user', u.id], exact: true }))
       await Promise.all([refresh(), ...['operations', 'operation', 'traffic'].map(k => client.invalidateQueries({ queryKey: [k] }))])
     },
     onError: err => {
-      if (isRevisionConflict(err)) void refresh()
+      if (!archivedOnFail && isRevisionConflict(err)) void refresh()
     },
   })
-  return <><Button className="text-destructive" disabled={!ready} onClick={() => { setConfirmation(''); setArchiveKey(generateIdempotencyKey()); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Modal open={open} onCancel={() => (v => { if (!mutation.isPending) setOpen(v) })(false)} footer={null} centered destroyOnHidden width={440} closable={{ 'aria-label': '关闭' }}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">永久删除用户？</h2><p className="console-modal-desc">删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</p></div><ul className="max-h-48 overflow-auto text-sm space-y-2">{users.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<div className="console-modal-footer"><Button disabled={mutation.isPending} onClick={() => setOpen(false)}>取消</Button><Button color="danger" variant="filled" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></div></div></Modal></>
+  const closeModal = () => {
+    if (mutation.isPending) return
+    setOpen(false)
+    if (archivedOnFail) {
+      setArchivedOnFail(false)
+      void refresh()
+    }
+  }
+  return <><Button className="text-destructive" disabled={!ready} title={overLimit ? '单次最多删除 50 位用户' : undefined} onClick={() => { setSnapshot([...users]); setArchivedOnFail(false); setConfirmation(''); setArchiveKey(generateIdempotencyKey()); setKey(generateIdempotencyKey()); mutation.reset(); setOpen(true) }}><Trash2 size={14} />{users.length > 1 ? `删除所选 ${users.length} 位` : '删除用户'}</Button><Modal open={open} onCancel={closeModal} footer={null} centered destroyOnHidden width={440} mask={{ closable: false }} keyboard={!mutation.isPending} closable={!mutation.isPending ? { 'aria-label': '关闭' } : false}><div className="console-modal-body"><div className="console-modal-header"><h2 className="console-modal-title">永久删除用户？</h2><p className="console-modal-desc">删除后不能恢复，用户资料、节点密码与订阅记录将永久移除（历史操作记录保留，不会重启节点）。</p></div><ul className="max-h-48 overflow-auto text-sm space-y-2">{targets.map(u => <li key={u.id}>{u.display_name}<code className="block text-xs text-muted-foreground break-all">{u.id}</code></li>)}</ul><div className="field"><Label htmlFor={id}>输入“删除”确认</Label><Input id={id} value={confirmation} onChange={e => setConfirmation(e.target.value)} autoComplete="off" disabled={mutation.isPending} /></div>{mutation.error && <p role="alert" className="field-error">{mutation.error.message}</p>}<div className="console-modal-footer"><Button disabled={mutation.isPending} onClick={closeModal}>取消</Button><Button color="danger" variant="filled" disabled={mutation.isPending || confirmation !== '删除'} onClick={() => mutation.mutate()}>{mutation.isPending ? '正在删除…' : '确认删除'}</Button></div></div></Modal></>
 }
 export function ResetUserQuotaButton({ user }: { user: User }) {
   const [open, setOpen] = useState(false), [key, setKey] = useState(''), [reason, setReason] = useState(''), [autoReenable, setAutoReenable] = useState(false), refresh = useUserRefresh(), id = useId()

@@ -500,7 +500,6 @@ export function TrafficAuditPolicyModal({
         </div>
       ) : (
         <AuditPolicyEditor
-          key={data.policy_hash + ':' + data.nodes.length}
           data={data}
           lastJobs={lastJobs}
           onSavedJobs={setLastJobs}

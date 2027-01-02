@@ -46,10 +46,10 @@ export function trafficSearch(raw: Record<string, unknown>): TrafficFilters {
   node: text('node', 1200),
   user_id: text('user_id'),
   protocol: text('protocol'),
-  activity: ['active', 'removed'].includes(String(raw.activity)) ? String(raw.activity) : undefined,
+  activity: raw.activity === 'active' || raw.activity === 'removed' ? raw.activity : undefined,
   from: text('from'),
   to: text('to'),
-  scope: ['inbounds', 'local', 'outbounds'].includes(String(raw.scope)) ? raw.scope as TrafficFilters['scope'] : undefined,
+  scope: raw.scope === 'inbounds' || raw.scope === 'local' || raw.scope === 'outbounds' ? raw.scope : undefined,
   granularity: raw.granularity === 'hour' || raw.granularity === 'month' ? raw.granularity : undefined,
  }
 }

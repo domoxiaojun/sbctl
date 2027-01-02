@@ -355,6 +355,7 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 					"SELECT node_id,inbound_type,domain,destination_ip,rule,outbound,upload,download,started_at FROM connections "+where,
 					args...)
 				check(qErr)
+				defer rows.Close()
 				var lastPrefix, lastBucket string
 				var bucketCache map[string]string
 				resolveUserBucket := func(raw string) string {

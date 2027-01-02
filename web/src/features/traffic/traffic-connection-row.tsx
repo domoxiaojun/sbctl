@@ -12,6 +12,14 @@ import type { ConnColumnDef, ConnColumnId } from '@/shared/lib/connection-column
 import { IPGeoBadge } from '@/shared/ui/ip-geo-badge'
 import { QuickBlockTrigger } from './traffic-quick-block'
 
+function parseBytesSafe(raw?: string): bigint {
+  try {
+    return BigInt(raw || '0')
+  } catch {
+    return 0n
+  }
+}
+
 export function GeoHint({ label, geo, compact = false }: { label: string; geo: Schema['IPGeolocation']; compact?: boolean }) {
   const location = formatGeoLocation(geo)
   const network = formatGeoNetwork(geo, compact)
@@ -70,7 +78,7 @@ export function ConnectionRow({
   const blockReason = explainBlockedConnection(row, auditPolicy)
   const blocked = blockReason.blocked
   const isL4Forward = (row.inbound_type || '').toLowerCase() === 'direct'
-  const rowTotalBytes = String(BigInt(row.upload_bytes || '0') + BigInt(row.download_bytes || '0'))
+  const rowTotalBytes = String(parseBytesSafe(row.upload_bytes) + parseBytesSafe(row.download_bytes))
 
   const showInlineDuration = !visibleSet.has('duration')
   const showInlineDstGeo = !visibleSet.has('destination_geo')
@@ -386,12 +394,14 @@ export function ConnectionRow({
             ) : null}
           </td>
         )
-      case 'chain':
+      case 'chain': {
+        const chain = Array.isArray(row.chain) ? row.chain : []
         return (
-          <td key={col.id} className="max-w-44 truncate px-3 py-2.5 text-xs text-muted-foreground" title={row.chain.join(' → ') || undefined}>
-            {row.chain.length > 0 ? row.chain.join(' → ') : (row.outbound || '—')}
+          <td key={col.id} className="max-w-44 truncate px-3 py-2.5 text-xs text-muted-foreground" title={chain.join(' → ') || undefined}>
+            {chain.length > 0 ? chain.join(' → ') : (row.outbound || '—')}
           </td>
         )
+      }
       case 'rule':
         return (
           <td

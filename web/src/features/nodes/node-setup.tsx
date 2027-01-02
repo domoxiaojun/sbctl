@@ -35,7 +35,7 @@ type BootstrapTLS = NonNullable<Schema['NodeEnrollInput']['anytls']>
 type BootstrapPreset = Schema['BootstrapInboundPreset']
 type PresetKey = BootstrapPreset['protocol']
 
-function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrollResult']; onAdopt: (id: string) => void }) {
+function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrollResult']; onAdopt: (inspectionID: string, cfg?: Schema['NodeConfiguration']) => void }) {
   const search = useSearch({ strict: false })
   const id = enrolled.node_id
   const node = useQuery({
@@ -65,7 +65,7 @@ function EnrollmentProgress({ enrolled, onAdopt }: { enrolled: Schema['NodeEnrol
       <KeyValue label="累计采样">{node.data?.quality.sampled_at ? formatTime(node.data.quality.sampled_at, true) : '等待有效采样'}</KeyValue>
       <KeyValue label="业务入口">{node.data?.protocols.length ? '已登记协议入口，请在节点详情核对授权状态' : '尚未绑定用户入口'}</KeyValue>
     </dl>}
-    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={nodeListSearch(search)} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button htmlType="button" onClick={() => onAdopt(inspectReady ? inspectionID : '')}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
+    <div className="flex flex-wrap gap-3"><Link to="/nodes/$nodeId" params={{ nodeId: id }} search={nodeListSearch(search)} className="entity-link">查看节点详情 <ChevronRight size={16} /></Link>{agent === 'online' && <Button htmlType="button" onClick={() => onAdopt(inspectReady ? inspectionID : '', config.data)}>{inspectReady ? '查看检查结果并接管' : '检查与接管'}</Button>}</div>
   </section>
 }
 
@@ -148,7 +148,8 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const [inspectionId, setInspectionId] = useState(recovered?.inspectionId ?? '')
   const [confirmed, setConfirmed] = useState(false)
   const [error, setError] = useState('')
-  const [version] = useState(recovered?.version ?? initial?.version ?? 0)
+  const [billingErrors, setBillingErrors] = useState<Record<string, string>>({})
+  const [version, setVersion] = useState(recovered?.version ?? initial?.version ?? 0)
   const [submitKey, setSubmitKey] = useState(() => recovered?.submitKey ?? generateIdempotencyKey())
 
   const client = useQueryClient()
@@ -203,6 +204,8 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   const handleEnroll = (e: FormEvent) => {
     e.preventDefault()
     setError('')
+    const firstBillingErr = Object.values(billingErrors)[0]
+    if (firstBillingErr) { setError(firstBillingErr); return }
     if (trafficInterface && (!/^[A-Za-z0-9_.-]{1,15}$/.test(trafficInterface) || ['.', '..'].includes(trafficInterface))) { setError('请填写单个 Linux 网卡名（最多 15 个字符）。'); return }
     enrollMutation.mutate()
   }
@@ -214,6 +217,8 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
   }
   const configure = (e: FormEvent) => {
     e.preventDefault()
+    const firstBillingErr = Object.values(billingErrors)[0]
+    if (firstBillingErr) { setError(firstBillingErr); return }
     if (!confirmed) { setError('请确认接管范围与重连影响'); return }
     setError('')
     submit.mutate('configure')
@@ -316,7 +321,6 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                           options={[
                             { value: '2022-blake3-aes-128-gcm', label: '2022-blake3-aes-128-gcm' },
                             { value: '2022-blake3-aes-256-gcm', label: '2022-blake3-aes-256-gcm' },
-                            { value: '2022-blake3-chacha20-poly1305', label: '2022-blake3-chacha20-poly1305' },
                           ]}
                         />
                       </div>
@@ -471,7 +475,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                 key: 'billing-settings',
                 label: '月配额与续费提醒（可选）',
                 children: (
-                  <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(generateIdempotencyKey()) }} />
+                  <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(generateIdempotencyKey()) }} onErrorsChange={setBillingErrors} />
                 ),
               },
             ]}
@@ -479,7 +483,14 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
           {(error || enrollMutation.error) && <p role="alert" className="field-error">{error || enrollMutation.error?.message}</p>}
           <div className="flex justify-end border-t border-[var(--soft-border)] pt-5"><Button type="primary" htmlType="submit" disabled={enrollMutation.isPending || onboarding.isPending}>{enrollMutation.isPending ? <LoaderCircle className="animate-spin" /> : <Sparkles />}生成部署命令</Button></div>
         </form>}
-        {enrolled && <EnrollmentProgress enrolled={enrolled} onAdopt={inspectionID => {
+        {enrolled && <EnrollmentProgress enrolled={enrolled} onAdopt={(inspectionID, cfg) => {
+          if (cfg) {
+            setDraft({ ...cfg.draft, connection: { address: cfg.draft.connection.address, version: cfg.draft.connection.version } })
+            setBilling(cfg.billing ?? defaultBilling)
+            setVersion(cfg.version ?? 0)
+          } else {
+            setDraft(prev => ({ ...prev, id: enrolled.node_id }))
+          }
           setMode('adopt'); setError(''); setConfirmed(false); setSubmitKey(generateIdempotencyKey()); setInspectionId(inspectionID); setJobId(inspectionID); setStep(inspectionID ? 2 : 1)
         }} />}
 
@@ -534,7 +545,7 @@ function NodeSetup({ initial }: { initial?: Schema['NodeConfiguration'] }) {
                 <Field name="node-group-name" label="节点组名称" value={draft.group_name} onChange={v => update('group_name', v)} required placeholder="香港" />
               </div>
             </div>
-            <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(generateIdempotencyKey()) }} />
+            <BillingEditor billing={billing} onChange={b => { setBilling(b); setSubmitKey(generateIdempotencyKey()) }} onErrorsChange={setBillingErrors} />
             <div className="notice"><p>{text(inspected.impact)}</p></div>
             <label htmlFor="confirm-adoption" className="flex items-start gap-3 text-sm leading-6 cursor-pointer"><Checkbox id="confirm-adoption" checked={confirmed} onCheckedChange={value => setConfirmed(value === true)} className="mt-1" /><span>我确认接管此节点，并接受必要时的短暂重连。</span></label>
             {(error || submit.error) && <p role="alert" className="field-error">{error || submit.error?.message}</p>}

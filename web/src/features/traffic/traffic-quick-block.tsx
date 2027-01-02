@@ -1,12 +1,17 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Dropdown, Modal, type MenuProps } from 'antd'
 import { ShieldBan } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
+import { isIPLiteral } from '@/shared/lib/firewall-hint'
 import { generateIdempotencyKey } from '@/shared/lib/format'
 import { toast } from '@/shared/lib/toast'
 
-// Common multi-label public suffixes (ccTLD second-level zones) that must NEVER be offered as *.suffix blocks.
+const SMTP_BUILTIN_PORTS = [25, 465, 587] as const
+const SENSITIVE_BUILTIN_PORTS = [22, 23, 135, 139, 445, 1433, 3306, 3389, 5432, 6379] as const
+
+// Common multi-label public suffixes (ccTLD second-level zones) and multi-tenant
+// cloud/hosting suffixes that must NEVER be offered as *.suffix blocks.
 const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   'com.cn', 'net.cn', 'org.cn', 'gov.cn', 'edu.cn', 'ac.cn', 'mil.cn',
   'co.jp', 'ne.jp', 'or.jp', 'go.jp', 'ac.jp', 'ed.jp', 'gr.jp',
@@ -25,12 +30,18 @@ const MULTI_LABEL_PUBLIC_SUFFIXES = new Set([
   'com.my', 'net.my', 'org.my',
   'com.vn', 'net.vn', 'org.vn',
   'com.ph', 'com.ar', 'com.ua', 'com.ru', 'co.id', 'or.id', 'co.th', 'in.th', 'eu.org',
+  'amazonaws.com', 'googleapis.com', 'cloudfront.net', 'github.io', 'githubusercontent.com',
+  'workers.dev', 'pages.dev', 'vercel.app', 'netlify.app', 'azurewebsites.net',
+  'herokuapp.com', 'appspot.com', 'firebaseapp.com', 'web.app', 'r2.dev', 'trycloudflare.com',
 ])
 
 function parentDomainSuffix(domain: string): string {
   const clean = domain.toLowerCase().trim().replace(/\.+$/, '')
+  if (!clean || isIPLiteral(clean)) return ''
   const parts = clean.split('.').filter(Boolean)
   if (parts.length <= 2) return ''
+  const tld = parts[parts.length - 1]
+  if (/^\d+$/.test(tld)) return ''
   const last2 = parts.slice(-2).join('.')
   if (MULTI_LABEL_PUBLIC_SUFFIXES.has(last2)) {
     // e.g. a.b.example.com.cn -> example.com.cn; example.com.cn has only 3 parts so no parent suffix
@@ -52,7 +63,13 @@ export function QuickBlockTrigger({
   nodeId?: string
 }) {
   const client = useQueryClient()
-  const cachedPolicy = client.getQueryData<Schema['TrafficAuditPolicyView']>(['audit-policy'])?.policy
+  const policyQuery = useQuery({
+    queryKey: ['audit-policy'],
+    queryFn: ({ signal }) => api.auditPolicy(signal),
+    staleTime: 60_000,
+    retry: false,
+  })
+  const cachedPolicy = policyQuery.data?.policy
 
   const blockMutation = useMutation({
     mutationFn: (input: Schema['TrafficQuickBlockInput']) => api.quickBlockTraffic(input, generateIdempotencyKey()),
@@ -90,7 +107,13 @@ export function QuickBlockTrigger({
   const blockedDomains = new Set((cachedPolicy?.blocked_domains ?? []).map(d => d.toLowerCase()))
   const blockedSuffixes = new Set((cachedPolicy?.blocked_domain_suffixes ?? []).map(s => s.toLowerCase()))
   const blockedCidrs = new Set((cachedPolicy?.blocked_ip_cidrs ?? []).map(c => c.toLowerCase()))
-  const blockedPorts = new Set(cachedPolicy?.blocked_ports ?? [])
+  const blockedPorts = new Set<number>(cachedPolicy?.blocked_ports ?? [])
+  if (cachedPolicy?.block_smtp) {
+    for (const p of SMTP_BUILTIN_PORTS) blockedPorts.add(p)
+  }
+  if (cachedPolicy?.block_sensitive_ports) {
+    for (const p of SENSITIVE_BUILTIN_PORTS) blockedPorts.add(p)
+  }
 
   if (cleanDom) {
     const domBlocked = blockedDomains.has(cleanDom)

@@ -6,6 +6,8 @@ export class ApiError extends Error {
 }
 let csrfToken = ''
 let csrfOwner = ''
+let sessionEpoch = 0
+let etagEpoch = 0
 let csrfRefreshPromise: Promise<Schema['Session']> | null = null
 let lastExpiredAt = 0
 let logoutInFlight = false
@@ -15,6 +17,7 @@ const MAX_ETAG_ENTRIES = 128
 const etagCache = new Map<string, { etag: string; data: unknown }>()
 
 export function clearEtagCache() {
+  etagEpoch++
   etagCache.clear()
 }
 
@@ -144,6 +147,8 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
 
   const composed = composeSignal(requestTimeoutMs(path), signal)
   const sessionAtStart = csrfToken
+  const reqSessionEpoch = sessionEpoch
+  const reqEtagEpoch = etagEpoch
   let response: Response | undefined
   let result: { code?: string; message?: string }
   try {
@@ -160,7 +165,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
     if (response.status === 204 && path === '/session' && method === 'DELETE') return undefined as T
     if (response.status === 304 && cached) {
       const nextEtag = response.headers.get('etag')
-      if (nextEtag) writeEtagCache(path, nextEtag, cached.data)
+      if (nextEtag && reqEtagEpoch === etagEpoch) writeEtagCache(path, nextEtag, cached.data)
       return cached.data as T
     }
     if (!response.headers.get('content-type')?.includes('application/json')) {
@@ -190,20 +195,24 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
       return undefined as T
     }
     const recheckingSession = path === '/session' && method === 'GET' && !!sessionAtStart
-    if (response.status === 401 && sessionAtStart === csrfToken && (path !== '/session' || recheckingSession)
+    if (response.status === 401 && reqSessionEpoch === sessionEpoch && sessionAtStart === csrfToken && (path !== '/session' || recheckingSession)
       && !['INVALID_PASSWORD', 'TOTP_REQUIRED', 'TOTP_INVALID'].includes(result.code ?? '')) {
+      sessionEpoch++
       csrfOwner = ''
       csrfToken = ''
       clearEtagCache()
       emitSessionExpired()
     }
-    if (response.status === 403 && result.code === 'CSRF_REJECTED' && !retriedCsrf && method !== 'GET' && !(path === '/session' && method === 'POST')) {
+    if (response.status === 403 && result.code === 'CSRF_REJECTED' && !retriedCsrf && method !== 'GET'
+      && !(path === '/session' && (method === 'POST' || method === 'DELETE'))) {
       try {
         await refreshSessionSingleFlight(signal)
       } catch (refreshError) {
-        if (refreshError instanceof ApiError && refreshError.status === 401 && sessionAtStart === csrfToken) {
+        if (refreshError instanceof ApiError && refreshError.status === 401 && reqSessionEpoch === sessionEpoch && sessionAtStart === csrfToken) {
+          sessionEpoch++
           csrfOwner = ''
           csrfToken = ''
+          clearEtagCache()
           emitSessionExpired()
         }
         throw refreshError
@@ -217,7 +226,7 @@ async function request<T>(path: string, method = 'GET', body?: unknown, key?: st
   }
   if (method !== 'GET') {
     clearEtagCache()
-  } else if (cacheable) {
+  } else if (cacheable && reqEtagEpoch === etagEpoch) {
     const etag = response.headers.get('etag')
     if (etag) writeEtagCache(path, etag, result)
   }
@@ -232,30 +241,45 @@ function query(filters: Filters | Record<string, string | number | boolean | und
 
 export const api = {
   session: async (signal?: AbortSignal) => {
+    const reqEpoch = sessionEpoch
     const session = await request<Schema['Session']>('/session', 'GET', undefined, undefined, signal)
-    if (csrfOwner && csrfOwner !== session.admin_id) clearEtagCache()
-    csrfOwner = session.admin_id
-    csrfToken = session.csrf_token
-    sessionRefreshedListener?.(session)
+    if (reqEpoch === sessionEpoch && !logoutInFlight) {
+      if (csrfOwner && csrfOwner !== session.admin_id) clearEtagCache()
+      csrfOwner = session.admin_id
+      csrfToken = session.csrf_token
+      sessionRefreshedListener?.(session)
+    }
     return session
   },
   login: async (body: Schema['Login']) => {
+    sessionEpoch++
+    const loginEpoch = sessionEpoch
     logoutInFlight = false
     clearEtagCache()
     const session = await request<Schema['Session']>('/session', 'POST', body)
-    csrfOwner = session.admin_id
-    csrfToken = session.csrf_token
+    if (loginEpoch === sessionEpoch) {
+      csrfOwner = session.admin_id
+      csrfToken = session.csrf_token
+    }
     return session
   },
   logout: async () => {
+    sessionEpoch++
     logoutInFlight = true
     clearEtagCache()
+    let succeeded = false
     try {
       await request<void>('/session', 'DELETE')
+      succeeded = true
       csrfOwner = ''
       csrfToken = ''
+      clearEtagCache()
     } finally {
-      setTimeout(() => { logoutInFlight = false }, 500)
+      if (succeeded) {
+        setTimeout(() => { logoutInFlight = false }, 200)
+      } else {
+        logoutInFlight = false
+      }
     }
   },
   sessionSecurity: (signal?: AbortSignal) => request<Schema['AdminSecurity']>('/session/security', 'GET', undefined, undefined, signal),
@@ -284,13 +308,19 @@ export const api = {
   downloadBackup: async (name: string, signal?: AbortSignal) => {
     // Verify the session is still valid before triggering native streaming download,
     // avoiding buffering huge .tar.gz archives in browser JS memory or saving a 401 JSON body.
+    const startEpoch = sessionEpoch
+    const startToken = csrfToken
     try {
       await api.session(signal)
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        csrfOwner = ''
-        csrfToken = ''
-        emitSessionExpired()
+        if (startEpoch === sessionEpoch && startToken === csrfToken) {
+          sessionEpoch++
+          csrfOwner = ''
+          csrfToken = ''
+          clearEtagCache()
+          emitSessionExpired()
+        }
         throw new ApiError('UNAUTHORIZED', '登录状态已失效，请重新登录后再下载备份。', 401)
       }
       throw err
@@ -376,6 +406,8 @@ export const api = {
   trafficConnectionsCsvUrl: (f: Record<string, string | number | undefined> = {}) => `/api/v1/traffic/connections/export.csv${query(f)}`,
   downloadTrafficConnectionsCsv: async (f: Record<string, string | number | undefined> = {}, signal?: AbortSignal): Promise<{ truncated: boolean; limit: number }> => {
     const composed = composeSignal(120_000, signal)
+    const startEpoch = sessionEpoch
+    const startToken = csrfToken
     try {
       const res = await transport(new Request(new URL(`/api/v1/traffic/connections/export.csv${query(f)}`, location.origin), {
         method: 'GET',
@@ -384,9 +416,13 @@ export const api = {
         signal: composed.signal,
       }))
       if (res.status === 401) {
-        csrfOwner = ''
-        csrfToken = ''
-        emitSessionExpired()
+        if (startEpoch === sessionEpoch && startToken === csrfToken) {
+          sessionEpoch++
+          csrfOwner = ''
+          csrfToken = ''
+          clearEtagCache()
+          emitSessionExpired()
+        }
         throw new ApiError('UNAUTHORIZED', '登录状态已失效，请重新登录后再导出明细。', 401)
       }
       if (!res.ok) {

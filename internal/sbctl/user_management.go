@@ -217,9 +217,11 @@ func (c *Control) EditUser(actor, key, id string, req UserMetadata) M {
 		})
 	}
 	if req.AutoReenable {
-		unlock := c.Public.Lock()
-		runTx()
-		unlock()
+		func() {
+			unlock := c.Public.Lock()
+			defer unlock()
+			runTx()
+		}()
 	} else {
 		runTx()
 	}
@@ -369,9 +371,11 @@ func (c *Control) BatchEditUsers(actor, key string, req BatchUserMetadataInput) 
 		})
 	}
 	if req.AutoReenable {
-		unlock := c.Public.Lock()
-		runTx()
-		unlock()
+		func() {
+			unlock := c.Public.Lock()
+			defer unlock()
+			runTx()
+		}()
 	} else {
 		runTx()
 	}

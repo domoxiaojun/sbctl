@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { clearEtagCache } from '@/api/client'
+import { api, ApiError, clearEtagCache } from '@/api/client'
 
 type StateEventPayload = {
   version: number
@@ -70,16 +70,19 @@ export function useLiveStateEvents(enabled: boolean) {
     let leaderId = ''
     let leaderSeenAt = 0
     let lastVersion = 0
+    let errorCount = 0
     let source: EventSource | null = null
     let backoffMs = 2_000
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null
     let hiddenTimer: ReturnType<typeof setTimeout> | null = null
+    let resignTimer: ReturnType<typeof setTimeout> | null = null
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null
     let electionTimer: ReturnType<typeof setInterval> | null = null
 
     const clearTimers = () => {
       if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null }
       if (hiddenTimer) { clearTimeout(hiddenTimer); hiddenTimer = null }
+      if (resignTimer) { clearTimeout(resignTimer); resignTimer = null }
     }
 
     const closeSource = () => {
@@ -97,8 +100,14 @@ export function useLiveStateEvents(enabled: boolean) {
       if (disposed || !payload || typeof payload !== 'object') return
       const scopes = Array.isArray(payload.scopes) ? payload.scopes : []
       if (scopes.includes('init')) {
-        if (typeof payload.version === 'number' && payload.version > lastVersion) {
-          lastVersion = payload.version
+        if (typeof payload.version === 'number') {
+          if (lastVersion > 0 && payload.version !== lastVersion) {
+            // Controller restarted (version reset) or missed intermediate events while reconnecting.
+            lastVersion = payload.version
+            invalidateForScopes(queryClient, ['overview', 'nodes', 'users', 'operations', 'alerts', 'system'])
+          } else if (payload.version > lastVersion) {
+            lastVersion = payload.version
+          }
         }
         return
       }
@@ -116,10 +125,12 @@ export function useLiveStateEvents(enabled: boolean) {
         source = es
         es.addEventListener('state', ev => {
           backoffMs = 2_000
+          errorCount = 0
           try {
             const parsed = JSON.parse((ev as MessageEvent<string>).data) as StateEventPayload
+            const prevVersion = lastVersion
             applyStateEvent(parsed)
-            if (bc && parsed && !parsed.scopes?.includes('init')) {
+            if (bc && parsed && (!parsed.scopes?.includes('init') || (prevVersion > 0 && typeof parsed.version === 'number' && parsed.version !== prevVersion))) {
               bc.postMessage({ type: 'state-event', tabId, payload: parsed } satisfies ChannelMessage)
             }
           } catch {
@@ -131,6 +142,15 @@ export function useLiveStateEvents(enabled: boolean) {
           es.close()
           source = null
           if (disposed || !isLeader || document.hidden) return
+          errorCount++
+          if (errorCount >= 2) {
+            // EventSource hides HTTP status codes; probe /session to surface 401 expiry promptly.
+            void api.session().catch(err => {
+              if (err instanceof ApiError && err.status === 401) {
+                stepDown()
+              }
+            })
+          }
           const delay = backoffMs
           backoffMs = Math.min(30_000, backoffMs * 2)
           reconnectTimer = setTimeout(() => {
@@ -185,7 +205,11 @@ export function useLiveStateEvents(enabled: boolean) {
           if (leaderId === msg.tabId) {
             leaderId = ''
             leaderSeenAt = 0
-            setTimeout(checkElection, 120 + Math.floor(Math.random() * 180))
+            if (resignTimer) clearTimeout(resignTimer)
+            resignTimer = setTimeout(() => {
+              resignTimer = null
+              checkElection()
+            }, 120 + Math.floor(Math.random() * 180))
           }
         } else if (msg.type === 'state-event') {
           applyStateEvent(msg.payload)

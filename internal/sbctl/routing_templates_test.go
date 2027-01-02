@@ -77,7 +77,7 @@ func TestBootstrapFullSingBoxPresets(t *testing.T) {
 		Presets: []BootstrapInboundPreset{
 			{Protocol: "vless_reality", Port: 443},
 			{Protocol: "vless_tls", Port: 2053, TransportType: "ws", TransportPath: "/vless", Multiplex: true},
-			{Protocol: "shadowsocks_2022", Port: 8388, Method: "2022-blake3-chacha20-poly1305"},
+			{Protocol: "shadowsocks_2022", Port: 8388, Method: "2022-blake3-aes-256-gcm"},
 			{Protocol: "shadowsocks_legacy", Port: 8389, Method: "aes-256-gcm"},
 			{Protocol: "hysteria2", Port: 8443, ObfsPassword: "secret", Masquerade: "https://example.com"},
 			{Protocol: "naive", Port: 11443},

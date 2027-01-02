@@ -22,6 +22,20 @@ function parseBytesSafe(raw?: string): bigint {
   }
 }
 
+function WallboardClock({ timeZone, tzLabel }: { timeZone: string; tzLabel: string }) {
+  const [clock, setClock] = useState(() => new Date())
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(new Date()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
+  return (
+    <div className="hidden text-right lg:block">
+      <div className="text-xs text-zinc-400">{tzLabel}</div>
+      <div className="font-mono text-xs font-medium text-zinc-300">{formatFullClockDateTime(clock, timeZone)}</div>
+    </div>
+  )
+}
+
 export function NocWallboard({
   open,
   onClose,
@@ -48,11 +62,12 @@ export function NocWallboard({
 }) {
   const gradId = useId().replace(/:/g, '')
   const { timeZone, label: tzLabel } = useTimezone()
-  const [clock, setClock] = useState(() => new Date())
   const [view, setView] = useState<View>(defaultView)
   const [selectedRegion, setSelectedRegion] = useState<string>(() => regions[0]?.id ?? 'hk')
   const [streamData, setStreamData] = useState<Schema['LiveTraffic'] | null>(null)
   const [connected, setConnected] = useState(false)
+  const [visible, setVisible] = useState(() => typeof document === 'undefined' ? true : document.visibilityState !== 'hidden')
+  const [online, setOnline] = useState(() => typeof navigator === 'undefined' ? true : navigator.onLine !== false)
   const onCloseRef = useRef(onClose)
   useEffect(() => {
     onCloseRef.current = onClose
@@ -75,10 +90,19 @@ export function NocWallboard({
 
   useEffect(() => {
     if (!open) return
+    let cancelled = false
     let enteredFullscreen = false
     const el = document.documentElement
     if (typeof el.requestFullscreen === 'function' && !document.fullscreenElement) {
-      el.requestFullscreen().then(() => { enteredFullscreen = true }).catch(() => { /* fallback to fixed overlay */ })
+      el.requestFullscreen().then(() => {
+        if (cancelled) {
+          if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+            document.exitFullscreen().catch(() => {})
+          }
+          return
+        }
+        enteredFullscreen = true
+      }).catch(() => { /* fallback to fixed overlay */ })
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCloseRef.current()
@@ -94,6 +118,7 @@ export function NocWallboard({
     window.addEventListener('keydown', onKey)
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => {
+      cancelled = true
       window.removeEventListener('keydown', onKey)
       document.removeEventListener('fullscreenchange', onFullscreenChange)
       if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
@@ -103,42 +128,101 @@ export function NocWallboard({
   }, [open])
 
   useEffect(() => {
-    if (!open) return
-    const timer = window.setInterval(() => setClock(new Date()), 1000)
-    return () => window.clearInterval(timer)
-  }, [open])
+    if (!open || useExternalStream) return
+    const onVisibility = () => {
+      const next = document.visibilityState !== 'hidden'
+      setVisible(next)
+      if (!next) setConnected(false)
+    }
+    const onOnline = () => setOnline(true)
+    const onOffline = () => { setOnline(false); setConnected(false) }
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+    }
+  }, [open, useExternalStream])
 
   useEffect(() => {
-    if (!open || useExternalStream || typeof EventSource === 'undefined') return
+    if (!open || useExternalStream || !visible || !online || typeof EventSource === 'undefined') return
     let closed = false
-    const es = new EventSource('/api/v1/traffic/live/stream', { withCredentials: true })
-    es.onmessage = event => {
-      if (closed) return
-      try {
-        const parsed = JSON.parse(event.data) as Schema['LiveTraffic']
-        if (parsed && Array.isArray(parsed.history)) {
-          setStreamData(parsed)
-          setConnected(true)
-        }
-      } catch {
-        // ignore
+    let attempt = 0
+    let es: EventSource | null = null
+    let heartbeatTimer: number | undefined
+    let reconnectTimer: number | undefined
+
+    const closeStream = () => {
+      window.clearTimeout(heartbeatTimer)
+      if (es) {
+        es.close()
+        es = null
       }
     }
-    es.onerror = () => {
-      if (!closed) setConnected(false)
+
+    const scheduleReconnect = () => {
+      if (closed) return
+      setConnected(false)
+      const base = Math.min(30_000, 3_000 * 2 ** Math.min(attempt, 4))
+      const delay = Math.round(base * (0.8 + Math.random() * 0.4))
+      attempt++
+      window.clearTimeout(reconnectTimer)
+      reconnectTimer = window.setTimeout(connect, delay)
     }
+
+    const armHeartbeat = (current: EventSource) => {
+      window.clearTimeout(heartbeatTimer)
+      heartbeatTimer = window.setTimeout(() => {
+        if (es === current) {
+          closeStream()
+          scheduleReconnect()
+        }
+      }, 15_000)
+    }
+
+    function connect() {
+      if (closed) return
+      closeStream()
+      const current = new EventSource('/api/v1/traffic/live/stream', { withCredentials: true })
+      es = current
+      armHeartbeat(current)
+      current.onmessage = event => {
+        if (closed || es !== current) return
+        try {
+          const parsed = JSON.parse(event.data) as Schema['LiveTraffic']
+          if (parsed && Array.isArray(parsed.history)) {
+            attempt = 0
+            armHeartbeat(current)
+            setStreamData(parsed)
+            setConnected(true)
+          }
+        } catch {
+          // ignore
+        }
+      }
+      current.onerror = () => {
+        if (es !== current) return
+        closeStream()
+        scheduleReconnect()
+      }
+    }
+
+    connect()
     return () => {
       closed = true
-      es.close()
+      window.clearTimeout(reconnectTimer)
+      closeStream()
       setStreamData(null)
       setConnected(false)
     }
-  }, [open, useExternalStream])
+  }, [open, useExternalStream, visible, online])
 
   const fallbackQuery = useQuery({
     queryKey: ['noc-wallboard-live-fallback'],
     queryFn: ({ signal }) => api.trafficLive(undefined, signal),
-    enabled: open && !useExternalStream && !connected,
+    enabled: open && !useExternalStream && visible && online && !connected,
     refetchInterval: 2_500,
   })
 
@@ -213,7 +297,6 @@ export function NocWallboard({
   if (!open || typeof document === 'undefined') return null
 
   const totalBps = (live?.download_bps ?? 0) + (live?.upload_bps ?? 0)
-  const displayClock = formatFullClockDateTime(clock, timeZone)
   const maxNodeBps = topNodes[0] ? Math.max(1, topNodes[0].upload_bps + topNodes[0].download_bps) : 1
 
   const wallboard = (
@@ -278,10 +361,7 @@ export function NocWallboard({
             </div>
           </div>
           <div className="hidden h-7 w-px bg-white/[0.08] lg:block" />
-          <div className="hidden text-right lg:block">
-            <div className="text-xs text-zinc-400">{tzLabel}</div>
-            <div className="font-mono text-xs font-medium text-zinc-300">{displayClock}</div>
-          </div>
+          <WallboardClock timeZone={timeZone} tzLabel={tzLabel} />
           <button
             type="button"
             onClick={onClose}

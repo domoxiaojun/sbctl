@@ -523,8 +523,13 @@ func restoreControllerFromManifest(src, dest, keyPath string, v *Vault, manifest
 	s.InventoryFile = filepath.Join(dest, "inventory", "nodes.json")
 	s.DiscoveryFile = filepath.Join(dest, "discovery", "tailscale.json")
 	s.LegacySSHDir = ""
-	// An isolated drill must not notify the production incident endpoint.
+	// An isolated drill must not notify the production incident endpoint or trigger host upgrades.
 	s.AlertWebhookURL = ""
+	s.AlertWebhookSecret = ""
+	s.AlertWebhookChatID = ""
+	s.AlertWebhookFormat = ""
+	s.UpdaterURL = ""
+	s.UpdaterSecret = ""
 	c := NewControl(s)
 	defer invalidatePooledDB(s.ControlDB)
 	defer invalidatePooledDB(s.TrafficDB)
@@ -570,6 +575,13 @@ func restoreControllerFromManifest(src, dest, keyPath string, v *Vault, manifest
 			if err := Attempt(func() { decode([]byte(raw), &bp) }); err == nil {
 				bp.IntervalHours = 0
 				putMeta(d, backupPolicyMetaKey, string(canonical(bp)))
+			}
+		}
+		if raw := str(d.Value("SELECT value FROM meta WHERE key=?", upgradePolicyMetaKey)); raw != "" {
+			var up storedUpgradePolicy
+			if err := Attempt(func() { decode([]byte(raw), &up) }); err == nil {
+				up.Enabled = false
+				putMeta(d, upgradePolicyMetaKey, string(canonical(up)))
 			}
 		}
 		batch := c.Public.NewIndexBatch()

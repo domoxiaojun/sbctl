@@ -109,9 +109,10 @@ export function AlertsCenter() {
   const [notice, setNotice] = useState('')
   const selectedIds = selection.scope === selectionScope ? selection.ids : []
   const setSelectedIds = (ids: string[]) => setSelection({ scope: selectionScope, ids })
+  const alertFilters = { q: filters.q, status: filters.status, region: filters.region, page: filters.page, page_size: filters.page_size }
   const query = useQuery({
-    queryKey: ['alerts', filters],
-    queryFn: ({ signal }) => api.alerts(filters, signal),
+    queryKey: ['alerts', alertFilters],
+    queryFn: ({ signal }) => api.alerts(alertFilters, signal),
     placeholderData: keepPreviousData,
     refetchInterval: 15_000,
   })
@@ -237,7 +238,8 @@ export function AlertsCenter() {
       mask={{ closable: false }} keyboard={!ackBatch.isPending} closable={!ackBatch.isPending} confirmLoading={ackBatch.isPending}
       cancelButtonProps={{ disabled: ackBatch.isPending }} okButtonProps={{ disabled: locked || !globalScope }}
       onCancel={() => { if (!ackBatch.isPending) { setShowAckAll(false); ackBatch.reset() } }} onOk={() => batch('all')}>
-      <p className="mb-3 text-sm text-muted-foreground">会确认系统内所有待处理告警，包括其他页面。它们仍可在「已确认」中查看，故障状态不会变化。</p>
+      <p className="mb-3 text-sm text-muted-foreground">会确认系统内所有待处理告警（含所有严重度与其他页面）。它们仍可在「已确认」中查看，故障状态不会变化。</p>
+      {severityFilter !== 'all' && <Alert type="warning" showIcon className="mb-3" title="当前列表仅按严重度筛选了本页视图，「全部确认」仍会确认所有严重度的待处理告警；若仅需确认当前筛选结果，请使用「全选本页待处理 → 批量确认」。" />}
       {ackBatch.error && <Alert type="error" title={ackBatch.error.message} showIcon />}
     </Modal>
   </>

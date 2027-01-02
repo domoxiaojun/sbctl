@@ -390,7 +390,18 @@ func (c *Control) PullRemoteBackupSnapshot(actor, key string, req RemoteBackupPu
 			fail("REMOTE_BACKUP_INVALID", "拉回快照的 manifest.enc 无法使用当前主密钥解密或格式无效", 422)
 		}
 		if _, incomplete := backupFileStatus(stageDir, manifest); incomplete {
-			fail("REMOTE_BACKUP_INVALID", "拉回快照数据库哈希与加密清单不一致，已丢弃", 422)
+			fail("REMOTE_BACKUP_INVALID", "拉回快照不完整或格式无效，已丢弃", 422)
+		}
+		// Compute actual SHA-256 and validate SQLite + Vault readability BEFORE moving into backups/.
+		for _, dbName := range []string{"control.db", "traffic.db"} {
+			dbPath := filepath.Join(stageDir, dbName)
+			expected := strings.TrimSpace(manifest.Files[dbName])
+			if expected == "" || backupDigest(dbPath, io.Discard) != expected {
+				fail("REMOTE_BACKUP_INVALID", "拉回快照 "+dbName+" 的 SHA-256 哈希与加密清单不一致，已丢弃", 422)
+			}
+			if err := Attempt(func() { validateBackupDB(dbPath, dbName, c.Vault) }); err != nil {
+				fail("REMOTE_BACKUP_INVALID", "拉回快照 "+dbName+" 校验失败："+PublicFault(err).Message, 422)
+			}
 		}
 
 		lock := fileLock(filepath.Join(parent, ".backup.lock"), 15*time.Second)
@@ -420,7 +431,13 @@ func (c *Control) PullRemoteBackupSnapshot(actor, key string, req RemoteBackupPu
 			tmpBase, err := os.MkdirTemp(verifyRoot, "sbctl-verify-*")
 			check(err)
 			defer func() { _ = os.RemoveAll(tmpBase) }()
-			sealed := verifyControllerBackup(destDir, filepath.Join(tmpBase, "restore"), c.Settings.KeyFile)
+			var sealed string
+			if vErr := Attempt(func() {
+				sealed = verifyControllerBackup(destDir, filepath.Join(tmpBase, "restore"), c.Settings.KeyFile)
+			}); vErr != nil {
+				_ = os.RemoveAll(destDir)
+				panic(vErr)
+			}
 			recorded := recordBackupVerification(parent, snapName, sealed, policy.KeepCount, c.Vault)
 			var proof backupVerificationProof
 			decode(canonical(c.Vault.Decrypt(sealed)), &proof)

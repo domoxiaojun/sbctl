@@ -6,6 +6,23 @@
 
 ## [Unreleased]
 
+## [0.36.1] - 2027-01-02
+
+### Security
+- **主密钥轮换与备份恢复加固**：主密钥轮换不再盲目用新主密钥重签旧备份清单（确保轮换前备份可配合归档旧密钥完整恢复），清理陈旧恢复校验标记；`recoverMasterKey` 加进程锁、事务失败回滚清理 `.rotation` 并补齐 `node_jobs` 内 `config_change.content_enc` 重加密；远端拉回备份在落盘 `backups/` 前完成 SHA-256 与 SQLite/Vault 完整性校验；隔离恢复自动清空升级器与 Webhook 凭据。
+- **配置注入与 SSRF 统一收口**：新增 `internal/kernel/net.go` 统一剥离 IPv6 zone 并拦截内网/回环/NAT64/6to4 及 `.internal`；移除 `tor` 出站并通过 `ValidateSafeOutboundMap` 拦截 `executable_path`/`extra_args`/`*_path`/`bind_interface` 及非白名单 SS 插件；禁止 `create_raw` 注入 `file://` 伪装及越权证书路径；统一 `DecodeLimited` 的 Unicode `SimpleFold` 重复键校验（阻止 `U+017F`/`U+212A` 碰撞绕过并保留嵌套 map 大小写区分）；Agent 白名单拦截 `/1` 拆分绕过且配置损坏 fail-closed。
+- **前端 CSP 与凭据状态隔离**：将内联主题初始化脚本迁至同源 `/theme-init.js` 并纳入生产构建 CSP 检查；`api/client.ts` 引入 `sessionEpoch`/`etagEpoch` 阻止登出后晚到响应复活会话或污染 ETag 缓存；修复 TOTP 空码探针限速、`/cluster/join-token` 缓存/压缩隔离及 `/metrics` 代理头校验。
+
+### Fixed
+- **核心可靠性与并发竞态修复**：
+  - 修复 `kernel.Str(float64)` 科学计数法截断导致 `AgentRegister` 时间戳解析退化的问题，并补齐 `AgentTransport` 上下文取消。
+  - 修复 `EditUser`/`BatchEditUsers`/`ResetUserQuota` 异常路径跳过释放 `publication.lock` 导致全进程死锁的问题，以及 `autoReenableQuotaUser` 凭据变更与旧订阅撤回顺序问题。
+  - 修复预渲染订阅 `preRenderedPublication` TOCTOU（写事务内复核 `stateSig`），并将预渲染与写盘移出 `Public.Lock()` 消除高并发锁竞争；`BatchUpdateGrants` 保留已发现排除项并在 `remove` 模式不被无关离线节点阻塞。
+  - 修复离线 IP 归属地热重载与 2 分钟 CSV 导出竞态（引入互斥重载与引用计数 `acquireGeo()`）；修复 `history_hours` 清理误用 UTC 边界、分流模拟未读取 `storedAuditNodeApplied`、Telegram `/probe` 字段错位及群聊越权、Clash 带宽字符串解析 panic、`v2ray.txt` 脱敏遗漏及空节点订阅崩溃、`sqlitepool` `ROLLBACK` 失败脏连接回收、`LiveMinuteBuffer` 丢弃/刷盘竞态、`billing` 夏令时续费天数偏差等全仓高危缺陷。
+- **前端交互与运维脚本修复**：
+  - 修复路由模拟器域名误判 IP、节点升级/TLS 命令 shell 引号转义、监控大屏独立 SSE 心跳看门狗与时钟重渲染、历史连接空数组污染热力图缓存、审计策略弹窗强制 remount、快捷封禁多租户云后缀保护、批量删除/批量授权幂等键与跳过明细展示、SSE 主控重启版本号重置冻结及 URL 数组参数绕过。
+  - 修复 `bootstrap-controller.sh` 继承一次性 shell 环境变量覆盖 `server.toml` 的问题，加固 `sbctl-updater.service` 只读路径隔离，并为 `.github/workflows/release.yml` 补充 `sbctl-stable-latest` 并发锁与先建 Release 再推 `:latest` 顺序。
+
 ## [0.36.0] - 2027-01-02
 
 ### Added

@@ -11,7 +11,11 @@ func (rt *apiRouter) registerNodeRoutes() {
 	c, v := rt.c, rt.v
 	rt.auth("GET /api/v1/node-onboarding", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.Onboarding()) })
 	rt.auth("GET /api/v1/cluster/join-token", func(w http.ResponseWriter, r *http.Request, a M) {
-		jsonResponse(w, 200, c.ClusterJoinSettings(r.Header.Get("Origin")))
+		trustedOrigin := ""
+		if cand := r.Header.Get("Origin"); cand != "" && contains(rt.s.AllowedOrigins, cand) {
+			trustedOrigin = cand
+		}
+		jsonResponse(w, 200, c.ClusterJoinSettings(trustedOrigin))
 	})
 	rt.auth("POST /api/v1/cluster/join-token", func(w http.ResponseWriter, r *http.Request, a M) {
 		var input ClusterJoinSettingsInput
@@ -66,13 +70,17 @@ func (rt *apiRouter) registerNodeRoutes() {
 		}
 		page := Paginate(v.Nodes(), f)
 		if items, ok := page["items"].([]M); ok {
-			c.geo().AnnotateNodes(items)
+			g, release := c.acquireGeo()
+			g.AnnotateNodes(items)
+			release()
 		}
 		jsonResponse(w, 200, page)
 	})
 	rt.auth("GET /api/v1/nodes/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
 		node := v.Node(r.PathValue("id"))
-		c.geo().AnnotateNode(node)
+		g, release := c.acquireGeo()
+		g.AnnotateNode(node)
+		release()
 		jsonResponse(w, 200, node)
 	})
 	rt.auth("GET /api/v1/nodes/{id}/jobs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.NodeJobs(r.PathValue("id"))) })

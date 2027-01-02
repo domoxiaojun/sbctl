@@ -703,7 +703,7 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 		d.Exec("UPDATE subscriptions SET token_hash=?,token_ciphertext=?,generation=generation+1,state='pending' WHERE user_id=?", hash([]byte(t)), c.Vault.Encrypt(t), user)
 		d.Exec("UPDATE users SET status='provisioning',revision=revision+1 WHERE id=?", user)
 		d.Exec("UPDATE alerts SET state='resolved' WHERE dedupe_key=?", "subscription:"+user)
-		reconcileUserExpiryAlert(d, user, str(u["display_name"]), "provisioning", str(u["expires_at"]), time.Now().UTC())
+		reconcileUserExpiryAlert(d, user, str(u["display_name"]), "provisioning", str(mgmt["expires_at"]), time.Now().UTC())
 		id := operation(d, "enable_user", user, str(u["display_name"]), nodeIDs, 10)
 		result = M{"operation_id": id}
 		c.remember(d, actor, key, path, req, result, 202, false)
@@ -915,7 +915,7 @@ func (c *Control) RetryOperation(actor, key, opID string) M {
 		retried := 0
 		for _, t := range targets {
 			nid := str(t["node_id"])
-			changed := d.Exec("UPDATE outbox SET state='queued',next_attempt_at=?,lease_owner=NULL,lease_until=0 WHERE operation_id=? AND node_id=? AND state<>'done'", ts, opID, nid)
+			changed := d.Exec("UPDATE outbox SET state='queued',next_attempt_at=?,lease_owner=NULL,lease_until=0,claim_generation=claim_generation+1 WHERE operation_id=? AND node_id=? AND state<>'done'", ts, opID, nid)
 			if changed == 0 {
 				d.Exec("INSERT INTO outbox(id,operation_id,node_id,priority,state,next_attempt_at) VALUES (?,?,?,?,'queued',?)", identifier("task"), opID, nid, integer(op["priority"]), ts)
 			}

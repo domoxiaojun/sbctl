@@ -101,6 +101,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
     gcTime: 0,
     mutationFn: () => api.enableTotp({ code: totpCode.replace(/\s+/g, '') }, generateIdempotencyKey()),
     onSuccess: async res => {
+      setupTotp.reset()
       setRecoveryCodes(res.recovery_codes)
       setTotpSetup(null)
       setTotpCode('')
@@ -223,7 +224,7 @@ export function SecuritySettings({ recoveryCodes, setRecoveryCodes }: { recovery
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <Button icon={<Copy size={13} />} size="small" onClick={() => { void copyText(recoveryCodes.join('\n')).then(ok => setCopiedRecovery(ok ? '已复制恢复码' : '请手动复制')) }}>{copiedRecovery || '复制全部'}</Button>
-              <Button size="small" onClick={() => setRecoveryCodes(null)}>我已保存</Button>
+              <Button size="small" onClick={() => { enableTotp.reset(); setRecoveryCodes(null) }}>我已保存</Button>
             </div>
             <p className="text-xs text-muted-foreground">离开设置页面后不再显示。如全部遗失，可在主控宿主机执行 <code>sbctl reset-totp</code>。</p>
           </div>}

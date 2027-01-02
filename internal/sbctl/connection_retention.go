@@ -25,21 +25,30 @@ func (t Traffic) pruneConnectionHistoryWithCap(days, maxRows int, at time.Time) 
 }
 
 func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.Time) int64 {
+	return t.pruneConnectionHistoryWithCapCountCtx(context.Background(), days, maxRows, at)
+}
+
+func (t Traffic) pruneConnectionHistoryWithCapCountCtx(ctx context.Context, days, maxRows int, at time.Time) int64 {
 	cutoff := connectionTime(connectionCutoff(days, at))
 	purgeCachedConnectionGroups(t.Path, connectionCutoff(days, at))
 	var totalDeleted int64
+	batches := 0
 	// Release the SQLite writer between batches when an operator shortens a large retention window.
-	for {
+	for ctx.Err() == nil {
 		var deleted int64
 		transaction(t.Path, true, func(d *DB) {
-			deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections WHERE started_at<? ORDER BY started_at LIMIT 2048)", cutoff)
+			deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections WHERE started_at<? ORDER BY started_at ASC, connection_id ASC, node_id ASC LIMIT 2048)", cutoff)
 		})
 		totalDeleted += deleted
+		batches++
+		if batches%16 == 0 {
+			_ = probeWALCheckpointPassive(t.Path)
+		}
 		if deleted < 2048 {
 			break
 		}
 	}
-	if maxRows > 0 {
+	if maxRows > 0 && ctx.Err() == nil {
 		trimmed := false
 		maxTrimmedStarted := ""
 		var remainingExcess int64
@@ -49,16 +58,25 @@ func (t Traffic) pruneConnectionHistoryWithCapCount(days, maxRows int, at time.T
 				remainingExcess = count - int64(maxRows)
 			}
 		})
-		for remainingExcess > 0 {
+		for remainingExcess > 0 && ctx.Err() == nil {
 			batchSize := min(int64(2048), remainingExcess)
 			var deleted int64
 			var batchMax string
 			transaction(t.Path, true, func(d *DB) {
-				batchMax = str(d.Value("SELECT coalesce(max(started_at),'') FROM (SELECT started_at FROM connections ORDER BY started_at,rowid LIMIT ?)", batchSize))
-				deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections ORDER BY started_at,rowid LIMIT ?)", batchSize)
+				// Align ORDER BY with traffic_connections_started_order(started_at,connection_id,node_id) to avoid temp B-tree sort.
+				rows := d.Rows("SELECT rowid,started_at FROM connections ORDER BY started_at ASC, connection_id ASC, node_id ASC LIMIT ?", batchSize)
+				if len(rows) == 0 {
+					return
+				}
+				batchMax = str(rows[len(rows)-1]["started_at"])
+				deleted = d.Exec("DELETE FROM connections WHERE rowid IN (SELECT rowid FROM connections ORDER BY started_at ASC, connection_id ASC, node_id ASC LIMIT ?)", batchSize)
 			})
 			totalDeleted += deleted
 			remainingExcess -= deleted
+			batches++
+			if batches%16 == 0 {
+				_ = probeWALCheckpointPassive(t.Path)
+			}
 			if deleted > 0 {
 				trimmed = true
 				if batchMax > maxTrimmedStarted {
@@ -133,7 +151,7 @@ func (t Traffic) maintainConnectionRetention(ctx context.Context, days int, maxR
 	}
 	for ctx.Err() == nil {
 		effectiveDays := t.readConnectionRetentionDays(days)
-		if err := Attempt(func() { t.pruneConnectionHistoryWithCap(effectiveDays, capRows, time.Now()) }); err != nil {
+		if err := Attempt(func() { _ = t.pruneConnectionHistoryWithCapCountCtx(ctx, effectiveDays, capRows, time.Now()) }); err != nil {
 			logInternalError("connection_retention", err)
 		}
 		if stopped(ctx, 10*time.Minute) {

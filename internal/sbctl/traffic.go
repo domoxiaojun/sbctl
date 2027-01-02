@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -243,16 +242,7 @@ func encodeStringSliceJSON(items []string) string {
 	if len(items) == 0 {
 		return "[]"
 	}
-	buf := make([]byte, 0, 2+len(items)*12)
-	buf = append(buf, '[')
-	for i, s := range items {
-		if i > 0 {
-			buf = append(buf, ',')
-		}
-		buf = strconv.AppendQuote(buf, s)
-	}
-	buf = append(buf, ']')
-	return string(buf)
+	return string(canonical(items))
 }
 
 func storeTrafficConnections(d *DB, node string, connections []TrafficConnection) {
@@ -505,10 +495,20 @@ func (t Traffic) WriteExport() {
 	unlock := fileLock(t.Export+".lock", 5*time.Second)
 	defer unlock()
 	t.writeHistoryExport()
+	trafficTelemetryMem.Lock()
+	var startVer uint64
+	if e := trafficTelemetryMem.entries[t.Path]; e != nil {
+		startVer = e.version
+	}
+	trafficTelemetryMem.Unlock()
 	nodes := M{}
+	decodedNodes := M{}
 	transaction(t.Path, false, func(d *DB) {
 		for _, r := range d.Rows("SELECT * FROM snapshots") {
-			nodes[str(r["node_id"])] = M{"snapshot": rawJSONObjectOrDecode(str(r["document"])), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
+			id := str(r["node_id"])
+			rawDoc := str(r["document"])
+			nodes[id] = M{"snapshot": rawJSONObjectOrDecode(rawDoc), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
+			decodedNodes[id] = M{"snapshot": objectTrusted([]byte(rawDoc)), "source_checksum": r["checksum"], "synced_at": r["synced_at"]}
 		}
 		for _, r := range d.Rows("SELECT * FROM observations") {
 			id := str(r["node_id"])
@@ -516,20 +516,27 @@ func (t Traffic) WriteExport() {
 			entry["error_code"] = r["error_code"]
 			entry["checked_at"] = r["checked_at"]
 			nodes[id] = entry
+			dEntry := mapping(decodedNodes[id])
+			dEntry["error_code"] = r["error_code"]
+			dEntry["checked_at"] = r["checked_at"]
+			decodedNodes[id] = dEntry
 		}
 		for _, r := range d.Rows("SELECT * FROM history_nodes") {
-			mapping(nodes[str(r["node_id"])])["history_started_at"] = r["started_at"]
+			id := str(r["node_id"])
+			mapping(nodes[id])["history_started_at"] = r["started_at"]
+			mapping(decodedNodes[id])["history_started_at"] = r["started_at"]
 		}
 		for _, r := range d.Rows("SELECT key,value FROM meta WHERE key LIKE ?", ledgerBaselinePrefix+"%") {
 			nid := strings.TrimPrefix(str(r["key"]), ledgerBaselinePrefix)
 			if nid != "" && nodes[nid] != nil {
-				mapping(nodes[nid])["ledger_baseline"] = rawJSONObjectOrDecode(str(r["value"]))
+				rawVal := str(r["value"])
+				mapping(nodes[nid])["ledger_baseline"] = rawJSONObjectOrDecode(rawVal)
+				mapping(decodedNodes[nid])["ledger_baseline"] = objectTrusted([]byte(rawVal))
 			}
 		}
 	})
 	atomicWrite(t.Export, canonical(M{"schema_version": 1, "nodes": nodes}), 0644)
 	if info, err := os.Stat(t.Export); err == nil {
-		decodedNodes := decodeTelemetryNodesFromDB(t.Path)
 		// Warm file-based telemetryCache so Views.Telemetry avoids re-reading & re-parsing traffic.json after WriteExport.
 		telemetryCache.Prime(t.Export, info, decodedNodes)
 		trafficTelemetryMem.Lock()
@@ -538,9 +545,11 @@ func (t Traffic) WriteExport() {
 			e = &trafficMemEntry{}
 			trafficTelemetryMem.entries[t.Path] = e
 		}
-		e.version++
-		e.builtVersion = e.version
-		e.nodes = decodedNodes
+		if e.version == startVer {
+			e.version++
+			e.builtVersion = e.version
+			e.nodes = decodedNodes
+		}
 		e.exportPath = t.Export
 		e.exportSize = info.Size()
 		e.exportMod = info.ModTime().UnixNano()
@@ -560,28 +569,37 @@ func (t Traffic) PurgeNodeRuntime(nodeID string) {
 	}
 	dropBufferedLiveMinutes(t.Path, nodeID)
 	if err := Attempt(func() {
-		transaction(t.Path, true, func(d *DB) {
-			d.Exec("DELETE FROM observations WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM live_minutes WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM connections WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM connection_cursors WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM connection_gap_events WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM host_interfaces WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM history_hours WHERE node_id=?", nodeID)
-			d.Exec("DELETE FROM meta WHERE key=?", "pending-ledger:"+nodeID)
-			d.Exec("DELETE FROM meta WHERE key=?", ledgerBaselinePrefix+nodeID)
-		})
-		if strings.TrimSpace(t.Export) != "" {
-			hoursDir := filepath.Dir(hoursPath(t.Export, nodeID, "2000-01-01"))
-			if entries, err := os.ReadDir(hoursDir); err == nil {
-				for _, entry := range entries {
-					if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".hours.json") {
-						_ = os.Remove(filepath.Join(hoursDir, entry.Name()))
+		runPurge := func() {
+			transaction(t.Path, true, func(d *DB) {
+				d.Exec("DELETE FROM observations WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM live_minutes WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM connections WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM connection_cursors WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM connection_gap_events WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM host_interfaces WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM history_hours WHERE node_id=?", nodeID)
+				d.Exec("DELETE FROM meta WHERE key=?", "pending-ledger:"+nodeID)
+			})
+			if strings.TrimSpace(t.Export) != "" {
+				hoursDir := filepath.Dir(hoursPath(t.Export, nodeID, "2000-01-01"))
+				if entries, err := os.ReadDir(hoursDir); err == nil {
+					for _, entry := range entries {
+						if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".hours.json") {
+							_ = os.Remove(filepath.Join(hoursDir, entry.Name()))
+						}
 					}
 				}
 			}
+		}
+		if strings.TrimSpace(t.Export) != "" {
+			unlockExport := fileLock(t.Export+".lock", 10*time.Second)
+			func() {
+				defer unlockExport()
+				runPurge()
+			}()
 			t.WriteExport()
 		} else {
+			runPurge()
 			bumpTrafficTelemetryMem(t.Path)
 		}
 		bumpHistoryGen()

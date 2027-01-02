@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/netip"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -400,49 +401,67 @@ func openGeoChina(path string, limit int64) (*geoChinaReader, error) {
 		_ = raw.Close()
 	}
 
-	// Read once into memory for IPDB or XDB detection.
+	// Pre-check 16-byte header to reject unrecognized huge files before full ReadAll.
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	var hdr [16]byte
+	if _, err := io.ReadFull(f, hdr[:]); err != nil {
+		return nil, fmt.Errorf("failed to read domestic geo database header")
+	}
+	xdbVer := binary.LittleEndian.Uint16(hdr[0:2])
+	ipdbMetaLen := binary.BigEndian.Uint32(hdr[0:4])
+	looksXDB := xdbVer == 2 || xdbVer == 3
+	looksIPDB := ipdbMetaLen >= 2 && int64(4+ipdbMetaLen) < size && hdr[4] == '{'
+	if !looksXDB && !looksIPDB {
+		return nil, fmt.Errorf("unrecognized domestic geo database format (supported: GeoCN .mmdb, ip2region .xdb, .ipdb)")
+	}
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		return nil, fmt.Errorf("failed to seek domestic geo database")
+	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
 	if err != nil || int64(len(data)) != size {
 		return nil, fmt.Errorf("failed to read domestic geo database")
 	}
 
 	// 2. Try ip2region XDB (v2 IPv4 or v3 IPv4/IPv6).
-	if xr, xErr := openXDBFromBytes(data); xErr == nil {
-		dbType := "ip2region-XDB-IPv4"
-		if xr.ipVersion == 6 {
-			dbType = "ip2region-XDB-IPv6"
+	if looksXDB {
+		if xr, xErr := openXDBFromBytes(data); xErr == nil {
+			dbType := "ip2region-XDB-IPv4"
+			if xr.ipVersion == 6 {
+				dbType = "ip2region-XDB-IPv6"
+			}
+			return &geoChinaReader{
+				kind:   "ip2region_xdb",
+				xdb:    xr,
+				dbType: dbType,
+				dbDate: geoDate(xr.createdAt),
+				size:   size,
+				hasV4:  xr.ipVersion == 4,
+				hasV6:  xr.ipVersion == 6,
+			}, nil
 		}
-		return &geoChinaReader{
-			kind:   "ip2region_xdb",
-			xdb:    xr,
-			dbType: dbType,
-			dbDate: geoDate(xr.createdAt),
-			size:   size,
-			hasV4:  xr.ipVersion == 4,
-			hasV6:  xr.ipVersion == 6,
-		}, nil
 	}
 
 	// 3. Fallback to IPIP / QQWry IPDB format.
 	var cityDB *ipdb.City
-	func() {
-		defer func() {
-			if recover() != nil {
-				cityDB = nil
+	if looksIPDB {
+		func() {
+			defer func() {
+				if recover() != nil {
+					cityDB = nil
+				}
+			}()
+			parsed, pErr := ipdb.NewCityFromBytes(data)
+			if pErr == nil && parsed != nil &&
+				(slices.Contains(parsed.Languages(), "CN") || slices.Contains(parsed.Languages(), "EN")) &&
+				contains(parsed.Fields(), "country_name") && contains(parsed.Fields(), "city_name") {
+				cityDB = parsed
 			}
 		}()
-		parsed, pErr := ipdb.NewCityFromBytes(data)
-		if pErr == nil && parsed != nil &&
-			(strings.Contains(strings.Join(parsed.Languages(), ","), "CN") || strings.Contains(strings.Join(parsed.Languages(), ","), "EN")) &&
-			contains(parsed.Fields(), "country_name") && contains(parsed.Fields(), "city_name") {
-			cityDB = parsed
-		}
-	}()
+	}
 	if cityDB == nil {
 		return nil, fmt.Errorf("unrecognized domestic geo database format (supported: GeoCN .mmdb, ip2region .xdb, .ipdb)")
 	}

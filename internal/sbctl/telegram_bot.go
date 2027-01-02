@@ -63,10 +63,13 @@ type telegramBotReply struct {
 type telegramUpdate struct {
 	UpdateID int64 `json:"update_id"`
 	Message  *struct {
-		Date int64  `json:"date"`
-		Text string `json:"text"`
-		From *struct {
+		Date          int64 `json:"date"`
+		ForwardDate   int64 `json:"forward_date"`
+		ForwardOrigin any   `json:"forward_origin"`
+		Text          string `json:"text"`
+		From          *struct {
 			ID       int64  `json:"id"`
+			IsBot    bool   `json:"is_bot"`
 			Username string `json:"username"`
 		} `json:"from"`
 		Chat struct {
@@ -78,6 +81,7 @@ type telegramUpdate struct {
 		Data string `json:"data"`
 		From *struct {
 			ID       int64  `json:"id"`
+			IsBot    bool   `json:"is_bot"`
 			Username string `json:"username"`
 		} `json:"from"`
 		Message *struct {
@@ -302,12 +306,12 @@ func (c *Control) handleTelegramBotCallback(data string) (toast string, reply te
 }
 
 func isTelegramWriteCommand(cmd string) bool {
-	return contains([]string{"/disable", "/enable", "/block", "/reset", "/backup", "/ackall"}, strings.ToLower(strings.TrimSpace(cmd)))
+	return contains([]string{"/disable", "/enable", "/block", "/reset", "/backup", "/ackall", "/probe"}, strings.ToLower(strings.TrimSpace(cmd)))
 }
 
 func isTelegramWriteCallback(cbData string) bool {
 	cb := strings.TrimSpace(cbData)
-	return strings.HasPrefix(cb, "cb:u_") || cb == "cb:backup" || cb == "cb:ackall"
+	return strings.HasPrefix(cb, "cb:u_") || cb == "cb:backup" || cb == "cb:ackall" || cb == "cb:probe"
 }
 
 func (c *Control) runTelegramBotLoop(ctx context.Context) {
@@ -337,12 +341,26 @@ func (c *Control) runTelegramBotLoop(ctx context.Context) {
 			return
 		}
 		if len(reply.HTML) > 3950 {
-			reply.HTML = reply.HTML[:3900] + "\n…（消息过长已截断）"
+			// Truncate at line boundary so inline HTML tags (<b>, <code>) are never split mid-tag.
+			lines := strings.Split(reply.HTML, "\n")
+			var b strings.Builder
+			for _, ln := range lines {
+				if b.Len()+len(ln)+1 > 3850 {
+					break
+				}
+				if b.Len() > 0 {
+					b.WriteByte('\n')
+				}
+				b.WriteString(ln)
+			}
+			b.WriteString("\n…（消息过长已截断）")
+			reply.HTML = b.String()
 		}
 		c.deliverTelegramBotReply(cfg, reply)
 	}
 	startedAt := time.Now().Unix()
 	var cmdWG sync.WaitGroup
+	cmdSem := make(chan struct{}, 4)
 	defer cmdWG.Wait()
 
 	for {
@@ -416,26 +434,42 @@ func (c *Control) runTelegramBotLoop(ctx context.Context) {
 			offset = upd.UpdateID + 1
 			persistOffset(offset)
 			if upd.CallbackQuery != nil && upd.CallbackQuery.Message != nil {
+				if upd.CallbackQuery.From != nil && upd.CallbackQuery.From.IsBot {
+					continue
+				}
 				if strconv.FormatInt(upd.CallbackQuery.Message.Chat.ID, 10) != allowedChatID {
 					continue
 				}
 				cbData := strings.TrimSpace(upd.CallbackQuery.Data)
 				if isGroupChat && isTelegramWriteCallback(cbData) {
-					c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, "群聊模式禁止执行写操作，请改用私聊 Bot")
+					c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, "群聊模式禁止执行写/巡检操作，请改用私聊 Bot")
+					continue
+				}
+				select {
+				case cmdSem <- struct{}{}:
+				default:
+					c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, "指令执行队列繁忙，请稍后再试")
 					continue
 				}
 				// Acknowledge callback immediately so Telegram client stops spinner before long tasks.
 				c.answerTelegramCallback(cfg, upd.CallbackQuery.ID, "已接收指令，正在处理…")
 				cmdWG.Add(1)
 				go func(data string, cCopy alertWebhookConfig) {
+					defer func() { <-cmdSem }()
 					defer cmdWG.Done()
 					defer recoverRuntimePanic("telegram_bot_callback")
-					_, reply := c.handleTelegramBotCallback(data)
+					var reply telegramBotReply
+					if err := Attempt(func() { _, reply = c.handleTelegramBotCallback(data) }); err != nil {
+						reply = telegramBotReply{HTML: "⚠️ 指令执行失败：" + html.EscapeString(PublicFault(err).Message)}
+					}
 					deliverSafe(cCopy, reply)
 				}(cbData, cfg)
 				continue
 			}
 			if upd.Message == nil {
+				continue
+			}
+			if (upd.Message.From != nil && upd.Message.From.IsBot) || upd.Message.ForwardDate > 0 || upd.Message.ForwardOrigin != nil {
 				continue
 			}
 			// Strictly authenticate against configured operator chat_id.
@@ -451,14 +485,24 @@ func (c *Control) runTelegramBotLoop(ctx context.Context) {
 				continue
 			}
 			if isGroupChat && isTelegramWriteCommand(cmd) {
-				deliverSafe(cfg, telegramBotReply{HTML: "🔒 安全策略：群聊模式（负 Chat ID）仅允许只读查询指令，写操作请私聊 Bot 或在控制台执行。"})
+				deliverSafe(cfg, telegramBotReply{HTML: "🔒 安全策略：群聊模式（负 Chat ID）仅允许只读查询指令，写操作与巡检请私聊 Bot 或在控制台执行。"})
+				continue
+			}
+			select {
+			case cmdSem <- struct{}{}:
+			default:
+				deliverSafe(cfg, telegramBotReply{HTML: "⏳ 指令执行繁忙，请稍后再试。"})
 				continue
 			}
 			cmdWG.Add(1)
 			go func(cName, cArg string, cCopy alertWebhookConfig) {
+				defer func() { <-cmdSem }()
 				defer cmdWG.Done()
 				defer recoverRuntimePanic("telegram_bot_cmd")
-				reply := c.handleTelegramBotCommandRich(cName, cArg)
+				var reply telegramBotReply
+				if err := Attempt(func() { reply = c.handleTelegramBotCommandRich(cName, cArg) }); err != nil {
+					reply = telegramBotReply{HTML: "⚠️ 指令执行失败：" + html.EscapeString(PublicFault(err).Message)}
+				}
 				deliverSafe(cCopy, reply)
 			}(cmd, arg, cfg)
 		}

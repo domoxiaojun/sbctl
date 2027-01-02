@@ -1363,12 +1363,13 @@ export function translateRuntimeText(text: string, locale: Locale): string {
   const trimmed = text.trim()
   const exact = EN_EXACT[trimmed]
   if (exact) {
-    return text.replace(trimmed, exact)
+    return text.replace(trimmed, () => exact)
   }
   for (const [re, fmt] of EN_PATTERNS) {
     const match = trimmed.match(re)
     if (match) {
-      return text.replace(trimmed, fmt(...match))
+      const rendered = fmt(...match)
+      return text.replace(trimmed, () => rendered)
     }
   }
   return text

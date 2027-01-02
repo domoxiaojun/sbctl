@@ -3,7 +3,7 @@ import { Popover } from 'antd'
 import { CheckIcon, ChevronDownIcon } from '@/shared/ui/icons'
 import { cn } from '@/shared/lib/utils'
 
-type SelectOptionItem = { value: string; label: string }
+type SelectOptionItem = { value: string; label: string; disabled?: boolean }
 
 type SelectContextValue = {
   value: string
@@ -136,28 +136,36 @@ export function SelectTrigger({
         if (!ctx || event.defaultPrevented) return
         const count = ctx.items.length
         if (!count) return
+        const nextEnabled = (start: number, step: 1 | -1) => {
+          for (let i = 0; i < count; i++) {
+            const idx = (start + step * i + count) % count
+            if (!ctx.items[idx]?.disabled) return idx
+          }
+          return -1
+        }
         if (event.key === 'ArrowDown') {
           event.preventDefault()
           if (!ctx.open) {
             ctx.setOpen(true)
-            const cur = ctx.items.findIndex(i => i.value === ctx.value)
-            ctx.setHighlightedIndex(cur >= 0 ? cur : 0)
+            const cur = ctx.items.findIndex(i => i.value === ctx.value && !i.disabled)
+            ctx.setHighlightedIndex(cur >= 0 ? cur : nextEnabled(0, 1))
           } else {
-            ctx.setHighlightedIndex(prev => (prev + 1) % count)
+            ctx.setHighlightedIndex(prev => nextEnabled(prev + 1, 1))
           }
         } else if (event.key === 'ArrowUp') {
           event.preventDefault()
           if (!ctx.open) {
             ctx.setOpen(true)
-            const cur = ctx.items.findIndex(i => i.value === ctx.value)
-            ctx.setHighlightedIndex(cur >= 0 ? cur : count - 1)
+            const cur = ctx.items.findIndex(i => i.value === ctx.value && !i.disabled)
+            ctx.setHighlightedIndex(cur >= 0 ? cur : nextEnabled(count - 1, -1))
           } else {
-            ctx.setHighlightedIndex(prev => (prev - 1 + count) % count)
+            ctx.setHighlightedIndex(prev => nextEnabled(prev - 1, -1))
           }
         } else if (event.key === 'Enter' || event.key === ' ') {
           if (ctx.open && ctx.highlightedIndex >= 0 && ctx.highlightedIndex < count) {
+            const item = ctx.items[ctx.highlightedIndex]
             event.preventDefault()
-            ctx.onSelect(ctx.items[ctx.highlightedIndex].value)
+            if (item && !item.disabled) ctx.onSelect(item.value)
           }
         } else if (event.key === 'Escape' && ctx.open) {
           event.preventDefault()

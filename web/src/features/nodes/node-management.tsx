@@ -81,6 +81,9 @@ export function NodeManagementPanel({ nodeId, node: propNode }: { nodeId: string
         client.invalidateQueries({ queryKey: ['node-config', nodeId] }),
         client.invalidateQueries({ queryKey: ['node', nodeId] }),
         client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['groups'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
+        client.invalidateQueries({ queryKey: ['overview-node-regions'] }),
       ])
     },
   })

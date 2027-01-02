@@ -45,15 +45,19 @@ func logInternalError(component string, err error, attrs ...any) {
 	getLogger().Error("internal_error", fields...)
 }
 
+func recordRuntimePanic(component string, p any) {
+	globalMetrics.incBgError(component + "_panic")
+	getLogger().Error(
+		"goroutine_panic_recovered",
+		"component", component,
+		"panic", sanitizeErrorMessage(fmt.Sprint(p)),
+		"stack", string(debug.Stack()),
+	)
+}
+
 func recoverRuntimePanic(component string) {
 	if p := recover(); p != nil {
-		globalMetrics.incBgError(component + "_panic")
-		getLogger().Error(
-			"goroutine_panic_recovered",
-			"component", component,
-			"panic", sanitizeErrorMessage(fmt.Sprint(p)),
-			"stack", string(debug.Stack()),
-		)
+		recordRuntimePanic(component, p)
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -106,13 +105,13 @@ func (c *Control) AgentRegister(input M, source string) M {
 			fail("NOT_FOUND", "节点不存在", 404)
 		}
 		c.verifyAgentPeerForNode(source, str(node["management_address"]))
-		row := d.One("SELECT id,expires_at,used_at FROM agent_registrations WHERE node_id=? AND code_hash=?", req.NodeID, hashToken(req.RegistrationCode))
+		nowTS := timestamp()
+		row := d.One("SELECT id,expires_at,used_at FROM agent_registrations WHERE node_id=? AND code_hash=? AND expires_at>=?", req.NodeID, hashToken(req.RegistrationCode), nowTS)
 		expires := 0.0
-		var err error
 		if row != nil {
-			expires, err = strconv.ParseFloat(str(row["expires_at"]), 64)
+			expires = floatVal(row["expires_at"])
 		}
-		if row == nil || err != nil || expires < timestamp() || row["used_at"] != nil {
+		if row == nil || expires < nowTS || row["used_at"] != nil {
 			fail("AGENT_REGISTRATION_INVALID", "Agent 注册码无效或已过期", 409)
 		}
 		// Auto-discover & lock VPS IP on first registration when enrolled without pre-filling IP.
@@ -413,7 +412,9 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 		if h, _, splitErr := net.SplitHostPort(peerHost); splitErr == nil {
 			peerHost = h
 		}
-		reg, loc := inferNodeRegionAndLocation(c.geo(), "", []string{peerHost, auth.managementAddress}, []string{auth.nodeName, nodeID}, "zz")
+		g, releaseGeo := c.acquireGeo()
+		reg, loc := inferNodeRegionAndLocation(g, "", []string{peerHost, auth.managementAddress}, []string{auth.nodeName, nodeID}, "zz")
+		releaseGeo()
 		if !isUnknownRegion(reg) {
 			inferredRegion, inferredLocation = reg, loc
 		}
@@ -637,6 +638,7 @@ func (c *Control) AgentTelemetryPeer(tok, peer string, input M) M {
 type AgentTransport struct {
 	Control *Control
 	Timeout time.Duration
+	Ctx     context.Context
 }
 
 func (t AgentTransport) resolveNodeID(link NodeConnection, body M) string {
@@ -740,8 +742,14 @@ func (t AgentTransport) Call(link NodeConnection, body M, stats bool) M {
 	}
 	fallback := time.NewTicker(time.Second)
 	defer fallback.Stop()
+	var doneCh <-chan struct{}
+	if t.Ctx != nil {
+		doneCh = t.Ctx.Done()
+	}
 	for {
 		select {
+		case <-doneCh:
+			fail("NODE_UNREACHABLE", "主控正在退出，节点控制通道调用已取消", 503)
 		case <-waitCh:
 		case <-fallback.C:
 		case <-timer.C:

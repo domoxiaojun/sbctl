@@ -395,7 +395,8 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 		fail("DATE_RANGE_INVALID", "连接明细最多查询 90 天", 422)
 	}
 	f.size = connectionPageNumber(q, "page_size", 100, 500)
-	f.page = connectionPageNumber(q, "page", 1, math.MaxInt/f.size)
+	maxPage := max(1, 100000/f.size)
+	f.page = connectionPageNumber(q, "page", 1, maxPage)
 	if rawLimit := strings.TrimSpace(q.Get("rank_limit")); rawLimit != "" {
 		n, err := strconv.Atoi(rawLimit)
 		if err != nil || n < 1 || n > maxConnectionRankLimit {

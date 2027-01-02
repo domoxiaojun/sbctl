@@ -34,7 +34,7 @@ func stdin(limit int) []byte {
 // password is never lost. Retry with a new path after checking the account.
 func applyAdminPassword(path string, apply func(string)) {
 	if path == "" {
-		apply(strings.TrimSuffix(string(stdin(8192)), "\n"))
+		apply(strings.TrimRight(string(stdin(8192)), "\r\n"))
 		return
 	}
 	parent := filepath.Dir(path)
@@ -148,8 +148,8 @@ func ControllerMain(args []string) int {
 		case "updater":
 			f := argsFor(cmd, rest)
 			listen := f.String("listen", "127.0.0.1:18109", "")
-			composeFile := f.String("compose-file", "/opt/sbctl/ops/controller/compose.yaml", "")
-			envFile := f.String("env-file", "/opt/sbctl/ops/controller/.env", "")
+			composeFile := f.String("compose-file", "/opt/sbctl/compose.yaml", "")
+			envFile := f.String("env-file", "/opt/sbctl/.env", "")
 			readyURL := f.String("ready-url", "http://127.0.0.1:18100/readyz", "")
 			projectDir := f.String("project-dir", "", "")
 			parsed(f, rest, 0)
@@ -167,13 +167,24 @@ func ControllerMain(args []string) int {
 			if len(secret) < 24 {
 				fail("CONFIG_INVALID", "请设置至少 24 字符的 SBCTL_UPDATER_SECRET 环境变量")
 			}
+			var composeFiles []string
+			for _, part := range strings.Split(*composeFile, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					composeFiles = append(composeFiles, p)
+				}
+			}
+			primaryCompose := ""
+			if len(composeFiles) > 0 {
+				primaryCompose = composeFiles[0]
+			}
 			cfg := UpdaterDaemonConfig{
-				ListenAddr:  strings.TrimSpace(*listen),
-				Secret:      secret,
-				ComposeFile: strings.TrimSpace(*composeFile),
-				EnvFile:     strings.TrimSpace(*envFile),
-				ReadyURL:    strings.TrimSpace(*readyURL),
-				ProjectDir:  strings.TrimSpace(*projectDir),
+				ListenAddr:   strings.TrimSpace(*listen),
+				Secret:       secret,
+				ComposeFile:  primaryCompose,
+				ComposeFiles: composeFiles,
+				EnvFile:      strings.TrimSpace(*envFile),
+				ReadyURL:     strings.TrimSpace(*readyURL),
+				ProjectDir:   strings.TrimSpace(*projectDir),
 			}
 			serving(ctx, cfg.ListenAddr, NewUpdaterHandler(cfg, nil))
 			return
@@ -242,6 +253,11 @@ func ControllerMain(args []string) int {
 			}
 			emit(M{"directory": controllerBackup(s, *parent, *keep)})
 		case "compact":
+			releaseRunLock, ok := tryExclusiveFileLock(s.ControlDB + ".controller.run.lock")
+			if !ok {
+				fail("CONTROLLER_RUNNING", "检测到主控服务正在运行，请先停止 sbctl serve/worker 后再执行离线数据库压缩", 409)
+			}
+			defer releaseRunLock()
 			f := argsFor(cmd, rest)
 			target := f.String("db", "all", "")
 			parsed(f, rest, 0)
@@ -400,8 +416,8 @@ func ControllerMain(args []string) int {
 				effectiveRetention := c.effectiveConnectionRetentionDays()
 				t.setConnectionRetention(effectiveRetention)
 				_ = c.Doctor()
-				c.connectionGeo = loadConnectionGeo(s)
-				defer c.connectionGeo.Close()
+				c.swapGeo(loadConnectionGeo(s))
+				defer c.closeGeo()
 				serveCtx, serveCancel := context.WithCancel(ctx)
 				var workerWG sync.WaitGroup
 				defer workerWG.Wait()
@@ -432,15 +448,25 @@ func ControllerMain(args []string) int {
 					httpWG.Add(2)
 					go func() {
 						defer httpWG.Done()
-						defer recoverRuntimePanic("admin_http")
+						defer serveCancel()
+						defer func() {
+							if r := recover(); r != nil {
+								recordRuntimePanic("admin_http", r)
+								errCh <- fmt.Errorf("admin_http panic: %v", r)
+							}
+						}()
 						errCh <- Attempt(func() { serving(serveCtx, *listen, AdminOnlyAPI(c)) })
-						serveCancel()
 					}()
 					go func() {
 						defer httpWG.Done()
-						defer recoverRuntimePanic("agent_http")
+						defer serveCancel()
+						defer func() {
+							if r := recover(); r != nil {
+								recordRuntimePanic("agent_http", r)
+								errCh <- fmt.Errorf("agent_http panic: %v", r)
+							}
+						}()
 						errCh <- Attempt(func() { servingWithRetry(serveCtx, agentAddr, AgentAPI(c), 30, time.Second) })
-						serveCancel()
 					}()
 					httpWG.Wait()
 					close(errCh)
@@ -463,20 +489,22 @@ func ControllerMain(args []string) int {
 				t.initialize(false)
 				effectiveRetention := c.effectiveConnectionRetentionDays()
 				t.setConnectionRetention(effectiveRetention)
+				syncCtx, syncCancel := context.WithCancel(ctx)
 				var syncWG sync.WaitGroup
+				defer syncWG.Wait()
+				defer syncCancel()
 				syncWG.Add(1)
 				go func() {
 					defer syncWG.Done()
 					defer recoverRuntimePanic("sync_retention")
-					t.maintainConnectionRetention(ctx, effectiveRetention, s.maxConnectionRows())
+					t.maintainConnectionRetention(syncCtx, effectiveRetention, s.maxConnectionRows())
 				}()
-				defer syncWG.Wait()
-				tr := AgentTransport{Control: c}
+				tr := AgentTransport{Control: c, Ctx: syncCtx}
 				for {
 					var nodes []any
 					_ = Attempt(func() { nodes = array(object(read(s.InventoryFile))["nodes"]) })
-					SyncNodes(ctx, t, tr, nodes, *parallel)
-					if stopped(ctx, time.Duration(s.SyncSeconds)*time.Second) {
+					SyncNodes(syncCtx, t, tr, nodes, *parallel)
+					if stopped(syncCtx, time.Duration(s.SyncSeconds)*time.Second) {
 						return
 					}
 				}

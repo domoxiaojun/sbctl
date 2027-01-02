@@ -128,3 +128,65 @@ func TestMaintenanceWithoutReceiptStaysQueuedUntilAuthorizationCompletes(t *test
 		t.Fatalf("maintenance did not resume after authorization completed: %v", result)
 	}
 }
+
+func TestComprehensiveAuditRegressions(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+
+	// P0-2: AgentRegister must parse float64 expires_at accurately without scientific-notation truncation.
+	reg := c.CreateAgentRegistration("admin", "reg-p02-00000001", "node_hk")
+	peerAddr := draftFor(c).Connection.Address
+	if peerAddr == "" {
+		peerAddr = "127.0.0.1"
+	}
+	regRes := c.AgentRegister(M{
+		"node_id":           "node_hk",
+		"registration_code": str(reg["registration_code"]),
+		"public_key":        "sbctl-singbox-" + strings.Repeat("7", 32),
+		"version":           "1.14.4-sbctl.13",
+	}, peerAddr+":41234")
+	if str(regRes["agent_token"]) == "" {
+		t.Fatalf("expected valid agent_token from AgentRegister, got %+v", regRes)
+	}
+
+	// H-06: SimulateNodeRoute must decode storedAuditNodeApplied and set audit_blocked=true.
+	rule := M{"action": "reject", "domain": []any{"blocked.example"}}
+	cfg := M{
+		"route": M{
+			"final": "direct",
+			"rules": []any{rule},
+		},
+		"outbounds": []any{M{"type": "direct", "tag": "direct"}},
+	}
+	transaction(c.Settings.ControlDB, true, func(d *DB) {
+		d.Exec("INSERT OR REPLACE INTO node_config_snapshots(node_id,event_seq,semantic_hash,runtime_epoch,config_ciphertext,projection_ciphertext,state,checked_at,updated_at) VALUES ('node_hk',1,?,'ep1',?,?,'synced',?,?)",
+			digest(cfg), c.Vault.Encrypt(cfg), c.Vault.Encrypt(M{}), now(), now())
+		putMeta(d, "traffic-audit-applied:node_hk", string(canonical(storedAuditNodeApplied{
+			PolicyHash: "h1",
+			RuleHashes: []string{digest(rule)},
+		})))
+	})
+	sim := c.SimulateNodeRoute("node_hk", RouteSimulateInput{Domain: "blocked.example", Port: 443, Network: "tcp"})
+	if !boolean(sim["matched"]) || !boolean(sim["audit_blocked"]) {
+		t.Fatalf("expected SimulateNodeRoute to identify audit_blocked=true, got %+v", sim)
+	}
+
+	// H-24: TrafficHistoryPurge must use Asia/Shanghai (+08) hour cutoff matching stored history_hours keys.
+	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
+	tr.initialize(true)
+	transaction(tr.Path, true, func(d *DB) {
+		d.Exec("INSERT INTO history_hours(node_id,hour,document) VALUES ('node_hk','2026-04-09T23','{}')")
+		d.Exec("INSERT INTO history_hours(node_id,hour,document) VALUES ('node_hk','2026-04-10T01','{}')")
+	})
+	purged := tr.PurgeHistory(TrafficHistoryPurgeInput{Scopes: []string{"trends"}, Before: "2026-04-10", Node: "node_hk"})
+	if integer(purged["deleted_history_hours"]) != 1 {
+		t.Fatalf("expected exactly 1 hour before 2026-04-10T00 (+08) deleted, got %+v", purged)
+	}
+	var kept int64
+	transaction(tr.Path, false, func(d *DB) {
+		kept = integer(d.Value("SELECT count(*) FROM history_hours WHERE node_id='node_hk' AND hour='2026-04-10T01'"))
+	})
+	if kept != 1 {
+		t.Fatal("expected 2026-04-10T01 (+08) to remain untouched")
+	}
+}

@@ -5,6 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+Environment="DOCKER_HOST=unix:///var/run/docker.sock"
 EnvironmentFile=/opt/sbctl/config/updater.env
 ExecStart=/opt/sbctl/bin/sbctl updater \
   --listen 127.0.0.1:18109 \
@@ -14,8 +15,11 @@ ExecStart=/opt/sbctl/bin/sbctl updater \
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=true
+PrivateTmp=yes
+ProtectHome=yes
 ProtectSystem=strict
 ReadWritePaths=/opt/sbctl
+ReadOnlyPaths=/opt/sbctl/config /opt/sbctl/data /opt/sbctl/backups
 
 [Install]
 WantedBy=multi-user.target

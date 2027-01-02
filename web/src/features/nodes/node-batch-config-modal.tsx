@@ -75,17 +75,21 @@ export function NodeBatchConfigModal({
   const [jsonText, setJsonText] = useState('{\n  "auto_detect_interface": true\n}')
   const [running, setRunning] = useState(false)
   const [rows, setRows] = useState<PushRow[]>([])
-  const abortRef = useRef<AbortController | null>(null)
-  useEffect(() => () => { abortRef.current?.abort() }, [])
+  const templateAbortRef = useRef<AbortController | null>(null)
+  const pushAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => () => {
+    templateAbortRef.current?.abort()
+    pushAbortRef.current?.abort()
+  }, [])
 
   const parsed = useMemo(() => parseSectionJSON(jsonText, section), [jsonText, section])
   const targets = useMemo(() => nodes.filter(n => selectedIds.includes(n.id)), [nodes, selectedIds])
 
   const loadTemplate = async () => {
-    if (!templateNodeId) return
-    abortRef.current?.abort()
+    if (!templateNodeId || running) return
+    templateAbortRef.current?.abort()
     const controller = new AbortController()
-    abortRef.current = controller
+    templateAbortRef.current = controller
     setLoadingTemplate(true)
     try {
       const cfg = await api.nodeConfig(templateNodeId, controller.signal)
@@ -110,9 +114,10 @@ export function NodeBatchConfigModal({
 
   const runPush = async () => {
     if (!parsed.value || targets.length === 0 || running) return
-    abortRef.current?.abort()
+    templateAbortRef.current?.abort()
+    pushAbortRef.current?.abort()
     const controller = new AbortController()
-    abortRef.current = controller
+    pushAbortRef.current = controller
     const { signal } = controller
     const payload = parsed.value
     setRunning(true)

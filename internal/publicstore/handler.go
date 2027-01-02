@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"sbctl/internal/kernel"
 	"sbctl/internal/subrender"
 	"strings"
 	"sync"
@@ -19,25 +20,40 @@ type rateLimiter struct {
 	mu      sync.Mutex
 	rate    float64
 	burst   float64
+	maxKeys int
 	buckets map[string]*tokenBucket
 	lastGC  time.Time
 }
 
 func newRateLimiter(rate, burst float64) *rateLimiter {
-	return &rateLimiter{rate: rate, burst: burst, buckets: map[string]*tokenBucket{}, lastGC: time.Now()}
+	return &rateLimiter{rate: rate, burst: burst, maxKeys: 16384, buckets: map[string]*tokenBucket{}, lastGC: time.Now()}
 }
 
 func (l *rateLimiter) allow(key string) bool {
 	nowTime := time.Now()
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if nowTime.Sub(l.lastGC) > 5*time.Minute && len(l.buckets) > 1000 {
+	if (nowTime.Sub(l.lastGC) > 5*time.Minute && len(l.buckets) > 1000) || len(l.buckets) >= l.maxKeys {
 		for k, b := range l.buckets {
 			if nowTime.Sub(b.last) > 5*time.Minute {
 				delete(l.buckets, k)
 			}
 		}
 		l.lastGC = nowTime
+		// Hard cap for bounded memory under distributed/IPv6 scanning in 256 MiB container.
+		if len(l.buckets) >= l.maxKeys {
+			dropCount := len(l.buckets) - l.maxKeys/2
+			for k := range l.buckets {
+				if k == key {
+					continue
+				}
+				delete(l.buckets, k)
+				dropCount--
+				if dropCount <= 0 {
+					break
+				}
+			}
+		}
 	}
 	b := l.buckets[key]
 	if b == nil {
@@ -98,17 +114,18 @@ func resolveClientIP(r *http.Request, trustedProxies []string) string {
 			if cand == "" {
 				continue
 			}
+			addr, err := netip.ParseAddr(cand)
+			if err != nil {
+				continue
+			}
 			if !isTrustedProxyAddr(cand, trustedProxies) {
-				if addr, err := netip.ParseAddr(cand); err == nil {
-					return addr.Unmap().String()
-				}
-				return cand
+				return addr.WithZone("").Unmap().String()
 			}
 		}
 	}
 	if xrip := strings.TrimSpace(r.Header.Get("X-Real-IP")); xrip != "" {
 		if addr, err := netip.ParseAddr(xrip); err == nil {
-			return addr.Unmap().String()
+			return addr.WithZone("").Unmap().String()
 		}
 	}
 	return remote
@@ -123,10 +140,24 @@ type HandlerOptions struct {
 
 func NewHandler(store PublicStore, opts HandlerOptions) http.Handler {
 	limiter := newRateLimiter(30, 60)
+	missLimiter := newRateLimiter(4, 12)
 	mux := http.NewServeMux()
 	clientIPFn := opts.ClientIP
 	if clientIPFn == nil {
 		clientIPFn = resolveClientIP
+	}
+	setPublicSecurityHeaders := func(w http.ResponseWriter) {
+		h := w.Header()
+		if h.Get("Cache-Control") == "" {
+			h.Set("Cache-Control", "no-store")
+		}
+		if h.Get("X-Content-Type-Options") == "" {
+			h.Set("X-Content-Type-Options", "nosniff")
+		}
+		if h.Get("Referrer-Policy") == "" {
+			h.Set("Referrer-Policy", "no-referrer")
+		}
+		h.Set("X-Robots-Tag", "noindex, nofollow")
 	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
@@ -148,11 +179,22 @@ func NewHandler(store PublicStore, opts HandlerOptions) http.Handler {
 		}
 		return true
 	}
+	checkMissLimit := func(w http.ResponseWriter, ip, tok string) bool {
+		if store.HasValidToken(tok) {
+			return true
+		}
+		if !missLimiter.allow(rateLimitSourceKey(ip)) {
+			w.Header().Set("Retry-After", "10")
+			http.Error(w, "429 Too Many Requests", http.StatusTooManyRequests)
+			return false
+		}
+		return true
+	}
 	serveSub := func(w http.ResponseWriter, r *http.Request, tok, requested string) {
 		ua := r.UserAgent()
 		ip := clientIPFn(r, opts.TrustedProxies)
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		if !checkPublicLimit(w, ip) {
+		setPublicSecurityHeaders(w)
+		if !checkPublicLimit(w, ip) || !checkMissLimit(w, ip, tok) {
 			return
 		}
 		if IsCrawlerUA(ua) {
@@ -172,9 +214,15 @@ func NewHandler(store PublicStore, opts HandlerOptions) http.Handler {
 		if name == "" {
 			name = subrender.NegotiateFile(r)
 		}
-		b, meta := store.ReadWithMeta(tok, name)
-		if filter := subrender.ParseFilter(r.URL.Query()); filter.Active() {
-			b, _, _ = subrender.FilterContent(name, b, store.ReadInternalMeta(tok), filter)
+		filter := subrender.ParseFilter(r.URL.Query())
+		var b []byte
+		var meta M
+		if filter.Active() {
+			var entries []M
+			b, meta, entries = store.ReadWithMetaAndInternal(tok, name)
+			b, _, _ = subrender.FilterContent(name, b, entries, filter)
+		} else {
+			b, meta = store.ReadWithMeta(tok, name)
 		}
 		recordAccessSafe(tok, ip, ua, name, "delivered")
 		contentType := "text/plain; charset=utf-8"
@@ -199,8 +247,8 @@ func NewHandler(store PublicStore, opts HandlerOptions) http.Handler {
 		tok := r.PathValue("token")
 		ua := r.UserAgent()
 		ip := clientIPFn(r, opts.TrustedProxies)
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		if !checkPublicLimit(w, ip) {
+		setPublicSecurityHeaders(w)
+		if !checkPublicLimit(w, ip) || !checkMissLimit(w, ip, tok) {
 			return
 		}
 		if IsCrawlerUA(ua) {
@@ -218,8 +266,8 @@ func NewHandler(store PublicStore, opts HandlerOptions) http.Handler {
 		tok := r.PathValue("token")
 		ua := r.UserAgent()
 		ip := clientIPFn(r, opts.TrustedProxies)
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		if !checkPublicLimit(w, ip) {
+		setPublicSecurityHeaders(w)
+		if !checkPublicLimit(w, ip) || !checkMissLimit(w, ip, tok) {
 			return
 		}
 		if IsCrawlerUA(ua) {
@@ -237,5 +285,13 @@ func NewHandler(store PublicStore, opts HandlerOptions) http.Handler {
 	if opts.Wrap != nil {
 		return opts.Wrap(mux, opts.TrustedProxies)
 	}
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := Attempt(func() { mux.ServeHTTP(w, r) }); err != nil {
+			f := kernel.PublicFault(err)
+			w.Header().Set("Content-Type", "application/json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(f.Status)
+			_, _ = w.Write(canonical(M{"code": f.Code, "message": f.Message}))
+		}
+	})
 }

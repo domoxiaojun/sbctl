@@ -32,6 +32,11 @@ func checkMasterKey(d *DB, v *Vault) {
 }
 
 func recoverMasterKey(s Settings) M {
+	releaseRunLock, ok := tryExclusiveFileLock(s.ControlDB + ".controller.run.lock")
+	if !ok {
+		fail("CONTROLLER_RUNNING", "检测到主控服务正在运行，请先停止 sbctl serve/worker 后再执行密钥轮换恢复", 409)
+	}
+	defer releaseRunLock()
 	unlock := fileLock(s.ControlDB+".migration.lock", 10*time.Second)
 	defer unlock()
 	path := s.KeyFile + ".rotation"
@@ -151,6 +156,15 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 	atomicWrite(journalPath, canonical(journal), 0600)
 
 	counts := M{}
+	txCommitted := false
+	defer func() {
+		// If rotationTransaction rolled back before commit, remove the plaintext .rotation journal
+		// so new key material is not left behind on disk.
+		if !txCommitted && exists(journalPath) {
+			_ = os.Remove(journalPath)
+			_ = Attempt(func() { syncBackupDir(filepath.Dir(journalPath)) })
+		}
+	}()
 	rotationTransaction(s.ControlDB, func(d *DB) {
 		checkMasterKey(d, oldVault)
 		var n int64
@@ -248,6 +262,11 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 					obChange["outbound_enc"] = ct
 					changed = true
 				}
+				cfgChange := mapping(input["config_change"])
+				if ct, ok := reencryptEncPrefix(str(cfgChange["content_enc"])); ok {
+					cfgChange["content_enc"] = ct
+					changed = true
+				}
 				if changed {
 					next = string(canonical(input))
 				}
@@ -307,42 +326,27 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 			fmt.Sprintf("离线轮换主密钥并重加密全部敏感字段 (credentials=%v, subscriptions=%v, totp=%v)",
 				counts["credentials"], counts["subscriptions"], counts["admin_totp"]))
 	})
+	txCommitted = true
 
 	atomicWrite(s.KeyFile, newRaw, 0600)
 	check(os.Remove(journalPath))
 	syncBackupDir(filepath.Dir(journalPath))
 
-	// Re-seal disk backup manifests and verified recovery receipt so historical backups remain readable.
-	reencryptedBackups := 0
+	// Do NOT re-seal historical backup manifest.enc files without re-encrypting their control.db:
+	// pre-rotation snapshots remain restorable with backupPath (the old master key).
+	// Remove the pre-rotation verified-recovery receipt so health/metrics prompt a fresh verification.
 	if bDir := s.backupDir(); bDir != "" && exists(bDir) {
 		_ = Attempt(func() {
 			unlockBk := fileLock(filepath.Join(bDir, ".backup.lock"), 10*time.Second)
 			defer unlockBk()
-			if entries, err := os.ReadDir(bDir); err == nil {
-				for _, entry := range entries {
-					if !entry.IsDir() || !match(backupSnapshotName, entry.Name()) {
-						continue
-					}
-					mp := filepath.Join(bDir, entry.Name(), "manifest.enc")
-					if exists(mp) {
-						_ = Attempt(func() {
-							plain := oldVault.Decrypt(string(read(mp)))
-							atomicWrite(mp, []byte(newVault.Encrypt(plain)), 0600)
-							reencryptedBackups++
-						})
-					}
-				}
-			}
 			vp := filepath.Join(bDir, backupVerificationFile)
 			if exists(vp) {
-				_ = Attempt(func() {
-					plain := oldVault.Decrypt(string(read(vp)))
-					atomicWrite(vp, []byte(newVault.Encrypt(plain)), 0600)
-				})
+				_ = os.Remove(vp)
+				syncBackupDir(bDir)
 			}
 		})
 	}
-	counts["backup_manifests"] = reencryptedBackups
+	counts["backup_manifests"] = 0
 
 	return M{
 		"rotated":     true,

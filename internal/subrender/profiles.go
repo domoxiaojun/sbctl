@@ -193,7 +193,10 @@ func parseCustomSubscriptionRules(raw string) ([]customSubscriptionRule, string)
 		}
 		switch kind {
 		case "DOMAIN", "DOMAIN-SUFFIX", "DOMAIN-KEYWORD":
-			if !customRuleDomainRE.MatchString(val) {
+			if noResolve {
+				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行域名规则不支持 no-resolve", idx+1), 400)
+			}
+			if !customRuleDomainRE.MatchString(val) || strings.Trim(val, ".") == "" {
 				fail("INVALID_REQUEST", fmt.Sprintf("第 %d 行域名或关键词包含不支持字符", idx+1), 400)
 			}
 			val = strings.ToLower(val)
@@ -319,9 +322,13 @@ func buildSurgeFullProfile(surgeLines []string, rulePreset string, customRaw ...
 		b.WriteString("# No Surge-compatible nodes available\n")
 	} else {
 		for _, line := range surgeLines {
-			b.WriteString(line)
+			clean := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(line, "\r", ""), "\n", ""))
+			if clean == "" {
+				continue
+			}
+			b.WriteString(clean)
 			b.WriteByte('\n')
-			if n, _, ok := strings.Cut(line, " = "); ok && strings.TrimSpace(n) != "" {
+			if n, _, ok := strings.Cut(clean, " = "); ok && strings.TrimSpace(n) != "" {
 				names = append(names, strings.TrimSpace(n))
 			}
 		}
@@ -372,7 +379,12 @@ func buildClashFullProfile(proxies []M, rulePreset string, customRaw ...string) 
 	}
 	selectList := []string{}
 	groups := []M{}
-	if rulePreset == "minimal" {
+	if len(names) == 0 {
+		groups = []M{
+			{"name": "🚀 节点选择", "type": "select", "proxies": []string{"DIRECT"}},
+			{"name": "🎯 全球直连", "type": "select", "proxies": []string{"DIRECT", "🚀 节点选择"}},
+		}
+	} else if rulePreset == "minimal" {
 		selectList = append(selectList, names...)
 		selectList = append(selectList, "DIRECT")
 		groups = []M{
@@ -451,7 +463,9 @@ func buildSingBoxFullProfile(sbOutbounds []M, rulePreset string, customRaw ...st
 		}
 	}
 	allOutbounds := []M{}
-	if rulePreset == "minimal" {
+	if len(tags) == 0 {
+		allOutbounds = append(allOutbounds, M{"type": "selector", "tag": "🚀 节点选择", "outbounds": []string{"direct"}, "default": "direct"})
+	} else if rulePreset == "minimal" {
 		sel := append([]string{}, tags...)
 		sel = append(sel, "direct")
 		allOutbounds = append(allOutbounds, M{"type": "selector", "tag": "🚀 节点选择", "outbounds": sel, "default": tags[0]})
@@ -584,8 +598,8 @@ func parseSubscriptionFilter(q url.Values) SubscriptionFilter {
 		fail("INVALID_REQUEST", "stack 筛选参数仅支持 ipv4、ipv6 或 dual", 422)
 	}
 	queryText := strings.ToLower(strings.TrimSpace(q.Get("q")))
-	if len(queryText) > 128 {
-		queryText = queryText[:128]
+	if runes := []rune(queryText); len(runes) > 128 {
+		queryText = string(runes[:128])
 	}
 	return SubscriptionFilter{
 		Regions:   splitList(q.Get("region"), nil),
@@ -972,10 +986,20 @@ func redactSubscriptionContent(format string, raw []byte) string {
 	case "surge.conf", "surge-profile.conf":
 		return surgeSecretRE.ReplaceAllString(string(raw), "${1}=••••••")
 	case "v2ray.txt":
-		decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(string(raw)))
-		if err != nil {
+		decodeAnyBase64 := func(rawStr string) ([]byte, bool) {
+			s := strings.TrimSpace(rawStr)
+			for _, enc := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding, base64.URLEncoding, base64.RawURLEncoding} {
+				if b, err := enc.DecodeString(s); err == nil {
+					return b, true
+				}
+			}
+			return nil, false
+		}
+		decoded, ok := decodeAnyBase64(string(raw))
+		if !ok {
 			decoded = raw
 		}
+		const asciiPlaceholder = "__SBCTL_REDACTED__"
 		lines := strings.Split(strings.TrimSpace(string(decoded)), "\n")
 		out := make([]string, 0, len(lines))
 		for _, line := range lines {
@@ -983,25 +1007,44 @@ func redactSubscriptionContent(format string, raw []byte) string {
 			if line == "" {
 				continue
 			}
-			if strings.HasPrefix(line, "vmess://") {
-				if vmRaw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(line, "vmess://")); err == nil {
+			lowerLine := strings.ToLower(line)
+			if strings.HasPrefix(lowerLine, "vmess://") {
+				payload := line[len("vmess://"):]
+				frag := ""
+				if idx := strings.IndexByte(payload, '#'); idx >= 0 {
+					frag = payload[idx:]
+					payload = payload[:idx]
+				}
+				if vmRaw, ok := decodeAnyBase64(payload); ok {
 					var vm M
 					if err := json.Unmarshal(vmRaw, &vm); err == nil {
 						if str(vm["id"]) != "" {
 							vm["id"] = "••••••"
 						}
-						out = append(out, "vmess://"+string(canonical(vm)))
+						out = append(out, "vmess://"+string(canonical(vm))+frag)
 						continue
 					}
 				}
+				out = append(out, "vmess://••••••"+frag)
+				continue
 			}
-			redacted := uriSecretRE.ReplaceAllString(line, "${1}••••••${3}")
+			if strings.HasPrefix(lowerLine, "ss://") && !strings.Contains(line, "@") {
+				payload := line[len("ss://"):]
+				frag := ""
+				if idx := strings.IndexByte(payload, '#'); idx >= 0 {
+					frag = payload[idx:]
+				}
+				out = append(out, "ss://••••••"+frag)
+				continue
+			}
+			// Use ASCII placeholder first so url.Parse accepts userinfo and can redact query secrets.
+			redacted := uriSecretRE.ReplaceAllString(line, "${1}"+asciiPlaceholder+"${3}")
 			if parsed, err := url.Parse(redacted); err == nil && parsed.RawQuery != "" {
 				qVals := parsed.Query()
 				changed := false
 				for _, sk := range []string{"auth", "obfs-password", "password", "sid", "pbk", "token", "key"} {
 					if qVals.Has(sk) {
-						qVals.Set(sk, "••••••")
+						qVals.Set(sk, asciiPlaceholder)
 						changed = true
 					}
 				}
@@ -1010,7 +1053,7 @@ func redactSubscriptionContent(format string, raw []byte) string {
 					redacted = parsed.String()
 				}
 			}
-			out = append(out, redacted)
+			out = append(out, strings.ReplaceAll(redacted, asciiPlaceholder, "••••••"))
 		}
 		return strings.Join(out, "\n") + "\n"
 	}

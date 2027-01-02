@@ -241,7 +241,8 @@ func (c *Control) AgentJoin(input M, source string) M {
 			publicHostAutoInferred = true
 		}
 	}
-	geo := c.geo()
+	geo, releaseGeo := c.acquireGeo()
+	defer releaseGeo()
 
 	subjects := reserveAgentRegisterAttempt(c.Settings, "cluster_join", source)
 	agentToken := token(48)
@@ -302,6 +303,15 @@ func (c *Control) AgentJoin(input M, source string) M {
 			}
 		}
 
+		// Check global capacity and pending auto_adopt queue depth before admitting a new node.
+		const maxClusterNodes = 500
+		if integer(d.Value("SELECT count(*) FROM nodes")) >= maxClusterNodes {
+			fail("NODE_LIMIT", "已达到当前节点容量上限", 409)
+		}
+		if integer(d.Value("SELECT count(*) FROM node_jobs WHERE state IN ('queued','running')")) >= 20 {
+			fail("QUEUE_BUSY", "节点管理任务队列繁忙，请稍后重试", 429)
+		}
+
 		// Pick a clean unique node ID without overwriting existing nodes.
 		assignedNodeID = baseID
 		for tries := 0; d.One("SELECT id FROM nodes WHERE id=?", assignedNodeID) != nil; tries++ {
@@ -318,8 +328,11 @@ func (c *Control) AgentJoin(input M, source string) M {
 		}
 
 		mgmtAddr := peerIP
-		if mgmtAddr != "" && d.One("SELECT id FROM nodes WHERE management_address=?", mgmtAddr) != nil {
-			mgmtAddr = ""
+		if mgmtAddr == "" {
+			fail("CONNECTION_INVALID", "无法识别有效的节点来源 IP，拒绝自动注册", 422)
+		}
+		if existingOwner := d.One("SELECT id FROM nodes WHERE management_address=?", mgmtAddr); existingOwner != nil {
+			fail("MANAGEMENT_ADDRESS_CONFLICT", "来源 IP 已被现有节点 "+str(existingOwner["id"])+" 占用，请避免重复接入或先清理旧节点", 409)
 		}
 
 		displayName := strings.TrimSpace(req.Name)
@@ -390,7 +403,8 @@ func (c *Control) AgentJoin(input M, source string) M {
 }
 
 func (c *Control) autoFillUnknownNodeRegions(actor string) (updated int, remaining int, changedIDs []string) {
-	geo := c.geo()
+	geo, releaseGeo := c.acquireGeo()
+	defer releaseGeo()
 	var candidates []M
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		candidates = d.Rows("SELECT id,name,region,location,management_address,public_host,public_ipv4,public_ipv6 FROM nodes WHERE enabled=1")

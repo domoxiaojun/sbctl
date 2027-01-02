@@ -34,14 +34,21 @@ func AtomicWriteNoDirSync(path string, data []byte, mode os.FileMode) {
 	Check(os.MkdirAll(dir, 0755))
 	f, err := os.CreateTemp(dir, "."+filepath.Base(path)+".")
 	Check(err)
-	defer os.Remove(f.Name())
+	tmpName := f.Name()
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = os.Remove(tmpName)
+		}
+	}()
 	defer f.Close()
-	Check(f.Chmod(mode))
 	_, err = f.Write(data)
 	Check(err)
+	Check(f.Chmod(mode))
 	Check(f.Sync())
 	Check(f.Close())
-	Check(os.Rename(f.Name(), path))
+	Check(os.Rename(tmpName, path))
+	renamed = true
 }
 
 func AtomicWrite(path string, data []byte, mode os.FileMode) {

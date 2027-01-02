@@ -80,9 +80,17 @@ func (b *BootstrapAnyTLS) validate(draft NodeDraft, allowZeroPort ...bool) {
 	if draft.PublicHost == "" || !match(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$`, host) || len(host) > 253 || !portValid || b.CertificatePath == b.KeyPath {
 		fail("INVALID_REQUEST", "TLS 入口需要公网地址、有效证书域名、端口和独立的 PEM 证书与私钥路径", 422)
 	}
+	disallowedMountParents := map[string]bool{
+		"/": true, "/etc": true, "/root": true, "/var": true, "/usr": true,
+		"/bin": true, "/sbin": true, "/proc": true, "/sys": true, "/dev": true,
+		"/boot": true, "/home": true, "/run": true, "/tmp": true, "/opt": true,
+	}
 	for _, p := range []string{b.CertificatePath, b.KeyPath} {
 		if strings.Contains(p, `\`) || !path.IsAbs(p) || path.Clean(p) != p || p == "/" || len(p) > 1024 || strings.IndexFunc(p, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
 			fail("INVALID_REQUEST", "请填写 VPS 上证书与私钥文件的绝对路径", 422)
+		}
+		if b.MountDir && disallowedMountParents[path.Dir(p)] {
+			fail("INVALID_REQUEST", "开启目录挂载模式时，证书与私钥必须位于专用子目录中（不能直接位于系统顶层目录）", 422)
 		}
 	}
 }
@@ -234,10 +242,10 @@ func prepareBootstrapOptions(draft NodeDraft, options NodeBootstrapOptions) Node
 			switch p.Method {
 			case "2022-blake3-aes-128-gcm":
 				keyLen = 16
-			case "2022-blake3-aes-256-gcm", "2022-blake3-chacha20-poly1305":
+			case "2022-blake3-aes-256-gcm":
 				keyLen = 32
 			default:
-				fail("INVALID_REQUEST", "Shadowsocks 2022 加密方式仅支持 2022-blake3-aes-128-gcm、2022-blake3-aes-256-gcm 或 2022-blake3-chacha20-poly1305", 422)
+				fail("INVALID_REQUEST", "多用户 Shadowsocks 2022 仅支持 2022-blake3-aes-128-gcm 或 2022-blake3-aes-256-gcm", 422)
 			}
 			if p.ServerPassword == "" {
 				p.ServerPassword = base64.StdEncoding.EncodeToString(random(keyLen))

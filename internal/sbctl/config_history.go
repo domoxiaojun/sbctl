@@ -23,10 +23,13 @@ func recordNodeConfigHistory(d *DB, vault *Vault, nodeID string, eventSeq int64,
 		}
 		return
 	}
-	sanitized := sanitizeNodeConfig(rawConfig)
-	stored := string(canonical(sanitized))
+	var stored string
 	if vault != nil {
-		stored = "enc:" + vault.Encrypt(sanitized)
+		// Store full config under Vault encryption so sections with keys (endpoints/certificate/dns) remain rollbackable;
+		// NodeConfigHistory() redacts on read before returning to the API.
+		stored = "enc:" + vault.Encrypt(rawConfig)
+	} else {
+		stored = string(canonical(sanitizeNodeConfig(rawConfig)))
 	}
 	d.Exec(
 		"INSERT INTO node_config_history(node_id,event_seq,semantic_hash,source,state,summary,config_json,created_at) VALUES (?,?,?,?,?,?,?,?)",

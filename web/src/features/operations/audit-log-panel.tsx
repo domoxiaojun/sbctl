@@ -6,7 +6,7 @@ import { Download, RefreshCw, Search } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { DataState, StaleErrorBanner } from '@/shared/ui/common'
-import { formatTime } from '@/shared/lib/format'
+import { csvSafeCell, formatTime } from '@/shared/lib/format'
 
 const ACTION_LABELS: Record<string, string> = {
   create_user: '创建用户',
@@ -132,11 +132,6 @@ const NODE_ACTIONS = new Set([
   'clear_node_failover', 'update_inbound_users',
 ])
 
-function csvEscape(v: string): string {
-  const safe = /^[=+\-@\t\r]/.test(v) ? `'${v}` : v
-  return /[",\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
-}
-
 function AuditTargetCell({ entry }: { entry: Schema['AuditEntry'] }) {
   const target = entry.target_id
   if (!target) return <span className="text-xs text-muted-foreground">—</span>
@@ -194,7 +189,7 @@ export function AuditLogPanel() {
       r.action,
       r.target_id,
       r.summary,
-    ].map(csvEscape).join(','))
+    ].map(csvSafeCell).join(','))
     const blob = new Blob(['\uFEFF' + [header.join(','), ...rows].join('\n')], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')

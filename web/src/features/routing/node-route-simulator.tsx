@@ -3,6 +3,7 @@ import { useMutation } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Input as AntInput, InputNumber, Select, Tag } from 'antd'
 import { FlaskConical } from '@/shared/ui/icons'
 import { api } from '@/api/client'
+import { isIPLiteral } from '@/shared/lib/firewall-hint'
 import { normalizeIpLiteral } from '@/shared/lib/ip-geo'
 import { toast } from '@/shared/lib/toast'
 import { IPGeoBadge } from '@/shared/ui/ip-geo-badge'
@@ -13,7 +14,7 @@ function parseSimTarget(raw: string): { ip?: string; domain?: string; inlinePort
   // Strip optional scheme and path (e.g. https://claude.ai/chat -> claude.ai)
   s = s.replace(/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//, '').split('/')[0].trim()
   const directIp = normalizeIpLiteral(s)
-  if (directIp) {
+  if (directIp && isIPLiteral(directIp)) {
     const portMatch = s.startsWith('[') ? /\]:(\d+)$/.exec(s) : /^[^:]+:(\d+)$/.exec(s)
     return { ip: directIp, ...(portMatch ? { inlinePort: Number(portMatch[1]) } : {}) }
   }
@@ -44,11 +45,11 @@ export function NodeRouteSimulator({
   const [lastQueriedTarget, setLastQueriedTarget] = useState('')
 
   const simulateMutation = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
       const parsed = parseSimTarget(simTarget)
       const effectivePort = parsed.inlinePort && parsed.inlinePort <= 65535 ? parsed.inlinePort : simPort
-      setLastQueriedTarget(parsed.ip || parsed.domain || '')
-      return api.simulateNodeRoute(nodeId, {
+      const queriedTarget = parsed.ip || parsed.domain || ''
+      const data = await api.simulateNodeRoute(nodeId, {
         ...(parsed.ip ? { ip: parsed.ip } : parsed.domain ? { domain: parsed.domain } : {}),
         ...(effectivePort > 0 ? { port: effectivePort } : {}),
         network: simNetwork,
@@ -56,9 +57,12 @@ export function NodeRouteSimulator({
         ...(simInbound.trim() ? { inbound: simInbound.trim() } : {}),
         ...(simProtocol.trim() ? { protocol: simProtocol.trim() } : {}),
       })
+      return { data, queriedTarget }
     },
+    onSuccess: ({ queriedTarget }) => setLastQueriedTarget(queriedTarget),
     onError: err => toast.error(err.message),
   })
+  const simResult = simulateMutation.data?.data
 
   return (
     <div className="rounded-lg border bg-muted/15 p-4 space-y-3" aria-label="路由命中模拟器">
@@ -83,7 +87,7 @@ export function NodeRouteSimulator({
           placeholder="域名或 IP，如 claude.ai、1.1.1.1"
           value={simTarget}
           onChange={e => setSimTarget(e.target.value)}
-          onPressEnter={() => { if (simTarget.trim() || simAuthUser.trim() || simProtocol) simulateMutation.mutate() }}
+          onPressEnter={() => { if (!simulateMutation.isPending && (simTarget.trim() || simAuthUser.trim() || simInbound || simProtocol)) simulateMutation.mutate() }}
         />
         <Select
           size="small"
@@ -139,30 +143,30 @@ export function NodeRouteSimulator({
           模拟命中
         </AntButton>
       </div>
-      {simulateMutation.data && (
+      {simResult && (
         <div className="rounded-md border bg-background p-3 space-y-2 text-xs">
           <div className="flex flex-wrap items-center gap-2">
-            <Tag color={simulateMutation.data.action === 'reject' ? 'error' : simulateMutation.data.outbound === 'direct' ? 'success' : 'blue'} className="m-0">
-              {simulateMutation.data.action === 'reject'
-                ? (simulateMutation.data.audit_blocked ? '全局审计封禁 (reject)' : '拦截 (reject)')
-                : `出站 → ${simulateMutation.data.outbound || simulateMutation.data.final_outbound}${simulateMutation.data.outbound_type ? ` (${simulateMutation.data.outbound_type})` : ''}`}
+            <Tag color={simResult.action === 'reject' ? 'error' : simResult.outbound === 'direct' ? 'success' : 'blue'} className="m-0">
+              {simResult.action === 'reject'
+                ? (simResult.audit_blocked ? '全局审计封禁 (reject)' : '拦截 (reject)')
+                : `出站 → ${simResult.outbound || simResult.final_outbound}${simResult.outbound_type ? ` (${simResult.outbound_type})` : ''}`}
             </Tag>
-            {simulateMutation.data.matched && simulateMutation.data.rule_index > 0 ? (
-              <span className="font-medium">命中规则 #{simulateMutation.data.rule_index}</span>
+            {simResult.matched && simResult.rule_index > 0 ? (
+              <span className="font-medium">命中规则 #{simResult.rule_index}</span>
             ) : (
-              <span className="text-muted-foreground">走默认出口 final={simulateMutation.data.final_outbound}</span>
+              <span className="text-muted-foreground">走默认出口 final={simResult.final_outbound}</span>
             )}
-            <span className="text-muted-foreground">· {simulateMutation.data.reason}</span>
-            {simulateMutation.data.ip_geo && lastQueriedTarget && <IPGeoBadge ip={lastQueriedTarget} geo={simulateMutation.data.ip_geo} />}
+            <span className="text-muted-foreground">· {simResult.reason}</span>
+            {simResult.ip_geo && lastQueriedTarget && <IPGeoBadge ip={lastQueriedTarget} geo={simResult.ip_geo} />}
           </div>
-          {simulateMutation.data.warnings.length > 0 && (
-            <p className="text-xs text-amber-600 dark:text-amber-400">{simulateMutation.data.warnings.join('；')}</p>
+          {simResult.warnings.length > 0 && (
+            <p className="text-xs text-amber-600 dark:text-amber-400">{simResult.warnings.join('；')}</p>
           )}
-          {simulateMutation.data.trace.length > 0 && (
+          {simResult.trace.length > 0 && (
             <details className="text-xs text-muted-foreground">
-              <summary className="cursor-pointer hover:text-foreground">展开逐条匹配过程（共检查 {simulateMutation.data.trace.length} 条规则）</summary>
+              <summary className="cursor-pointer hover:text-foreground">展开逐条匹配过程（共检查 {simResult.trace.length} 条规则）</summary>
               <ul className="mt-1.5 space-y-0.5 pl-2 font-mono">
-                {simulateMutation.data.trace.map(step => (
+                {simResult.trace.map(step => (
                   <li key={step.index}>
                     #{step.index} [{step.matched ? 'HIT' : 'skip'}] {step.action}{step.outbound ? `→${step.outbound}` : ''} · {step.reason}
                   </li>

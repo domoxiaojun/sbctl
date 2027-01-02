@@ -68,7 +68,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
           ? 'reality'
           : kind === 'shadowsocks_2022'
             ? (ssMethod.includes('128') ? 'ss2022_128' : 'ss2022_256')
-            : kind === 'vmess' || kind === 'tuic'
+            : kind === 'vmess' || kind === 'tuic' || kind === 'vless_tls'
               ? 'uuid'
               : 'password'
       return api.protocolKeygen({ kind: k })
@@ -194,7 +194,7 @@ function ScratchProtocolGenerator({ config, stale, onClose }: { config: Schema['
       tag: rawTag,
       raw_inbound: activeObject,
       ...(subHost.trim() ? { subscription_host: subHost.trim() } : {}),
-      ...(sni.trim() ? { server_name: sni.trim() } : {}),
+      ...(!selectedTemplateJson && option.needsCert && sni.trim() ? { server_name: sni.trim() } : {}),
     }
     if (pushKeyRef.current.sig !== scratchPayloadSig) {
       pushKeyRef.current = { sig: scratchPayloadSig, key: generateIdempotencyKey() }

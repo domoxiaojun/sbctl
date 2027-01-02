@@ -1,7 +1,11 @@
 package sbctl
 
 import (
+	"net/url"
 	"path"
+	"path/filepath"
+	"sbctl/internal/kernel"
+	"sbctl/internal/singbox"
 	"strings"
 )
 
@@ -32,15 +36,16 @@ const (
 )
 
 var allowedOutboundTypes = []string{
-	"direct", "block", "socks", "http", "wireguard", "ssh", "tor",
+	"direct", "block", "socks", "http", "wireguard", "ssh",
 	"vless", "vmess", "trojan", "hysteria2", "hysteria", "shadowsocks",
 	"shadowtls", "naive", "tuic", "anytls", "urltest", "selector",
 }
 
 type ConfigChange struct {
-	BaseHash string `json:"base_hash"`
-	Section  string `json:"section"`
-	Content  any    `json:"content"`
+	BaseHash   string `json:"base_hash"`
+	Section    string `json:"section"`
+	Content    any    `json:"content"`
+	ContentEnc string `json:"content_enc,omitempty"`
 }
 
 func configSectionValue(section string, raw any) any {
@@ -92,6 +97,9 @@ func configSectionEmpty(v any) bool {
 }
 
 func (c ConfigChange) Validate() {
+	if c.ContentEnc != "" {
+		fail("INVALID_REQUEST", "不允许直接提交内部加密字段", 422)
+	}
 	if (c.BaseHash != "" && !hashRE.MatchString(c.BaseHash)) || !contains(configSections, c.Section) || c.Content == nil {
 		fail("INVALID_REQUEST", "配置片段或版本无效", 422)
 	}
@@ -114,6 +122,41 @@ func (c ConfigChange) Validate() {
 	}
 	if strings.ContainsRune(string(raw), '\x00') {
 		fail("INVALID_REQUEST", "配置片段包含非法控制字符", 422)
+	}
+	switch c.Section {
+	case "log":
+		if m, ok := c.Content.(M); ok {
+			if outPath := strings.TrimSpace(str(m["output"])); outPath != "" {
+				cleaned := path.Clean(filepath.ToSlash(outPath))
+				if strings.Contains(outPath, "..") ||
+					cleaned == "/etc/sing-box" || strings.HasPrefix(cleaned, "/etc/sing-box/") ||
+					cleaned == "/var/lib/sing-box" || strings.HasPrefix(cleaned, "/var/lib/sing-box/") {
+					fail("INVALID_REQUEST", "log.output 不允许指向 sing-box 配置或状态目录", 422)
+				}
+			}
+		}
+	case "route":
+		if m, ok := c.Content.(M); ok {
+			for _, rawRS := range array(m["rule_set"]) {
+				rs := mapping(rawRS)
+				rsType := strings.ToLower(strings.TrimSpace(str(rs["type"])))
+				if rsType == "remote" || (rsType == "" && str(rs["url"]) != "") {
+					uStr := strings.TrimSpace(str(rs["url"]))
+					u, err := url.Parse(uStr)
+					if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || kernel.IsDisallowedPublicHost(u.Hostname()) {
+						fail("INVALID_REQUEST", "route.rule_set 远程地址无效或指向受限内网/保留地址", 422)
+					}
+				} else if rsType == "local" || str(rs["path"]) != "" {
+					pStr := strings.TrimSpace(str(rs["path"]))
+					cleaned := path.Clean(filepath.ToSlash(pStr))
+					if pStr == "" || strings.Contains(pStr, "..") ||
+						(!strings.HasPrefix(cleaned, "/etc/sing-box/") && !strings.HasPrefix(cleaned, "/var/lib/sing-box/")) ||
+						cleaned == "/var/lib/sing-box/sbctl" || strings.HasPrefix(cleaned, "/var/lib/sing-box/sbctl/") {
+						fail("INVALID_REQUEST", "route.rule_set 本地路径超出允许目录范围", 422)
+					}
+				}
+			}
+		}
 	}
 }
 
@@ -154,6 +197,9 @@ func (o *OutboundChange) Validate() {
 	obType := strings.ToLower(strings.TrimSpace(str(o.Outbound["type"])))
 	if !contains(allowedOutboundTypes, obType) {
 		fail("INVALID_REQUEST", "不支持的出站类型: "+obType, 422)
+	}
+	if err := singbox.ValidateSafeOutboundMap(o.Outbound); err != nil {
+		fail("INVALID_REQUEST", err.Error(), 422)
 	}
 	rawTag := strings.TrimSpace(str(o.Outbound["tag"]))
 	if rawTag == "" {

@@ -20,13 +20,21 @@ function computeBefore(preset: RangePreset, customDate: string, nowMs: number): 
   return ''
 }
 
+function isValidCalendarDate(day: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false
+  const ms = Date.parse(`${day}T00:00:00Z`)
+  return Number.isFinite(ms) && new Date(ms).toISOString().slice(0, 10) === day
+}
+
 function PurgeModalContent({
   onClose,
+  onPendingChange,
   nodes,
   defaultNode,
   multiSelectedCount = 0,
 }: {
   onClose: () => void
+  onPendingChange: (pending: boolean) => void
   nodes: NodeOption[]
   defaultNode?: string
   multiSelectedCount?: number
@@ -43,8 +51,9 @@ function PurgeModalContent({
   const nodeChosen = node !== '__unset__'
   const effectiveNode = nodeChosen ? node : ''
   const before = computeBefore(preset, customBefore, nowMs)
+  const todayDate = calendarDate(nowMs)
   const maxDate = calendarDate(nowMs + 86_400_000)
-  const validCustom = preset !== 'custom' || /^\d{4}-\d{2}-\d{2}$/.test(customBefore)
+  const validCustom = preset !== 'custom' || (isValidCalendarDate(customBefore) && customBefore <= maxDate)
   const summaryQuery = useQuery({
     queryKey: ['traffic-history-summary', effectiveNode, before],
     queryFn: ({ signal }) => api.trafficHistorySummary({ node: effectiveNode || undefined, before: before || undefined }, signal),
@@ -54,7 +63,7 @@ function PurgeModalContent({
   const summary = summaryQuery.data
 
   const includesCumulative = scopes.includes('cumulative')
-  const isHighRisk = preset === 'all' || includesCumulative
+  const isHighRisk = preset === 'all' || preset === 'before_today' || (preset === 'custom' && validCustom && customBefore >= todayDate) || includesCumulative
 
   const toggleScope = (scope: Scope, checked: boolean) => {
     setConfirmed(false)
@@ -62,6 +71,7 @@ function PurgeModalContent({
   }
 
   const purgeMutation = useMutation({
+    onMutate: () => onPendingChange(true),
     mutationFn: () => api.purgeTrafficHistory(
       {
         scopes,
@@ -102,6 +112,7 @@ function PurgeModalContent({
     onError: (err: Error) => {
       message.error(`清理失败：${err.message}`)
     },
+    onSettled: () => onPendingChange(false),
   })
 
   const canSubmit = nodeChosen && scopes.length > 0 && validCustom && (!isHighRisk || confirmed) && !purgeMutation.isPending
@@ -307,10 +318,14 @@ export function TrafficHistoryPurgeModal({
   defaultNode?: string
   multiSelectedCount?: number
 }) {
+  const [pending, setPending] = useState(false)
   return (
     <Modal
       open={open}
-      onCancel={onClose}
+      onCancel={() => { if (!pending) onClose() }}
+      mask={{ closable: false }}
+      keyboard={!pending}
+      closable={!pending}
       title={
         <div className="flex items-center gap-2">
           <Trash2 size={16} className="text-destructive" />
@@ -321,7 +336,7 @@ export function TrafficHistoryPurgeModal({
       footer={null}
       destroyOnHidden
     >
-      {open && <PurgeModalContent onClose={onClose} nodes={nodes} defaultNode={defaultNode} multiSelectedCount={multiSelectedCount} />}
+      {open && <PurgeModalContent onClose={onClose} onPendingChange={setPending} nodes={nodes} defaultNode={defaultNode} multiSelectedCount={multiSelectedCount} />}
     </Modal>
   )
 }

@@ -72,6 +72,17 @@ func normalizeAuditDomain(raw string) string {
 	if s == "" || len(s) > 253 || !match(`^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$`, s) || strings.Contains(s, "..") {
 		fail("INVALID_REQUEST", fmt.Sprintf("域名格式无效：%s", raw), 422)
 	}
+	if _, err := netip.ParseAddr(s); err == nil {
+		fail("INVALID_REQUEST", fmt.Sprintf("域名字段不接受 IP 地址，请填写到 IP/CIDR 列表：%s", raw), 422)
+	}
+	// Reject all-numeric TLDs (e.g. "3.4" extracted from IPv4 literals).
+	lastLabel := s
+	if idx := strings.LastIndexByte(s, '.'); idx >= 0 {
+		lastLabel = s[idx+1:]
+	}
+	if strings.Trim(lastLabel, "0123456789") == "" {
+		fail("INVALID_REQUEST", fmt.Sprintf("域名顶级标签不能为纯数字：%s", raw), 422)
+	}
 	return s
 }
 

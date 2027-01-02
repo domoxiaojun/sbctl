@@ -3,7 +3,7 @@ allowed_origins = ["https://admin.example.invalid"]
 # 填写节点经公网 HTTPS 可到达的主控地址（由外部 1Panel/OpenResty 反向代理提供 TLS），添加 VPS 时将自动使用。
 agent_control_url = "https://admin.example.invalid"
 # 默认使用官方双架构摘要；如使用镜像加速或自建仓库，请在下方 allowed_agent_image_prefixes 放行对应前缀。
-# agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:47b08e79cc45de8205c8eea678011c895366659fe5c1c20b937b6e6f6a5fad0a"
+# agent_image = "ghcr.io/domoxiaojun/sing-box@sha256:b13dda0365397ccd4b1162dcffc8a7d7a6a2ea732a1a6bc44d82a97516cbb374"
 # allowed_agent_image_prefixes = ["ghcr.io/domoxiaojun/sing-box", "registry.example.invalid/sbctl/sing-box"]
 control_db = "/data/control/control.db"
 traffic_db = "/data/traffic/traffic.db"

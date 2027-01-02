@@ -11,9 +11,11 @@ import (
 )
 
 type goListPkg struct {
-	ImportPath string   `json:"ImportPath"`
-	Imports    []string `json:"Imports"`
-	Deps       []string `json:"Deps"`
+	ImportPath   string   `json:"ImportPath"`
+	Imports      []string `json:"Imports"`
+	Deps         []string `json:"Deps"`
+	TestImports  []string `json:"TestImports"`
+	XTestImports []string `json:"XTestImports"`
 }
 
 func TestModularMonolithArchitectureFitness(t *testing.T) {
@@ -56,9 +58,16 @@ func TestModularMonolithArchitectureFitness(t *testing.T) {
 		"sbctl/internal/ops",
 		"sbctl/internal/sbctl",
 	}
+	knownPkgs := map[string]bool{}
 	for _, req := range requiredPkgs {
+		knownPkgs[req] = true
 		if _, ok := pkgs[req]; !ok {
 			t.Fatalf("missing required modular monolith package %s", req)
+		}
+	}
+	for pkgPath := range pkgs {
+		if !knownPkgs[pkgPath] {
+			t.Fatalf("unregistered internal package %s: register it in TestModularMonolithArchitectureFitness", pkgPath)
 		}
 	}
 
@@ -87,17 +96,26 @@ func TestModularMonolithArchitectureFitness(t *testing.T) {
 		}
 	}
 
-	// 3. Zero-privilege publicstore invariant: transitive closure must never touch vault, sqlitepool, or domain/control packages.
-	pubDeps := internalOnly(pkgs["sbctl/internal/publicstore"].Deps)
-	allowedPubDeps := map[string]bool{
+	// 3. Layer 2 protocol/geoip/publicstore invariants: never depend on vault, sqlitepool, Layer 3 domains, or sbctl.
+	allowedL2Deps := map[string]bool{
 		"sbctl/internal/kernel":    true,
 		"sbctl/internal/qr":        true,
 		"sbctl/internal/singbox":   true,
 		"sbctl/internal/subrender": true,
+		"sbctl/internal/geoip":     true,
+		"sbctl/internal/publicstore": true,
 	}
-	for _, dep := range pubDeps {
-		if !allowedPubDeps[dep] {
-			t.Fatalf("zero-privilege violation: sbctl/internal/publicstore transitively depends on %s", dep)
+	for _, l2 := range []string{"sbctl/internal/singbox", "sbctl/internal/subrender", "sbctl/internal/geoip", "sbctl/internal/publicstore"} {
+		for _, dep := range internalOnly(pkgs[l2].Deps) {
+			if dep != l2 && !allowedL2Deps[dep] {
+				t.Fatalf("layer 2 violation: %s transitively depends on %s", l2, dep)
+			}
+		}
+	}
+	pubPkg := pkgs["sbctl/internal/publicstore"]
+	for _, imp := range internalOnly(append(append([]string{}, pubPkg.TestImports...), pubPkg.XTestImports...)) {
+		if imp == "sbctl/internal/vault" || imp == "sbctl/internal/sqlitepool" || imp == "sbctl/internal/sbctl" {
+			t.Fatalf("zero-privilege test violation: publicstore tests import %s", imp)
 		}
 	}
 

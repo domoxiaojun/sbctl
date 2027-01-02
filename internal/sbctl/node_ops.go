@@ -488,7 +488,9 @@ func recordEndpointProbeResult(d *DB, id string, out M) {
 	reachableCount := 0
 	totalTCPCount := 0
 	for _, entry := range entries {
-		if str(entry["transport"]) != "tcp" {
+		tr := str(entry["transport"])
+		st := str(entry["status"])
+		if st == "skipped" || st == "udp_skipped" || (tr != "tcp" && tr != "quic" && tr != "udp") {
 			continue
 		}
 		totalTCPCount++

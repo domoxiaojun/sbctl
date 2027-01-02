@@ -11,12 +11,14 @@ import (
 	"math"
 	"math/big"
 	"net/netip"
+	"reflect"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -121,16 +123,15 @@ func DecodeLimited(data []byte, target any, limit int) {
 	if !utf8.Valid(data) {
 		Fail("INVALID_JSON", "JSON 编码无效")
 	}
-	caseInsensitive := true
-	switch target.(type) {
-	case *M, *any, *[]any, *[]M:
-		caseInsensitive = false
+	var rootType reflect.Type
+	if target != nil {
+		rootType = reflect.TypeOf(target)
 	}
 	// Reject duplicate keys at every nesting level before typed decoding.
-	// Struct targets reject case-insensitive duplicates too because encoding/json matches tags via EqualFold.
+	// Struct targets reject EqualFold-equivalent duplicates because encoding/json matches tags via EqualFold.
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.UseNumber()
-	checkJSON(d, 0, caseInsensitive)
+	checkJSON(d, 0, rootType)
 	if _, err := d.Token(); err != io.EOF {
 		Fail("INVALID_JSON", "JSON 包含多余内容")
 	}
@@ -142,7 +143,76 @@ func DecodeLimited(data []byte, target any, limit int) {
 	}
 }
 
-func checkJSON(d *json.Decoder, depth int, caseInsensitive bool) {
+func unwrapJSONType(t reflect.Type) reflect.Type {
+	for t != nil && t.Kind() == reflect.Pointer {
+		t = t.Elem()
+	}
+	return t
+}
+
+// foldJSONKey maps every rune to the smallest rune in its Unicode SimpleFold
+// equivalence class, matching Go encoding/json's strings.EqualFold semantics
+// (including U+017F 'ſ' -> 's' and U+212A 'K' -> 'k').
+func foldJSONKey(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < utf8.RuneSelf {
+			if r >= 'a' && r <= 'z' {
+				r -= 'a' - 'A'
+			}
+			b.WriteByte(byte(r))
+			continue
+		}
+		minR := r
+		for next := unicode.SimpleFold(r); next != r; next = unicode.SimpleFold(next) {
+			if next < minR {
+				minR = next
+			}
+		}
+		b.WriteRune(minR)
+	}
+	return b.String()
+}
+
+func structFieldTypeForJSONKey(st reflect.Type, key string) reflect.Type {
+	var foldedMatch reflect.Type
+	for i := 0; i < st.NumField(); i++ {
+		f := st.Field(i)
+		if !f.IsExported() {
+			continue
+		}
+		tag := f.Tag.Get("json")
+		if tag == "-" {
+			continue
+		}
+		name := f.Name
+		if idx := strings.IndexByte(tag, ','); idx >= 0 {
+			if tag[:idx] != "" {
+				name = tag[:idx]
+			}
+		} else if tag != "" {
+			name = tag
+		}
+		if f.Anonymous && tag == "" {
+			if ft := unwrapJSONType(f.Type); ft != nil && ft.Kind() == reflect.Struct {
+				if sub := structFieldTypeForJSONKey(ft, key); sub != nil {
+					return sub
+				}
+			}
+			continue
+		}
+		if name == key {
+			return f.Type
+		}
+		if foldedMatch == nil && strings.EqualFold(name, key) {
+			foldedMatch = f.Type
+		}
+	}
+	return foldedMatch
+}
+
+func checkJSON(d *json.Decoder, depth int, targetType reflect.Type) {
 	if depth > 100 {
 		Fail("INVALID_JSON", "JSON 嵌套过深")
 	}
@@ -154,6 +224,8 @@ func checkJSON(d *json.Decoder, depth int, caseInsensitive bool) {
 	if !ok {
 		return
 	}
+	tt := unwrapJSONType(targetType)
+	isStruct := tt != nil && tt.Kind() == reflect.Struct
 	switch delim {
 	case '{':
 		seen := map[string]bool{}
@@ -164,18 +236,28 @@ func checkJSON(d *json.Decoder, depth int, caseInsensitive bool) {
 			}
 			s, ok := k.(string)
 			key := s
-			if caseInsensitive {
-				key = strings.ToLower(s)
+			if isStruct {
+				key = foldJSONKey(s)
 			}
 			if !ok || seen[key] {
 				Fail("INVALID_JSON", "JSON 包含重复字段")
 			}
 			seen[key] = true
-			checkJSON(d, depth+1, caseInsensitive)
+			var childType reflect.Type
+			if isStruct {
+				childType = structFieldTypeForJSONKey(tt, s)
+			} else if tt != nil && tt.Kind() == reflect.Map {
+				childType = tt.Elem()
+			}
+			checkJSON(d, depth+1, childType)
 		}
 	case '[':
+		var elemType reflect.Type
+		if tt != nil && (tt.Kind() == reflect.Slice || tt.Kind() == reflect.Array) {
+			elemType = tt.Elem()
+		}
 		for d.More() {
-			checkJSON(d, depth+1, caseInsensitive)
+			checkJSON(d, depth+1, elemType)
 		}
 	default:
 		Fail("INVALID_JSON", "JSON 格式无效")
@@ -207,6 +289,10 @@ func Str(v any) string {
 		return strconv.FormatInt(s, 10)
 	case int:
 		return strconv.Itoa(s)
+	case float64:
+		return strconv.FormatFloat(s, 'f', -1, 64)
+	case float32:
+		return strconv.FormatFloat(float64(s), 'f', -1, 32)
 	case json.Number:
 		return s.String()
 	case bool:
@@ -347,10 +433,13 @@ func Match(pattern, s string) bool {
 
 func ProxyPrefix(value string) (netip.Prefix, bool) {
 	if p, err := netip.ParsePrefix(value); err == nil {
+		if p.Addr().Is4In6() && p.Bits() >= 96 {
+			return netip.PrefixFrom(p.Addr().Unmap(), p.Bits()-96).Masked(), true
+		}
 		return p.Masked(), true
 	}
 	if a, err := netip.ParseAddr(value); err == nil {
-		a = a.Unmap()
+		a = a.WithZone("").Unmap()
 		return netip.PrefixFrom(a, a.BitLen()), true
 	}
 	return netip.Prefix{}, false
@@ -387,7 +476,11 @@ func FloatVal(v any) float64 {
 		}
 		return x
 	case float32:
-		return float64(x)
+		f := float64(x)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0
+		}
+		return f
 	case int:
 		return float64(x)
 	case int64:

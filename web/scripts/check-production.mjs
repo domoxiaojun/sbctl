@@ -11,9 +11,17 @@ async function inspect(dir) {
       if (/data:(?:font\/|application\/(?:font|x-font))/i.test(css)) {
         throw new Error(`Inlined font blocked by the controller CSP: ${name}`)
       }
+    } else if (/\.html$/.test(name)) {
+      const html = await fs.readFile(name, 'utf8')
+      if (/<script\b(?![^>]*\bsrc=)[^>]*>[\s\S]*?\S/i.test(html)) {
+        throw new Error(`Inline <script> blocked by the controller CSP: ${name}`)
+      }
+      if (/\son[a-z]+\s*=/i.test(html)) {
+        throw new Error(`Inline event handler blocked by the controller CSP: ${name}`)
+      }
     }
   }
 }
 
 await inspect(fileURLToPath(new URL('../dist/', import.meta.url)))
-console.log('Production bundle keeps fonts as same-origin files.')
+console.log('Production bundle passes CSP checks (same-origin fonts, no inline scripts).')

@@ -358,7 +358,10 @@ func isGrantableInbound(in M) bool {
 		method := str(in["method"])
 		_, hasUsers := in["users"]
 		if strings.HasPrefix(method, "2022-") {
-			return str(in["password"]) != "" || hasUsers
+			if method != "2022-blake3-aes-128-gcm" && method != "2022-blake3-aes-256-gcm" {
+				return false
+			}
+			return str(in["password"]) != "" && (hasUsers || boolean(in["managed"]))
 		}
 		return boolean(in["managed"]) || hasUsers
 	default:

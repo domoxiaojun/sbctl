@@ -607,11 +607,46 @@ type publishSharedContext struct {
 
 type preRenderedPublication struct {
 	tokenHash   string
+	stateSig    string
 	rev         int64
 	filesDigest string
 	files       map[string]string
 	entries     []M
 	needsWrite  bool
+}
+
+func publishStateSigFromRows(rows []M, ctx *publishSharedContext) string {
+	creds := make([]M, 0, len(rows))
+	for _, r := range rows {
+		creds = append(creds, M{
+			"id":          r["id"],
+			"node_id":     r["node_id"],
+			"inbound_id":  r["inbound_id"],
+			"verified":    r["verified_revision"],
+			"secret":      r["secret_ciphertext"],
+			"node_name":   r["node_name"],
+			"node_region": r["node_region"],
+			"public_host": r["public_host"],
+			"public_ipv4": r["public_ipv4"],
+			"public_ipv6": r["public_ipv6"],
+			"addr_mode":   r["subscription_address_mode"],
+			"endpoints":   r["endpoints_json"],
+		})
+	}
+	return digest(M{
+		"creds":     creds,
+		"naming":    ctx.namingMode,
+		"preset":    ctx.rulePreset,
+		"rules":     ctx.customRules,
+		"order":     ctx.nodeOrder,
+		"isolated":  ctx.isolatedNodes,
+		"routes":    ctx.routes,
+		"latencies": ctx.nodeLatencies,
+	})
+}
+
+func loadVerifiedPublishCredRows(d *DB, uid any) []M {
+	return d.Rows("SELECT c.*,n.name AS node_name,n.region AS node_region,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", uid)
 }
 
 func loadNodeMinLatenciesTx(d *DB) map[string]int64 {
@@ -697,8 +732,10 @@ func (c *Control) preparePublishUserOutsideTx(d *DB, u M, live M, ctx *publishSh
 		ctx = loadPublishSharedContext(d)
 	}
 	tokenHash := str(u["token_hash"])
+	rows := loadVerifiedPublishCredRows(d, u["id"])
+	stateSig := publishStateSigFromRows(rows, ctx)
 	eps := []M{}
-	for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.region AS node_region,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
+	for _, r := range rows {
 		if ctx.isolatedNodes[str(r["node_id"])] {
 			continue
 		}
@@ -741,6 +778,7 @@ func (c *Control) preparePublishUserOutsideTx(d *DB, u M, live M, ctx *publishSh
 	}
 	return &preRenderedPublication{
 		tokenHash:   tokenHash,
+		stateSig:    stateSig,
 		rev:         nextRev,
 		filesDigest: filesDigest,
 		files:       files,
@@ -763,17 +801,18 @@ func (c *Control) publishUserWithBatchContext(d *DB, u M, batch *PublicIndexBatc
 	var entries []M
 	var filesDigest string
 	preWritten := false
-	if pre != nil && pre.tokenHash == tokenHash {
+	if ctx == nil {
+		ctx = loadPublishSharedContext(d)
+	}
+	rows := loadVerifiedPublishCredRows(d, u["id"])
+	if pre != nil && pre.tokenHash == tokenHash && pre.stateSig != "" && pre.stateSig == publishStateSigFromRows(rows, ctx) {
 		files = pre.files
 		entries = pre.entries
 		filesDigest = pre.filesDigest
 		preWritten = pre.needsWrite
 	} else {
-		if ctx == nil {
-			ctx = loadPublishSharedContext(d)
-		}
 		eps := []M{}
-		for _, r := range d.Rows("SELECT c.*,n.name AS node_name,n.region AS node_region,n.public_host,n.public_ipv4,n.public_ipv6,n.subscription_address_mode,n.endpoints_json FROM credentials c JOIN nodes n ON n.id=c.node_id WHERE c.user_id=? AND c.revoked=0 AND c.verified_revision IS NOT NULL ORDER BY c.node_id,c.inbound_id", u["id"]) {
+		for _, r := range rows {
 			if ctx.isolatedNodes[str(r["node_id"])] {
 				continue
 			}
@@ -928,7 +967,7 @@ func (c *Control) RefreshSubscription(user string) {
 					base := loadUserQuotaBaselines(d, user)[user]
 					usage = map[string]UserQuotaView{user: computeUserQuotaView(rawTotals[user], base, str(mgmt["quota_limit_bytes"]))}
 				}
-				if stage := c.publishUserWithBatchContext(d, u, batch, sharedCtx, pre, usage); stage != nil {
+				if stage := c.publishUserWithBatchContext(d, u, batch, nil, pre, usage); stage != nil {
 					stage()
 				}
 				batch.Commit()
@@ -1116,13 +1155,21 @@ func (c *Control) BatchUpdateGrants(actor, key string, req BatchUserGrantsInput)
 						rmExactByNode[ep.NodeID] = true
 					}
 				}
+				excludedByNode := map[string]map[string]bool{}
+				for _, er := range d.Rows("SELECT node_id,inbound_id FROM inbound_grant_exclusions WHERE user_id=?", uid) {
+					nid, iid := str(er["node_id"]), str(er["inbound_id"])
+					if excludedByNode[nid] == nil {
+						excludedByNode[nid] = map[string]bool{}
+					}
+					excludedByNode[nid][iid] = true
+				}
 				materialized := make([]EndpointGrant, 0, len(expandedDirect))
 				for _, ep := range normalizeEndpointGrants(expandedDirect) {
 					if ep.InboundID == "*" && rmExactByNode[ep.NodeID] && !rmWildcardByNode[ep.NodeID] {
 						nRow := d.One("SELECT endpoints_json FROM nodes WHERE id=?", ep.NodeID)
 						if nRow != nil {
 							for _, nodeEp := range decodeEndpoints(nRow["endpoints_json"]) {
-								if nodeEp.InboundID != "" {
+								if nodeEp.InboundID != "" && !retiringInbound(d, ep.NodeID, nodeEp.InboundID) && !excludedByNode[ep.NodeID][nodeEp.InboundID] {
 									materialized = append(materialized, EndpointGrant{NodeID: ep.NodeID, InboundID: nodeEp.InboundID})
 								}
 							}
@@ -1145,7 +1192,42 @@ func (c *Control) BatchUpdateGrants(actor, key string, req BatchUserGrantsInput)
 				nextDirect = append([]EndpointGrant{}, req.Endpoints...)
 			}
 
-			nodeRows, wantedByNode, orderedNodeIDs := resolveSelectionTargets(d, nextGroups, nextDirect, true)
+			strictTargets := req.Mode != "remove"
+			nodeRows, wantedByNode, orderedNodeIDs := resolveSelectionTargets(d, nextGroups, nextDirect, strictTargets)
+			if req.Mode != "replace" {
+				// Preserve discovered-inbound exclusions for untouched grants; only lift exclusions
+				// on endpoints explicitly added in "add" mode.
+				explicitAddNode := map[string]bool{}
+				explicitAddInbound := map[string]bool{}
+				if req.Mode == "add" {
+					for _, ep := range req.Endpoints {
+						if ep.InboundID == "*" {
+							explicitAddNode[ep.NodeID] = true
+						} else if ep.NodeID != "" && ep.InboundID != "" {
+							explicitAddInbound[ep.NodeID+"\x00"+ep.InboundID] = true
+						}
+					}
+				}
+				for _, er := range d.Rows("SELECT node_id,inbound_id FROM inbound_grant_exclusions WHERE user_id=?", uid) {
+					nid, iid := str(er["node_id"]), str(er["inbound_id"])
+					if explicitAddNode[nid] || explicitAddInbound[nid+"\x00"+iid] {
+						continue
+					}
+					if m := wantedByNode[nid]; m != nil {
+						delete(m, iid)
+					}
+				}
+				filteredNodes := make([]string, 0, len(orderedNodeIDs))
+				for _, nid := range orderedNodeIDs {
+					if len(wantedByNode[nid]) > 0 {
+						filteredNodes = append(filteredNodes, nid)
+					} else {
+						delete(nodeRows, nid)
+						delete(wantedByNode, nid)
+					}
+				}
+				orderedNodeIDs = filteredNodes
+			}
 			if len(orderedNodeIDs) == 0 {
 				skipped = append(skipped, M{
 					"user_id":      uid,
@@ -1222,7 +1304,18 @@ func (c *Control) BatchUpdateGrants(actor, key string, req BatchUserGrantsInput)
 				d.Exec("INSERT INTO grants VALUES (?,?)", uid, g)
 			}
 			d.Exec("DELETE FROM user_inbound_grants WHERE user_id=?", uid)
-			d.Exec("DELETE FROM inbound_grant_exclusions WHERE user_id=?", uid)
+			switch req.Mode {
+			case "replace":
+				d.Exec("DELETE FROM inbound_grant_exclusions WHERE user_id=?", uid)
+			case "add":
+				for _, ep := range req.Endpoints {
+					if ep.InboundID == "*" {
+						d.Exec("DELETE FROM inbound_grant_exclusions WHERE user_id=? AND node_id=?", uid, ep.NodeID)
+					} else if ep.NodeID != "" && ep.InboundID != "" {
+						d.Exec("DELETE FROM inbound_grant_exclusions WHERE user_id=? AND node_id=? AND inbound_id=?", uid, ep.NodeID, ep.InboundID)
+					}
+				}
+			}
 			for _, ep := range nextDirect {
 				d.Exec("INSERT INTO user_inbound_grants(user_id,node_id,inbound_id) VALUES (?,?,?)", uid, ep.NodeID, ep.InboundID)
 			}

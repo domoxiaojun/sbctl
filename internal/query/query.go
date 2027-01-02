@@ -200,8 +200,17 @@ func Paginate(rows []M, f Filters) M {
 			return kernel.Str(filtered[i]["created_at"]) > kernel.Str(filtered[j]["created_at"])
 		})
 	}
+	if f.Page < 1 {
+		f.Page = 1
+	}
+	if f.PageSize < 1 {
+		f.PageSize = 50
+	}
 	total := len(filtered)
-	start := min((f.Page-1)*f.PageSize, total)
+	start := total
+	if f.Page-1 <= total/f.PageSize {
+		start = min((f.Page-1)*f.PageSize, total)
+	}
 	end := min(start+f.PageSize, total)
 	items := make([]M, 0, end-start)
 	for _, r := range filtered[start:end] {
@@ -218,6 +227,9 @@ func PaginateUsers(rows []M, f Filters) M {
 	scoped := make([]M, 0, len(rows))
 	for _, r := range rows {
 		if f.Archived != "all" && kernel.Boolean(r["archived"]) != (f.Archived == "true") {
+			continue
+		}
+		if f.Region != "" && kernel.Str(r["region"]) != f.Region {
 			continue
 		}
 		if f.GroupID != "" && !kernel.Contains(kernel.StringsOf(r["group_ids"]), f.GroupID) {
@@ -326,16 +338,29 @@ func NewTelemetryFileCache() *TelemetryFileCache {
 	return &TelemetryFileCache{}
 }
 
+func cloneTopLevelM(src M) M {
+	if src == nil {
+		return M{}
+	}
+	out := make(M, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
+
 func (c *TelemetryFileCache) Prime(path string, info os.FileInfo, nodes M) {
 	if c == nil || path == "" || info == nil {
 		return
 	}
+	c.loadMu.Lock()
+	defer c.loadMu.Unlock()
 	c.mu.Lock()
 	c.path = path
 	c.size = info.Size()
 	c.modNano = info.ModTime().UnixNano()
 	c.ino = kernel.FileInode(path, info)
-	c.nodes = nodes
+	c.nodes = cloneTopLevelM(nodes)
 	c.mu.Unlock()
 }
 
@@ -349,7 +374,7 @@ func (c *TelemetryFileCache) LoadFile(path string, info os.FileInfo) M {
 	cachedNodes := c.nodes
 	c.mu.Unlock()
 	if cached && cachedNodes != nil {
-		return cachedNodes
+		return cloneTopLevelM(cachedNodes)
 	}
 	c.loadMu.Lock()
 	defer c.loadMu.Unlock()
@@ -357,14 +382,19 @@ func (c *TelemetryFileCache) LoadFile(path string, info os.FileInfo) M {
 	if c.path == path && c.size == size && c.modNano == modNano && c.ino == ino && c.nodes != nil {
 		cachedNodes = c.nodes
 		c.mu.Unlock()
-		return cachedNodes
+		return cloneTopLevelM(cachedNodes)
 	}
 	c.mu.Unlock()
 	var nodes M
+	var actualSize, actualMod int64
+	var actualIno uint64
 	readErr := kernel.Attempt(func() {
 		f, e := os.Open(path)
 		kernel.Check(e)
 		defer f.Close()
+		fi, e := f.Stat()
+		kernel.Check(e)
+		actualSize, actualMod, actualIno = fi.Size(), fi.ModTime().UnixNano(), kernel.FileInode(path, fi)
 		b, e := io.ReadAll(io.LimitReader(f, MaxTelemetrySnapshotBytes+1))
 		kernel.Check(e)
 		if len(b) > MaxTelemetrySnapshotBytes {
@@ -381,7 +411,7 @@ func (c *TelemetryFileCache) LoadFile(path string, info os.FileInfo) M {
 		return M{}
 	}
 	c.mu.Lock()
-	c.path, c.size, c.modNano, c.ino, c.nodes = path, size, modNano, ino, nodes
+	c.path, c.size, c.modNano, c.ino, c.nodes = path, actualSize, actualMod, actualIno, cloneTopLevelM(nodes)
 	c.mu.Unlock()
 	return nodes
 }

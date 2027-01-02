@@ -387,10 +387,18 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 		}
 		auditRuleHashes = map[string]bool{}
 		if raw := str(d.Value("SELECT value FROM meta WHERE key=?", "traffic-audit-applied:"+nodeID)); raw != "" {
-			var hashes []string
-			if err := Attempt(func() { decode([]byte(raw), &hashes) }); err == nil {
-				for _, h := range hashes {
+			var applied storedAuditNodeApplied
+			if err := Attempt(func() { decode([]byte(raw), &applied) }); err == nil && len(applied.RuleHashes) > 0 {
+				for _, h := range applied.RuleHashes {
 					auditRuleHashes[h] = true
+				}
+			} else {
+				// Backward compatibility for legacy plain []string format.
+				var hashes []string
+				if err := Attempt(func() { decode([]byte(raw), &hashes) }); err == nil {
+					for _, h := range hashes {
+						auditRuleHashes[h] = true
+					}
 				}
 			}
 		}
@@ -434,6 +442,8 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 	var matchedRule M
 	isAuditBlocked := false
 
+	geo, releaseGeo := c.acquireGeo()
+	defer releaseGeo()
 	for idx, rawRule := range rules {
 		rule := mapping(rawRule)
 		action := strings.ToLower(strings.TrimSpace(str(rule["action"])))
@@ -445,7 +455,7 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 				action = "route"
 			}
 		}
-		ok, reason, skippedRS := evaluateRouteRule(rule, domain, hasIP, addr, input.Port, network, proto, inbound, authUser, c.geo())
+		ok, reason, skippedRS := evaluateRouteRule(rule, domain, hasIP, addr, input.Port, network, proto, inbound, authUser, geo)
 		if skippedRS {
 			warnings = append(warnings, fmt.Sprintf("规则 #%d 引用了外部 rule_set，离线模拟器无法展开其内容。", idx+1))
 		}
@@ -500,7 +510,7 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 		"warnings":       warnings,
 	}
 	if hasIP {
-		if loc := c.geo().LookupLocation(addr.String()); loc.CountryCode != "" {
+		if loc := geo.LookupLocation(addr.String()); loc.CountryCode != "" {
 			res["ip_geo"] = loc.Response()
 		}
 	}
@@ -509,10 +519,12 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 
 // ---------- Node Live Logs ----------
 
-var logSecretRE = regexp.MustCompile(`(?i)\b(password|passwd|token|secret|private_key|uuid)\s*[:=]\s*["']?[^\s,"'}{]+["']?`)
+var logSecretRE = regexp.MustCompile(`(?i)("?(?:password|passwd|token|secret|private_key|uuid|authorization)"?\s*[:=]\s*["']?)(?:Bearer\s+)?[^\s,"'}{]+(["']?)`)
+var logBearerRE = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
 
 func sanitizeLogLine(line string) string {
-	return logSecretRE.ReplaceAllString(line, "$1=••••••")
+	s := logBearerRE.ReplaceAllString(line, "${1}••••••")
+	return logSecretRE.ReplaceAllString(s, "${1}••••••${2}")
 }
 
 func (c *Control) NodeLogs(nodeID string, limit int, level, query string) M {

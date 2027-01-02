@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { csvSafeCell, generateIdempotencyKey } from '@/shared/lib/format'
+import { analysisSearch } from '@/shared/lib/connection-analysis'
+import { trafficSearch } from '@/shared/lib/traffic'
 
 describe('全面审查回归测试（前端）', () => {
   it('generateIdempotencyKey 在无 crypto.randomUUID 时仍生成合法幂等键', () => {
@@ -67,5 +69,33 @@ describe('跨账号 CSRF 切换保护', () => {
     ).rejects.toMatchObject({ code: 'SESSION_CHANGED', status: 409 })
     // Must NOT have executed a 4th request replaying adm_alice's mutation under adm_bob
     expect(transport).toHaveBeenCalledTimes(3)
+  })
+
+  it('登出期间晚到的 GET /session 响应不得复活已清除的会话凭据，且 search 参数拒绝数组绕过', async () => {
+    const { api } = await import('../src/api/client')
+    let resolveLateSession!: (res: Response) => void
+    const lateSession = new Promise<Response>(r => { resolveLateSession = r })
+    transport
+      .mockReturnValueOnce(lateSession)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ code: 'CSRF_REJECTED', message: 'missing csrf' }, { status: 403 }))
+
+    const pendingSession = api.session()
+    await api.logout()
+    resolveLateSession(Response.json({ admin_id: 'adm_alice', display_name: 'Alice', csrf_token: 'leaked_csrf' }, { status: 200 }))
+    await pendingSession
+
+    // Subsequent mutating request must NOT carry the resurrected csrf_token from lateSession.
+    transport.mockResolvedValueOnce(Response.json({ code: 'UNAUTHENTICATED', message: 'login required' }, { status: 401 }))
+    await expect(api.acknowledge('alt_1', 'idem-after-logout-01')).rejects.toMatchObject({ status: 401 })
+    const mutReq = transport.mock.calls[2]?.[0]
+    expect(mutReq?.headers.get('X-CSRF-Token')).toBe('')
+
+    // Array values in URL search params must not coerce via String(['active']) to 'active'.
+    expect(trafficSearch({ activity: ['active'], scope: ['inbounds'] })).toMatchObject({
+      activity: undefined,
+      scope: undefined,
+    })
+    expect(analysisSearch({ conn_port_group: ['web'], conn_sort: ['bytes'] })).toEqual({})
   })
 })

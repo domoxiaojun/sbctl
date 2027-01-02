@@ -1,7 +1,17 @@
 import type { Schema } from '@/api/types'
 import { formatUserRefsCompact, formatUserRefsFull } from '@/shared/lib/connection-analysis'
+import { formatBytes, totalBytes } from '@/shared/lib/format'
+import type { DimensionCandidate } from './traffic-connection-filters'
 import type { UserRef } from './traffic-context'
 import type { SankeySourceUserInfo } from './traffic-flow-sankey'
+
+export function parseBytesSafe(raw?: string): bigint {
+  try {
+    return BigInt(raw || '0')
+  } catch {
+    return 0n
+  }
+}
 
 export function buildConnectionUserNames(
   users: UserRef[],
@@ -103,6 +113,59 @@ export function buildSourceUserMap(
     }
   }
   return map
+}
+
+export function buildDimensionCandidates(
+  summary: Schema['TrafficConnectionReport']['summary'] | undefined,
+  items: Schema['TrafficConnection'][],
+  sourceIpOptions: Schema['TrafficConnectionSummary'][],
+  userNames: ReadonlyMap<string, string>,
+) {
+  const fromSummary = (rows?: Schema['TrafficConnectionSummary'][]): DimensionCandidate[] =>
+    (rows ?? []).filter(r => r.name).map(r => ({
+      value: r.name,
+      label: r.label ? `${r.name} (${r.label})` : r.name,
+      sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
+    }))
+  const uniqueValues = (vals: (string | undefined)[]): DimensionCandidate[] => {
+    const set = new Set<string>()
+    const out: DimensionCandidate[] = []
+    for (const v of vals) {
+      if (v && !set.has(v)) {
+        set.add(v)
+        out.push({ value: v, label: v })
+      }
+    }
+    return out
+  }
+  const mergeUnique = (primary: DimensionCandidate[], extra: DimensionCandidate[]): DimensionCandidate[] => {
+    const seen = new Set(primary.map(p => p.value))
+    return [...primary, ...extra.filter(e => !seen.has(e.value))]
+  }
+  return {
+    source_ips: sourceIpOptions.map(r => ({
+      value: r.name,
+      label: r.name,
+      sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
+    })),
+    users: (summary?.users ?? []).filter(r => r.name).map(r => ({
+      value: r.name,
+      label: r.label || userNames.get(r.name) || r.name,
+      sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
+    })),
+    domains: mergeUnique(fromSummary(summary?.domains), uniqueValues(items.map(i => i.domain))),
+    destination_ips: mergeUnique(fromSummary(summary?.destination_ips), uniqueValues(items.map(i => i.destination_ip))),
+    destination_ports: mergeUnique(fromSummary(summary?.destination_ports), uniqueValues(items.map(i => i.destination_port ? String(i.destination_port) : undefined))),
+    inbounds: mergeUnique(fromSummary(summary?.inbounds), uniqueValues(items.map(i => i.inbound))),
+    protocols: mergeUnique(fromSummary(summary?.protocols), uniqueValues(items.map(i => i.inbound_type))),
+    outbounds: mergeUnique(fromSummary(summary?.outbounds), uniqueValues(items.map(i => i.outbound))),
+    outbound_types: mergeUnique(fromSummary(summary?.outbound_types), uniqueValues(items.map(i => i.outbound_type))),
+    rules: mergeUnique(fromSummary(summary?.rules), uniqueValues(items.map(i => i.rule))),
+    source_countries: fromSummary(summary?.source_countries),
+    destination_countries: fromSummary(summary?.destination_countries),
+    source_asns: fromSummary(summary?.source_asns),
+    destination_asns: fromSummary(summary?.destination_asns),
+  }
 }
 
 export function mergeAuditInsights(

@@ -81,6 +81,9 @@ func (a *AccessSettingsInput) Validate() {
 			clean = append(clean, norm)
 		}
 	}
+	if (seen["0.0.0.0/1"] && seen["128.0.0.0/1"]) || (seen["::/1"] && seen["8000::/1"]) {
+		kernel.Fail("INVALID_REQUEST", "安全策略禁止通过拆分 /1 网段变相放行全网段", 422)
+	}
 	sort.Strings(clean)
 	a.ExtraCIDRs = clean
 }
@@ -88,7 +91,11 @@ func (a *AccessSettingsInput) Validate() {
 func LoadAccessTx(d *DB) StoredAccessSettings {
 	out := StoredAccessSettings{ExtraCIDRs: []string{}}
 	if raw := kernel.Str(d.Value("SELECT value FROM meta WHERE key=?", AccessMetaKey)); raw != "" {
-		_ = kernel.Attempt(func() { kernel.Decode([]byte(raw), &out) })
+		if err := kernel.Attempt(func() { kernel.Decode([]byte(raw), &out) }); err != nil {
+			// Fail closed if persisted access settings are corrupted or incompatible.
+			f := false
+			out.AllowAnyIP = &f
+		}
 	}
 	if out.ExtraCIDRs == nil {
 		out.ExtraCIDRs = []string{}
@@ -105,7 +112,7 @@ func AllowsPeer(rawAddr string, snap AllowlistSnapshot, staticAllows func(string
 	if err != nil {
 		return false
 	}
-	a = a.Unmap()
+	a = a.WithZone("").Unmap()
 	if snap.AllowAnyIP {
 		return true
 	}

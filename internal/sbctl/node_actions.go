@@ -164,10 +164,14 @@ func (w *Worker) executeNodeAction(job M, input NodeJobInput) M {
 					retried = true
 				}
 			} else if input.Kind == "config_change" && input.ConfigChange != nil && code == "CONFIG_CHANGED" {
-				if fresh := fetchFreshBaseHash("config_change"); fresh != "" && fresh != input.ConfigChange.BaseHash {
-					input.ConfigChange.BaseHash = fresh
-					result = dispatchChange(buildBody())
-					retried = true
+				// Never blind-overwrite whole route sections when managed routing or traffic-audit policies
+				// changed concurrently, otherwise one policy silently erases the other.
+				if input.PendingRoutingApplied == nil && input.PendingAuditApplied == nil && input.ConfigChange.Section != "route" {
+					if fresh := fetchFreshBaseHash("config_change"); fresh != "" && fresh != input.ConfigChange.BaseHash {
+						input.ConfigChange.BaseHash = fresh
+						result = dispatchChange(buildBody())
+						retried = true
+					}
 				}
 			} else if input.Kind == "outbound_change" && input.OutboundChange != nil && code == "CONFIG_CHANGED" {
 				if fresh := fetchFreshBaseHash("outbound_change"); fresh != "" && fresh != input.OutboundChange.BaseHash {
@@ -318,6 +322,14 @@ func encodeNodeInput(c *Control, input NodeJobInput) string {
 			ob.Outbound = nil
 		}
 	}
+	if input.ConfigChange != nil {
+		cc := *input.ConfigChange
+		input.ConfigChange = &cc
+		if cc.Content != nil && contains([]string{"endpoints", "certificate", "dns"}, cc.Section) {
+			cc.ContentEnc = "enc:" + c.Vault.Encrypt(cc.Content)
+			cc.Content = nil
+		}
+	}
 	return string(canonical(input))
 }
 func decodeNodeInput(c *Control, raw string) NodeJobInput {
@@ -343,6 +355,10 @@ func decodeNodeInput(c *Control, raw string) NodeJobInput {
 	if input.OutboundChange != nil && strings.HasPrefix(input.OutboundChange.OutboundEnc, "enc:") {
 		input.OutboundChange.Outbound = mapping(c.Vault.Decrypt(strings.TrimPrefix(input.OutboundChange.OutboundEnc, "enc:")))
 		input.OutboundChange.OutboundEnc = ""
+	}
+	if input.ConfigChange != nil && strings.HasPrefix(input.ConfigChange.ContentEnc, "enc:") {
+		input.ConfigChange.Content = c.Vault.Decrypt(strings.TrimPrefix(input.ConfigChange.ContentEnc, "enc:"))
+		input.ConfigChange.ContentEnc = ""
 	}
 	return input
 }

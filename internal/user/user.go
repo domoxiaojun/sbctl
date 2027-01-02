@@ -294,7 +294,9 @@ func BuildSubscriptionUserinfo(q QuotaView, mgmt M) string {
 		down = q.Download.String()
 	}
 	infoParts := []string{"upload=" + up, "download=" + down}
-	if quota := kernel.Str(mgmt["quota_limit_bytes"]); quota != "" && quota != "0" {
+	if q.Limit != nil && q.Limit.Sign() > 0 {
+		infoParts = append(infoParts, "total="+q.Limit.String())
+	} else if quota := strings.TrimSpace(kernel.Str(mgmt["quota_limit_bytes"])); quota != "" && quota != "0" {
 		infoParts = append(infoParts, "total="+quota)
 	}
 	if expRaw := kernel.Str(mgmt["expires_at"]); expRaw != "" {
@@ -310,6 +312,18 @@ const (
 	UserinfoSyncInterval       = 5 * time.Minute
 )
 
+func parseBigNonNeg(raw string) (*big.Int, bool) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil, false
+	}
+	v, ok := new(big.Int).SetString(s, 10)
+	if !ok || v.Sign() < 0 {
+		return nil, false
+	}
+	return v, true
+}
+
 func ShouldSyncUserinfoWithLast(lastSync, liveUserinfo, nextUserinfo string) bool {
 	if liveUserinfo == nextUserinfo {
 		return false
@@ -322,8 +336,15 @@ func ShouldSyncUserinfoWithLast(lastSync, liveUserinfo, nextUserinfo string) boo
 	if liveTotal != nextTotal || liveExpire != nextExpire {
 		return true
 	}
-	liveUsed := new(big.Int).Add(kernel.BytesInt(liveUp), kernel.BytesInt(liveDown))
-	nextUsed := new(big.Int).Add(kernel.BytesInt(nextUp), kernel.BytesInt(nextDown))
+	lu, ok1 := parseBigNonNeg(liveUp)
+	ld, ok2 := parseBigNonNeg(liveDown)
+	nu, ok3 := parseBigNonNeg(nextUp)
+	nd, ok4 := parseBigNonNeg(nextDown)
+	if !ok1 || !ok2 || !ok3 || !ok4 {
+		return true
+	}
+	liveUsed := new(big.Int).Add(lu, ld)
+	nextUsed := new(big.Int).Add(nu, nd)
 	if liveUsed.Sign() == 0 && nextUsed.Sign() > 0 {
 		return true
 	}

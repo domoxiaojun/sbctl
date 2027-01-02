@@ -96,3 +96,24 @@ func TestRotationReencryptsAlertWebhookMetaAndConfigHistory(t *testing.T) {
 		t.Fatalf("config history unreadable after key rotation: %+v", hist)
 	}
 }
+
+func TestRotationPreservesHistoricalBackupRestorability(t *testing.T) {
+	t.Parallel()
+	c := testControl(t)
+	Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}.initialize(true)
+	c.CreateUser("admin", "rot-backup-user-00001", CreateUser{DisplayName: "pre-rot", GroupIDs: []string{"grp_hk"}}, nil)
+	snapDir := controllerBackup(c.Settings, c.Settings.BackupDir, 5)
+	oldKeyPath := filepath.Join(t.TempDir(), "old-master.key")
+	atomicWrite(oldKeyPath, read(c.Settings.KeyFile), 0600)
+
+	// Rotate master key: must NOT corrupt pre-rotation backup manifest.enc.
+	RotateMasterKey(c.Settings, "", true)
+	restoreDest := filepath.Join(t.TempDir(), "restored")
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(restoreDest) })
+	restoredSettings := restoreController(snapDir, restoreDest, oldKeyPath)
+	restored := NewControl(restoredSettings)
+	restored.Initialize()
+	if len(Views{restoredSettings}.Users()) != 1 {
+		t.Fatal("expected pre-rotation backup to restore cleanly with old master key")
+	}
+}

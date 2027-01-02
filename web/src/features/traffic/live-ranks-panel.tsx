@@ -73,7 +73,7 @@ export function LiveRanksPanel({
       const ip = item.source_ip || normalizeIpLiteral(item.source)
       if (!ip) continue
       const prev = map.get(ip)
-      const bytes = BigInt(item.upload_bytes || '0') + BigInt(item.download_bytes || '0')
+      const bytes = parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes)
       const up = Math.max(0, item.upload_bps ?? 0)
       const down = Math.max(0, item.download_bps ?? 0)
       const uDisplay = resolveUserDisplay(item.user_id, item.user_name, userNames)
@@ -126,6 +126,9 @@ export function LiveRanksPanel({
       return `${row.ip} ${row.users.join(' ')} ${row.userIds.join(' ')} ${geoLine}`.toLowerCase().includes(q)
     })
   }, [liveSourceRows, sourceIpFilter])
+  const activeSampleCount = live.active_items?.length ?? 0
+  const activeTotalCount = live.active_connections ?? activeSampleCount
+  const isActiveSampled = activeTotalCount > activeSampleCount && activeSampleCount > 0
   const visibleLiveSourceRows = showAllSourceIps ? filteredLiveSourceRows : filteredLiveSourceRows.slice(0, 30)
   const maxNodeRate = liveNodeRows[0] ? Math.max(1, liveNodeRows[0].upload_bps + liveNodeRows[0].download_bps) : 1
   const maxTargetRate = domainRows[0] ? Math.max(1, domainRows[0].upload_bps + domainRows[0].download_bps) : 1
@@ -155,7 +158,7 @@ export function LiveRanksPanel({
             className="inline-flex items-center gap-1 text-xs text-muted-foreground transition-colors hover:text-primary"
           >
             <Download size={12} />
-            导出全量
+            {isActiveSampled ? '导出采样' : '导出全量'}
           </button>
         )}
         {(dimension === 'domains' || dimension === 'destination_ips') && domainRows.length > 0 && (
@@ -173,6 +176,11 @@ export function LiveRanksPanel({
       {dimension === 'source_ips' && (
         liveSourceRows.length > 0 ? (
           <div className="space-y-2">
+            {isActiveSampled && (
+              <p className="text-xs text-muted-foreground tabular-nums">
+                当前基于速率靠前的 {activeSampleCount.toLocaleString()} / {activeTotalCount.toLocaleString()} 条活跃连接采样统计。
+              </p>
+            )}
             {liveSourceRows.length > 10 && (
               <div className="relative">
                 <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
@@ -180,7 +188,7 @@ export function LiveRanksPanel({
                   type="search"
                   value={sourceIpFilter}
                   onChange={e => setSourceIpFilter(e.target.value)}
-                  placeholder={`在全部 ${liveSourceRows.length} 个在线来源 IP 中筛选 IP / 地区 / 运营商…`}
+                  placeholder={`在${isActiveSampled ? '已采样 ' : '全部 '}${liveSourceRows.length} 个在线来源 IP 中筛选 IP / 地区 / 运营商…`}
                   aria-label="筛选实时来源 IP"
                   data-bwignore="true"
                   data-1p-ignore="true"

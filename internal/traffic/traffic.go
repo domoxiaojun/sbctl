@@ -209,18 +209,35 @@ type pendingLiveMinute struct {
 	received        time.Time
 }
 
+type liveDropKey struct {
+	dbPath string
+	node   string
+}
+
 type LiveMinuteBuffer struct {
 	mu         sync.Mutex
 	flushMu    sync.Mutex
 	pending    map[liveMinuteBufKey]*pendingLiveMinute
 	lastPruned map[string]int64
+	dropGen    map[liveDropKey]uint64
 }
 
 func NewLiveMinuteBuffer() *LiveMinuteBuffer {
 	return &LiveMinuteBuffer{
 		pending:    map[liveMinuteBufKey]*pendingLiveMinute{},
 		lastPruned: map[string]int64{},
+		dropGen:    map[liveDropKey]uint64{},
 	}
+}
+
+func addInt64Sat(a, b int64) int64 {
+	if b <= 0 {
+		return a
+	}
+	if a > math.MaxInt64-b {
+		return math.MaxInt64
+	}
+	return a + b
 }
 
 func (b *LiveMinuteBuffer) Buffer(dbPath, node string, s LiveSampleInput, received time.Time) {
@@ -232,20 +249,30 @@ func (b *LiveMinuteBuffer) Buffer(dbPath, node string, s LiveSampleInput, receiv
 	baselineSamples := int64(1)
 	var up, down int64
 	if s.RateValid {
-		baselineSamples, up, down = 0, s.UploadBps, s.DownloadBps
+		baselineSamples = 0
+		if s.UploadBps > 0 {
+			up = s.UploadBps
+		}
+		if s.DownloadBps > 0 {
+			down = s.DownloadBps
+		}
 	}
+	active := int64(max(0, s.ActiveConnections))
 	key := liveMinuteBufKey{dbPath: dbPath, node: node, minute: minute}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	cur := b.pending[key]
 	if cur == nil {
+		if len(b.pending) >= 4096 {
+			return
+		}
 		b.pending[key] = &pendingLiveMinute{
 			lastNS:          ns,
 			samples:         1,
 			baselineSamples: baselineSamples,
 			upSum:           up,
 			downSum:         down,
-			activeSum:       int64(s.ActiveConnections),
+			activeSum:       active,
 			upPeak:          up,
 			downPeak:        down,
 			received:        received,
@@ -258,9 +285,9 @@ func (b *LiveMinuteBuffer) Buffer(dbPath, node string, s LiveSampleInput, receiv
 	cur.lastNS = ns
 	cur.samples++
 	cur.baselineSamples += baselineSamples
-	cur.upSum += up
-	cur.downSum += down
-	cur.activeSum += int64(s.ActiveConnections)
+	cur.upSum = addInt64Sat(cur.upSum, up)
+	cur.downSum = addInt64Sat(cur.downSum, down)
+	cur.activeSum = addInt64Sat(cur.activeSum, active)
 	if up > cur.upPeak {
 		cur.upPeak = up
 	}
@@ -275,6 +302,11 @@ func (b *LiveMinuteBuffer) Buffer(dbPath, node string, s LiveSampleInput, receiv
 func (b *LiveMinuteBuffer) Drop(dbPath, node string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	// Increment drop generation so an in-flight Flush will not resurrect dropped rows.
+	b.dropGen[liveDropKey{dbPath: dbPath, node: node}]++
+	if node == "" {
+		b.dropGen[liveDropKey{dbPath: dbPath, node: ""}]++
+	}
 	for k := range b.pending {
 		if k.dbPath == dbPath && (node == "" || k.node == node) {
 			delete(b.pending, k)
@@ -282,17 +314,24 @@ func (b *LiveMinuteBuffer) Drop(dbPath, node string) {
 	}
 }
 
+func (b *LiveMinuteBuffer) currentDropGenLocked(dbPath, node string) (uint64, uint64) {
+	return b.dropGen[liveDropKey{dbPath: dbPath, node: ""}], b.dropGen[liveDropKey{dbPath: dbPath, node: node}]
+}
+
 func (b *LiveMinuteBuffer) PruneIfDue(d *DB, dbPath string, received time.Time) {
 	cutoffMinute := received.Add(-LiveMinuteRetention).Truncate(time.Minute).Unix()
 	b.mu.Lock()
 	prev := b.lastPruned[dbPath]
+	b.mu.Unlock()
 	if prev >= cutoffMinute {
-		b.mu.Unlock()
 		return
 	}
-	b.lastPruned[dbPath] = cutoffMinute
-	b.mu.Unlock()
 	d.Exec("DELETE FROM live_minutes WHERE minute<?", cutoffMinute)
+	b.mu.Lock()
+	if b.lastPruned[dbPath] < cutoffMinute {
+		b.lastPruned[dbPath] = cutoffMinute
+	}
+	b.mu.Unlock()
 }
 
 func (b *LiveMinuteBuffer) Flush(dbPath string, runWriteTx func(path string, fn func(*DB)), onError func(err error)) {
@@ -302,14 +341,17 @@ func (b *LiveMinuteBuffer) Flush(dbPath string, runWriteTx func(path string, fn 
 	b.flushMu.Lock()
 	defer b.flushMu.Unlock()
 	type flushItem struct {
-		key liveMinuteBufKey
-		val *pendingLiveMinute
+		key       liveMinuteBufKey
+		val       *pendingLiveMinute
+		allGen    uint64
+		nodeGen   uint64
 	}
 	var items []flushItem
 	b.mu.Lock()
 	for k, v := range b.pending {
 		if k.dbPath == dbPath {
-			items = append(items, flushItem{key: k, val: v})
+			ag, ng := b.currentDropGenLocked(dbPath, k.node)
+			items = append(items, flushItem{key: k, val: v, allGen: ag, nodeGen: ng})
 			delete(b.pending, k)
 		}
 	}
@@ -321,31 +363,42 @@ func (b *LiveMinuteBuffer) Flush(dbPath string, runWriteTx func(path string, fn 
 		var maxReceived time.Time
 		runWriteTx(dbPath, func(d *DB) {
 			for _, it := range items {
+				b.mu.Lock()
+				ag, ng := b.currentDropGenLocked(dbPath, it.key.node)
+				b.mu.Unlock()
+				if ag != it.allGen || ng != it.nodeGen {
+					continue
+				}
 				v := it.val
 				if v.received.After(maxReceived) {
 					maxReceived = v.received
 				}
+				// Disjoint batches popped from b.pending may arrive out of order relative to FlushNodeTx;
+				// merge with max(last_ns) rather than dropping earlier batches.
 				d.Exec(`INSERT INTO live_minutes(node_id,minute,last_ns,samples,baseline_samples,upload_sum,download_sum,active_sum,upload_peak,download_peak)
- VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,minute) DO UPDATE SET last_ns=excluded.last_ns,samples=live_minutes.samples+excluded.samples,baseline_samples=live_minutes.baseline_samples+excluded.baseline_samples,
+ VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,minute) DO UPDATE SET last_ns=max(live_minutes.last_ns,excluded.last_ns),samples=live_minutes.samples+excluded.samples,baseline_samples=live_minutes.baseline_samples+excluded.baseline_samples,
  upload_sum=live_minutes.upload_sum+excluded.upload_sum,download_sum=live_minutes.download_sum+excluded.download_sum,
  active_sum=live_minutes.active_sum+excluded.active_sum,upload_peak=max(live_minutes.upload_peak,excluded.upload_peak),
- download_peak=max(live_minutes.download_peak,excluded.download_peak) WHERE excluded.last_ns>live_minutes.last_ns`,
+ download_peak=max(live_minutes.download_peak,excluded.download_peak)`,
 					it.key.node, it.key.minute, v.lastNS, v.samples, v.baselineSamples, v.upSum, v.downSum, v.activeSum, v.upPeak, v.downPeak)
 			}
-			b.PruneIfDue(d, dbPath, maxReceived)
+			if !maxReceived.IsZero() {
+				b.PruneIfDue(d, dbPath, maxReceived)
+			}
 		})
 	}); err != nil {
 		b.mu.Lock()
 		for _, it := range items {
-			if len(b.pending) >= 4096 {
-				break
+			ag, ng := b.currentDropGenLocked(dbPath, it.key.node)
+			if ag != it.allGen || ng != it.nodeGen {
+				continue
 			}
 			if cur, existsCur := b.pending[it.key]; existsCur {
 				cur.samples += it.val.samples
 				cur.baselineSamples += it.val.baselineSamples
-				cur.upSum += it.val.upSum
-				cur.downSum += it.val.downSum
-				cur.activeSum += it.val.activeSum
+				cur.upSum = addInt64Sat(cur.upSum, it.val.upSum)
+				cur.downSum = addInt64Sat(cur.downSum, it.val.downSum)
+				cur.activeSum = addInt64Sat(cur.activeSum, it.val.activeSum)
 				if it.val.upPeak > cur.upPeak {
 					cur.upPeak = it.val.upPeak
 				}
@@ -355,7 +408,10 @@ func (b *LiveMinuteBuffer) Flush(dbPath string, runWriteTx func(path string, fn 
 				if it.val.lastNS > cur.lastNS {
 					cur.lastNS = it.val.lastNS
 				}
-			} else {
+				if it.val.received.After(cur.received) {
+					cur.received = it.val.received
+				}
+			} else if len(b.pending) < 4096 {
 				b.pending[it.key] = it.val
 			}
 		}
@@ -386,10 +442,10 @@ func (b *LiveMinuteBuffer) FlushNodeTx(d *DB, dbPath, node string) {
 	for _, it := range items {
 		v := it.val
 		d.Exec(`INSERT INTO live_minutes(node_id,minute,last_ns,samples,baseline_samples,upload_sum,download_sum,active_sum,upload_peak,download_peak)
- VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,minute) DO UPDATE SET last_ns=excluded.last_ns,samples=live_minutes.samples+excluded.samples,baseline_samples=live_minutes.baseline_samples+excluded.baseline_samples,
+ VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,minute) DO UPDATE SET last_ns=max(live_minutes.last_ns,excluded.last_ns),samples=live_minutes.samples+excluded.samples,baseline_samples=live_minutes.baseline_samples+excluded.baseline_samples,
  upload_sum=live_minutes.upload_sum+excluded.upload_sum,download_sum=live_minutes.download_sum+excluded.download_sum,
  active_sum=live_minutes.active_sum+excluded.active_sum,upload_peak=max(live_minutes.upload_peak,excluded.upload_peak),
- download_peak=max(live_minutes.download_peak,excluded.download_peak) WHERE excluded.last_ns>live_minutes.last_ns`,
+ download_peak=max(live_minutes.download_peak,excluded.download_peak)`,
 			it.key.node, it.key.minute, v.lastNS, v.samples, v.baselineSamples, v.upSum, v.downSum, v.activeSum, v.upPeak, v.downPeak)
 	}
 }
@@ -435,7 +491,12 @@ func (r FinishedLiveMinute) ValidCounts() bool {
 	if r.Samples == 0 {
 		return r.Active == 0 && r.Up == 0 && r.Down == 0 && r.UpPeak == 0 && r.DownPeak == 0
 	}
-	return r.UpPeak >= 0 && r.DownPeak >= 0 && r.Up >= r.UpPeak && r.Down >= r.DownPeak && float64(r.Up) <= float64(r.UpPeak)*float64(r.Samples) && float64(r.Down) <= float64(r.DownPeak)*float64(r.Samples)
+	withinProduct := func(sum, peak, samples int64) bool {
+		q, rem := sum/samples, sum%samples
+		return q < peak || (q == peak && rem == 0)
+	}
+	return r.UpPeak >= 0 && r.DownPeak >= 0 && r.Up >= r.UpPeak && r.Down >= r.DownPeak &&
+		withinProduct(r.Up, r.UpPeak, r.Samples) && withinProduct(r.Down, r.DownPeak, r.Samples)
 }
 
 func ParseFinishedMinutes(raw any, received time.Time) []FinishedLiveMinute {

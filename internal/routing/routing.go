@@ -323,18 +323,14 @@ func NormalizeRuleSet(rs RuleSet) RuleSet {
 			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s URL 包含非法字符", rs.Tag), 422)
 		}
 		u, err := url.Parse(rs.URL)
-		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" {
-			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 需要有效的 HTTP(S) URL", rs.Tag), 422)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.User != nil {
+			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 需要有效的公开 HTTP(S) URL", rs.Tag), 422)
 		}
-		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-		if host == "localhost" || strings.HasSuffix(host, ".localhost") || strings.HasSuffix(host, ".internal") {
-			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 不允许指向本机或内网域名", rs.Tag), 422)
+		if kernel.IsDisallowedPublicHost(u.Hostname()) {
+			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 不允许指向本机、内网或保留地址", rs.Tag), 422)
 		}
-		if ip, err := netip.ParseAddr(host); err == nil {
-			ip = ip.Unmap()
-			if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
-				kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 不允许指向回环或内网 IP", rs.Tag), 422)
-			}
+		if rs.UpdateInterval != "" && !kernel.Match(`^[0-9]{1,5}(s|m|h|d)$`, rs.UpdateInterval) {
+			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("远程规则集 %s 的 update_interval 格式无效", rs.Tag), 422)
 		}
 	} else {
 		if rs.Path == "" || strings.ContainsAny(rs.Path, "\x00\r\n") {
@@ -343,6 +339,9 @@ func NormalizeRuleSet(rs RuleSet) RuleSet {
 		cleaned := path.Clean(filepath.ToSlash(rs.Path))
 		if !strings.HasPrefix(cleaned, "/etc/sing-box/") && !strings.HasPrefix(cleaned, "/var/lib/sing-box/") {
 			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 路径须位于 /etc/sing-box/ 或 /var/lib/sing-box/ 目录内", rs.Tag), 422)
+		}
+		if cleaned == "/var/lib/sing-box/sbctl" || strings.HasPrefix(cleaned, "/var/lib/sing-box/sbctl/") {
+			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 不允许指向 Agent 私有状态目录", rs.Tag), 422)
 		}
 		if strings.Contains(rs.Path, "..") {
 			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("本地规则集 %s 路径不允许包含 ..", rs.Tag), 422)
@@ -429,11 +428,29 @@ func NormalizeRule(r TemplateRule, idx int) TemplateRule {
 	return r
 }
 
+func ValidateOutboundRef(raw string) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return
+	}
+	if strings.HasPrefix(s, "{{") && strings.HasSuffix(s, "}}") {
+		slot := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(s, "{{"), "}}"))
+		if !kernel.Match(`^[a-zA-Z0-9._-]{1,64}$`, slot) {
+			kernel.Fail("INVALID_REQUEST", fmt.Sprintf("出站槽位名称无效：%s", s), 422)
+		}
+		return
+	}
+	if !kernel.Match(`^[a-zA-Z0-9._-]{1,80}$`, s) {
+		kernel.Fail("INVALID_REQUEST", fmt.Sprintf("出站标签无效：%s", s), 422)
+	}
+}
+
 func NormalizeTemplate(in Template) Template {
 	in.ID = strings.TrimSpace(in.ID)
 	in.Name = strings.TrimSpace(in.Name)
 	in.Description = strings.TrimSpace(in.Description)
 	in.FinalOutbound = strings.TrimSpace(in.FinalOutbound)
+	ValidateOutboundRef(in.FinalOutbound)
 	if in.Name == "" || len(in.Name) > 80 {
 		kernel.Fail("INVALID_REQUEST", "模板名称不能为空且不超过 80 字", 422)
 	}
@@ -564,7 +581,7 @@ func CompileNodePlan(templates []Template, binding NodeBinding) CompiledPlan {
 		if !r.Enabled {
 			continue
 		}
-		if strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
+		if r.Action == "route" && strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
 			slot := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(r.Outbound, "{{"), "}}"))
 			if slot != "" {
 				slotSet[slot] = true
@@ -590,7 +607,7 @@ func CompileNodePlan(templates []Template, binding NodeBinding) CompiledPlan {
 			if !r.Enabled || disabled[r.ID] || disabled[tpl.ID+":"+r.ID] {
 				continue
 			}
-			if strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
+			if r.Action == "route" && strings.HasPrefix(r.Outbound, "{{") && strings.HasSuffix(r.Outbound, "}}") {
 				slot := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(r.Outbound, "{{"), "}}"))
 				if slot != "" {
 					slotSet[slot] = true
@@ -601,6 +618,15 @@ func CompileNodePlan(templates []Template, binding NodeBinding) CompiledPlan {
 		if finalOutbound == "" && tpl.FinalOutbound != "" {
 			finalOutbound = tpl.FinalOutbound
 		}
+	}
+	if finalOutbound != "" {
+		if strings.HasPrefix(finalOutbound, "{{") && strings.HasSuffix(finalOutbound, "}}") {
+			slot := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(finalOutbound, "{{"), "}}"))
+			if slot != "" {
+				slotSet[slot] = true
+			}
+		}
+		finalOutbound = ResolveOutboundSlot(finalOutbound, binding.OutboundMap)
 	}
 
 	slots := make([]string, 0, len(slotSet))
@@ -644,10 +670,19 @@ func IsLeadingInfraRouteRule(rule M) bool {
 	return false
 }
 
-func MergeCompiledIntoRoute(route M, prev *StoredNodeApplied, plan CompiledPlan) (M, []string, []string) {
+func MergeCompiledIntoRoute(route M, prev *StoredNodeApplied, plan CompiledPlan, protectedRuleHashes ...map[string]bool) (M, []string, []string) {
 	next := M{}
 	for k, v := range route {
 		next[k] = v
+	}
+
+	protected := map[string]bool{}
+	for _, m := range protectedRuleHashes {
+		for h, ok := range m {
+			if ok {
+				protected[h] = true
+			}
+		}
 	}
 
 	prevRuleHashes := map[string]bool{}
@@ -663,10 +698,16 @@ func MergeCompiledIntoRoute(route M, prev *StoredNodeApplied, plan CompiledPlan)
 
 	newRuleHashes := make([]string, 0, len(plan.Rules))
 	newRuleSet := map[string]bool{}
+	filteredPlanRules := make([]M, 0, len(plan.Rules))
 	for _, r := range plan.Rules {
 		h := kernel.Digest(r)
+		// Do not duplicate or take ownership of active traffic-audit reject rules.
+		if protected[h] {
+			continue
+		}
 		newRuleHashes = append(newRuleHashes, h)
 		newRuleSet[h] = true
+		filteredPlanRules = append(filteredPlanRules, r)
 	}
 
 	var existingRules []any
@@ -678,24 +719,26 @@ func MergeCompiledIntoRoute(route M, prev *StoredNodeApplied, plan CompiledPlan)
 		rm := kernel.Mapping(item)
 		if rm != nil {
 			h := kernel.Digest(rm)
-			if prevRuleHashes[h] || newRuleSet[h] {
+			if !protected[h] && (prevRuleHashes[h] || newRuleSet[h]) {
 				continue
 			}
 		}
 		cleanedRules = append(cleanedRules, item)
 	}
+	// Insert routing template rules after leading infra rules AND any active traffic-audit reject rules
+	// so security blocking policies always retain higher precedence.
 	insertAt := 0
 	for insertAt < len(cleanedRules) {
 		rm := kernel.Mapping(cleanedRules[insertAt])
-		if rm != nil && IsLeadingInfraRouteRule(rm) {
+		if rm != nil && (IsLeadingInfraRouteRule(rm) || protected[kernel.Digest(rm)]) {
 			insertAt++
 			continue
 		}
 		break
 	}
-	mergedRules := make([]any, 0, len(cleanedRules)+len(plan.Rules))
+	mergedRules := make([]any, 0, len(cleanedRules)+len(filteredPlanRules))
 	mergedRules = append(mergedRules, cleanedRules[:insertAt]...)
-	for _, r := range plan.Rules {
+	for _, r := range filteredPlanRules {
 		mergedRules = append(mergedRules, r)
 	}
 	mergedRules = append(mergedRules, cleanedRules[insertAt:]...)

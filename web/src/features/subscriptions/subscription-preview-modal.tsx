@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Alert, Button as AntButton, Input as AntInput, Modal, Select, Space, Switch, Tag } from 'antd'
 import { Check, Copy, FileCode2, Filter, LoaderCircle, RefreshCw } from '@/shared/ui/icons'
@@ -52,14 +52,10 @@ function baseUrlForFormat(links: Schema['SubscriptionLink'] | null, format: stri
   }
 }
 
-export function SubscriptionPreviewModal({
-  open,
-  onClose,
+function SubscriptionPreviewBody({
   user,
   links,
 }: {
-  open: boolean
-  onClose: () => void
   user: User
   links: Schema['SubscriptionLink'] | null
 }) {
@@ -69,13 +65,22 @@ export function SubscriptionPreviewModal({
   const [stack, setStack] = useState<StackOption>('')
   const [keyword, setKeyword] = useState('')
   const [redact, setRedact] = useState(true)
+  const [latestData, setLatestData] = useState<Schema['SubscriptionPreview'] | null>(null)
+  const reqSeqRef = useRef(0)
+  const mountedRef = useRef(true)
   const { copied: copiedUrl, copy: copyUrl } = useCopyFeedback()
   const { copied: copiedContent, copy: copyContent } = useCopyFeedback()
 
   const preview = useMutation({
     gcTime: 0,
-    mutationFn: (payload: Schema['SubscriptionPreviewInput']) =>
-      api.previewSubscription(user.id, payload, generateIdempotencyKey()),
+    mutationFn: async (vars: { payload: Schema['SubscriptionPreviewInput']; seq: number }) => {
+      const result = await api.previewSubscription(user.id, vars.payload, generateIdempotencyKey())
+      return { result, seq: vars.seq }
+    },
+    onSuccess: ({ result, seq }) => {
+      if (seq !== reqSeqRef.current || !mountedRef.current) return
+      setLatestData(result)
+    },
   })
 
   const buildPayload = (override?: Partial<Schema['SubscriptionPreviewInput']>): Schema['SubscriptionPreviewInput'] => ({
@@ -88,35 +93,32 @@ export function SubscriptionPreviewModal({
     ...override,
   })
 
-  useEffect(() => {
-    if (!open) return
-    preview.mutate({ format: 'clash.yaml', redact: true })
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, user.id])
+  const runPreview = (payload: Schema['SubscriptionPreviewInput']) => {
+    const seq = ++reqSeqRef.current
+    preview.mutate({ payload, seq })
+  }
 
-  const data = preview.data
+  useEffect(() => {
+    mountedRef.current = true
+    runPreview({ format: 'clash.yaml', redact: true })
+    return () => {
+      mountedRef.current = false
+      preview.reset()
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user.id])
+
+  const data = latestData
   const subUrl = useMemo(() => {
     const base = baseUrlForFormat(links, data?.format ?? format)
     if (!base) return ''
     return `${base}${data?.query_string ?? ''}`
   }, [links, data?.format, data?.query_string, format])
 
-  const triggerPreview = () => preview.mutate(buildPayload())
+  const triggerPreview = () => runPreview(buildPayload())
 
   return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      footer={null}
-      width={860}
-      title={
-        <div className="flex items-center gap-2">
-          <FileCode2 size={16} className="text-primary" />
-          <span>在线订阅预览与子订阅筛选 · {user.display_name}</span>
-        </div>
-      }
-    >
-      <div className="space-y-4 pt-2">
+    <div className="space-y-4 pt-2">
         <div className="grid gap-3 md:grid-cols-2">
           <div className="space-y-1">
             <label className="text-xs font-medium text-muted-foreground">目标客户端格式</label>
@@ -127,7 +129,7 @@ export function SubscriptionPreviewModal({
               onChange={v => {
                 const next = v as SubFormat
                 setFormat(next)
-                preview.mutate(buildPayload({ format: next }))
+                runPreview(buildPayload({ format: next }))
               }}
               options={FORMAT_OPTIONS}
             />
@@ -141,7 +143,7 @@ export function SubscriptionPreviewModal({
               onChange={v => {
                 const next = v as StackOption
                 setStack(next)
-                preview.mutate(buildPayload({ stack: next || undefined }))
+                runPreview(buildPayload({ stack: next || undefined }))
               }}
               options={STACK_OPTIONS}
             />
@@ -159,7 +161,7 @@ export function SubscriptionPreviewModal({
                 checked={redact}
                 onChange={checked => {
                   setRedact(checked)
-                  preview.mutate(buildPayload({ redact: checked }))
+                  runPreview(buildPayload({ redact: checked }))
                 }}
               />
               <span>脱敏密码与 UUID</span>
@@ -207,7 +209,7 @@ export function SubscriptionPreviewModal({
                     setProtocols([])
                     setStack('')
                     setKeyword('')
-                    preview.mutate({ format, redact })
+                    runPreview({ format, redact })
                   }}
                 >
                   重置筛选
@@ -274,6 +276,35 @@ export function SubscriptionPreviewModal({
           </div>
         )}
       </div>
+  )
+}
+
+export function SubscriptionPreviewModal({
+  open,
+  onClose,
+  user,
+  links,
+}: {
+  open: boolean
+  onClose: () => void
+  user: User
+  links: Schema['SubscriptionLink'] | null
+}) {
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      destroyOnHidden
+      width={860}
+      title={
+        <div className="flex items-center gap-2">
+          <FileCode2 size={16} className="text-primary" />
+          <span>在线订阅预览与子订阅筛选 · {user.display_name}</span>
+        </div>
+      }
+    >
+      {open && <SubscriptionPreviewBody key={user.id} user={user} links={links} />}
     </Modal>
   )
 }

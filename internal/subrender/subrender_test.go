@@ -28,3 +28,23 @@ func TestProfileRenderingNegotiationAndRedaction(t *testing.T) {
 		t.Fatalf("unexpected filter or UA detection")
 	}
 }
+
+func TestSubrenderAuditRegressions(t *testing.T) {
+	t.Parallel()
+	// H-12: v2ray.txt redaction must strip query secrets & vmess/legacy ss secrets cleanly.
+	raw := "hysteria2://pass123@198.51.100.1:443?obfs=salamander&obfs-password=salamander_secret&sni=a.example#HK\n" +
+		"ss://YWVzLTI1Ni1nY206bGVnYWN5c2VjcmV0QDE5OC41MS4xMDAuMTo4Mzg4#LegacySS\n"
+	redacted := RedactContent("v2ray.txt", []byte(raw))
+	for _, leaked := range []string{"pass123", "salamander_secret", "YWVzLTI1Ni1nY206"} {
+		if strings.Contains(redacted, leaked) {
+			t.Fatalf("secret %q leaked in redacted v2ray.txt: %s", leaked, redacted)
+		}
+	}
+	// H-12: Empty node list in BuildSingBoxFullProfile must not panic on tags[0].
+	for _, preset := range []string{"minimal", "balanced", "global"} {
+		out := BuildSingBoxFullProfile(nil, preset)
+		if !ValidateSyntax("sing-box-profile.json", []byte(out)) {
+			t.Fatalf("empty sing-box profile preset=%s invalid: %s", preset, out)
+		}
+	}
+}

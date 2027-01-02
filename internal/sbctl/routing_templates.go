@@ -76,8 +76,8 @@ func compileRoutingRuleSetToSingBox(rs RoutingRuleSet) M {
 func compileNodeRoutingPlan(templates []RoutingTemplate, binding NodeRoutingBinding) compiledNodeRouting {
 	return routing.CompileNodePlan(templates, binding)
 }
-func mergeCompiledRoutingIntoRoute(route M, prev *storedRoutingNodeApplied, plan compiledNodeRouting) (M, []string, []string) {
-	return routing.MergeCompiledIntoRoute(route, prev, plan)
+func mergeCompiledRoutingIntoRoute(route M, prev *storedRoutingNodeApplied, plan compiledNodeRouting, protectedRuleHashes ...map[string]bool) (M, []string, []string) {
+	return routing.MergeCompiledIntoRoute(route, prev, plan, protectedRuleHashes...)
 }
 func firstNonEmpty(a, b string) string {
 	if strings.TrimSpace(a) != "" {
@@ -265,6 +265,11 @@ func (c *Control) DeleteRoutingTemplate(id string, actor string) M {
 			bindings[nodeID] = b
 		}
 		saveNodeRoutingBindings(d, bindings)
+		hist := loadRoutingTemplateHistory(d)
+		if _, ok := hist[id]; ok {
+			delete(hist, id)
+			saveRoutingTemplateHistory(d, hist)
+		}
 		audit(d, actor, "delete_routing_template", id, "删除分流规则模板 "+id)
 	})
 	return c.RoutingTemplatesOverview()
@@ -280,6 +285,7 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 	var currentRoute M
 	var draft NodeDraft
 	var expectedVersion int64
+	var auditHashes map[string]bool
 
 	transaction(c.Settings.ControlDB, false, func(d *DB) {
 		row := d.One("SELECT n.id,COALESCE(a.state,'offline') AS agent_state,COALESCE(a.last_seen,'') AS agent_last_seen FROM nodes n LEFT JOIN agents a ON a.node_id=n.id WHERE n.id=?", nodeID)
@@ -293,6 +299,15 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 		binding = bindings[nodeID]
 		binding.NodeID = nodeID
 		prev = loadRoutingNodeApplied(d, nodeID)
+		if rawAudit := str(d.Value("SELECT value FROM meta WHERE key=?", trafficAuditNodeAppliedPrefix+nodeID)); rawAudit != "" {
+			var appliedAudit storedAuditNodeApplied
+			if Attempt(func() { decode([]byte(rawAudit), &appliedAudit) }) == nil && len(appliedAudit.RuleHashes) > 0 {
+				auditHashes = make(map[string]bool, len(appliedAudit.RuleHashes))
+				for _, h := range appliedAudit.RuleHashes {
+					auditHashes[h] = true
+				}
+			}
+		}
 
 		var ok bool
 		draft, expectedVersion, ok = loadNodeDraftAndVersionTx(d, nodeID)
@@ -328,7 +343,7 @@ func (c *Control) applyCompiledRoutingToNode(nodeID string, actor string) M {
 	}
 
 	plan := compileNodeRoutingPlan(templates, binding)
-	mergedRoute, newRuleHashes, newRSTags := mergeCompiledRoutingIntoRoute(currentRoute, prev, plan)
+	mergedRoute, newRuleHashes, newRSTags := mergeCompiledRoutingIntoRoute(currentRoute, prev, plan, auditHashes)
 
 	pendingApplied := &storedRoutingNodeApplied{
 		CompiledHash: plan.Hash,
@@ -391,9 +406,14 @@ func (c *Control) UpdateNodeRoutingBinding(nodeID string, in NodeRoutingBindingI
 			k = strings.TrimSpace(k)
 			v = strings.TrimSpace(v)
 			if k != "" && v != "" {
+				if !match(`^[a-zA-Z0-9._-]{1,64}$`, k) || !match(`^[a-zA-Z0-9._-]{1,80}$`, v) {
+					fail("INVALID_REQUEST", "出站槽位映射包含无效标识", 422)
+				}
 				outMap[k] = v
 			}
 		}
+		finalOut := strings.TrimSpace(in.FinalOutbound)
+		routing.ValidateOutboundRef(finalOut)
 		disabled := make([]string, 0, len(in.DisabledRuleIDs))
 		seenDis := map[string]bool{}
 		for _, id := range in.DisabledRuleIDs {
@@ -413,7 +433,7 @@ func (c *Control) UpdateNodeRoutingBinding(nodeID string, in NodeRoutingBindingI
 			OutboundMap:     outMap,
 			DisabledRuleIDs: disabled,
 			CustomRules:     custom,
-			FinalOutbound:   strings.TrimSpace(in.FinalOutbound),
+			FinalOutbound:   finalOut,
 			UpdatedAt:       now(),
 		}
 		bindings := loadNodeRoutingBindings(d)
@@ -512,6 +532,9 @@ func (c *Control) RollbackRoutingTemplate(templateID, revisionID, actor string) 
 			}
 		}
 		if !replaced {
+			if len(list) >= maxRoutingTemplates {
+				fail("INVALID_REQUEST", fmt.Sprintf("分流规则模板数量已达上限（%d）", maxRoutingTemplates), 422)
+			}
 			list = append(list, restored)
 		}
 		saveRoutingTemplates(d, list)

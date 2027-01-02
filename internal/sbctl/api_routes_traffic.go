@@ -35,14 +35,17 @@ func (rt *apiRouter) registerTrafficRoutes() {
 		jsonResponse(w, 200, c.AckTrafficConnectionGaps(str(a["admin_id"]), r.Header.Get("Idempotency-Key"), input))
 	})
 	rt.auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
-		g := c.geo()
+		g, release := c.acquireGeo()
+		defer release()
 		report := v.TrafficConnectionsWithGeo(r.URL.Query(), g)
 		g.Annotate(report)
 		jsonResponse(w, 200, report)
 	})
 	rt.auth("GET /api/v1/traffic/connections/export.csv", func(w http.ResponseWriter, r *http.Request, a M) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		v.WriteTrafficConnectionsCSV(w, r.URL.Query(), c.geo())
+		g, release := c.acquireGeo()
+		defer release()
+		v.WriteTrafficConnectionsCSV(w, r.URL.Query(), g)
 	})
 	rt.auth("GET /api/v1/traffic/interface", func(w http.ResponseWriter, r *http.Request, a M) {
 		jsonResponse(w, 200, v.hostInterface(r.URL.Query(), time.Now()))
@@ -58,7 +61,9 @@ func (rt *apiRouter) registerTrafficRoutes() {
 			validateConnectionUserID(uid)
 		}
 		snap := c.hub().LiveSnapshotForUser(v.liveNodeIDsFor(filterNodes), uid)
-		annotateLiveGeo(c.geo(), snap)
+		g, release := c.acquireGeo()
+		annotateLiveGeo(g, snap)
+		release()
 		v.annotateLiveUsers(snap)
 		jsonResponse(w, 200, snap)
 	})
@@ -93,7 +98,9 @@ func (rt *apiRouter) registerTrafficRoutes() {
 			if err := Attempt(func() {
 				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 				payload = c.hub().LiveFrameForUserWithAnnotator(nodeIDs, uid, func(snap M) {
-					annotateLiveGeo(c.geo(), snap)
+					g, release := c.acquireGeo()
+					defer release()
+					annotateLiveGeo(g, snap)
 					v.annotateLiveUsers(snap)
 				})
 			}); err != nil {

@@ -6,6 +6,14 @@ import { api } from '@/api/client'
 import type { Node } from '@/api/types'
 import { useCopyFeedback } from '@/shared/hooks/use-copy-feedback'
 
+const SAFE_IMAGE_REF_RE = /^[a-zA-Z0-9._/@:-]+$/
+function posixQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+function escapeSedReplacement(value: string): string {
+  return value.replace(/[\\|&]/g, '\\$&')
+}
+
 export function NodeUpgradeButton({ node, image, configDir = '/etc/sing-box', latestVersion, size = 'middle' }: {
   node: Node
   image?: string
@@ -22,17 +30,24 @@ export function NodeUpgradeButton({ node, image, configDir = '/etc/sing-box', la
     enabled: open,
     staleTime: 60_000,
   })
-  const liveDigest = releases.data?.agent_image || image || 'ghcr.io/domoxiaojun/sing-box:latest'
+  const rawDigest = (releases.data?.agent_image || image || 'ghcr.io/domoxiaojun/sing-box:latest').trim()
+  const liveDigest = SAFE_IMAGE_REF_RE.test(rawDigest) ? rawDigest : 'ghcr.io/domoxiaojun/sing-box:latest'
+  const safeName = node.name.replace(/[\r\n]/g, ' ')
+  const safeDir = configDir.replace(/[\r\n]/g, '')
+  const qConfigFile = posixQuote(`${safeDir}/config.json`)
+  const qDigest = posixQuote(liveDigest)
+  const sedExpr = posixQuote(`s|ghcr\\.io/domoxiaojun/sing-box[^"' ]*|${escapeSedReplacement(liveDigest)}|g`)
   const upgradeCmd = [
-    `# 在节点「${node.name}」(${node.id}) 宿主机执行安全升级（自动备份当前 config.json）`,
+    `# 在节点「${safeName}」(${node.id}) 宿主机执行安全升级（自动备份当前 config.json）`,
     `set -euo pipefail`,
-    `cp -a "${configDir}/config.json" "${configDir}/config.json.bak.$(date -u +%Y%m%dT%H%M%SZ)"`,
+    `cp -a ${qConfigFile} ${posixQuote(`${safeDir}/config.json.bak.`)}"$(date -u +%Y%m%dT%H%M%SZ)"`,
     `cd /opt/sbctl-node 2>/dev/null || cd /opt/sing-box 2>/dev/null || true`,
     `if [ -f docker-compose.yml ] || [ -f compose.yml ]; then`,
-    `  sed -i.bak 's|ghcr.io/domoxiaojun/sing-box[^"'"'"' ]*|${liveDigest}|g' compose.yml docker-compose.yml 2>/dev/null || true`,
+    `  sed -i.bak ${sedExpr} compose.yml docker-compose.yml 2>/dev/null || true`,
     `  docker compose pull && docker compose up -d`,
     `else`,
-    `  docker pull "${liveDigest}" && docker restart sing-box`,
+    `  docker pull ${qDigest}`,
+    `  echo '未找到 compose.yml：新镜像已拉取完成，请使用原容器挂载参数重新创建 sing-box 容器以生效（仅 docker restart 不会切换镜像）'`,
     `fi`,
     `docker ps --filter name=sing-box --format "table {{.Names}}\\t{{.Image}}\\t{{.Status}}"`,
   ].join('\n')

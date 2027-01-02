@@ -35,10 +35,19 @@ func CreateKey(path string) {
 		kernel.Fail("KEY_EXISTS", "加密密钥已存在，拒绝覆盖")
 	}
 	kernel.Check(e)
-	defer f.Close()
+	ok := false
+	defer func() {
+		_ = f.Close()
+		if !ok {
+			_ = os.Remove(path)
+		}
+	}()
 	_, e = f.Write([]byte(base64.RawURLEncoding.EncodeToString(kernel.Random(32)) + "\n"))
 	kernel.Check(e)
 	kernel.Check(f.Sync())
+	kernel.Check(f.Close())
+	ok = true
+	kernel.SyncDir(filepath.Dir(path))
 }
 
 func FromKeyBytes(raw []byte) *Vault {

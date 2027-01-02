@@ -130,9 +130,11 @@ func (c *Control) ResetUserQuota(actor, key, id string, req ResetUserQuota) M {
 		})
 	}
 	if req.AutoReenable {
-		unlock := c.Public.Lock()
-		runTx()
-		unlock()
+		func() {
+			unlock := c.Public.Lock()
+			defer unlock()
+			runTx()
+		}()
 	} else {
 		runTx()
 	}
@@ -331,6 +333,15 @@ func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int, nowTim
 					return
 				}
 			}
+			sub := d.One("SELECT token_hash,generation,publish_revision FROM subscriptions WHERE user_id=?", user)
+			oldToken := str(sub["token_hash"])
+			if oldToken == "" {
+				return
+			}
+			// Withdraw old public entry BEFORE mutating credentials so any failure aborts cleanly without partial commits.
+			if err := Attempt(func() { c.withdrawPublication(d, user, sub, mapping(c.Public.Current()[oldToken])) }); err != nil {
+				return
+			}
 			for _, r := range d.Rows("SELECT * FROM credentials WHERE user_id=?", user) {
 				d.Exec("INSERT OR IGNORE INTO revocations VALUES (?,?,?,?)", r["node_id"], r["fingerprint"], r["id"], now())
 			}
@@ -342,14 +353,6 @@ func (c *Control) autoReenableQuotaUser(user, cycle string, resetDay int, nowTim
 				for _, ep := range sortedEndpointSlice(wantedByNode[nid]) {
 					c.credential(d, user, n, ep, nil)
 				}
-			}
-			sub := d.One("SELECT token_hash,generation,publish_revision FROM subscriptions WHERE user_id=?", user)
-			oldToken := str(sub["token_hash"])
-			if oldToken == "" {
-				return
-			}
-			if err := Attempt(func() { c.withdrawPublication(d, user, sub, mapping(c.Public.Current()[oldToken])) }); err != nil {
-				return
 			}
 			t := token(48)
 			d.Exec("UPDATE subscriptions SET token_hash=?,token_ciphertext=?,generation=generation+1,state='pending' WHERE user_id=?", hash([]byte(t)), c.Vault.Encrypt(t), user)

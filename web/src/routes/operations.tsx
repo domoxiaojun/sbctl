@@ -48,10 +48,11 @@ export function OperationsPage() {
   const navigate = useNavigate()
   const { ops_view: view = 'operations' } = useSearch({ strict: false })
   const { filters, update } = useFilters()
+  const opFilters = { q: filters.q, status: filters.status, page: filters.page, page_size: filters.page_size }
   const search = useOperationSearch()
   const query = useQuery({
-    queryKey: ['operations', filters],
-    queryFn: ({ signal }) => api.operations(filters, signal),
+    queryKey: ['operations', opFilters],
+    queryFn: ({ signal }) => api.operations(opFilters, signal),
     enabled: view === 'operations',
     placeholderData: keepPreviousData,
     refetchInterval: q => opPollInterval(q.state.data?.items.map(op => op.state) ?? []),

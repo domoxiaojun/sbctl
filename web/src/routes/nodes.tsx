@@ -140,7 +140,15 @@ export function NodesPage() {
       resetScroll: false,
     })
   }
-  const query = useQuery({ queryKey: ['nodes', filters], queryFn: ({ signal }) => api.nodes(filters, signal), placeholderData: keepPreviousData, refetchInterval: viewMode === 'directory' ? 15_000 : false })
+  const nodeFilters = useMemo<Filters>(() => ({
+    q: filters.q,
+    status: filters.status,
+    region: filters.region,
+    sort: filters.sort,
+    page: filters.page,
+    page_size: filters.page_size,
+  }), [filters.q, filters.status, filters.region, filters.sort, filters.page, filters.page_size])
+  const query = useQuery({ queryKey: ['nodes', nodeFilters], queryFn: ({ signal }) => api.nodes(nodeFilters, signal), placeholderData: keepPreviousData, refetchInterval: viewMode === 'directory' ? 15_000 : false })
   const overviewQuery = useQuery({ queryKey: ['overview'], queryFn: ({ signal }) => api.overview(signal), staleTime: 30_000, retry: false })
   const nodes = useMemo(() => query.data?.items ?? [], [query.data?.items])
   const regionOptions = useMemo(() => {

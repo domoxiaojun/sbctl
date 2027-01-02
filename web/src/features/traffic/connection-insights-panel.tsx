@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, useState } from 'react'
+import { lazy, Suspense, useDeferredValue, useMemo, useState } from 'react'
 import { Segmented, Tag } from 'antd'
 import {
   Ban, BarChart3, Download, Flame, GitFork, Grid2x2, LayoutGrid, MapPin, Maximize2, Radar, Search, Server, User,
@@ -24,6 +24,17 @@ const TrafficFlowSankey = lazy(() => import('./traffic-flow-sankey').then(m => (
 const TrafficActivityHeatmap = lazy(() => import('./traffic-activity-heatmap').then(m => ({ default: m.TrafficActivityHeatmap })))
 const TrafficNodeHealthMatrix = lazy(() => import('./traffic-node-matrix').then(m => ({ default: m.TrafficNodeHealthMatrix })))
 const MultiDimAuditMatrix = lazy(() => import('./traffic-audit-matrix').then(m => ({ default: m.MultiDimAuditMatrix })))
+
+const MAX_INLINE_RANK_ITEMS = 200
+const MAX_TREND_POINTS = 360
+
+function parseBytesSafe(raw?: string): bigint {
+  try {
+    return BigInt(raw || '0')
+  } catch {
+    return 0n
+  }
+}
 
 export type InsightTab = 'trend' | 'regions' | 'treemap' | 'flow' | 'heatmap' | 'nodes' | 'matrix'
 
@@ -56,14 +67,20 @@ function ConnectionTrend({
   const duration = interval === 'hour' ? 3_600_000 : 86_400_000
   const stacked = metric === 'bytes'
   const points: ConnectionBarPoint[] = []
-  for (let t = start; t < end; t += duration) {
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    return <p className="text-sm text-muted-foreground">未取得有效时间区间。</p>
+  }
+  const effectiveStart = (end - start) / duration > MAX_TREND_POINTS
+    ? end - MAX_TREND_POINTS * duration
+    : start
+  for (let t = effectiveStart; t < end; t += duration) {
     const item = rows.get(t)
     if (!item) {
       points.push({ stamp: new Date(t).toISOString(), upload: null, download: null, value: null, detail: '无已同步记录' })
       continue
     }
     const val = metricValue(item, metric)
-    const total = BigInt(item.upload_bytes) + BigInt(item.download_bytes)
+    const total = parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes)
     points.push({
       stamp: new Date(t).toISOString(),
       upload: stacked ? scale.value(item.upload_bytes) : null,
@@ -160,12 +177,13 @@ export function ConnectionInsightsPanel({
   change: (next: TrafficFilters) => void
 }) {
   const [rankSearch, setRankSearch] = useState('')
+  const deferredRankSearch = useDeferredValue(rankSearch)
   const [rankVisibleCount, setRankVisibleCount] = useState(50)
 
   const rankings = useMemo(() => report.summary[dimension] ?? [], [report.summary, dimension])
   const rankingTotalCount = report.summary_totals?.[dimension] ?? rankings.length
   const filteredRankings = useMemo(() => {
-    const q = rankSearch.trim().toLowerCase()
+    const q = deferredRankSearch.trim().toLowerCase()
     if (!q) return rankings.map((row, idx) => ({ row, rank: idx + 1 }))
     const out: Array<{ row: Schema['TrafficConnectionSummary']; rank: number }> = []
     for (let i = 0; i < rankings.length; i++) {
@@ -180,11 +198,16 @@ export function ConnectionInsightsPanel({
       if (hay.includes(q)) out.push({ row, rank: i + 1 })
     }
     return out
-  }, [rankings, rankSearch, dimension, userNames])
+  }, [rankings, deferredRankSearch, dimension, userNames])
+  const effectiveVisibleCount = Math.min(rankVisibleCount, MAX_INLINE_RANK_ITEMS)
   const visibleRankings = useMemo(
-    () => filteredRankings.slice(0, rankVisibleCount),
-    [filteredRankings, rankVisibleCount],
+    () => filteredRankings.slice(0, effectiveVisibleCount),
+    [filteredRankings, effectiveVisibleCount],
   )
+  const rangeSpanDays = effectiveTrend
+    ? (Date.parse(effectiveTrend.to) - Date.parse(effectiveTrend.from)) / 86_400_000
+    : 1
+  const hourlyDisabled = Number.isFinite(rangeSpanDays) && rangeSpanDays > 14
   const sourceCoverage = report.source_ip_unattributed
 
   return (
@@ -284,7 +307,7 @@ export function ConnectionInsightsPanel({
                       value={interval}
                       onChange={v => change({ conn_trend: v as 'hour' | 'day', conn_from_ts: undefined, conn_to_ts: undefined })}
                       options={[
-                        { value: 'hour', label: '按小时' },
+                        { value: 'hour', label: '按小时', disabled: hourlyDisabled },
                         { value: 'day', label: '按日' },
                       ]}
                     />
@@ -502,20 +525,24 @@ export function ConnectionInsightsPanel({
                               <div className="flex items-center gap-2.5">
                                 {filteredRankings.length > visibleRankings.length && (
                                   <>
-                                    <button
-                                      type="button"
-                                      onClick={() => setRankVisibleCount(c => c + 100)}
-                                      className="font-medium text-primary hover:underline"
-                                    >
-                                      加载更多 (+100)
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => setRankVisibleCount(filteredRankings.length)}
-                                      className="text-muted-foreground hover:text-foreground hover:underline"
-                                    >
-                                      全部展开
-                                    </button>
+                                    {visibleRankings.length < MAX_INLINE_RANK_ITEMS && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setRankVisibleCount(c => Math.min(MAX_INLINE_RANK_ITEMS, c + 50))}
+                                        className="font-medium text-primary hover:underline"
+                                      >
+                                        加载更多 (+50)
+                                      </button>
+                                    )}
+                                    {dimension === 'source_ips' && filteredRankings.length > MAX_INLINE_RANK_ITEMS && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setFullSourceIpOpen(true)}
+                                        className="font-medium text-primary hover:underline"
+                                      >
+                                        在分页全量表格中查看
+                                      </button>
+                                    )}
                                   </>
                                 )}
                                 {dimension === 'source_ips' && rankingTotalCount > rankings.length && !maxSourceIpLimit && (

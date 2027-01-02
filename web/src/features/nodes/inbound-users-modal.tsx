@@ -66,8 +66,11 @@ export function InboundUsersModal({
       toast.success(`已新建用户「${name}」并直接授权至协议 ${item!.tag}`)
       await Promise.all([
         client.invalidateQueries({ queryKey: ['users'] }),
+        client.invalidateQueries({ queryKey: ['user'] }),
         client.invalidateQueries({ queryKey: ['node-config', node.id] }),
+        client.invalidateQueries({ queryKey: ['node', node.id] }),
         client.invalidateQueries({ queryKey: ['nodes'] }),
+        client.invalidateQueries({ queryKey: ['overview'] }),
       ])
     },
     onError: err => toast.error(err.message),

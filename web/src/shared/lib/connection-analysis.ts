@@ -62,6 +62,9 @@ export function searchText(value: unknown, maxLen: number): string | undefined {
   return undefined
 }
 
+const PORT_GROUPS: readonly PortGroup[] = ['web', 'dns', 'ssh_rdp', 'mail', 'sensitive', 'high_ports']
+const CONN_SORTS = ['started_at', 'bytes', 'upload', 'download'] as const
+
 export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   const search: AnalysisSearch = {}
   for (const { key } of Object.values(filterDimensions)) {
@@ -77,7 +80,7 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   const minDur = Number(raw.conn_min_duration)
   if (Number.isSafeInteger(minDur) && minDur > 0) search.conn_min_duration = minDur
   if (raw.conn_direction === 'upload_heavy' || raw.conn_direction === 'download_heavy') search.conn_direction = raw.conn_direction
-  if (['web', 'dns', 'ssh_rdp', 'mail', 'sensitive', 'high_ports'].includes(String(raw.conn_port_group))) search.conn_port_group = raw.conn_port_group as PortGroup
+  if (typeof raw.conn_port_group === 'string' && (PORT_GROUPS as readonly string[]).includes(raw.conn_port_group)) search.conn_port_group = raw.conn_port_group as PortGroup
   if (raw.conn_exclude_direct === true || raw.conn_exclude_direct === '1' || raw.conn_exclude_direct === 'true') search.conn_exclude_direct = true
   if (raw.conn_exclude_relay === true || raw.conn_exclude_relay === '1' || raw.conn_exclude_relay === 'true') search.conn_exclude_relay = true
   const excludeIps = searchText(raw.conn_exclude_source_ips, 2400)
@@ -85,7 +88,7 @@ export function analysisSearch(raw: Record<string, unknown>): AnalysisSearch {
   if (typeof raw.conn_dimension === 'string' && Object.hasOwn(dimensions, raw.conn_dimension)) search.conn_dimension = raw.conn_dimension as Dimension
   if (typeof raw.conn_metric === 'string' && Object.hasOwn(metrics, raw.conn_metric)) search.conn_metric = raw.conn_metric as Metric
   if (raw.conn_trend === 'hour' || raw.conn_trend === 'day') search.conn_trend = raw.conn_trend
-  if (['started_at', 'bytes', 'upload', 'download'].includes(String(raw.conn_sort))) search.conn_sort = raw.conn_sort as AnalysisSearch['conn_sort']
+  if (typeof raw.conn_sort === 'string' && (CONN_SORTS as readonly string[]).includes(raw.conn_sort)) search.conn_sort = raw.conn_sort as AnalysisSearch['conn_sort']
   if (raw.conn_order === 'asc' || raw.conn_order === 'desc') search.conn_order = raw.conn_order
   const page = Number(raw.conn_page)
   if (Number.isSafeInteger(page) && page > 1) search.conn_page = Math.min(page, 100000)

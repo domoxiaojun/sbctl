@@ -26,15 +26,16 @@ function validateConsoleSearch(raw: Record<string, unknown>): Filters & TrafficF
   action?: (typeof PAGE_ACTIONS)[number]
 } {
   const page = Number(raw.page), size = Number(raw.page_size)
+  const rawGroupId = searchText(raw.group_id, 80)
   return {
     ...trafficSearch(raw),
-    archived: allowed(String(raw.archived), ['false', 'true', 'all'] as const),
+    archived: allowed(raw.archived, ['false', 'true', 'all'] as const),
     q: searchText(raw.q, 100),
     page: Number.isSafeInteger(page) && page >= 1 ? Math.min(page, 100_000) : undefined,
     page_size: [8, 20, 50].includes(size) ? size : undefined,
     status: searchText(raw.status, 32),
     region: searchText(raw.region, 80),
-    group_id: searchText(raw.group_id, 80),
+    group_id: rawGroupId && /^[a-zA-Z0-9._:-]{1,80}$/.test(rawGroupId) ? rawGroupId : undefined,
     subscription_state: allowed(raw.subscription_state, USER_SUB_STATES),
     attention: allowed(raw.attention, USER_ATTENTIONS),
     sort: allowed(raw.sort, ['name', 'bytes', 'created'] as const),

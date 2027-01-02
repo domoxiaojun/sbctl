@@ -13,7 +13,7 @@ type Fault = kernel.Fault
 type DecimalBytes = kernel.DecimalBytes
 
 const MaxDocument = kernel.MaxDocument
-const Version = "0.36.0"
+const Version = "0.36.1"
 
 func fail(code, message string, status ...int)            { kernel.Fail(code, message, status...) }
 func check(err error)                                     { kernel.Check(err) }

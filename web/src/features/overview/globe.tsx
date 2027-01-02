@@ -531,6 +531,23 @@ export function Globe({
     regionsRef.current = regions
   }, [regions])
 
+  const targetViewRef = useRef(view)
+  const animRef = useRef<{ from: View; start: number; animate: boolean }>({ from: view, start: 0, animate: false })
+  useEffect(() => {
+    const previous = renderedView.current
+    const lonDelta = ((view.lon - previous.lon + 540) % 360) - 180
+    const latDelta = view.lat - previous.lat
+    const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    targetViewRef.current = view
+    animRef.current = {
+      from: previous,
+      start: performance.now(),
+      animate: !drag.current && !reducedMotion && Math.max(Math.abs(lonDelta), Math.abs(latDelta)) > 5,
+    }
+    kickRef.current?.()
+  }, [view])
+
   useEffect(() => {
     if (paused) {
       kickRef.current = null
@@ -543,18 +560,17 @@ export function Globe({
     let frame = 0
     let inView = true
     let pageVisible = typeof document === 'undefined' ? true : !document.hidden
-    const previous = renderedView.current
-    const lonDelta = ((view.lon - previous.lon + 540) % 360) - 180
-    const latDelta = view.lat - previous.lat
-    const start = performance.now()
     const reducedMotion = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const animateView = !drag.current && !reducedMotion && Math.max(Math.abs(lonDelta), Math.abs(latDelta)) > 5
     const ambientMotion = !reducedMotion
 
     let lastPaintAt = -Infinity
     const draw = (now: number) => {
-      const progress = animateView ? Math.max(0, Math.min(1, (now - start) / 420)) : 1
+      const target = targetViewRef.current
+      const anim = animRef.current
+      const lonDelta = ((target.lon - anim.from.lon + 540) % 360) - 180
+      const latDelta = target.lat - anim.from.lat
+      const progress = anim.animate ? Math.max(0, Math.min(1, (now - anim.start) / 420)) : 1
       const isInteractive = progress < 1 || drag.current !== null
       if (!isInteractive && now - lastPaintAt < IDLE_FRAME_INTERVAL_MS) {
         if (ambientMotion && inView && pageVisible) {
@@ -569,7 +585,7 @@ export function Globe({
       if (element.width !== pw) element.width = pw
       if (element.height !== ph) element.height = ph
       const eased = 1 - (1 - progress) ** 4
-      const current = progress >= 1 ? view : { lon: previous.lon + lonDelta * eased, lat: previous.lat + latDelta * eased }
+      const current = progress >= 1 ? target : { lon: anim.from.lon + lonDelta * eased, lat: anim.from.lat + latDelta * eased }
 
       // Re-render the heavy 3D land/graticule base layer only when size, theme, or camera changes.
       const baseKey = `${pw}x${ph}:${mode}:${current.lon.toFixed(2)}:${current.lat.toFixed(2)}`
@@ -651,7 +667,7 @@ export function Globe({
       document.removeEventListener('visibilitychange', onVisibility)
       cancelAnimationFrame(frame)
     }
-  }, [regionsKey, selectedId, view, mode, paused])
+  }, [regionsKey, selectedId, mode, paused])
 
   function start(e: PointerEvent<HTMLCanvasElement>) {
     if (!e.isPrimary || e.button !== 0) return

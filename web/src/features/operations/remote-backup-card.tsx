@@ -18,15 +18,18 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
   const [useNotifTg, setUseNotifTg] = useState(data.use_notification_telegram)
   const [tgChatId, setTgChatId] = useState(data.telegram_chat_id)
   const [tgToken, setTgToken] = useState('')
+  const [clearTgToken, setClearTgToken] = useState(false)
   const [webdavUrl, setWebdavUrl] = useState(data.webdav_url)
   const [webdavUser, setWebdavUser] = useState(data.webdav_username)
   const [webdavPass, setWebdavPass] = useState('')
+  const [clearWebdavPass, setClearWebdavPass] = useState(false)
   const [s3Endpoint, setS3Endpoint] = useState(data.s3_endpoint)
   const [s3Region, setS3Region] = useState(data.s3_region || 'auto')
   const [s3Bucket, setS3Bucket] = useState(data.s3_bucket)
   const [s3Prefix, setS3Prefix] = useState(data.s3_prefix || 'sbctl-backups/')
   const [s3AccessKey, setS3AccessKey] = useState(data.s3_access_key)
   const [s3SecretKey, setS3SecretKey] = useState('')
+  const [clearS3Secret, setClearS3Secret] = useState(false)
   const [keepRemote, setKeepRemote] = useState(data.keep_remote)
   const [syncResult, setSyncResult] = useState<Schema['RemoteBackupSyncResult'] | null>(null)
   const [pullResult, setPullResult] = useState<Schema['RemoteBackupPullResult'] | null>(null)
@@ -55,24 +58,45 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
       enabled: provider !== 'none',
       provider,
       auto_push: autoPush,
-      use_notification_telegram: useNotifTg,
-      telegram_chat_id: tgChatId.trim(),
-      ...(tgToken.trim() ? { telegram_token: tgToken.trim() } : {}),
-      webdav_url: webdavUrl.trim(),
-      webdav_username: webdavUser.trim(),
-      ...(webdavPass ? { webdav_password: webdavPass } : {}),
-      s3_endpoint: s3Endpoint.trim(),
-      s3_region: s3Region.trim() || 'auto',
-      s3_bucket: s3Bucket.trim(),
-      s3_prefix: s3Prefix.trim(),
-      s3_access_key: s3AccessKey.trim(),
-      ...(s3SecretKey ? { s3_secret_key: s3SecretKey } : {}),
+      ...(provider === 'telegram' ? {
+        use_notification_telegram: useNotifTg,
+        telegram_chat_id: tgChatId.trim(),
+        ...(clearTgToken ? { clear_telegram_token: true } : tgToken.trim() ? { telegram_token: tgToken.trim() } : {}),
+      } : {}),
+      ...(provider === 'webdav' ? {
+        webdav_url: webdavUrl.trim(),
+        webdav_username: webdavUser.trim(),
+        ...(clearWebdavPass ? { clear_webdav_password: true } : webdavPass ? { webdav_password: webdavPass } : {}),
+      } : {}),
+      ...(provider === 's3' ? {
+        s3_endpoint: s3Endpoint.trim(),
+        s3_region: s3Region.trim() || 'auto',
+        s3_bucket: s3Bucket.trim(),
+        s3_prefix: s3Prefix.trim(),
+        s3_access_key: s3AccessKey.trim(),
+        ...(clearS3Secret ? { clear_s3_secret_key: true } : s3SecretKey ? { s3_secret_key: s3SecretKey } : {}),
+      } : {}),
       keep_remote: keepRemote,
     }, generateIdempotencyKey()),
     onSuccess: async saved => {
+      setProvider(saved.provider)
+      setAutoPush(saved.auto_push)
+      setUseNotifTg(saved.use_notification_telegram)
+      setTgChatId(saved.telegram_chat_id)
+      setWebdavUrl(saved.webdav_url)
+      setWebdavUser(saved.webdav_username)
+      setS3Endpoint(saved.s3_endpoint)
+      setS3Region(saved.s3_region || 'auto')
+      setS3Bucket(saved.s3_bucket)
+      setS3Prefix(saved.s3_prefix || 'sbctl-backups/')
+      setS3AccessKey(saved.s3_access_key)
+      setKeepRemote(saved.keep_remote)
       setTgToken('')
+      setClearTgToken(false)
       setWebdavPass('')
+      setClearWebdavPass(false)
       setS3SecretKey('')
+      setClearS3Secret(false)
       setSyncResult(null)
       toast.success('异地容灾备份配置已保存')
       client.setQueryData(['remote-backup-settings'], saved)
@@ -97,15 +121,18 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
     useNotifTg !== data.use_notification_telegram ||
     tgChatId.trim() !== (data.telegram_chat_id ?? '').trim() ||
     Boolean(tgToken.trim()) ||
+    clearTgToken ||
     webdavUrl.trim() !== (data.webdav_url ?? '').trim() ||
     webdavUser.trim() !== (data.webdav_username ?? '').trim() ||
     Boolean(webdavPass) ||
+    clearWebdavPass ||
     s3Endpoint.trim() !== (data.s3_endpoint ?? '').trim() ||
     (s3Region.trim() || 'auto') !== (data.s3_region || 'auto') ||
     s3Bucket.trim() !== (data.s3_bucket ?? '').trim() ||
     s3Prefix.trim() !== (data.s3_prefix || 'sbctl-backups/').trim() ||
     s3AccessKey.trim() !== (data.s3_access_key ?? '').trim() ||
     Boolean(s3SecretKey) ||
+    clearS3Secret ||
     keepRemote !== data.keep_remote
 
   return (
@@ -144,7 +171,15 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
             size="small"
             disabled={busy}
             value={provider}
-            onChange={v => setProvider(v as Provider)}
+            onChange={v => {
+              setProvider(v as Provider)
+              setTgToken('')
+              setWebdavPass('')
+              setS3SecretKey('')
+              setClearTgToken(false)
+              setClearWebdavPass(false)
+              setClearS3Secret(false)
+            }}
             options={[
               { label: '关闭', value: 'none' },
               { label: 'Telegram 文件推送', value: 'telegram' },
@@ -172,8 +207,16 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
             {!useNotifTg && (
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="space-y-1">
-                  <label className="text-muted-foreground block" htmlFor="rem-tg-token">独立 Telegram Bot Token</label>
-                  <Input.Password id="rem-tg-token" size="small" placeholder={data.has_telegram_token ? '已保存（留空保持不变）' : '123456789:AAH...'} value={tgToken} onChange={e => setTgToken(e.target.value)} />
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-muted-foreground block" htmlFor="rem-tg-token">独立 Telegram Bot Token</label>
+                    {data.has_telegram_token && !clearTgToken && (
+                      <Button size="small" type="link" danger disabled={busy} className="h-auto p-0 text-xs" onClick={() => { setClearTgToken(true); setTgToken('') }}>清除已存</Button>
+                    )}
+                    {clearTgToken && (
+                      <Button size="small" type="link" disabled={busy} className="h-auto p-0 text-xs" onClick={() => setClearTgToken(false)}>撤销清除</Button>
+                    )}
+                  </div>
+                  <Input.Password id="rem-tg-token" size="small" disabled={busy || clearTgToken} placeholder={data.has_telegram_token && !clearTgToken ? '已保存（留空保持不变）' : '123456789:AAH...'} value={tgToken} onChange={e => setTgToken(e.target.value)} />
                 </div>
                 <div className="space-y-1">
                   <label className="text-muted-foreground block" htmlFor="rem-tg-chat">目标 Chat ID</label>
@@ -195,8 +238,16 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
               <Input id="rem-dav-user" size="small" value={webdavUser} onChange={e => setWebdavUser(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <label className="text-muted-foreground block" htmlFor="rem-dav-pass">密码 / 应用专用密码</label>
-              <Input.Password id="rem-dav-pass" size="small" placeholder={data.has_webdav_password ? '已加密保存（留空保持不变）' : '输入密码'} value={webdavPass} onChange={e => setWebdavPass(e.target.value)} />
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-muted-foreground block" htmlFor="rem-dav-pass">密码 / 应用专用密码</label>
+                {data.has_webdav_password && !clearWebdavPass && (
+                  <Button size="small" type="link" danger disabled={busy} className="h-auto p-0 text-xs" onClick={() => { setClearWebdavPass(true); setWebdavPass('') }}>清除已存</Button>
+                )}
+                {clearWebdavPass && (
+                  <Button size="small" type="link" disabled={busy} className="h-auto p-0 text-xs" onClick={() => setClearWebdavPass(false)}>撤销清除</Button>
+                )}
+              </div>
+              <Input.Password id="rem-dav-pass" size="small" disabled={busy || clearWebdavPass} placeholder={data.has_webdav_password && !clearWebdavPass ? '已加密保存（留空保持不变）' : '输入密码'} value={webdavPass} onChange={e => setWebdavPass(e.target.value)} />
             </div>
             <div className="space-y-1">
               <label className="text-muted-foreground block" htmlFor="rem-dav-keep">远端保留份数（0 = 不自动清理）</label>
@@ -228,8 +279,16 @@ function RemoteBackupEditor({ data }: { data: Schema['RemoteBackupSettings'] }) 
               <Input id="rem-s3-ak" size="small" value={s3AccessKey} onChange={e => setS3AccessKey(e.target.value)} />
             </div>
             <div className="space-y-1">
-              <label className="text-muted-foreground block" htmlFor="rem-s3-sk">Secret Access Key</label>
-              <Input.Password id="rem-s3-sk" size="small" placeholder={data.has_s3_secret_key ? '已加密保存（留空保持不变）' : '输入 Secret Key'} value={s3SecretKey} onChange={e => setS3SecretKey(e.target.value)} />
+              <div className="flex items-center justify-between gap-2">
+                <label className="text-muted-foreground block" htmlFor="rem-s3-sk">Secret Access Key</label>
+                {data.has_s3_secret_key && !clearS3Secret && (
+                  <Button size="small" type="link" danger disabled={busy} className="h-auto p-0 text-xs" onClick={() => { setClearS3Secret(true); setS3SecretKey('') }}>清除已存</Button>
+                )}
+                {clearS3Secret && (
+                  <Button size="small" type="link" disabled={busy} className="h-auto p-0 text-xs" onClick={() => setClearS3Secret(false)}>撤销清除</Button>
+                )}
+              </div>
+              <Input.Password id="rem-s3-sk" size="small" disabled={busy || clearS3Secret} placeholder={data.has_s3_secret_key && !clearS3Secret ? '已加密保存（留空保持不变）' : '输入 Secret Key'} value={s3SecretKey} onChange={e => setS3SecretKey(e.target.value)} />
             </div>
             <div className="space-y-1">
               <label className="text-muted-foreground block" htmlFor="rem-s3-keep">远端保留份数（0 = 不自动清理）</label>
@@ -356,5 +415,5 @@ export function RemoteBackupCard() {
       </section>
     )
   }
-  return <RemoteBackupEditor key={query.data.updated_at ?? 'init'} data={query.data} />
+  return <RemoteBackupEditor data={query.data} />
 }

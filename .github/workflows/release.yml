@@ -314,6 +314,9 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency:
+      group: sbctl-stable-latest
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: write
@@ -387,19 +390,6 @@ jobs:
               grep -Fxq 'gh: Not Found (HTTP 404)' <<< "$found_release"
             fi
             release_assert_forward "$current_release" "$GITHUB_REF_NAME"
-
-            latest_ref="$IMAGE:latest"
-            current_latest=absent
-            if found_latest=$(release_registry_digest "$latest_ref"); then
-              current_latest="$found_latest"
-            else
-              status=$?
-              test "$status" -eq 4
-            fi
-            if [[ "$current_latest" != "$digest" ]]; then
-              docker buildx imagetools create --tag "$latest_ref" "$IMAGE@$digest"
-            fi
-            test "$(release_registry_digest "$latest_ref")" = "$digest"
           fi
 
           if [[ "$is_prerelease" == true ]]; then
@@ -423,6 +413,17 @@ jobs:
           } > release/notes.md
           gh release create "$GITHUB_REF_NAME" "${release_flags[@]}" --verify-tag --title "sbctl $GITHUB_REF_NAME" --notes-file release/notes.md release/*.tar.gz release/*.sha256 release/release.json release/manifest.json
           if [[ "$is_prerelease" == false ]]; then
+            latest_ref="$IMAGE:latest"
+            current_latest=absent
+            if found_latest=$(release_registry_digest "$latest_ref"); then
+              current_latest="$found_latest"
+            else
+              status=$?
+              test "$status" -eq 4
+            fi
+            if [[ "$current_latest" != "$digest" ]]; then
+              docker buildx imagetools create --tag "$latest_ref" "$IMAGE@$digest"
+            fi
             confirmed_latest=''
             for _ in 1 2 3; do
               confirmed_latest=$(gh api "repos/$GH_REPO/releases/latest" --jq '.tag_name' || true)
@@ -432,6 +433,6 @@ jobs:
               sleep 2
             done
             test "$confirmed_latest" = "$GITHUB_REF_NAME"
-            test "$(release_registry_digest "$IMAGE:latest")" = "$digest"
+            test "$(release_registry_digest "$latest_ref")" = "$digest"
           fi
           cat release/notes.md >> "$GITHUB_STEP_SUMMARY"

@@ -12,33 +12,10 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strconv"
-	"strings"
+	"sbctl/internal/kernel"
 	"syscall"
 	"time"
 )
-
-var blockedPublicPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),     // CGNAT & Alibaba Cloud metadata (100.100.100.200/32)
-	netip.MustParsePrefix("192.0.0.0/24"),      // IETF protocol assignments
-	netip.MustParsePrefix("192.0.2.0/24"),      // TEST-NET-1
-	netip.MustParsePrefix("192.88.99.0/24"),    // 6to4 relay anycast
-	netip.MustParsePrefix("198.18.0.0/15"),     // Benchmarking
-	netip.MustParsePrefix("198.51.100.0/24"),   // TEST-NET-2
-	netip.MustParsePrefix("203.0.113.0/24"),    // TEST-NET-3
-	netip.MustParsePrefix("240.0.0.0/4"),       // Reserved for future use
-	netip.MustParsePrefix("::/96"),             // IPv4-compatible IPv6
-	netip.MustParsePrefix("::ffff:0:0:0/96"),   // IPv4-translated
-	netip.MustParsePrefix("64:ff9b::/96"),      // NAT64 well-known
-	netip.MustParsePrefix("64:ff9b:1::/48"),    // NAT64 local-use
-	netip.MustParsePrefix("100::/64"),          // Discard-Only
-	netip.MustParsePrefix("2001::/23"),         // IETF protocol assignments (incl. Teredo)
-	netip.MustParsePrefix("2001:db8::/32"),     // Documentation
-	netip.MustParsePrefix("2002::/16"),         // 6to4
-	netip.MustParsePrefix("fec0::/10"),         // Deprecated site-local
-	netip.MustParsePrefix("fd00:ec2::254/128"), // AWS EC2 IPv6 IMDS
-}
 
 func NewPublicOnlyDialer(timeout time.Duration, blockMsg string) *net.Dialer {
 	dialer := &net.Dialer{Timeout: timeout}
@@ -48,7 +25,7 @@ func NewPublicOnlyDialer(timeout time.Duration, blockMsg string) *net.Dialer {
 			return errors.New("目标地址无效")
 		}
 		addr, err := netip.ParseAddr(host)
-		if err != nil || IsBlockedPublicIP(addr) {
+		if err != nil || addr.Zone() != "" || IsBlockedPublicIP(addr) {
 			return errors.New(blockMsg)
 		}
 		return nil
@@ -73,6 +50,8 @@ func NewSafeOutboundHTTPClient(customTransport http.RoundTripper, cfg SafeOutbou
 			DialContext:           dialer.DialContext,
 			TLSHandshakeTimeout:   cfg.TLSHandshakeTimeout,
 			ResponseHeaderTimeout: cfg.ResponseHeaderTimeout,
+			IdleConnTimeout:       30 * time.Second,
+			DisableKeepAlives:     true,
 		}
 	}
 	checkRedirect := cfg.CheckRedirect
@@ -87,73 +66,15 @@ func NewSafeOutboundHTTPClient(customTransport http.RoundTripper, cfg SafeOutbou
 }
 
 func IsBlockedPublicIP(addr netip.Addr) bool {
-	addr = addr.Unmap()
-	if !addr.IsValid() ||
-		addr.IsLoopback() ||
-		addr.IsPrivate() ||
-		addr.IsLinkLocalUnicast() ||
-		addr.IsLinkLocalMulticast() ||
-		addr.IsMulticast() ||
-		addr.IsUnspecified() {
-		return true
-	}
-	for _, pfx := range blockedPublicPrefixes {
-		if pfx.Contains(addr) {
-			return true
-		}
-	}
-	return false
+	return kernel.IsBlockedPublicIP(addr)
 }
 
-// IsAmbiguousNumericHost rejects octal/hex/single-integer IPv4 forms (e.g.
-// 0177.0.0.1, 0x7f000001, 2130706433) that could bypass naive IP checks.
 func IsAmbiguousNumericHost(host string) bool {
-	if host == "" {
-		return false
-	}
-	if _, err := netip.ParseAddr(host); err == nil {
-		return false
-	}
-	parts := strings.Split(host, ".")
-	if len(parts) > 4 {
-		return false
-	}
-	allNumeric := true
-	for _, p := range parts {
-		if p == "" {
-			return false
-		}
-		if strings.HasPrefix(p, "0x") || strings.HasPrefix(p, "0X") {
-			if _, err := strconv.ParseUint(p[2:], 16, 64); err != nil {
-				allNumeric = false
-				break
-			}
-			continue
-		}
-		if _, err := strconv.ParseUint(p, 0, 64); err != nil {
-			allNumeric = false
-			break
-		}
-	}
-	return allNumeric
+	return kernel.IsAmbiguousNumericHost(host)
 }
 
 func IsDisallowedPublicHost(raw string) bool {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || strings.ContainsAny(trimmed, "%*/\\@# \t\r\n\x00") {
-		return true
-	}
-	host := strings.TrimSuffix(strings.ToLower(strings.Trim(trimmed, "[]")), ".")
-	if host == "" || host == "localhost" || strings.HasSuffix(host, ".localhost") {
-		return true
-	}
-	if IsAmbiguousNumericHost(host) {
-		return true
-	}
-	if addr, err := netip.ParseAddr(host); err == nil {
-		return IsBlockedPublicIP(addr)
-	}
-	return false
+	return kernel.IsDisallowedPublicHost(raw)
 }
 
 const (
@@ -198,10 +119,11 @@ func IsValidQUICVersionNegotiation(pkt, expectedDCID, expectedSCID []byte) bool 
 	}
 	replyDCID := pkt[6 : 6+dcidLen]
 	scidLen := int(pkt[6+dcidLen])
-	if len(pkt) < 6+dcidLen+1+scidLen {
+	hdrLen := 7 + dcidLen + scidLen
+	if len(pkt) < hdrLen+4 || (len(pkt)-hdrLen)%4 != 0 {
 		return false
 	}
-	replySCID := pkt[7+dcidLen : 7+dcidLen+scidLen]
+	replySCID := pkt[7+dcidLen : hdrLen]
 	return bytes.Equal(replyDCID, expectedSCID) && bytes.Equal(replySCID, expectedDCID)
 }
 
@@ -230,6 +152,9 @@ func ProbeQUICAddress(ctx context.Context, dialer *net.Dialer, addr string) (int
 			return 0, ctx.Err()
 		}
 		sent := time.Now()
+		if !sent.Before(deadline) {
+			break
+		}
 		if _, err := conn.Write(packet); err != nil {
 			return 0, err
 		}
@@ -238,9 +163,15 @@ func ProbeQUICAddress(ctx context.Context, dialer *net.Dialer, addr string) (int
 			attemptEnd = deadline
 		}
 		_ = conn.SetReadDeadline(attemptEnd)
-		for {
+		if ctx.Err() != nil {
+			return 0, ctx.Err()
+		}
+		for reads := 0; reads < 32; reads++ {
 			n, err := conn.Read(buf)
 			if err != nil {
+				if ctx.Err() != nil {
+					return 0, ctx.Err()
+				}
 				if errors.Is(err, syscall.ECONNREFUSED) {
 					return 0, errors.New("UDP 端口不可达（connection refused）")
 				}

@@ -6,7 +6,6 @@ import (
 	"sbctl/internal/geoip"
 	"strings"
 	"sync"
-	"time"
 
 	geoip2 "github.com/oschwald/geoip2-golang/v2"
 )
@@ -156,7 +155,35 @@ func annotateLiveGeo(g *connectionGeo, snapshot M) {
 	}
 }
 
-var connectionGeoSwapMu sync.RWMutex
+var (
+	connectionGeoSwapMu sync.RWMutex
+	reloadIPGeoMu       sync.Mutex
+	connectionGeoRefs   = map[*connectionGeo]*geoRef{}
+)
+
+type geoRef struct {
+	engine *connectionGeo
+	count  int64
+	closed bool
+}
+
+func releaseGeoRef(ref *geoRef) {
+	if ref == nil {
+		return
+	}
+	var toClose *connectionGeo
+	connectionGeoSwapMu.Lock()
+	ref.count--
+	if ref.count <= 0 && !ref.closed {
+		ref.closed = true
+		delete(connectionGeoRefs, ref.engine)
+		toClose = ref.engine
+	}
+	connectionGeoSwapMu.Unlock()
+	if toClose != nil {
+		toClose.Close()
+	}
+}
 
 func (c *Control) geo() *connectionGeo {
 	connectionGeoSwapMu.RLock()
@@ -165,12 +192,61 @@ func (c *Control) geo() *connectionGeo {
 	return g
 }
 
+func (c *Control) acquireGeo() (*connectionGeo, func()) {
+	connectionGeoSwapMu.Lock()
+	g := c.connectionGeo
+	if g == nil {
+		connectionGeoSwapMu.Unlock()
+		return nil, func() {}
+	}
+	ref := connectionGeoRefs[g]
+	if ref == nil {
+		ref = &geoRef{engine: g, count: 1}
+		connectionGeoRefs[g] = ref
+	}
+	ref.count++
+	connectionGeoSwapMu.Unlock()
+	var once sync.Once
+	return g, func() { once.Do(func() { releaseGeoRef(ref) }) }
+}
+
+func (c *Control) swapGeo(fresh *connectionGeo) {
+	var toClose *connectionGeo
+	connectionGeoSwapMu.Lock()
+	old := c.connectionGeo
+	c.connectionGeo = fresh
+	if fresh != nil && connectionGeoRefs[fresh] == nil {
+		connectionGeoRefs[fresh] = &geoRef{engine: fresh, count: 1}
+	}
+	if old != nil && old != fresh {
+		if ref := connectionGeoRefs[old]; ref != nil {
+			ref.count--
+			if ref.count <= 0 && !ref.closed {
+				ref.closed = true
+				delete(connectionGeoRefs, old)
+				toClose = old
+			}
+		} else {
+			toClose = old
+		}
+	}
+	connectionGeoSwapMu.Unlock()
+	if toClose != nil {
+		toClose.Close()
+	}
+}
+
+func (c *Control) closeGeo() {
+	c.swapGeo(nil)
+}
+
 func (c *Control) IPGeoSettings() M {
 	return c.ipGeoSettingsWithUpdater(c.loadIPGeoUpdaterConfig())
 }
 
 func (c *Control) ipGeoSettingsWithUpdater(cfg storedIPGeoUpdaterConfig) M {
-	g := c.geo()
+	g, release := c.acquireGeo()
+	defer release()
 	paths := resolveGeoPathsWithOverride(c.Settings, cfg.ManagedOverride)
 	worldCfg := paths.World != ""
 	asnCfg := paths.ASN != ""
@@ -221,17 +297,10 @@ func (c *Control) ipGeoSettingsWithUpdater(cfg storedIPGeoUpdaterConfig) M {
 }
 
 func (c *Control) ReloadIPGeo(actor, key string) M {
+	reloadIPGeoMu.Lock()
+	defer reloadIPGeoMu.Unlock()
 	fresh := loadConnectionGeo(c.Settings)
-	connectionGeoSwapMu.Lock()
-	old := c.connectionGeo
-	c.connectionGeo = fresh
-	connectionGeoSwapMu.Unlock()
-	if old != nil {
-		go func(stale *connectionGeo) {
-			time.Sleep(5 * time.Second)
-			stale.Close()
-		}(old)
-	}
+	c.swapGeo(fresh)
 	c.hub().ClearLiveFrames()
 	if exists(c.Settings.ControlDB) {
 		transaction(c.Settings.ControlDB, true, func(d *DB) {
@@ -265,7 +334,8 @@ func (c *Control) LookupIPGeo(raw string) M {
 	case "reserved":
 		label = "保留 / 文档测试网段"
 	case "public":
-		if g := c.geo(); g != nil {
+		if g, release := c.acquireGeo(); g != nil {
+			defer release()
 			loc := g.LookupLocation(addr.String())
 			if resp := loc.Response(); resp != nil {
 				geoResp = resp

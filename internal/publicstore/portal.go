@@ -90,8 +90,13 @@ func safePortalOrigin(r *http.Request, trustedProxies []string) string {
 		scheme = "https"
 	}
 	host := strings.TrimSpace(r.Host)
-	if host == "" || strings.ContainsAny(host, "/\\ \t\r\n@'\"<>") || len(host) > 255 {
+	if host == "" || len(host) > 255 || strings.ContainsAny(host, "/\\ \t\r\n@'\"<>?#;%") {
 		return ""
+	}
+	for _, ch := range host {
+		if ch < 0x21 || ch == 0x7f {
+			return ""
+		}
 	}
 	return scheme + "://" + host
 }
@@ -110,7 +115,7 @@ func (p PublicStore) ReadPortalInfo(t string) (M, []M) {
 		"portal":   mapping(entry["portal"]),
 		"revision": integer(entry["revision"]),
 	}
-	entries := p.ReadInternalMeta(t)
+	entries := p.readInternalMetaForEntry(key, entry)
 	return meta, entries
 }
 
@@ -657,8 +662,10 @@ render();
 }
 
 func renderPortalQRSVG(r *http.Request, tok string, store PublicStore, trustedProxies ...string) []byte {
-	// Verify token exists & is not revoked.
-	_, _ = store.ReadPortalInfo(tok)
+	// Verify token exists & is not revoked without re-reading _meta.json from disk.
+	if !store.HasValidToken(tok) {
+		fail("NOT_FOUND", "订阅不存在或已撤销", 404)
+	}
 	origin := safePortalOrigin(r, trustedProxies)
 	if origin == "" {
 		origin = "http://localhost"
@@ -673,14 +680,9 @@ func renderPortalQRSVG(r *http.Request, tok string, store PublicStore, trustedPr
 	default:
 		fail("INVALID_REQUEST", "不支持的二维码订阅格式", 422)
 	}
-	q := url.Values{}
-	for _, k := range []string{"region", "protocol", "stack"} {
-		if v := strings.TrimSpace(r.URL.Query().Get(k)); v != "" && len(v) <= 128 {
-			q.Set(k, v)
-		}
-	}
+	filter := subrender.ParseFilter(r.URL.Query())
 	target := origin + "/s/" + tok + pathSuffix
-	if encoded := q.Encode(); encoded != "" {
+	if encoded := filter.QueryString(); encoded != "" {
 		target += "?" + encoded
 	}
 	cacheKey := hash([]byte(target))

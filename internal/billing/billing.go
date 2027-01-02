@@ -71,11 +71,15 @@ func DefaultNodeBilling() NodeBilling {
 }
 
 func (b *NodeBilling) NormalizeAndValidate() int64 {
+	b.QuotaBytes = strings.TrimSpace(b.QuotaBytes)
 	if b.QuotaBytes == "" {
 		b.QuotaBytes = "0"
 	}
-	quota := kernel.Counter(b.QuotaBytes)
 	if len(b.QuotaBytes) > 1 && b.QuotaBytes[0] == '0' {
+		kernel.Fail("INVALID_REQUEST", "月度流量配额格式无效", 422)
+	}
+	var quota int64
+	if err := kernel.Attempt(func() { quota = kernel.Counter(b.QuotaBytes) }); err != nil {
 		kernel.Fail("INVALID_REQUEST", "月度流量配额格式无效", 422)
 	}
 	if b.ResetDay == 0 {
@@ -102,8 +106,12 @@ func (b *NodeBilling) NormalizeAndValidate() int64 {
 	if !kernel.Contains([]string{"inbounds", "host_interface"}, b.Source) {
 		kernel.Fail("INVALID_REQUEST", "计费数据源仅支持 inbounds 或 host_interface", 422)
 	}
+	b.CycleTimezone = strings.TrimSpace(b.CycleTimezone)
 	if b.CycleTimezone == "" {
 		b.CycleTimezone = "Asia/Singapore"
+	}
+	if strings.EqualFold(b.CycleTimezone, "local") {
+		kernel.Fail("INVALID_REQUEST", "结算周期时区不允许使用 Local，请填写标准 IANA 时区", 422)
 	}
 	if _, err := time.LoadLocation(b.CycleTimezone); err != nil {
 		kernel.Fail("INVALID_REQUEST", "结算周期时区无效", 422)
@@ -170,8 +178,10 @@ func DaysUntilRenewIn(renewAt string, nowTime time.Time, loc *time.Location) (in
 		return 0, false
 	}
 	local := nowTime.In(loc)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	return int(target.Sub(today).Hours() / 24), true
+	// Compare pure calendar dates in UTC to avoid 23h/25h DST off-by-one truncation.
+	targetDay := time.Date(target.Year(), target.Month(), target.Day(), 0, 0, 0, 0, time.UTC)
+	todayDay := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC)
+	return int(targetDay.Sub(todayDay) / (24 * time.Hour)), true
 }
 
 func DaysInMonth(year int, month time.Month) int {
@@ -308,6 +318,13 @@ func (c *InboundCycleCache) Lookup(ck CycleCacheKey, histGen uint64, dirExists b
 	return new(big.Int).Set(cv.UpSum), new(big.Int).Set(cv.DownSum), new(big.Int).Set(cv.BoundaryUp), new(big.Int).Set(cv.BoundaryDown), cv.Completeness, true
 }
 
+func cloneBigOrZero(v *big.Int) *big.Int {
+	if v == nil {
+		return new(big.Int)
+	}
+	return new(big.Int).Set(v)
+}
+
 func (c *InboundCycleCache) Store(ck CycleCacheKey, val CycleCacheVal) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -318,10 +335,10 @@ func (c *InboundCycleCache) Store(ck CycleCacheKey, val CycleCacheVal) {
 		HistoryGen:   val.HistoryGen,
 		DirExists:    val.DirExists,
 		DirModNano:   val.DirModNano,
-		UpSum:        new(big.Int).Set(val.UpSum),
-		DownSum:      new(big.Int).Set(val.DownSum),
-		BoundaryUp:   new(big.Int).Set(val.BoundaryUp),
-		BoundaryDown: new(big.Int).Set(val.BoundaryDown),
+		UpSum:        cloneBigOrZero(val.UpSum),
+		DownSum:      cloneBigOrZero(val.DownSum),
+		BoundaryUp:   cloneBigOrZero(val.BoundaryUp),
+		BoundaryDown: cloneBigOrZero(val.BoundaryDown),
 		Completeness: val.Completeness,
 	}
 }

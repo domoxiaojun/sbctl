@@ -8,6 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/url"
 	"os"
 	"sbctl/internal/kernel"
 	"strings"
@@ -53,12 +56,73 @@ var _ = time.Second
 var _ = os.ModePerm
 
 var allowedOutboundTypes = []string{
-	"direct", "block", "socks", "http", "wireguard", "ssh", "tor",
+	"direct", "block", "socks", "http", "wireguard", "ssh",
 	"vless", "vmess", "trojan", "hysteria2", "hysteria", "shadowsocks",
 	"shadowtls", "naive", "tuic", "anytls", "urltest", "selector",
 }
 
 var AllowedOutboundTypes = allowedOutboundTypes
+
+var forbiddenOutboundKeys = map[string]bool{
+	"executable_path":  true,
+	"extra_args":       true,
+	"data_directory":   true,
+	"private_key_path": true,
+	"certificate_path": true,
+	"key_path":         true,
+	"config_path":      true,
+	"bind_interface":   true,
+}
+
+var allowedShadowsocksPlugins = map[string]bool{
+	"obfs-local":   true,
+	"v2ray-plugin": true,
+}
+
+// ValidateSafeOutboundMap rejects outbound fields that can execute binaries,
+// read arbitrary host/container files, or bind host interfaces.
+func ValidateSafeOutboundMap(ob M) error {
+	typ := strings.ToLower(strings.TrimSpace(str(ob["type"])))
+	if typ == "tor" {
+		return fmt.Errorf("出于安全限制，不允许配置 tor 出站")
+	}
+	if typ == "shadowsocks" {
+		if plugin := strings.TrimSpace(str(ob["plugin"])); plugin != "" && !allowedShadowsocksPlugins[plugin] {
+			return fmt.Errorf("不支持的 Shadowsocks 插件: %s", plugin)
+		}
+	}
+	var walk func(v any) error
+	walk = func(v any) error {
+		switch x := v.(type) {
+		case map[string]any:
+			for k, child := range x {
+				lk := strings.ToLower(strings.TrimSpace(k))
+				if forbiddenOutboundKeys[lk] {
+					if child != nil && strings.TrimSpace(str(child)) != "" {
+						return fmt.Errorf("出于安全限制，出站配置不允许包含字段: %s", k)
+					}
+				}
+				if err := walk(child); err != nil {
+					return err
+				}
+			}
+		case []any:
+			for _, item := range x {
+				if err := walk(item); err != nil {
+					return err
+				}
+			}
+		case []M:
+			for _, item := range x {
+				if err := walk(map[string]any(item)); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return walk(map[string]any(ob))
+}
 
 func ValidStatName(s string) bool {
 	if s == "" || len(s) > 256 || strings.Contains(s, ">>>") {
@@ -130,6 +194,7 @@ var sensitiveConfigKeys = map[string]bool{
 var safeConfigKeyAllowlist = map[string]bool{
 	"public_key":        true,
 	"server_public_key": true,
+	"peer_public_key":   true,
 	"key_path":          true,
 	"key_file":          true,
 	"key_id":            true,
@@ -162,11 +227,57 @@ func isSensitiveConfigKey(key string) bool {
 	return false
 }
 
+func sanitizeURLString(s string) string {
+	if !strings.Contains(s, "://") {
+		return s
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		return s
+	}
+	changed := false
+	if u.User != nil {
+		u.User = url.User("REDACTED")
+		changed = true
+	}
+	if u.RawQuery != "" {
+		q := u.Query()
+		for k := range q {
+			if isSensitiveConfigKey(k) {
+				q.Set(k, "REDACTED")
+				changed = true
+			}
+		}
+		if changed {
+			u.RawQuery = q.Encode()
+		}
+	}
+	if !changed {
+		return s
+	}
+	return strings.ReplaceAll(u.String(), "REDACTED", "••••••")
+}
+
 func sanitizeConfigValue(key string, v any) any {
+	lowerKey := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(key)), "-", "_")
+	// Hysteria v1 uses string "obfs" directly as the obfuscation password (unlike Hysteria2 object obfs).
+	if lowerKey == "obfs" {
+		if s, ok := v.(string); ok {
+			if s == "" {
+				return ""
+			}
+			return "••••••"
+		}
+	}
 	if isSensitiveConfigKey(key) {
 		switch s := v.(type) {
 		case string:
 			if s == "" {
+				return ""
+			}
+			return "••••••"
+		case json.Number, int, int64, uint64, float64:
+			if strings.TrimSpace(str(s)) == "" {
 				return ""
 			}
 			return "••••••"
@@ -191,6 +302,8 @@ func sanitizeConfigValue(key string, v any) any {
 		}
 	}
 	switch typed := v.(type) {
+	case string:
+		return sanitizeURLString(typed)
 	case map[string]any:
 		out := make(M, len(typed))
 		for k, child := range typed {
@@ -201,6 +314,12 @@ func sanitizeConfigValue(key string, v any) any {
 		out := make([]any, len(typed))
 		for i, item := range typed {
 			out[i] = sanitizeConfigValue("", item)
+		}
+		return out
+	case []M:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = sanitizeConfigValue("", map[string]any(item))
 		}
 		return out
 	default:

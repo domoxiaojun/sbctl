@@ -422,7 +422,10 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 size="small"
                 type={frozenData ? 'primary' : 'default'}
                 icon={frozenData ? <Play size={13} /> : <Pause size={13} />}
-                onClick={() => setFrozen(frozenData ? null : latest ? { scopeKey, data: latest } : null)}
+                onClick={() => {
+                  markDisconnected()
+                  setFrozen(frozenData ? null : latest ? { scopeKey, data: latest } : null)
+                }}
               >
                 {frozenData ? '恢复刷新' : '暂停冻结'}
               </AntButton>

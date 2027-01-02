@@ -215,7 +215,7 @@ func (t Traffic) HistorySummary(node, before string) M {
 	readTrafficDB(t.Path, func(d *DB) {
 		if hasBefore {
 			connCutoff := connectionTime(cutoffTime)
-			hourCutoff := cutoffTime.UTC().Format(hourKey)
+			hourCutoff := cutoffTime.In(trafficZone).Format(hourKey)
 			minCutoff := cutoffTime.UTC().Unix()
 			out["connections_count"] = integer(d.Value("SELECT count(*) FROM connections WHERE (?='' OR node_id=?) AND started_at<?", node, node, connCutoff))
 			out["history_days_count"] = integer(d.Value("SELECT count(*) FROM history_days WHERE (?='' OR node_id=?) AND day<?", node, node, before))
@@ -296,28 +296,34 @@ func (t Traffic) PurgeHistory(input TrafficHistoryPurgeInput) M {
 		}
 
 		if scopeSet["trends"] {
-			transaction(t.Path, true, func(d *DB) {
-				if hasBefore {
-					hourCutoff := cutoffTime.UTC().Format(hourKey)
-					deletedHistoryDays = d.Exec("DELETE FROM history_days WHERE (?='' OR node_id=?) AND day<?", input.Node, input.Node, input.Before)
-					deletedHistoryHours = d.Exec("DELETE FROM history_hours WHERE (?='' OR node_id=?) AND hour<?", input.Node, input.Node, hourCutoff)
-					deletedManagedRows += d.Exec("DELETE FROM managed_usage_days WHERE (?='' OR node_id=?) AND day<?", input.Node, input.Node, input.Before)
-					deletedManagedRows += d.Exec("DELETE FROM managed_usage_hours WHERE (?='' OR node_id=?) AND hour<?", input.Node, input.Node, input.Before+"T00")
-					deletedManagedRows += d.Exec("DELETE FROM managed_usage_spans WHERE (?='' OR node_id=?) AND day_to<?", input.Node, input.Node, input.Before)
-					d.Exec("DELETE FROM managed_usage_coverage WHERE (?='' OR node_id=?) AND day<?", input.Node, input.Node, input.Before)
-					cutoffStamp := cutoffTime.UTC().Format(time.RFC3339)
-					d.Exec("UPDATE history_nodes SET started_at=? WHERE (?='' OR node_id=?) AND started_at<?", cutoffStamp, input.Node, input.Node, cutoffStamp)
-				} else {
-					deletedHistoryDays = d.Exec("DELETE FROM history_days WHERE (?='' OR node_id=?)", input.Node, input.Node)
-					deletedHistoryHours = d.Exec("DELETE FROM history_hours WHERE (?='' OR node_id=?)", input.Node, input.Node)
-					deletedManagedRows += d.Exec("DELETE FROM managed_usage_days WHERE (?='' OR node_id=?)", input.Node, input.Node)
-					deletedManagedRows += d.Exec("DELETE FROM managed_usage_hours WHERE (?='' OR node_id=?)", input.Node, input.Node)
-					deletedManagedRows += d.Exec("DELETE FROM managed_usage_spans WHERE (?='' OR node_id=?)", input.Node, input.Node)
-					d.Exec("DELETE FROM managed_usage_coverage WHERE (?='' OR node_id=?)", input.Node, input.Node)
-					d.Exec("UPDATE history_nodes SET started_at=? WHERE (?='' OR node_id=?)", now(), input.Node, input.Node)
+			func() {
+				if strings.TrimSpace(t.Export) != "" {
+					unlock := fileLock(t.Export+".lock", 10*time.Second)
+					defer unlock()
 				}
-			})
-			pruneHistoryExportFiles(t.Export, input.Node, input.Before)
+				transaction(t.Path, true, func(d *DB) {
+					if hasBefore {
+						hourCutoff := cutoffTime.In(trafficZone).Format(hourKey)
+						deletedHistoryDays = d.Exec("DELETE FROM history_days WHERE (?='' OR node_id=?) AND day<?", input.Node, input.Node, input.Before)
+						deletedHistoryHours = d.Exec("DELETE FROM history_hours WHERE (?='' OR node_id=?) AND hour<?", input.Node, input.Node, hourCutoff)
+						deletedManagedRows += d.Exec("DELETE FROM managed_usage_days WHERE (?='' OR node_id=?) AND day<?", input.Node, input.Node, input.Before)
+						deletedManagedRows += d.Exec("DELETE FROM managed_usage_hours WHERE (?='' OR node_id=?) AND hour<?", input.Node, input.Node, input.Before+"T00")
+						deletedManagedRows += d.Exec("DELETE FROM managed_usage_spans WHERE (?='' OR node_id=?) AND day_to<?", input.Node, input.Node, input.Before)
+						d.Exec("DELETE FROM managed_usage_coverage WHERE (?='' OR node_id=?) AND day<?", input.Node, input.Node, input.Before)
+						cutoffStamp := cutoffTime.UTC().Format(time.RFC3339)
+						d.Exec("UPDATE history_nodes SET started_at=? WHERE (?='' OR node_id=?) AND started_at<?", cutoffStamp, input.Node, input.Node, cutoffStamp)
+					} else {
+						deletedHistoryDays = d.Exec("DELETE FROM history_days WHERE (?='' OR node_id=?)", input.Node, input.Node)
+						deletedHistoryHours = d.Exec("DELETE FROM history_hours WHERE (?='' OR node_id=?)", input.Node, input.Node)
+						deletedManagedRows += d.Exec("DELETE FROM managed_usage_days WHERE (?='' OR node_id=?)", input.Node, input.Node)
+						deletedManagedRows += d.Exec("DELETE FROM managed_usage_hours WHERE (?='' OR node_id=?)", input.Node, input.Node)
+						deletedManagedRows += d.Exec("DELETE FROM managed_usage_spans WHERE (?='' OR node_id=?)", input.Node, input.Node)
+						d.Exec("DELETE FROM managed_usage_coverage WHERE (?='' OR node_id=?)", input.Node, input.Node)
+						d.Exec("UPDATE history_nodes SET started_at=? WHERE (?='' OR node_id=?)", now(), input.Node, input.Node)
+					}
+				})
+				pruneHistoryExportFiles(t.Export, input.Node, input.Before)
+			}()
 		}
 
 		if scopeSet["live_minutes"] {
@@ -382,7 +388,9 @@ func (t Traffic) PurgeHistory(input TrafficHistoryPurgeInput) M {
 		}
 
 		if scopeSet["trends"] || scopeSet["cumulative"] {
-			_ = Attempt(t.WriteExport)
+			if err := Attempt(t.WriteExport); err != nil {
+				bumpTrafficTelemetryMem(t.Path)
+			}
 		}
 		incrementalVacuum(t.Path, 4096)
 	}

@@ -58,12 +58,12 @@ function AlertChannelCard({
     mutationFn: () => api.saveNotificationSettings({
       enabled,
       format,
-      ...(clearUrl ? { clear_url: true } : urlInput.trim() ? { url: urlInput.trim() } : botTokenInput.trim() ? { bot_token: botTokenInput.trim() } : {}),
-      chat_id: chatId.trim(),
+      ...(clearUrl ? { clear_url: true } : urlInput.trim() ? { url: urlInput.trim() } : (format === 'telegram' && botTokenInput.trim()) ? { bot_token: botTokenInput.trim() } : {}),
+      chat_id: format === 'telegram' ? chatId.trim() : '',
       ...(clearSecret ? { clear_secret: true } : secretInput ? { secret: secretInput } : {}),
       notify_events: events,
       digest_hour: digestHour,
-      telegram_bot_enabled: telegramBotEnabled,
+      telegram_bot_enabled: format === 'telegram' ? telegramBotEnabled : false,
       // Always read the freshest server baseline for the right card so independent saves never overwrite each other.
       subscription_naming: data.subscription_naming,
       subscription_node_order: data.subscription_node_order ?? 'default',
@@ -154,7 +154,12 @@ function AlertChannelCard({
             block
             disabled={busy}
             value={format}
-            onChange={v => { setFormat(v as Schema['NotificationSettings']['format']); setSaveNotice('') }}
+            onChange={v => {
+              const next = v as Schema['NotificationSettings']['format']
+              setFormat(next)
+              if (next !== 'telegram') setBotTokenInput('')
+              setSaveNotice('')
+            }}
             options={[
               { label: 'Telegram', value: 'telegram' },
               { label: 'Bark', value: 'bark' },

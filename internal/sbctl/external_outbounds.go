@@ -321,10 +321,19 @@ func (c *Control) ProbeExternalOutbound(actor, id string) M {
 			st, lat, errMsg, checkedAt, id)
 		updated = d.One("SELECT id,name,tag,protocol,server,port,remark,last_probe_status,last_probe_latency_ms,last_probe_error,last_probe_at,created_at,updated_at FROM external_outbounds WHERE id=?", id)
 	})
+	if updated == nil {
+		fail("NOT_FOUND", "外部节点不存在", 404)
+	}
 	return externalOutboundRowView(updated)
 }
 
+var probeAllExternalMu sync.Mutex
+
 func (c *Control) ProbeAllExternalOutbounds(actor string) M {
+	if !probeAllExternalMu.TryLock() {
+		fail("LOCK_BUSY", "外部出站批量测速正在进行中，请稍候", 429)
+	}
+	defer probeAllExternalMu.Unlock()
 	type target struct {
 		id, proto, server string
 		port              int
@@ -354,8 +363,13 @@ func (c *Control) ProbeAllExternalOutbounds(actor string) M {
 		go func(idx int, tgt target) {
 			defer wg.Done()
 			defer func() { <-sem }()
-			st, lat, errMsg := c.probeSingleExternalOutbound(ctx, tgt.proto, tgt.server, tgt.port, tgt.ob)
-			outcomes[idx] = outcome{id: tgt.id, status: st, latencyMs: lat, errMsg: errMsg}
+			defer recoverRuntimePanic("external_outbound_probe")
+			if err := Attempt(func() {
+				st, lat, errMsg := c.probeSingleExternalOutbound(ctx, tgt.proto, tgt.server, tgt.port, tgt.ob)
+				outcomes[idx] = outcome{id: tgt.id, status: st, latencyMs: lat, errMsg: errMsg}
+			}); err != nil {
+				outcomes[idx] = outcome{id: tgt.id, status: "error", errMsg: PublicFault(err).Message}
+			}
 		}(i, t)
 	}
 	wg.Wait()

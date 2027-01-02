@@ -200,9 +200,13 @@ func (c *Control) SaveGroup(actor, key string, req SaveGroupInput) M {
 				for _, row := range d.Rows("SELECT inbound_id FROM credentials WHERE user_id=? AND node_id=? AND revoked=0", uid, nid) {
 					assigned[str(row["inbound_id"])] = true
 				}
+				excluded := map[string]bool{}
+				for _, row := range d.Rows("SELECT inbound_id FROM inbound_grant_exclusions WHERE node_id=? AND user_id=?", nid, uid) {
+					excluded[str(row["inbound_id"])] = true
+				}
 				missingAny := false
 				for _, ep := range grantableEndpoints(d, node) {
-					if !assigned[ep.InboundID] {
+					if !assigned[ep.InboundID] && !excluded[ep.InboundID] {
 						missingAny = true
 						c.credential(d, uid, node, ep, nil)
 					}
@@ -389,7 +393,9 @@ func (c *Control) SubscriptionAccess(userID string) M {
 		userManagement(d, userID)
 		tokenHash = str(d.Value("SELECT token_hash FROM subscriptions WHERE user_id=?", userID))
 	})
-	report := enrichSubscriptionAccessWithGeo(c.Settings, c.geo(), c.Public.ReadAccess(tokenHash))
+	g, releaseGeo := c.acquireGeo()
+	defer releaseGeo()
+	report := enrichSubscriptionAccessWithGeo(c.Settings, g, c.Public.ReadAccess(tokenHash))
 	report["user_id"] = userID
 	return report
 }

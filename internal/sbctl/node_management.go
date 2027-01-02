@@ -328,7 +328,10 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 		if integer(d.Value("SELECT count(*) FROM node_jobs WHERE state IN ('queued','running')")) >= 20 {
 			fail("QUEUE_BUSY", "节点检查队列繁忙，请稍后重试", 429)
 		}
-		if mutatingNodeJob(input.Kind) && d.One("SELECT 1 FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.node_id=? AND j.state='failed' LIMIT 1", input.Draft.ID) != nil {
+		// Allow config_change / outbound_change even while a failed retirement exists so operators can
+		// remove route/dns references that blocked protocol_change(disable/delete).
+		if mutatingNodeJob(input.Kind) && input.Kind != "config_change" && input.Kind != "outbound_change" &&
+			d.One("SELECT 1 FROM inbound_retirements r JOIN node_jobs j ON j.id=r.job_id WHERE j.node_id=? AND j.state='failed' LIMIT 1", input.Draft.ID) != nil {
 			fail("RETIREMENT_PENDING", "请先从节点管理任务重试未完成的入口退役", 409)
 		}
 		if input.Kind == "configure" {
@@ -354,7 +357,7 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 			if integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
 				fail("NODE_BUSY", "节点仍有授权任务，请等待处理完成", 409)
 			}
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE (node_id=? OR json_extract(input_json,'$.draft.connection.address')=?) AND kind IN ('configure','protocol_change','config_change','outbound_change','restart') AND state IN ('queued','running')", input.Draft.ID, input.Draft.Connection.Address)) > 0 {
+			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE (node_id=? OR json_extract(input_json,'$.draft.connection.address')=?) AND kind IN ('configure','protocol_change','config_change','outbound_change','restart','auto_adopt') AND state IN ('queued','running')", input.Draft.ID, input.Draft.Connection.Address)) > 0 {
 				fail("NODE_BUSY", "节点配置任务正在执行", 409)
 			}
 		}
@@ -366,7 +369,7 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 			// Always rebase onto the current node management version; serial
 			// safety is enforced by the single-node write lock and queue gate.
 			input.ExpectedVersion = integer(node["version"])
-			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','outbound_change','restart') AND state IN ('queued','running')", input.Draft.ID)) > 0 || integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
+			if integer(d.Value("SELECT count(*) FROM node_jobs WHERE node_id=? AND kind IN ('configure','protocol_change','config_change','outbound_change','restart','auto_adopt') AND state IN ('queued','running')", input.Draft.ID)) > 0 || integer(d.Value("SELECT count(*) FROM outbox WHERE node_id=? AND state<>'done'", input.Draft.ID)) > 0 {
 				fail("NODE_BUSY", "节点仍有配置或授权任务，请完成后操作", 409)
 			}
 		}
@@ -382,7 +385,7 @@ func (c *Control) SubmitNodeJob(actor, key string, input NodeJobInput) M {
 		id := identifier("njob")
 		d.Exec("INSERT INTO node_jobs(id,kind,node_id,state,input_json,created_at,updated_at) VALUES (?,?,?,'queued',?,?,?)", id, input.Kind, input.Draft.ID, encodeNodeInput(c, input), now(), now())
 		if input.Change != nil && contains([]string{"disable", "delete"}, input.Change.Action) {
-			affected = beginInboundRetirement(d, id, input.Draft.ID, *input.Change)
+			affected = beginInboundRetirement(d, c.Vault, id, input.Draft.ID, *input.Change)
 		}
 		out = M{"job_id": id}
 		c.remember(d, actor, key, path, input, out, 202, false)
@@ -775,7 +778,7 @@ func (c *Control) UpdateNodeLabels(actor, key, id string, version int64, draft N
 func (w *Worker) ClaimNodeJob() M {
 	var job M
 	ts := timestamp()
-	const claimJobSQL = "SELECT j.* FROM node_jobs j WHERE j.state IN ('queued','running') AND j.lease_until<? AND NOT EXISTS(SELECT 1 FROM node_jobs other WHERE other.id<>j.id AND other.node_id=j.node_id AND j.node_id<>'' AND other.state='running' AND other.lease_until>=?) AND (j.kind NOT IN ('configure','protocol_change','config_change','outbound_change','restart','verify_inbounds') OR NOT EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=j.node_id AND o.state<>'done' AND o.lease_until>=?)) ORDER BY j.created_at,j.id LIMIT 1"
+	const claimJobSQL = "SELECT j.* FROM node_jobs j WHERE j.state IN ('queued','running') AND j.lease_until<? AND NOT EXISTS(SELECT 1 FROM node_jobs other WHERE other.id<>j.id AND other.node_id=j.node_id AND j.node_id<>'' AND other.state='running' AND other.lease_until>=?) AND (j.kind NOT IN ('configure','protocol_change','config_change','outbound_change','restart','verify_inbounds','auto_adopt') OR NOT EXISTS(SELECT 1 FROM outbox o WHERE o.node_id=j.node_id AND o.state<>'done' AND o.lease_until>=?)) ORDER BY j.created_at,j.id LIMIT 1"
 	hasCandidate := false
 	transaction(w.Control.Settings.ControlDB, false, func(d *DB) {
 		hasCandidate = d.One(claimJobSQL, ts, ts, ts) != nil
@@ -1037,7 +1040,7 @@ func (w *Worker) RunNodeJob(job M) {
 				result["endpoints"] = eps
 				d.Exec("UPDATE nodes SET public_host=?,public_ipv4=?,public_ipv6=?,connection_json=?,endpoints_json=?,template_hash=?,image_digest=? WHERE id=?",
 					publicHost, publicIPv4, publicIPv6, string(canonical(draft.Connection)), string(canonical(eps)), result["template_hash"], "sha256:"+str(result["engine_build_id"]), draft.ID)
-				d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at,check_json) VALUES (?,1,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=max(version,1),binding_json=excluded.binding_json,checked_at=excluded.checked_at,check_json=excluded.check_json",
+				d.Exec("INSERT INTO node_management(node_id,version,binding_json,checked_at,check_json) VALUES (?,1,?,?,?) ON CONFLICT(node_id) DO UPDATE SET version=version+1,binding_json=excluded.binding_json,checked_at=excluded.checked_at,check_json=excluded.check_json",
 					draft.ID, string(canonical(result)), now(), string(canonical(result)))
 				saveProbeVerification(d, draft.ID, result)
 				summary := fmt.Sprintf("集群快速接入自动纳管完成（发现 %d 个受管入口）", len(eps))

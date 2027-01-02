@@ -1,6 +1,6 @@
 package sbctl
 
-func beginInboundRetirement(d *DB, jobID, nodeID string, change ProtocolChange) []string {
+func beginInboundRetirement(d *DB, vault *Vault, jobID, nodeID string, change ProtocolChange) []string {
 	node := d.One("SELECT endpoints_json,template_hash FROM nodes WHERE id=?", nodeID)
 	var endpoint Endpoint
 	for _, candidate := range decodeEndpoints(node["endpoints_json"]) {
@@ -21,6 +21,20 @@ func beginInboundRetirement(d *DB, jobID, nodeID string, change ProtocolChange) 
 			}
 		}
 	}
+	// Cross-check the latest encrypted config snapshot so stale node_catalog cannot miss route inbound references.
+	if vault != nil {
+		if snapCipher := str(d.Value("SELECT config_ciphertext FROM node_config_snapshots WHERE node_id=?", nodeID)); snapCipher != "" {
+			var snapCfg M
+			if Attempt(func() { snapCfg = mapping(vault.Decrypt(snapCipher)) }) == nil && snapCfg != nil {
+				for _, rawRule := range array(mapping(snapCfg["route"])["rules"]) {
+					rm := mapping(rawRule)
+					if str(rm["inbound"]) == change.Tag || contains(stringsOf(rm["inbound"]), change.Tag) {
+						fail("PROTOCOL_REFERENCED", "路由规则仍引用此入口，请先移除相关路由引用再退役入口", 409)
+					}
+				}
+			}
+		}
+	}
 	opID := identifier("op")
 	d.Exec("INSERT INTO operations(id,kind,user_id,subject,state,priority,created_at) VALUES (?,'retire_inbound',NULL,?,'queued',100,?)", opID, change.Tag, now())
 	d.Exec("INSERT INTO operation_targets VALUES (?,?, 'queued', '等待撤销入口凭据',NULL)", opID, nodeID)
@@ -35,7 +49,11 @@ func beginInboundRetirement(d *DB, jobID, nodeID string, change ProtocolChange) 
 	d.Exec("DELETE FROM user_inbound_grants WHERE node_id=? AND inbound_id=?", nodeID, endpoint.InboundID)
 	d.Exec("DELETE FROM inbound_grant_exclusions WHERE node_id=? AND inbound_id=?", nodeID, endpoint.InboundID)
 	d.Exec("DELETE FROM node_subscription_routes WHERE node_id=? AND inbound_id=?", nodeID, endpoint.InboundID)
-	return unique(affected)
+	uniqAffected := unique(affected)
+	for _, uid := range uniqAffected {
+		d.Exec("UPDATE subscriptions SET state='pending' WHERE user_id=? AND state='published'", uid)
+	}
+	return uniqAffected
 }
 
 func retirementUsers(d *DB, nodeID, inboundID string) []M {

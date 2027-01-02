@@ -334,9 +334,9 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 				plan.Adoption.RuntimeEpoch = snap.RuntimeEpoch
 				work = true
 				state = "pending_sync"
-			} else if !snap.External || (seqDrifted && snapshotHasRevokedOrDisabledUser(d, id, snap.Config)) {
+			} else if !snap.External {
 				// Auto-heal on sequence reset/rollback when sing-box is already running
-				// a valid config, and force an authoritative credential/revocation
+				// a valid non-external config, and force an authoritative credential/revocation
 				// reconciliation so revoked users can never be resurrected.
 				if !seqDrifted && snap.TemplateHash != str(d.Value("SELECT template_hash FROM nodes WHERE id=?", id)) && base != syncContext(d, id) {
 					fail("CONFIG_CHANGED", "同步期间中心授权已变化，重新读取", 409)
@@ -354,6 +354,12 @@ func (w *Worker) syncNodeConfig(id string, link NodeConnection) {
 						audit(d, "worker", "config_rebased", id, fmt.Sprintf("检测到节点配置序号重置或变更（#%d → #%d），已自动按当前运行配置续接并校验授权", integer(old["event_seq"]), snap.EventSeq))
 					}
 				}
+			} else if seqDrifted && snapshotHasRevokedOrDisabledUser(d, id, snap.Config) {
+				// Never skip adopt_config and mark synced while node is still in external state,
+				// otherwise reconcile_config deadlocks with CONFIG_SYNC_PENDING and keeps revoked users alive.
+				code = "REVOKED_USER_IN_EXTERNAL_CONFIG"
+				state = "conflict"
+				alert(d, "config-sync:"+id, "节点外部配置包含已撤销或已禁用用户", "检测到节点配置序号回退且外部配置仍含已撤销/禁用用户，已暂停自动同步，请先清理节点配置或重新接管", "high", id)
 			} else if base != syncContext(d, id) {
 				fail("CONFIG_CHANGED", "同步期间中心授权已变化，重新读取", 409)
 			} else {
@@ -547,6 +553,10 @@ func snapshotHasRevokedOrDisabledUser(d *DB, nodeID string, config M) bool {
 	for _, r := range d.Rows("SELECT fingerprint FROM revocations WHERE node_id=?", nodeID) {
 		revokedSet[str(r["fingerprint"])] = true
 	}
+	// Also index revoked credential IDs/fingerprints from credentials table (covers ExternalSeq > 0 revocations).
+	for _, r := range d.Rows("SELECT fingerprint FROM credentials WHERE node_id=? AND revoked=1", nodeID) {
+		revokedSet[str(r["fingerprint"])] = true
+	}
 	disabledSet := map[string]bool{}
 	for _, r := range d.Rows("SELECT id FROM users WHERE status='disabled'") {
 		disabledSet[str(r["id"])] = true
@@ -572,7 +582,7 @@ func snapshotHasRevokedOrDisabledUser(d *DB, nodeID string, config M) bool {
 				return true
 			}
 			cred := Credential{UserID: name, Protocol: ep.Protocol, InboundID: ep.InboundID, Password: str(u["password"]), UUID: nullable(str(u["uuid"]))}
-			if revokedSet[cred.Fingerprint()] {
+			if revokedSet[cred.Fingerprint()] || revokedSet[cred.authenticationFingerprint()] {
 				return true
 			}
 		}

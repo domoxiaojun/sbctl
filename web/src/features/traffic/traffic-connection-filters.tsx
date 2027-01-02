@@ -5,6 +5,7 @@ import type { Schema } from '@/api/types'
 import { Input } from '@/shared/ui/input'
 import { useIsMobile } from '@/shared/hooks/use-mobile'
 import { formatBytes, formatSliceRange, totalBytes } from '@/shared/lib/format'
+import { isIPLiteral } from '@/shared/lib/firewall-hint'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral } from '@/shared/lib/ip-geo'
 import type { TrafficFilters } from '@/shared/lib/traffic'
 import { filterDimensions, formatUserRefsCompact, formatUserRefsFull, type FilterDimension, type PortGroup } from '@/shared/lib/connection-analysis'
@@ -69,10 +70,9 @@ export function ConnectionFilterBar({
   const [inputError, setInputError] = useState('')
   const [popoverOpen, setPopoverOpen] = useState(false)
 
-  const sourceIpSelectOptions = useMemo(() => {
+  const baseSourceIpOptions = useMemo(() => {
     const seen = new Set<string>()
     const opts: Array<{ value: string; searchText: string; shortLabel: string; label: ReactNode }> = []
-    const trimmedQuery = sourceSearch.trim()
     for (const row of sourceIpOptions) {
       if (!row.name || seen.has(row.name)) continue
       seen.add(row.name)
@@ -119,9 +119,18 @@ export function ConnectionFilterBar({
         label: <code className="font-mono text-xs text-foreground">{search.conn_source_ip}</code>,
       })
     }
-    const validTypedIp = trimmedQuery ? normalizeIpLiteral(trimmedQuery) : undefined
-    if (validTypedIp && !seen.has(validTypedIp)) {
-      opts.unshift({
+    return { opts, seen }
+  }, [sourceIpOptions, search.conn_source_ip, userNames])
+
+  const sourceIpSelectOptions = useMemo(() => {
+    const trimmedQuery = sourceSearch.trim()
+    const candidateIp = trimmedQuery ? normalizeIpLiteral(trimmedQuery) : undefined
+    const validTypedIp = candidateIp && isIPLiteral(candidateIp) ? candidateIp : undefined
+    if (!validTypedIp || baseSourceIpOptions.seen.has(validTypedIp)) {
+      return baseSourceIpOptions.opts
+    }
+    return [
+      {
         value: validTypedIp,
         searchText: `${trimmedQuery} ${validTypedIp}`.toLowerCase(),
         shortLabel: validTypedIp,
@@ -131,10 +140,10 @@ export function ConnectionFilterBar({
             <code className="font-mono font-semibold text-foreground">{validTypedIp}</code>
           </div>
         ),
-      })
-    }
-    return opts
-  }, [sourceIpOptions, search.conn_source_ip, sourceSearch, userNames])
+      },
+      ...baseSourceIpOptions.opts,
+    ]
+  }, [baseSourceIpOptions, sourceSearch])
 
   const autoCompleteOptions = useMemo<Array<{ value: string; searchText: string; label: ReactNode }>>(() => {
     if (addDimension === 'users') {

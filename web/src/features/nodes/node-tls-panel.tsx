@@ -69,13 +69,15 @@ export function NodeTlsPanel({ node, ledger, ledgerError, retryLedger, onConfigu
   const isIPHost = isIPLiteral(node.public_host)
   const isIPv6Host = isIPv6Literal(node.public_host ?? '')
   const suggestedDomain = suggestTlsDomainFromNode(node, result?.entries)
-  const domain = node.public_host && !isIPHost ? node.public_host : (suggestedDomain || `${node.id}.example.com`)
+  const rawDomain = (node.public_host && !isIPHost ? node.public_host : (suggestedDomain || `${node.id}.example.com`)).trim()
+  const domain = /^[a-zA-Z0-9._-]+$/.test(rawDomain) ? rawDomain : `${node.id}.example.com`
+  const qDomain = `'${domain.replace(/'/g, "'\\''")}'`
   const showIPHostWarning = isIPHost && (hasIssue || !!suggestedDomain)
 
   const acmeShellCmd = [
     `# 在节点宿主机安装/使用 acme.sh 为 ${domain} 签发或续签证书，并自动重载 sing-box`,
-    `~/.acme.sh/acme.sh --issue -d ${domain} --standalone --keylength ec-256 --force`,
-    `~/.acme.sh/acme.sh --install-cert -d ${domain} --ecc \\`,
+    `~/.acme.sh/acme.sh --issue -d ${qDomain} --standalone --keylength ec-256 --force`,
+    `~/.acme.sh/acme.sh --install-cert -d ${qDomain} --ecc \\`,
     `  --fullchain-file /etc/sing-box/fullchain.pem \\`,
     `  --key-file /etc/sing-box/privkey.pem \\`,
     `  --reloadcmd "docker restart sing-box"`,

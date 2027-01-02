@@ -268,6 +268,57 @@ func normalizeJSONNumbers(v any) any {
 	}
 }
 
+func safeInt(v any) (int, bool) {
+	if v == nil {
+		return 0, false
+	}
+	switch n := v.(type) {
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case float64:
+		if float64(int(n)) == n {
+			return int(n), true
+		}
+		return 0, false
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i), true
+		}
+		return 0, false
+	case string:
+		s := strings.TrimSpace(n)
+		if s == "" {
+			return 0, false
+		}
+		if i, err := strconv.Atoi(s); err == nil {
+			return i, true
+		}
+		return 0, false
+	default:
+		return 0, false
+	}
+}
+
+func safeSlice(v any) []any {
+	if v == nil {
+		return nil
+	}
+	switch a := v.(type) {
+	case []any:
+		return a
+	case []M:
+		out := make([]any, len(a))
+		for i, m := range a {
+			out[i] = map[string]any(m)
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
 func parseSingBoxOutboundSlice(obs []any) OutboundParseResult {
 	res := OutboundParseResult{SourceType: "sing-box", Items: []ParsedOutboundItem{}, Skipped: []M{}}
 	for idx, raw := range obs {
@@ -284,18 +335,22 @@ func parseSingBoxOutboundSlice(obs []any) OutboundParseResult {
 			appendSkipped(&res.Skipped, fmt.Sprintf("#%d %s", idx+1, tag), "不支持的出站类型: "+typ)
 			continue
 		}
+		if err := ValidateSafeOutboundMap(m); err != nil {
+			appendSkipped(&res.Skipped, fmt.Sprintf("#%d %s", idx+1, tag), err.Error())
+			continue
+		}
 		server := strings.TrimSpace(str(m["server"]))
-		port := int(integer(m["server_port"]))
+		port, _ := safeInt(m["server_port"])
 		if typ == "wireguard" && server == "" {
-			if peers := array(m["peers"]); len(peers) > 0 {
+			if peers := safeSlice(m["peers"]); len(peers) > 0 {
 				p0 := mapping(peers[0])
 				server = strings.TrimSpace(str(p0["server"]))
 				if server == "" {
 					server = strings.TrimSpace(str(p0["address"]))
 				}
-				port = int(integer(p0["server_port"]))
+				port, _ = safeInt(p0["server_port"])
 				if port == 0 {
-					port = int(integer(p0["port"]))
+					port, _ = safeInt(p0["port"])
 				}
 			}
 		}
@@ -322,14 +377,32 @@ func parseSingBoxOutboundSlice(obs []any) OutboundParseResult {
 	return res
 }
 
+func redactSkippedInput(input string) string {
+	s := strings.TrimSpace(input)
+	if strings.HasPrefix(strings.ToLower(s), "vmess://") {
+		return "vmess://[redacted]"
+	}
+	if idx := strings.Index(s, "://"); idx > 0 {
+		rest := s[idx+3:]
+		if at := strings.IndexByte(rest, '@'); at >= 0 {
+			s = s[:idx+3] + "[redacted]" + rest[at:]
+		}
+		if qIdx := strings.IndexByte(s, '?'); qIdx >= 0 {
+			s = s[:qIdx] + "?[redacted]"
+		}
+	}
+	runes := []rune(s)
+	if len(runes) > 120 {
+		s = string(runes[:120]) + "…"
+	}
+	return s
+}
+
 func appendSkipped(skipped *[]M, input, reason string) {
 	if len(*skipped) >= maxOutboundImportSkipped {
 		return
 	}
-	if len(input) > 120 {
-		input = input[:120] + "…"
-	}
-	*skipped = append(*skipped, M{"input": input, "error": reason})
+	*skipped = append(*skipped, M{"input": redactSkippedInput(input), "error": reason})
 }
 
 func yamlMapToM(v any) M {
@@ -368,7 +441,7 @@ func yamlValNormalize(v any) any {
 
 func parseClashProxiesMap(root map[string]any) OutboundParseResult {
 	res := OutboundParseResult{SourceType: "clash", Items: []ParsedOutboundItem{}, Skipped: []M{}}
-	rawProxies := array(root["proxies"])
+	rawProxies := safeSlice(root["proxies"])
 	for idx, item := range rawProxies {
 		p := yamlMapToM(item)
 		if len(p) == 0 {
@@ -410,7 +483,7 @@ func clashStr(p M, keys ...string) string {
 func clashInt(p M, keys ...string) int {
 	for _, k := range keys {
 		if v, ok := p[k]; ok && v != nil {
-			if n := int(integer(v)); n > 0 {
+			if n, okInt := safeInt(v); okInt && n > 0 {
 				return n
 			}
 			if s := strings.TrimSpace(str(v)); s != "" {
@@ -429,7 +502,7 @@ func clashStringSlice(v any) []string {
 		return parseCommaList(s)
 	}
 	var out []string
-	for _, it := range array(v) {
+	for _, it := range safeSlice(v) {
 		if s := strings.TrimSpace(str(it)); s != "" {
 			out = append(out, s)
 		}
@@ -583,7 +656,8 @@ func convertClashProxyToSingBox(p M) (ParsedOutboundItem, error) {
 		if sec == "" {
 			sec = "auto"
 		}
-		ob = M{"type": "vmess", "server": server, "server_port": port, "uuid": uuid, "security": sec, "alter_id": int(integer(p["alterId"]))}
+		aid, _ := safeInt(p["alterId"])
+		ob = M{"type": "vmess", "server": server, "server_port": port, "uuid": uuid, "security": sec, "alter_id": aid}
 		if tls := buildClashTLS(p, false); tls != nil {
 			ob["tls"] = tls
 		}
@@ -767,10 +841,8 @@ func uriHostPort(u *url.URL, defaultPort int) (string, int, error) {
 }
 
 func uriName(u *url.URL, proto, host string, port int) string {
+	// url.Parse already percent-decodes Fragment; avoid QueryUnescape which turns '+' into space.
 	name := strings.TrimSpace(u.Fragment)
-	if unesc, err := url.QueryUnescape(name); err == nil && strings.TrimSpace(unesc) != "" {
-		name = strings.TrimSpace(unesc)
-	}
 	if name == "" {
 		name = fmt.Sprintf("%s-%s-%d", proto, host, port)
 	}
@@ -924,7 +996,8 @@ func parseVMessURI(uri string) (ParsedOutboundItem, error) {
 	if sec == "" {
 		sec = "auto"
 	}
-	ob := M{"type": "vmess", "tag": tag, "server": host, "server_port": port, "uuid": uuid, "security": sec, "alter_id": int(integer(cfg["aid"]))}
+	aid, _ := safeInt(cfg["aid"])
+	ob := M{"type": "vmess", "tag": tag, "server": host, "server_port": port, "uuid": uuid, "security": sec, "alter_id": aid}
 	if strings.EqualFold(str(cfg["tls"]), "tls") {
 		tls := M{"enabled": true}
 		if sni := firstNonEmptyStr(str(cfg["sni"]), str(cfg["host"])); sni != "" {
@@ -989,6 +1062,9 @@ func parseTrojanURI(uri string) (ParsedOutboundItem, error) {
 	pass := ""
 	if u.User != nil {
 		pass = u.User.Username()
+		if p2, has := u.User.Password(); has {
+			pass = pass + ":" + p2
+		}
 	}
 	if pass == "" {
 		return ParsedOutboundItem{}, fmt.Errorf("Trojan 缺少密码")
@@ -1083,6 +1159,9 @@ func parseShadowsocksURI(uri string) (ParsedOutboundItem, error) {
 	if pluginRaw != "" {
 		pName, pOpts, _ := strings.Cut(pluginRaw, ";")
 		if pName = strings.TrimSpace(pName); pName != "" {
+			if !allowedShadowsocksPlugins[pName] {
+				return ParsedOutboundItem{}, fmt.Errorf("不支持的 Shadowsocks 插件: %s", pName)
+			}
 			ob["plugin"] = pName
 			if pOpts = strings.TrimSpace(pOpts); pOpts != "" {
 				ob["plugin_opts"] = pOpts
@@ -1186,6 +1265,9 @@ func parseAnyTLSURI(uri string) (ParsedOutboundItem, error) {
 	pass := ""
 	if u.User != nil {
 		pass = u.User.Username()
+		if p2, has := u.User.Password(); has {
+			pass = pass + ":" + p2
+		}
 	}
 	if pass == "" {
 		return ParsedOutboundItem{}, fmt.Errorf("AnyTLS 缺少密码")

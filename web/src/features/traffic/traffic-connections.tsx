@@ -19,7 +19,7 @@ import {
   orderedVisibleColumns,
   type ConnColumnPrefs,
 } from '@/shared/lib/connection-columns'
-import { formatBytes, operationNames, totalBytes } from '@/shared/lib/format'
+import { operationNames } from '@/shared/lib/format'
 import { geoLoadLabel } from '@/shared/lib/ip-geo'
 import { parseDateTimeLocalInput } from '@/shared/lib/timezone'
 import { toast } from '@/shared/lib/toast'
@@ -28,15 +28,17 @@ import type { ConnectionBarPoint, TimelineAnnotation } from './analysis-chart'
 import { ConnectionGapPopover } from './connection-gap-popover'
 import {
   buildConnectionUserNames,
+  buildDimensionCandidates,
   buildSourceIpOptions,
   buildSourceUserMap,
   mergeAuditInsights,
+  parseBytesSafe,
 } from './connection-attribution'
 import { ConnectionGroupedView, type ConnectionViewMode } from './connection-grouped-view'
 import { ConnectionInsightsPanel, type InsightTab } from './connection-insights-panel'
 import { ConnectionKpiStrip } from './connection-kpi-strip'
 import { ConnectionColumnSettings } from './connection-table-columns'
-import { ConnectionFilterBar, type AuditPresetItem, type DimensionCandidate } from './traffic-connection-filters'
+import { ConnectionFilterBar, type AuditPresetItem } from './traffic-connection-filters'
 import { ConnectionRow } from './traffic-connection-row'
 import type { UserRef } from './traffic-context'
 
@@ -261,11 +263,13 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   if (!query.isPlaceholderData && !hasTimeSlice && report && liveTrend && (trendCache?.key !== trendCacheKey || trendCache.rows !== liveTrend)) {
     setTrendCache({ key: trendCacheKey, from: report.from, to: report.to, rows: liveTrend })
   }
-  const liveHeatmap = heavyInsightsQuery.data?.activity_heatmap ?? report?.activity_heatmap
-  const liveNodeHourly = heavyInsightsQuery.data?.node_hourly ?? report?.node_hourly
-  const liveMatrixTo = heavyInsightsQuery.data?.to ?? report?.to
-  if (!query.isPlaceholderData && !hasTimeSlice && liveMatrixTo && (liveHeatmap || liveNodeHourly) && (matrixCache?.key !== baseFilterKey || matrixCache.heatmap !== liveHeatmap || matrixCache.nodeHourly !== liveNodeHourly)) {
-    setMatrixCache({ key: baseFilterKey, to: liveMatrixTo, heatmap: liveHeatmap, nodeHourly: liveNodeHourly })
+  // Only cache temporal matrices from heavyInsightsQuery (summary query runs with include_insights=false
+  // and returns empty arrays, which must not poison matrixCache).
+  const heavyHeatmap = heavyInsightsQuery.data?.activity_heatmap
+  const heavyNodeHourly = heavyInsightsQuery.data?.node_hourly
+  const heavyMatrixTo = heavyInsightsQuery.data?.to
+  if (!hasTimeSlice && heavyMatrixTo && ((heavyHeatmap && heavyHeatmap.length > 0) || (heavyNodeHourly && heavyNodeHourly.length > 0)) && (matrixCache?.key !== baseFilterKey || matrixCache.heatmap !== heavyHeatmap || matrixCache.nodeHourly !== heavyNodeHourly)) {
+    setMatrixCache({ key: baseFilterKey, to: heavyMatrixTo, heatmap: heavyHeatmap, nodeHourly: heavyNodeHourly })
   }
 
   const userNames = useMemo(
@@ -291,53 +295,10 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     [sourceIpOptions, userNames],
   )
 
-  const dimensionCandidates = useMemo(() => {
-    const fromSummary = (rows?: Schema['TrafficConnectionSummary'][]): DimensionCandidate[] =>
-      (rows ?? []).filter(r => r.name).map(r => ({
-        value: r.name,
-        label: r.label ? `${r.name} (${r.label})` : r.name,
-        sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
-      }))
-    const uniqueValues = (vals: (string | undefined)[]): DimensionCandidate[] => {
-      const set = new Set<string>()
-      const out: DimensionCandidate[] = []
-      for (const v of vals) {
-        if (v && !set.has(v)) {
-          set.add(v)
-          out.push({ value: v, label: v })
-        }
-      }
-      return out
-    }
-    const mergeUnique = (primary: DimensionCandidate[], extra: DimensionCandidate[]): DimensionCandidate[] => {
-      const seen = new Set(primary.map(p => p.value))
-      return [...primary, ...extra.filter(e => !seen.has(e.value))]
-    }
-    return {
-      source_ips: sourceIpOptions.map(r => ({
-        value: r.name,
-        label: r.name,
-        sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
-      })),
-      users: (report?.summary.users ?? []).filter(r => r.name).map(r => ({
-        value: r.name,
-        label: r.label || userNames.get(r.name) || r.name,
-        sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
-      })),
-      domains: mergeUnique(fromSummary(report?.summary.domains), uniqueValues(items.map(i => i.domain))),
-      destination_ips: mergeUnique(fromSummary(report?.summary.destination_ips), uniqueValues(items.map(i => i.destination_ip))),
-      destination_ports: mergeUnique(fromSummary(report?.summary.destination_ports), uniqueValues(items.map(i => i.destination_port ? String(i.destination_port) : undefined))),
-      inbounds: mergeUnique(fromSummary(report?.summary.inbounds), uniqueValues(items.map(i => i.inbound))),
-      protocols: mergeUnique(fromSummary(report?.summary.protocols), uniqueValues(items.map(i => i.inbound_type))),
-      outbounds: mergeUnique(fromSummary(report?.summary.outbounds), uniqueValues(items.map(i => i.outbound))),
-      outbound_types: mergeUnique(fromSummary(report?.summary.outbound_types), uniqueValues(items.map(i => i.outbound_type))),
-      rules: mergeUnique(fromSummary(report?.summary.rules), uniqueValues(items.map(i => i.rule))),
-      source_countries: fromSummary(report?.summary.source_countries),
-      destination_countries: fromSummary(report?.summary.destination_countries),
-      source_asns: fromSummary(report?.summary.source_asns),
-      destination_asns: fromSummary(report?.summary.destination_asns),
-    }
-  }, [report?.summary, items, sourceIpOptions, userNames])
+  const dimensionCandidates = useMemo(
+    () => buildDimensionCandidates(report?.summary, items, sourceIpOptions, userNames),
+    [report?.summary, items, sourceIpOptions, userNames],
+  )
 
   const selectedIndex = useMemo(() => {
     if (!selectedRowKey) return -1
@@ -380,8 +341,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
 
   const change = useCallback((next: TrafficFilters) => update({ conn_page: undefined, ...next }), [update])
 
-  const uploadBig = BigInt(report?.upload_bytes ?? '0')
-  const downloadBig = BigInt(report?.download_bytes ?? '0')
+  const uploadBig = parseBytesSafe(report?.upload_bytes)
+  const downloadBig = parseBytesSafe(report?.download_bytes)
   const totalBig = uploadBig + downloadBig
   const uploadPct = sharePercent(uploadBig, totalBig)
   const downloadPct = totalBig > 0n ? Math.max(0, Number((100 - uploadPct).toFixed(1))) : 0
@@ -395,8 +356,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
   )
   const uniqueUsersCount = insights?.unique_users ?? report?.summary_totals?.users ?? report?.summary.users?.length ?? 0
   const singleAttributedUser = uniqueUsersCount === 1 ? report?.summary.users?.[0] : undefined
-  const ipv4Bytes = BigInt(insights?.ipv4_bytes ?? '0')
-  const ipv6Bytes = BigInt(insights?.ipv6_bytes ?? '0')
+  const ipv4Bytes = parseBytesSafe(insights?.ipv4_bytes)
+  const ipv6Bytes = parseBytesSafe(insights?.ipv6_bytes)
   const ipTotal = ipv4Bytes + ipv6Bytes
   const ipv6Pct = sharePercent(ipv6Bytes, ipTotal)
   const anomalyTotal = insights?.anomaly_connections
@@ -456,13 +417,13 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     return out
   }, [opsQuery.data?.items, effectiveTrend, interval])
 
-  const effectiveFlowLinks = heavyInsightsQuery.data?.flow_links ?? report?.flow_links
+  const effectiveFlowLinks = heavyInsightsQuery.data?.flow_links ?? (report?.flow_links?.length ? report.flow_links : undefined)
   const effectiveHeatmap = hasTimeSlice && matrixCache?.key === baseFilterKey
     ? matrixCache.heatmap
-    : (heavyInsightsQuery.data?.activity_heatmap ?? report?.activity_heatmap)
+    : (heavyInsightsQuery.data?.activity_heatmap ?? (report?.activity_heatmap?.length ? report.activity_heatmap : undefined))
   const effectiveNodeHourly = hasTimeSlice && matrixCache?.key === baseFilterKey
     ? matrixCache.nodeHourly
-    : (heavyInsightsQuery.data?.node_hourly ?? report?.node_hourly)
+    : (heavyInsightsQuery.data?.node_hourly ?? (report?.node_hourly?.length ? report.node_hourly : undefined))
   const effectiveMatrixTo = hasTimeSlice && matrixCache?.key === baseFilterKey
     ? matrixCache.to
     : (heavyInsightsQuery.data?.to ?? report?.to)
