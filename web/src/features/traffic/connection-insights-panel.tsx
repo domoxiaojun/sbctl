@@ -1,13 +1,13 @@
 import { lazy, Suspense, useMemo, useState } from 'react'
 import { Segmented, Tag } from 'antd'
 import {
-  Ban, BarChart3, Download, Flame, GitFork, Grid2x2, LayoutGrid, MapPin, Maximize2, Radar, Search, Server,
+  Ban, BarChart3, Download, Flame, GitFork, Grid2x2, LayoutGrid, MapPin, Maximize2, Radar, Search, Server, User,
 } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { DataState, FilterSelect } from '@/shared/ui/common'
 import { IPGeoBadge } from '@/shared/ui/ip-geo-badge'
 import {
-  bucketTime, dimensions, metrics, metricValue, sharePercent, type Dimension, type Metric,
+  bucketTime, dimensions, formatUserRefsCompact, formatUserRefsFull, metrics, metricValue, resolveUserDisplay, sharePercent, type Dimension, type Metric,
 } from '@/shared/lib/connection-analysis'
 import { formatBytes, usageChartScale } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork, portServiceInfo } from '@/shared/lib/ip-geo'
@@ -15,6 +15,7 @@ import { identifyService, serviceToneClass } from '@/shared/lib/service-intel'
 import { connectionRankingCsv, downloadTrafficCsv, parseSelectedNodes, type TrafficFilters } from '@/shared/lib/traffic'
 import type { ConnectionBarPoint, TimelineAnnotation } from './analysis-chart'
 import { GeoHint } from './traffic-connection-row'
+import type { SankeySourceUserInfo } from './traffic-flow-sankey'
 
 const ConnectionBarChart = lazy(() => import('./analysis-chart').then(m => ({ default: m.ConnectionBarChart })))
 const TrafficSourceRegionsPanel = lazy(() => import('./traffic-source-regions').then(m => ({ default: m.TrafficSourceRegionsPanel })))
@@ -98,6 +99,8 @@ export function ConnectionInsightsPanel({
   search,
   nodes,
   nodeNames,
+  userNames,
+  sourceUserMap,
   insightTab,
   setInsightTab,
   metric,
@@ -126,6 +129,8 @@ export function ConnectionInsightsPanel({
   search: TrafficFilters
   nodes: Array<{ id: string; name: string }>
   nodeNames: Map<string, string>
+  userNames: ReadonlyMap<string, string>
+  sourceUserMap: ReadonlyMap<string, SankeySourceUserInfo>
   insightTab: InsightTab
   setInsightTab: (next: InsightTab) => void
   metric: Metric
@@ -167,11 +172,15 @@ export function ConnectionInsightsPanel({
       const row = rankings[i]
       const loc = row.geo ? formatGeoLocation(row.geo) : ''
       const net = row.geo ? formatGeoNetwork(row.geo, true) : ''
-      const hay = `${row.name} ${row.label ?? ''} ${loc} ${net}`.toLowerCase()
+      const userHint = dimension === 'users'
+        ? (userNames.get(row.name) ?? '')
+        : formatUserRefsFull(row.users, row.user_count, userNames)
+      const userIdsText = row.users?.map(u => u.id).join(' ') ?? ''
+      const hay = `${row.name} ${row.label ?? ''} ${userHint} ${userIdsText} ${loc} ${net}`.toLowerCase()
       if (hay.includes(q)) out.push({ row, rank: i + 1 })
     }
     return out
-  }, [rankings, rankSearch])
+  }, [rankings, rankSearch, dimension, userNames])
   const visibleRankings = useMemo(
     () => filteredRankings.slice(0, rankVisibleCount),
     [filteredRankings, rankVisibleCount],
@@ -389,12 +398,21 @@ export function ConnectionInsightsPanel({
                               const rowVal = metricValue(row, metric)
                               const pct = sharePercent(rowVal, metricDenominator)
                               const isIpDim = dimension === 'source_ips' || dimension === 'destination_ips'
+                              const isUserDim = dimension === 'users'
                               const isCountryDim = dimension === 'source_countries' || dimension === 'destination_countries'
                               const displayName = dimension === 'nodes'
                                 ? (nodeNames.get(row.name) ?? row.name)
-                                : isCountryDim && row.label
-                                  ? `${row.label} (${row.name})`
-                                  : row.name
+                                : isUserDim
+                                  ? resolveUserDisplay(row.name, row.label, userNames)
+                                  : isCountryDim && row.label
+                                    ? `${row.label} (${row.name})`
+                                    : row.name
+                              const srcUserCompact = dimension === 'source_ips'
+                                ? formatUserRefsCompact(row.users, row.user_count, userNames)
+                                : ''
+                              const srcUserFull = dimension === 'source_ips'
+                                ? formatUserRefsFull(row.users, row.user_count, userNames)
+                                : ''
                               const svc = dimension === 'destination_ports' ? portServiceInfo(row.name) : null
                               const appMatch = dimension === 'domains'
                                 ? identifyService({ domain: row.name })
@@ -407,26 +425,34 @@ export function ConnectionInsightsPanel({
                                     type="button"
                                     className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary focus-visible:outline-ring"
                                     onClick={() => change({ [dimensions[dimension].key]: row.name })}
-                                    aria-label={`筛选${dimensions[dimension].label} ${row.name}`}
+                                    aria-label={`筛选${dimensions[dimension].label} ${displayName}`}
                                   >
                                     <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2">
-                                      <span className={`min-w-5 text-[11px] tabular-nums ${rank <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                                      <span className={`min-w-5 text-xs tabular-nums ${rank <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
                                         {String(rank).padStart(2, '0')}
                                       </span>
                                       <span className="min-w-0">
                                         <span title={displayName} className={`flex items-center gap-1.5 ${isIpDim ? 'font-mono text-xs' : 'font-medium text-foreground group-hover:text-primary'}`}>
+                                          {isUserDim && <User size={11} className="shrink-0 text-primary/80" aria-hidden />}
                                           <span className="truncate">{displayName}</span>
+                                          {srcUserCompact && (
+                                            <Tag color="blue" title={srcUserFull} className="!m-0 shrink-0 font-sans text-xs leading-4">
+                                              {srcUserCompact}
+                                            </Tag>
+                                          )}
                                           {dimension === 'source_ips' && row.relay_node_name && (
-                                            <Tag color="geekblue" className="!m-0 shrink-0 text-[10px] leading-4">中转 · {row.relay_node_name}</Tag>
+                                            <Tag color="geekblue" className="!m-0 shrink-0 text-xs leading-4">中转 · {row.relay_node_name}</Tag>
                                           )}
                                           {appMatch && (
-                                            <span className={`shrink-0 rounded border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(appMatch.tone)}`}>
+                                            <span className={`shrink-0 rounded border px-1.5 py-0 text-xs font-medium ${serviceToneClass(appMatch.tone)}`}>
                                               {appMatch.name}
                                             </span>
                                           )}
-                                          {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-[10px] leading-4">{svc.name}</Tag>}
+                                          {svc && <Tag color={svc.sensitive ? 'error' : 'default'} className="!m-0 shrink-0 text-xs leading-4">{svc.name}</Tag>}
                                         </span>
-                                        {row.geo ? (
+                                        {isUserDim && displayName !== row.name ? (
+                                          <span className="mt-0.5 block truncate font-mono text-xs text-muted-foreground">{row.name}</span>
+                                        ) : row.geo ? (
                                           <span className="mt-0.5 block truncate"><GeoHint label={dimension === 'source_ips' ? '来源 IP' : '目标 IP'} geo={row.geo} compact /></span>
                                         ) : isIpDim ? (
                                           <span className="mt-0.5 block"><IPGeoBadge ip={row.name} /></span>
@@ -526,6 +552,7 @@ export function ConnectionInsightsPanel({
                     rangeFrom={report.from}
                     rangeTo={report.to}
                     activeSourceCountry={search.conn_source_country}
+                    userNames={userNames}
                     onFilter={change}
                     onInspectSourceIp={ip => setInspectedSourceIp(ip)}
                   /></Suspense>
@@ -549,6 +576,7 @@ export function ConnectionInsightsPanel({
                       links={effectiveFlowLinks ?? []}
                       nodeNames={nodeNames}
                       sourceGeoMap={sourceGeoMap}
+                      sourceUserMap={sourceUserMap}
                       onFilter={change}
                     /></Suspense>
                   )

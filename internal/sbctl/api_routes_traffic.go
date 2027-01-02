@@ -55,10 +55,11 @@ func (rt *apiRouter) registerTrafficRoutes() {
 		filterNodes := parseNodeFilter(q)
 		uid := strings.TrimSpace(q.Get("user_id"))
 		if uid != "" {
-			validIdentity(uid)
+			validateConnectionUserID(uid)
 		}
 		snap := c.hub().LiveSnapshotForUser(v.liveNodeIDsFor(filterNodes), uid)
 		annotateLiveGeo(c.geo(), snap)
+		v.annotateLiveUsers(snap)
 		jsonResponse(w, 200, snap)
 	})
 	rt.auth("GET /api/v1/traffic/live/stream", func(w http.ResponseWriter, r *http.Request, a M) {
@@ -66,7 +67,7 @@ func (rt *apiRouter) registerTrafficRoutes() {
 		filterNodes := parseNodeFilter(q)
 		uid := strings.TrimSpace(q.Get("user_id"))
 		if uid != "" {
-			validIdentity(uid)
+			validateConnectionUserID(uid)
 		}
 		flusher, ok := w.(http.Flusher)
 		if !ok {
@@ -93,6 +94,7 @@ func (rt *apiRouter) registerTrafficRoutes() {
 				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 				payload = c.hub().LiveFrameForUserWithAnnotator(nodeIDs, uid, func(snap M) {
 					annotateLiveGeo(c.geo(), snap)
+					v.annotateLiveUsers(snap)
 				})
 			}); err != nil {
 				return false

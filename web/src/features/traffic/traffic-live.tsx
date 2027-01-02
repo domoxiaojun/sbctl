@@ -14,7 +14,7 @@ import { IPGeoBadge } from '@/shared/ui/ip-geo-badge'
 import { SortableTh } from '@/shared/ui/sortable-header'
 import { useIsMobile } from '@/shared/hooks/use-mobile'
 import { explainBlockedConnection } from '@/shared/lib/block-reason'
-import type { LiveRankDimension } from '@/shared/lib/connection-analysis'
+import { resolveUserDisplay, type LiveRankDimension } from '@/shared/lib/connection-analysis'
 import { formatBytes, formatClockTime, formatRate, formatTime } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral, portServiceInfo } from '@/shared/lib/ip-geo'
 import type { Region } from '@/shared/lib/regions'
@@ -49,7 +49,7 @@ type LiveProps = {
   onDrill: (dimension: 'domains' | 'destination_ips' | 'source_ips', target: string) => void
 }
 
-type ActiveConnSortKey = 'source' | 'inbound' | 'target' | 'outbound' | 'bps' | 'bytes' | 'started_at'
+type ActiveConnSortKey = 'source' | 'user' | 'inbound' | 'target' | 'outbound' | 'bps' | 'bytes' | 'started_at'
 
 export function TrafficLivePanel({ node, userId, nodes = [], users = [], search, update, onDrill }: LiveProps) {
   const isMobile = useIsMobile()
@@ -202,6 +202,19 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
     candidate && (!newest || Date.parse(candidate.as_of) > Date.parse(newest.as_of)) ? candidate : newest, undefined)
   const live = frozenData ?? latest
 
+  const userNames = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const u of users) {
+      if (u.id && u.display_name) map.set(u.id, u.display_name)
+    }
+    for (const item of live?.active_items ?? []) {
+      if (item.user_id && item.user_name && !map.has(item.user_id)) {
+        map.set(item.user_id, item.user_name)
+      }
+    }
+    return map
+  }, [users, live?.active_items])
+
   const wallboardRegions = useMemo<Region[]>(() => {
     const freshByNode = new Map((live?.nodes ?? []).map(n => [n.node_id, n.fresh]))
     const hasLiveNodes = freshByNode.size > 0
@@ -236,37 +249,53 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
 
   const activeSourceOptions = useMemo(() => {
     const raw = live?.active_items ?? []
-    const byIp = new Map<string, { ip: string; count: number; rate: number; geo: string }>()
+    const byIp = new Map<string, { ip: string; count: number; rate: number; geo: string; users: Map<string, string> }>()
     for (const item of raw) {
       const ip = item.source_ip || normalizeIpLiteral(item.source)
       if (!ip) continue
       const rate = Math.max(0, item.upload_bps ?? 0) + Math.max(0, item.download_bps ?? 0)
+      const uDisplay = resolveUserDisplay(item.user_id, item.user_name, userNames)
       const existing = byIp.get(ip)
       if (existing) {
         existing.count++
         existing.rate += rate
+        if (item.user_id && uDisplay) existing.users.set(item.user_id, uDisplay)
       } else {
-        byIp.set(ip, { ip, count: 1, rate, geo: item.source_geo ? formatGeoLocation(item.source_geo) : '' })
+        const uMap = new Map<string, string>()
+        if (item.user_id && uDisplay) uMap.set(item.user_id, uDisplay)
+        byIp.set(ip, { ip, count: 1, rate, geo: item.source_geo ? formatGeoLocation(item.source_geo) : '', users: uMap })
       }
     }
     const list = [...byIp.values()].sort((a, b) => b.rate - a.rate || b.count - a.count || a.ip.localeCompare(b.ip))
-    return list.map(entry => ({
-      value: entry.ip,
-      searchText: `${entry.ip} ${entry.geo}`.toLowerCase(),
-      shortLabel: entry.ip,
-      label: (
-        <div className="py-0.5 text-xs">
-          <div className="flex items-center justify-between gap-2">
-            <code className="truncate font-mono font-medium">{entry.ip}</code>
-            <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
-              {entry.rate > 0 ? `${formatRate(entry.rate)} · ` : ''}{entry.count} 条
-            </span>
+    return list.map(entry => {
+      const uList = [...entry.users.values()]
+      const uCompact = uList.length > 1 ? `${uList[0]} 等 ${uList.length} 人` : (uList[0] ?? '')
+      return {
+        value: entry.ip,
+        searchText: `${entry.ip} ${uList.join(' ')} ${[...entry.users.keys()].join(' ')} ${entry.geo}`.toLowerCase(),
+        shortLabel: uCompact ? `${entry.ip} (${uCompact})` : entry.ip,
+        label: (
+          <div className="py-0.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <code className="truncate font-mono font-medium">{entry.ip}</code>
+                {uCompact && (
+                  <span className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary">
+                    <User size={9} aria-hidden />
+                    <span className="truncate">{uCompact}</span>
+                  </span>
+                )}
+              </div>
+              <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                {entry.rate > 0 ? `${formatRate(entry.rate)} · ` : ''}{entry.count} 条
+              </span>
+            </div>
+            {entry.geo && <div className="truncate text-[11px] text-muted-foreground">{entry.geo}</div>}
           </div>
-          {entry.geo && <div className="truncate text-[11px] text-muted-foreground">{entry.geo}</div>}
-        </div>
-      ),
-    }))
-  }, [live?.active_items])
+        ),
+      }
+    })
+  }, [live?.active_items, userNames])
 
   const filteredActive = useMemo(() => {
     const raw = live?.active_items ?? []
@@ -278,14 +307,16 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       const srcIp = item.source_ip || normalizeIpLiteral(item.source)
       if (activeSourceIp && srcIp !== activeSourceIp) return false
       if (!q) return true
+      const uDisplay = resolveUserDisplay(item.user_id, item.user_name, userNames)
       return [
         item.node_id, nodeNames.get(item.node_id), item.inbound, item.inbound_type, item.domain, item.destination_ip,
-        item.destination, srcIp, item.outbound, item.rule, item.user_id,
+        item.destination, srcIp, item.outbound, item.rule, item.user_id, uDisplay,
         item.source_geo?.country, item.source_geo?.city, item.destination_geo?.country, item.destination_geo?.city,
       ].filter(Boolean).join(' ').toLowerCase().includes(q)
     })
     return sortRows(filtered, activeSort, {
       source: item => item.source_ip || normalizeIpLiteral(item.source) || '',
+      user: item => resolveUserDisplay(item.user_id, item.user_name, userNames) || '',
       inbound: item => `${item.node_id} ${item.inbound || ''}`,
       target: item => item.domain || item.destination_ip || '',
       outbound: item => item.outbound || '',
@@ -293,7 +324,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       bytes: item => parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes),
       started_at: item => Date.parse(item.started_at || '') || 0,
     }, item => item.connection_id)
-  }, [live?.active_items, userId, activeFilter, activeSourceIp, activeNet, hideDirect, activeSort, nodeNames])
+  }, [live?.active_items, userId, activeFilter, activeSourceIp, activeNet, hideDirect, activeSort, nodeNames, userNames])
 
   const groupedBySource = useMemo(() => {
     const map = new Map<string, {
@@ -305,17 +336,19 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       rows: Schema['TrafficConnection'][]
       services: Map<string, ServiceMatch>
       nodes: Set<string>
+      users: Map<string, string>
     }>()
     for (const item of filteredActive) {
       const ip = item.source_ip || normalizeIpLiteral(item.source) || '未记录来源 IP'
       const dstIp = item.destination_ip || normalizeIpLiteral(item.destination)
       const svc = identifyService({ domain: item.domain, ip: dstIp, geo: item.destination_geo })
+      const uDisplay = resolveUserDisplay(item.user_id, item.user_name, userNames)
       const up = Math.max(0, item.upload_bps ?? 0)
       const down = Math.max(0, item.download_bps ?? 0)
       const bytes = parseBytesSafe(item.upload_bytes) + parseBytesSafe(item.download_bytes)
       let g = map.get(ip)
       if (!g) {
-        g = { ip, geo: item.source_geo, upBps: 0, downBps: 0, bytes: 0n, rows: [], services: new Map(), nodes: new Set() }
+        g = { ip, geo: item.source_geo, upBps: 0, downBps: 0, bytes: 0n, rows: [], services: new Map(), nodes: new Set(), users: new Map() }
         map.set(ip, g)
       }
       if (!g.geo && item.source_geo) g.geo = item.source_geo
@@ -324,13 +357,14 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
       g.bytes += bytes
       g.rows.push(item)
       g.nodes.add(nodeNames.get(item.node_id) ?? item.node_id)
+      if (item.user_id && uDisplay) g.users.set(item.user_id, uDisplay)
       if (svc) g.services.set(svc.id, svc)
     }
     return [...map.values()].sort((a, b) =>
       (b.upBps + b.downBps) - (a.upBps + a.downBps) ||
       (b.bytes > a.bytes ? 1 : b.bytes < a.bytes ? -1 : a.ip.localeCompare(b.ip)),
     )
-  }, [filteredActive, nodeNames])
+  }, [filteredActive, nodeNames, userNames])
 
   const selectedIndex = useMemo(() => {
     if (!selectedConnKey) return -1
@@ -412,6 +446,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
           <LiveRanksPanel
             live={live}
             nodeNames={nodeNames}
+            userNames={userNames}
             dimension={rankDimension}
             onChangeDimension={dim => update({ live_dimension: dim })}
             onSelectSourceIp={ip => {
@@ -480,7 +515,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 <Input
                   className="h-8 w-full pl-8 pr-6 text-xs sm:w-52"
                   aria-label="筛选实时活跃连接"
-                  placeholder="搜索域名 / IP / 节点 / 出站…"
+                  placeholder="搜索用户 / 域名 / IP / 节点 / 出站…"
                   value={activeFilter}
                   onChange={e => setActiveFilter(e.target.value)}
                 />
@@ -534,6 +569,15 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <code className="truncate font-mono text-xs font-semibold text-foreground">{group.ip}</code>
+                              {[...group.users.entries()].slice(0, 3).map(([uid, label]) => (
+                                <Tag key={uid} color="blue" className="!m-0 inline-flex items-center gap-0.5 text-[10px] leading-4">
+                                  <User size={9} className="inline shrink-0" aria-hidden />
+                                  <span>{label}</span>
+                                </Tag>
+                              ))}
+                              {group.users.size > 3 && (
+                                <Tag className="!m-0 text-[10px] leading-4">+{group.users.size - 3} 人</Tag>
+                              )}
                               <Tag className="!m-0 text-[10.5px] tabular-nums">{group.rows.length} 活跃</Tag>
                               {[...group.services.values()].slice(0, 4).map(s => (
                                 <span key={s.id} className={`rounded-full border px-1.5 py-0 text-[10px] font-medium ${serviceToneClass(s.tone)}`}>
@@ -648,8 +692,14 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground">
-                        <span className="min-w-0 truncate">
+                        <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
                           <code className="font-mono text-primary">{srcIp || '未记录'}</code>
+                          {item.user_id && (
+                            <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary">
+                              <User size={9} aria-hidden />
+                              {resolveUserDisplay(item.user_id, item.user_name, userNames)}
+                            </span>
+                          )}
                           {item.source_geo ? ` · ${formatGeoLocation(item.source_geo)}` : ''}
                         </span>
                         <span className="shrink-0 tabular-nums">
@@ -679,6 +729,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                 <thead className="bg-muted/60">
                   <tr className="border-b text-left text-muted-foreground">
                     <SortableTh column="source" label="来源 IP / 归属地" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
+                    <SortableTh column="user" label="用户" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
                     <SortableTh column="target" label="目标应用 / 域名 / IP" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
                     <SortableTh column="inbound" label="节点 / 入站" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
                     <SortableTh column="outbound" label="出站 / 规则" sort={activeSort} onSort={handleActiveSort} defaultDir="asc" className="px-3 py-2" />
@@ -692,6 +743,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                     const rowKey = `${item.node_id}/${item.connection_id}`
                     const srcIp = item.source_ip || normalizeIpLiteral(item.source)
                     const dstIp = item.destination_ip || normalizeIpLiteral(item.destination)
+                    const userDisplay = resolveUserDisplay(item.user_id, item.user_name, userNames)
                     const svc = portServiceInfo(item.destination_port)
                     const appMatch = identifyService({ domain: item.domain, ip: dstIp, geo: item.destination_geo })
                     const isL4Forward = (item.inbound_type || '').toLowerCase() === 'direct'
@@ -723,6 +775,28 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                           ) : srcIp ? (
                             <div className="mt-0.5"><IPGeoBadge ip={srcIp} label="来源 IP" /></div>
                           ) : null}
+                        </td>
+                        <td className="max-w-36 px-3 py-2">
+                          {item.user_id ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => update({ user_id: item.user_id })}
+                                title={`点击按用户「${userDisplay}」筛选`}
+                                className="flex max-w-full items-center gap-1 text-left font-medium text-foreground hover:text-primary hover:underline"
+                              >
+                                <User size={11} className="shrink-0 text-primary/80" aria-hidden />
+                                <span className="truncate">{userDisplay}</span>
+                              </button>
+                              {userDisplay !== item.user_id && (
+                                <div className="mt-0.5 truncate pl-3.5 font-mono text-[10.5px] text-muted-foreground">{item.user_id}</div>
+                              )}
+                            </>
+                          ) : (
+                            <span className="text-[11px] text-muted-foreground/80">
+                              {isL4Forward ? '端口转发' : '未归属'}
+                            </span>
+                          )}
                         </td>
                         <td className="max-w-64 px-3 py-2">
                           <div className="flex items-center gap-1.5">
@@ -809,7 +883,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
                   })}
                   {!filteredActive.length && (
                     <tr>
-                      <td colSpan={7} className="py-6 text-center text-muted-foreground">
+                      <td colSpan={8} className="py-6 text-center text-muted-foreground">
                         {activeFilter || activeSourceIp || userId || activeNet !== 'all' || hideDirect
                           ? '没有匹配筛选条件的实时活跃连接。'
                           : '当前没有活跃传输连接。'}
@@ -828,6 +902,7 @@ export function TrafficLivePanel({ node, userId, nodes = [], users = [], search,
           <LazyConnectionDetailDrawer
         row={selectedRow}
         nodeNames={nodeNames}
+        userNames={userNames}
         index={selectedIndex >= 0 ? selectedIndex : 0}
         total={selectedIndex >= 0 ? filteredActive.length : (externalDetailRow ? 1 : 0)}
         onNavigate={nextIdx => {

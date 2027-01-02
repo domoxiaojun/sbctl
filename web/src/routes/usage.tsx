@@ -90,7 +90,10 @@ export default function UsagePage() {
     staleTime: 60_000,
   })
   const missingSelectedUser = Boolean(
-    search.user_id && userInventory.data && !userInventory.data.some(u => u.id === search.user_id),
+    search.user_id &&
+    /^[a-z][a-z0-9_-]{2,79}$/.test(search.user_id) &&
+    userInventory.data &&
+    !userInventory.data.some(u => u.id === search.user_id),
   )
   const fallbackUserQuery = useQuery({
     queryKey: ['user', search.user_id ?? ''],

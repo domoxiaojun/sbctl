@@ -27,6 +27,12 @@ import { toast } from '@/shared/lib/toast'
 import { calendarDate, type TrafficFilters } from '@/shared/lib/traffic'
 import type { ConnectionBarPoint, TimelineAnnotation } from './analysis-chart'
 import { ConnectionGapPopover } from './connection-gap-popover'
+import {
+  buildConnectionUserNames,
+  buildSourceIpOptions,
+  buildSourceUserMap,
+  mergeAuditInsights,
+} from './connection-attribution'
 import { ConnectionGroupedView, type ConnectionViewMode } from './connection-grouped-view'
 import { ConnectionInsightsPanel, type InsightTab } from './connection-insights-panel'
 import { ConnectionKpiStrip } from './connection-kpi-strip'
@@ -263,27 +269,15 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     setMatrixCache({ key: baseFilterKey, to: liveMatrixTo, heatmap: liveHeatmap, nodeHourly: liveNodeHourly })
   }
 
-  const sourceIpOptions = useMemo(() => {
-    const map = new Map<string, Schema['TrafficConnectionSummary']>()
-    const cached = sourcePool.key === sourcePoolKey ? sourcePool.items : []
-    for (const row of cached) if (row.name) map.set(row.name, row)
-    for (const row of liveSourceIps ?? []) {
-      if (row.name && !map.has(row.name)) map.set(row.name, row)
-    }
-    for (const item of items) {
-      const ip = item.source_ip
-      if (ip && !map.has(ip)) {
-        map.set(ip, {
-          name: ip,
-          upload_bytes: item.upload_bytes,
-          download_bytes: item.download_bytes,
-          connections: 1,
-          geo: item.source_geo,
-        })
-      }
-    }
-    return [...map.values()]
-  }, [sourcePool, sourcePoolKey, liveSourceIps, items])
+  const userNames = useMemo(
+    () => buildConnectionUserNames(users, report, items),
+    [users, report, items],
+  )
+
+  const sourceIpOptions = useMemo(
+    () => buildSourceIpOptions(sourcePool.key === sourcePoolKey ? sourcePool.items : [], liveSourceIps, items, userNames),
+    [sourcePool, sourcePoolKey, liveSourceIps, items, userNames],
+  )
 
   const sourceGeoMap = useMemo(() => {
     const map = new Map<string, Schema['IPGeolocation']>()
@@ -292,6 +286,11 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     }
     return map
   }, [sourceIpOptions])
+
+  const sourceUserMap = useMemo(
+    () => buildSourceUserMap(sourceIpOptions, userNames),
+    [sourceIpOptions, userNames],
+  )
 
   const dimensionCandidates = useMemo(() => {
     const fromSummary = (rows?: Schema['TrafficConnectionSummary'][]): DimensionCandidate[] =>
@@ -321,6 +320,11 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
         label: r.name,
         sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
       })),
+      users: (report?.summary.users ?? []).filter(r => r.name).map(r => ({
+        value: r.name,
+        label: r.label || userNames.get(r.name) || r.name,
+        sub: `${formatBytes(totalBytes(r))} · ${r.connections} 条`,
+      })),
       domains: mergeUnique(fromSummary(report?.summary.domains), uniqueValues(items.map(i => i.domain))),
       destination_ips: mergeUnique(fromSummary(report?.summary.destination_ips), uniqueValues(items.map(i => i.destination_ip))),
       destination_ports: mergeUnique(fromSummary(report?.summary.destination_ports), uniqueValues(items.map(i => i.destination_port ? String(i.destination_port) : undefined))),
@@ -334,7 +338,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
       source_asns: fromSummary(report?.summary.source_asns),
       destination_asns: fromSummary(report?.summary.destination_asns),
     }
-  }, [report?.summary, items, sourceIpOptions])
+  }, [report?.summary, items, sourceIpOptions, userNames])
 
   const selectedIndex = useMemo(() => {
     if (!selectedRowKey) return -1
@@ -386,7 +390,12 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
     ? BigInt(report?.total ?? 0)
     : metric === 'upload' ? uploadBig : metric === 'download' ? downloadBig : totalBig
 
-  const insights = heavyInsightsQuery.data?.audit_insights ?? report?.audit_insights
+  const insights = useMemo(
+    () => mergeAuditInsights(report?.audit_insights, heavyInsightsQuery.data?.audit_insights),
+    [report?.audit_insights, heavyInsightsQuery.data?.audit_insights],
+  )
+  const uniqueUsersCount = insights?.unique_users ?? report?.summary_totals?.users ?? report?.summary.users?.length ?? 0
+  const singleAttributedUser = uniqueUsersCount === 1 ? report?.summary.users?.[0] : undefined
   const ipv4Bytes = BigInt(insights?.ipv4_bytes ?? '0')
   const ipv6Bytes = BigInt(insights?.ipv6_bytes ?? '0')
   const ipTotal = ipv4Bytes + ipv6Bytes
@@ -635,6 +644,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
           search={search}
           activeFilters={activeFilters}
           users={users}
+          userNames={userNames}
           nodes={nodes}
           sourceIpOptions={sourceIpOptions}
           dimensionCandidates={dimensionCandidates}
@@ -660,6 +670,14 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
             ipv6Pct={ipv6Pct}
             anomalyTotal={anomalyTotal}
             fallbackUniqueSourceIps={sourceIpOptions.length}
+            userNames={userNames}
+            uniqueUsersCount={uniqueUsersCount}
+            singleAttributedUser={singleAttributedUser}
+            onOpenUsersRank={() => {
+              setAnalysisCollapsed(false)
+              setInsightTab('trend')
+              change({ conn_dimension: 'users' })
+            }}
             onOpenRegions={() => {
               setAnalysisCollapsed(false)
               setInsightTab('regions')
@@ -675,6 +693,8 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
               search={search}
               nodes={nodes}
               nodeNames={nodeNames}
+              userNames={userNames}
+              sourceUserMap={sourceUserMap}
               insightTab={insightTab}
               setInsightTab={setInsightTab}
               metric={metric}
@@ -712,6 +732,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                   onChange={v => setViewMode(v as ConnectionViewMode)}
                   options={[
                     { value: 'table', label: '平铺明细' },
+                    { value: 'by_user', label: '按用户分组' },
                     { value: 'by_source', label: '按来源 IP 分组' },
                     { value: 'by_target', label: '按应用/目标分组' },
                   ]}
@@ -806,6 +827,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                               key={rowKey}
                               row={row}
                               nodeNames={nodeNames}
+                              userNames={userNames}
                               auditPolicy={auditPolicyQuery.data?.policy}
                               columns={visibleColumns}
                               visibleSet={visibleSet}
@@ -829,6 +851,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
                 mode={viewMode}
                 items={items}
                 nodeNames={nodeNames}
+                userNames={userNames}
                 onFilter={change}
                 onSelectRow={picked => {
                   setExternalDetailRow(null)
@@ -882,6 +905,7 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
           <LazyConnectionDetailDrawer
         row={selectedRow}
         nodeNames={nodeNames}
+        userNames={userNames}
         auditPolicy={auditPolicyQuery.data?.policy}
         index={selectedIndex >= 0 ? selectedIndex : 0}
         total={selectedIndex >= 0 ? items.length : (externalDetailRow ? 1 : 0)}
@@ -938,11 +962,13 @@ export function TrafficConnections({ search, update, nodes = [], users = [] }: P
         report={report}
         metric={metric}
         totalCount={report?.summary_totals?.source_ips ?? insights?.unique_source_ips ?? report?.summary.source_ips?.length ?? 0}
+        userNames={userNames}
         loadingMore={query.isFetching && (dimension !== 'source_ips' || (report?.summary.source_ips?.length ?? 0) < (report?.summary_totals?.source_ips ?? 0))}
         canLoadMore={dimension === 'source_ips' && !maxSourceIpLimit && (report?.summary_totals?.source_ips ?? 0) > (report?.summary.source_ips?.length ?? 0)}
         onLoadMax={() => setMaxSourceIpLimit(true)}
         onChangeMetric={m => change({ conn_metric: m })}
         onSelectIp={ip => change({ conn_source_ip: ip })}
+        onSelectUser={uid => change({ user_id: uid })}
         onInspectIp={ip => setInspectedSourceIp(ip)}
         onExcludeIp={excludeSourceIp}
         onClose={() => setFullSourceIpOpen(false)}

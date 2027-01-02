@@ -2,6 +2,7 @@ import type { Schema } from '@/api/types'
 
 export const dimensions = {
   source_ips: { label: '来源 IP', field: 'source_ip', key: 'conn_source_ip' },
+  users: { label: '用户', field: 'user_id', key: 'user_id' },
   domains: { label: '域名', field: 'domain', key: 'conn_domain' },
   destination_ips: { label: '目标 IP', field: 'destination_ip', key: 'conn_ip' },
   destination_ports: { label: '目标端口', field: 'destination_port', key: 'conn_port' },
@@ -144,4 +145,39 @@ export const gapReasonLabels: Record<Schema['TrafficConnectionGapReason'], strin
 export function formatGapReason(reason?: string): string {
   if (!reason) return '采集缺口'
   return gapReasonLabels[reason as Schema['TrafficConnectionGapReason']] ?? reason
+}
+
+export function resolveUserDisplay(
+  userId?: string,
+  userName?: string,
+  userNames?: ReadonlyMap<string, string>,
+): string {
+  if (!userId) return ''
+  return userName || userNames?.get(userId) || userId
+}
+
+export function formatUserRefsCompact(
+  users?: ReadonlyArray<Schema['TrafficConnectionUserRef']>,
+  userCount?: number,
+  userNames?: ReadonlyMap<string, string>,
+): string {
+  if (!users || users.length === 0) return ''
+  const first = resolveUserDisplay(users[0].id, users[0].name, userNames)
+  const total = Math.max(userCount ?? 0, users.length)
+  if (total <= 1) return first
+  return `${first} 等 ${total} 人`
+}
+
+export function formatUserRefsFull(
+  users?: ReadonlyArray<Schema['TrafficConnectionUserRef']>,
+  userCount?: number,
+  userNames?: ReadonlyMap<string, string>,
+): string {
+  if (!users || users.length === 0) return ''
+  const names = users.map(u => resolveUserDisplay(u.id, u.name, userNames))
+  const total = Math.max(userCount ?? 0, users.length)
+  if (total > names.length) {
+    return `${names.join('、')} 等共 ${total} 人`
+  }
+  return names.join('、')
 }

@@ -2457,7 +2457,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "全字段模糊关键字搜索（域名/IP/入站/出站/规则）"
+            "description": "全字段模糊关键字搜索（用户/域名/IP/入站/出站/规则）"
           },
           {
             "name": "min_bytes",
@@ -5842,7 +5842,7 @@
             "schema": {
               "type": "string"
             },
-            "description": "全字段模糊关键字搜索（域名/IP/入站/出站/规则）"
+            "description": "全字段模糊关键字搜索（用户/域名/IP/入站/出站/规则）"
           },
           {
             "name": "min_bytes",
@@ -12038,6 +12038,9 @@
           "user_id": {
             "type": "string"
           },
+          "user_name": {
+            "type": "string"
+          },
           "relay_node_id": {
             "type": "string"
           },
@@ -12166,6 +12169,12 @@
                 }
               },
               "source_ips": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/TrafficConnectionSummary"
+                }
+              },
+              "users": {
                 "type": "array",
                 "items": {
                   "$ref": "#/components/schemas/TrafficConnectionSummary"
@@ -12460,6 +12469,16 @@
           "download_bytes": {
             "type": "string",
             "pattern": "^[0-9]+$"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficConnectionUserRef"
+            }
+          },
+          "user_count": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -12678,6 +12697,21 @@
         ],
         "additionalProperties": false
       },
+      "TrafficConnectionUserRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
       "TrafficConnectionSummary": {
         "type": "object",
         "properties": {
@@ -12704,6 +12738,16 @@
           },
           "relay_node_name": {
             "type": "string"
+          },
+          "users": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TrafficConnectionUserRef"
+            }
+          },
+          "user_count": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -17803,6 +17847,10 @@
             "minimum": 0
           },
           "unique_destination_ips": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "unique_users": {
             "type": "integer",
             "minimum": 0
           },

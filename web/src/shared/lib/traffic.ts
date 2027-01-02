@@ -1,7 +1,7 @@
 import type { Schema } from '@/api/types'
 import { csvSafeCell, totalBytes } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork } from '@/shared/lib/ip-geo'
-import { analysisSearch, dimensions, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from '@/shared/lib/connection-analysis'
+import { analysisSearch, dimensions, formatUserRefsFull, metrics, searchText, type Dimension, type Metric, type AnalysisSearch } from '@/shared/lib/connection-analysis'
 
 export type TrafficFilters = AnalysisSearch & {
  q?: string; node?: string; user_id?: string; protocol?: string; outbound?: string; activity?: string; local_user?: string;
@@ -184,22 +184,33 @@ export function connectionRankingCsv(
 ) {
  const rows = overrideRows ?? report.summary[dimension] ?? []
  const includeGeo = dimension === 'source_ips' || dimension === 'destination_ips'
- const header = includeGeo
+ const includeUsers = dimension === 'source_ips'
+ const includeUserLabel = dimension === 'users'
+ const header = includeUsers
+  ? ['排名', '维度', '值', '对应用户', '归属地', '运营商/ASN', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
+  : includeGeo
   ? ['排名', '维度', '值', '归属地', '运营商/ASN', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
+  : includeUserLabel
+  ? ['排名', '维度', '用户名称', '用户 ID', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
   : ['排名', '维度', '值', '指标', '连接数', '上传字节', '下载字节', '合计字节', '开始时间', '结束时间（不含）', '排行条数', '节点历史缺口']
- return csvDocument([header, ...rows.map((r, i) => includeGeo
+ return csvDocument([header, ...rows.map((r, i) => includeUsers
+  ? [i + 1, dimensions[dimension].label, r.name, formatUserRefsFull(r.users, r.user_count), r.geo ? formatGeoLocation(r.geo) : '', r.geo ? formatGeoNetwork(r.geo, true) : '', metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记']
+  : includeGeo
   ? [i + 1, dimensions[dimension].label, r.name, r.geo ? formatGeoLocation(r.geo) : '', r.geo ? formatGeoNetwork(r.geo, true) : '', metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记']
+  : includeUserLabel
+  ? [i + 1, dimensions[dimension].label, r.label || r.name, r.name, metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记']
   : [i + 1, dimensions[dimension].label, r.name, metrics[metric], r.connections, r.upload_bytes, r.download_bytes, String(BigInt(r.upload_bytes) + BigInt(r.download_bytes)), report.from, report.to, rows.length, report.history_gap ? '有' : '未标记'],
  )])
 }
 export function liveSourceIpRankingCsv(
  live: Schema['LiveTraffic'],
- rows: Array<{ ip: string; upBps: number; downBps: number; bytes: bigint; conns: number; geo?: Schema['IPGeolocation'] }>,
+ rows: Array<{ ip: string; upBps: number; downBps: number; bytes: bigint; conns: number; geo?: Schema['IPGeolocation']; users?: string[] }>,
 ) {
- const header = ['排名', '来源 IP', '归属地', '运营商/ASN', '活跃连接数', '上传速率 B/s', '下载速率 B/s', '合计速率 B/s', '当前连接累计字节', '最近采样']
+ const header = ['排名', '来源 IP', '对应用户', '归属地', '运营商/ASN', '活跃连接数', '上传速率 B/s', '下载速率 B/s', '合计速率 B/s', '当前连接累计字节', '最近采样']
  return csvDocument([header, ...rows.map((r, i) => [
   i + 1,
   r.ip,
+  r.users?.join('、') ?? '',
   r.geo ? formatGeoLocation(r.geo) : '',
   r.geo ? formatGeoNetwork(r.geo, true) : '',
   r.conns,

@@ -19,6 +19,7 @@ var connectionDimensions = map[string]string{
 	"domains": "domain", "destinations": "destination", "outbounds": "outbound", "outbound_types": "outbound_type",
 	"rules": "rule", "inbounds": "inbound_tag", "protocols": "inbound_type", "networks": "network",
 	"nodes": "node_id", "destination_ips": "destination_ip", "source_ips": "source_ip",
+	"users": "user_id",
 	"destination_ports": "destination_port", "ip_versions": "",
 	"source_countries": "", "destination_countries": "",
 	"source_asns": "", "destination_asns": "",
@@ -47,6 +48,7 @@ type connectionQuery struct {
 	destinationASN       string
 	excludeRelay         bool
 	excludeSourceIPs     []string
+	fuzzyQ               string
 	includeInsightsSet   bool
 	includeInsights      bool
 }
@@ -57,10 +59,23 @@ func parseRelayIPCandidate(raw string) (string, bool) {
 	return query.ParseRelayIPCandidate(raw)
 }
 
-func (v Views) clusterNodeIPMap() map[string]relayNodeMeta {
-	out := map[string]relayNodeMeta{}
+type sourceIPUserSummary struct {
+	Users     []M
+	UserCount int
+}
+
+func validateConnectionUserID(uid string) {
+	if len(uid) > 128 || strings.ContainsAny(uid, "\x00\r\n") {
+		fail("INVALID_REQUEST", "用户标识无效", 422)
+	}
+}
+
+func (v Views) connectionControlMeta() (map[string]relayNodeMeta, map[string]string, map[string]string) {
+	relayNodes := map[string]relayNodeMeta{}
+	userNames := map[string]string{}
+	nodeNames := map[string]string{}
 	if !exists(v.Settings.ControlDB) {
-		return out
+		return relayNodes, userNames, nodeNames
 	}
 	transaction(v.Settings.ControlDB, false, func(d *DB) {
 		for _, r := range d.Rows("SELECT id,name,management_address,public_host,public_ipv4,public_ipv6 FROM nodes") {
@@ -72,17 +87,204 @@ func (v Views) clusterNodeIPMap() map[string]relayNodeMeta {
 			if name == "" {
 				name = id
 			}
+			nodeNames[id] = name
 			meta := relayNodeMeta{ID: id, Name: name}
 			for _, field := range []string{"management_address", "public_ipv4", "public_ipv6", "public_host"} {
 				if ip, ok := parseRelayIPCandidate(str(r[field])); ok {
-					if _, exists := out[ip]; !exists {
-						out[ip] = meta
+					if _, exists := relayNodes[ip]; !exists {
+						relayNodes[ip] = meta
 					}
 				}
 			}
 		}
+		for _, r := range d.Rows("SELECT id,display_name FROM users") {
+			id := str(r["id"])
+			if id == "" {
+				continue
+			}
+			if display := strings.TrimSpace(str(r["display_name"])); display != "" {
+				userNames[id] = display
+			}
+		}
 	})
+	return relayNodes, userNames, nodeNames
+}
+
+func (v Views) userDisplayNameMap() map[string]string {
+	userNames := map[string]string{}
+	if !exists(v.Settings.ControlDB) {
+		return userNames
+	}
+	transaction(v.Settings.ControlDB, false, func(d *DB) {
+		for _, r := range d.Rows("SELECT id,display_name FROM users") {
+			id := str(r["id"])
+			if id == "" {
+				continue
+			}
+			if display := strings.TrimSpace(str(r["display_name"])); display != "" {
+				userNames[id] = display
+			}
+		}
+	})
+	return userNames
+}
+
+func (v Views) annotateLiveUsers(snap M) {
+	items, ok := snap["active_items"].([]M)
+	if !ok || len(items) == 0 {
+		return
+	}
+	hasUser := false
+	for _, item := range items {
+		if str(item["user_id"]) != "" {
+			hasUser = true
+			break
+		}
+	}
+	if !hasUser {
+		return
+	}
+	userNames := v.userDisplayNameMap()
+	if len(userNames) == 0 {
+		return
+	}
+	for _, item := range items {
+		if uid := str(item["user_id"]); uid != "" {
+			if name := userNames[uid]; name != "" {
+				item["user_name"] = name
+			}
+		}
+	}
+}
+
+func (v Views) clusterNodeIPMap() map[string]relayNodeMeta {
+	relayNodes, _, _ := v.connectionControlMeta()
+	return relayNodes
+}
+
+func (f *connectionQuery) applyFuzzyQuery(userNames map[string]string) {
+	val := f.fuzzyQ
+	if val == "" {
+		return
+	}
+	pat := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(val) + "%"
+	clause := "(domain LIKE ? ESCAPE '\\' OR destination LIKE ? ESCAPE '\\' OR destination_ip LIKE ? ESCAPE '\\' OR source_ip LIKE ? ESCAPE '\\' OR inbound_tag LIKE ? ESCAPE '\\' OR outbound LIKE ? ESCAPE '\\' OR rule LIKE ? ESCAPE '\\' OR user_id LIKE ? ESCAPE '\\'"
+	f.args = append(f.args, pat, pat, pat, pat, pat, pat, pat, pat)
+	if len(userNames) > 0 {
+		needle := strings.ToLower(val)
+		matched := make([]string, 0, 8)
+		for uid, display := range userNames {
+			if display != "" && strings.Contains(strings.ToLower(display), needle) {
+				matched = append(matched, uid)
+			}
+		}
+		if len(matched) > 0 {
+			slices.Sort(matched)
+			if len(matched) > 200 {
+				matched = matched[:200]
+			}
+			placeholders := strings.Repeat("?,", len(matched))
+			placeholders = placeholders[:len(placeholders)-1]
+			clause += " OR (user_id<>'' AND user_id IN (" + placeholders + "))"
+			for _, uid := range matched {
+				f.args = append(f.args, uid)
+			}
+		}
+	}
+	f.conditions += " AND " + clause + ")"
+}
+
+func foldSourceIPUsers(groups []connectionGroup, userNames map[string]string) map[string]sourceIPUserSummary {
+	if len(groups) == 0 {
+		return nil
+	}
+	type userEntry struct {
+		uid   string
+		total *big.Int
+		count int64
+	}
+	byIP := map[string][]userEntry{}
+	for _, g := range groups {
+		ip, uid, ok := strings.Cut(g.name, "\x00")
+		if !ok || ip == "" || uid == "" {
+			continue
+		}
+		byIP[ip] = append(byIP[ip], userEntry{uid: uid, total: g.total, count: g.count})
+	}
+	out := make(map[string]sourceIPUserSummary, len(byIP))
+	for ip, list := range byIP {
+		slices.SortFunc(list, func(a, b userEntry) int {
+			if c := b.total.Cmp(a.total); c != 0 {
+				return c
+			}
+			if b.count != a.count {
+				if b.count > a.count {
+					return 1
+				}
+				return -1
+			}
+			return strings.Compare(a.uid, b.uid)
+		})
+		limit := min(5, len(list))
+		refs := make([]M, 0, limit)
+		for i := 0; i < limit; i++ {
+			ref := M{"id": list[i].uid}
+			if name := userNames[list[i].uid]; name != "" {
+				ref["name"] = name
+			}
+			refs = append(refs, ref)
+		}
+		out[ip] = sourceIPUserSummary{Users: refs, UserCount: len(list)}
+	}
 	return out
+}
+
+func annotateUserMeta(result M, userNames map[string]string, srcUsers map[string]sourceIPUserSummary) {
+	if len(userNames) > 0 {
+		if items, ok := result["items"].([]M); ok {
+			for _, item := range items {
+				if uid := str(item["user_id"]); uid != "" {
+					if name := userNames[uid]; name != "" {
+						item["user_name"] = name
+					}
+				}
+			}
+		}
+		if summary, ok := result["summary"].(M); ok {
+			if rows, ok := summary["users"].([]M); ok {
+				for _, row := range rows {
+					if name := userNames[str(row["name"])]; name != "" {
+						row["label"] = name
+					}
+				}
+			}
+		}
+	}
+	if len(srcUsers) == 0 {
+		return
+	}
+	if summary, ok := result["summary"].(M); ok {
+		if rows, ok := summary["source_ips"].([]M); ok {
+			for _, row := range rows {
+				if info, hit := srcUsers[str(row["name"])]; hit && info.UserCount > 0 {
+					row["users"] = info.Users
+					row["user_count"] = info.UserCount
+				}
+			}
+		}
+	}
+	if regions, ok := result["source_ip_regions"].([]M); ok {
+		for _, reg := range regions {
+			if topIPs, ok := reg["top_ips"].([]M); ok {
+				for _, entry := range topIPs {
+					if info, hit := srcUsers[str(entry["ip"])]; hit && info.UserCount > 0 {
+						entry["users"] = info.Users
+						entry["user_count"] = info.UserCount
+					}
+				}
+			}
+		}
+	}
 }
 
 func (f *connectionQuery) applySourceExclusions(relayNodes map[string]relayNodeMeta) {
@@ -237,7 +439,7 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 		f.args = append(f.args, nodeArgs...)
 	}
 	if uid := strings.TrimSpace(q.Get("user_id")); uid != "" {
-		validIdentity(uid)
+		validateConnectionUserID(uid)
 		f.conditions += " AND user_id<>'' AND user_id=?"
 		f.args = append(f.args, uid)
 	}
@@ -300,9 +502,7 @@ func parseConnectionQuery(q url.Values) connectionQuery {
 		if len(val) > 256 {
 			fail("INVALID_REQUEST", "搜索关键词过长", 422)
 		}
-		pat := "%" + strings.NewReplacer("\\", "\\\\", "%", "\\%", "_", "\\_").Replace(val) + "%"
-		f.conditions += " AND (domain LIKE ? ESCAPE '\\' OR destination LIKE ? ESCAPE '\\' OR destination_ip LIKE ? ESCAPE '\\' OR source_ip LIKE ? ESCAPE '\\' OR inbound_tag LIKE ? ESCAPE '\\' OR outbound LIKE ? ESCAPE '\\' OR rule LIKE ? ESCAPE '\\')"
-		f.args = append(f.args, pat, pat, pat, pat, pat, pat, pat)
+		f.fuzzyQ = val
 	}
 	if val := strings.TrimSpace(q.Get("min_bytes")); val != "" {
 		mb, err := strconv.ParseInt(val, 10, 64)
@@ -708,10 +908,11 @@ func (f connectionQuery) scanRangeMultiDimWithAudit(d *DB, dims []string, start,
 		return idx
 	}
 	type dimSpec struct {
-		dim    string
-		kind   int // 0=total, 1=day, 2=hour, 3=unattributed, 4=port, 5=text, 6=ip_version
-		colPos int
-		acc    map[string]*fastConnGroup
+		dim     string
+		kind    int // 0=total, 1=day, 2=hour, 3=unattributed, 4=port, 5=text, 6=ip_version, 7=source_ip_users
+		colPos  int
+		colPos2 int
+		acc     map[string]*fastConnGroup
 	}
 	specs := make([]dimSpec, len(dims))
 	for i, dim := range dims {
@@ -734,6 +935,10 @@ func (f connectionQuery) scanRangeMultiDimWithAudit(d *DB, dims []string, start,
 		case "ip_versions":
 			spec.kind = 6
 			spec.colPos = addCol("destination_ip")
+		case "source_ip_users":
+			spec.kind = 7
+			spec.colPos = addCol("source_ip")
+			spec.colPos2 = addCol("user_id")
 		default:
 			spec.kind = 5
 			spec.colPos = addCol(connectionDimensions[dim])
@@ -859,6 +1064,10 @@ func (f connectionQuery) scanRangeMultiDimWithAudit(d *DB, dims []string, start,
 					} else {
 						addTo(sp.acc, "ipv4", upVal, downVal)
 					}
+				}
+			case 7:
+				if ip, uid := strVals[sp.colPos], strVals[sp.colPos2]; ip != "" && uid != "" {
+					addTo(sp.acc, ip+"\x00"+uid, upVal, downVal)
 				}
 			}
 		}
@@ -1011,7 +1220,8 @@ func (v Views) TrafficConnections(q url.Values) M {
 
 func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	f := parseConnectionQuery(q)
-	relayNodes := v.clusterNodeIPMap()
+	relayNodes, userNames, _ := v.connectionControlMeta()
+	f.applyFuzzyQuery(userNames)
 	f.applySourceExclusions(relayNodes)
 	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	f.dbPath = v.Settings.TrafficDB
@@ -1051,16 +1261,17 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	// post-processing (Top-N sorting, GeoIP folding, relay annotation) does not
 	// hold WAL read marks and starve checkpoints.
 	var (
-		countryHandled   bool
-		effectiveDims    []string
-		wantSrcCountries bool
-		wantDstCountries bool
-		wantSrcASNs      bool
-		wantDstASNs      bool
-		hasUnattributed  bool
-		grouped          map[string][]connectionGroup
-		auditBundle      *connectionAuditBundle
-		pageRows         []M
+		countryHandled       bool
+		countrySrcUserGroups []connectionGroup
+		effectiveDims        []string
+		wantSrcCountries     bool
+		wantDstCountries     bool
+		wantSrcASNs          bool
+		wantDstASNs          bool
+		hasUnattributed      bool
+		grouped              map[string][]connectionGroup
+		auditBundle          *connectionAuditBundle
+		pageRows             []M
 	)
 	readTrafficDB(v.Settings.TrafficDB, func(d *DB) {
 		filterNodes := parseNodeFilter(q)
@@ -1150,7 +1361,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		result["history_gap_details"] = gapDetails
 
 		if f.sourceCountry != "" || f.destinationCountry != "" || f.sourceASN != "" || f.destinationASN != "" {
-			v.trafficConnectionsCountryFiltered(d, f, geo, relayNodes, result, summary)
+			countrySrcUserGroups = v.trafficConnectionsCountryFiltered(d, f, geo, relayNodes, result, summary)
 			countryHandled = true
 			return
 		}
@@ -1205,9 +1416,16 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 		}
 		hasUnattributed = slices.Contains(effectiveDims, "source_ips")
 		if hasUnattributed {
-			allDims = append(allDims, "source_ips_unattributed")
+			allDims = append(allDims, "source_ips_unattributed", "source_ip_users")
 		}
 		wantFullInsights := (f.includeInsightsSet && f.includeInsights) || (!f.includeInsightsSet && len(f.dimensions) > 0)
+		if wantFullInsights && len(f.dimensions) == 0 {
+			for _, cardDim := range []string{"source_ips", "domains", "destination_ips", "users"} {
+				if !slices.Contains(allDims, cardDim) {
+					allDims = append(allDims, cardDim)
+				}
+			}
+		}
 		grouped, auditBundle = f.reportAllGroupsWithAudit(d, allDims, cut, baseKey, wantFullInsights)
 
 		args := append(f.bounds(f.start, f.end), f.size, (f.page-1)*f.size)
@@ -1215,6 +1433,7 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	})
 	if countryHandled {
 		annotateRelayMeta(result, relayNodes)
+		annotateUserMeta(result, userNames, foldSourceIPUsers(countrySrcUserGroups, userNames))
 		return result
 	}
 
@@ -1308,5 +1527,6 @@ func (v Views) TrafficConnectionsWithGeo(q url.Values, geo *connectionGeo) M {
 	}
 	result["items"] = items
 	annotateRelayMeta(result, relayNodes)
+	annotateUserMeta(result, userNames, foldSourceIPUsers(grouped["source_ip_users"], userNames))
 	return result
 }

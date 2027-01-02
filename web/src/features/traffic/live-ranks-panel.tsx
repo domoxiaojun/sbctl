@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
-import { Segmented } from 'antd'
+import { Segmented, Tag } from 'antd'
 import { ChevronDown, ChevronRight, Download, Radar, Search, Server } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
-import type { LiveRankDimension } from '@/shared/lib/connection-analysis'
+import { resolveUserDisplay, type LiveRankDimension } from '@/shared/lib/connection-analysis'
 import { formatBytes, formatRate } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral } from '@/shared/lib/ip-geo'
 import { identifyService, serviceToneClass } from '@/shared/lib/service-intel'
@@ -24,6 +24,7 @@ type LiveProps = {
 export function LiveRanksPanel({
   live,
   nodeNames,
+  userNames,
   dimension,
   onChangeDimension,
   onSelectSourceIp,
@@ -33,6 +34,7 @@ export function LiveRanksPanel({
 }: {
   live: Schema['LiveTraffic']
   nodeNames: Map<string, string>
+  userNames: ReadonlyMap<string, string>
   dimension: LiveRankDimension
   onChangeDimension: (d: LiveRankDimension) => void
   onSelectSourceIp: (ip: string) => void
@@ -56,7 +58,7 @@ export function LiveRanksPanel({
   )
   const maxRegionIps = liveSourceRegions[0] ? Math.max(1, liveSourceRegions[0].uniqueIps) : 1
 
-  // Derive live Top Source IPs directly from active_items (with live bps + GeoCN).
+  // Derive live Top Source IPs directly from active_items (with live bps + GeoCN + users).
   const liveSourceRows = useMemo(() => {
     const map = new Map<string, {
       ip: string
@@ -65,6 +67,7 @@ export function LiveRanksPanel({
       bytes: bigint
       conns: number
       geo?: Schema['IPGeolocation']
+      userMap: Map<string, string>
     }>()
     for (const item of live.active_items ?? []) {
       const ip = item.source_ip || normalizeIpLiteral(item.source)
@@ -73,18 +76,33 @@ export function LiveRanksPanel({
       const bytes = BigInt(item.upload_bytes || '0') + BigInt(item.download_bytes || '0')
       const up = Math.max(0, item.upload_bps ?? 0)
       const down = Math.max(0, item.download_bps ?? 0)
+      const uDisplay = resolveUserDisplay(item.user_id, item.user_name, userNames)
       if (prev) {
         prev.upBps += up
         prev.downBps += down
         prev.bytes += bytes
         prev.conns++
         if (!prev.geo && item.source_geo) prev.geo = item.source_geo
+        if (item.user_id && uDisplay) prev.userMap.set(item.user_id, uDisplay)
       } else {
-        map.set(ip, { ip, upBps: up, downBps: down, bytes, conns: 1, geo: item.source_geo })
+        const userMap = new Map<string, string>()
+        if (item.user_id && uDisplay) userMap.set(item.user_id, uDisplay)
+        map.set(ip, { ip, upBps: up, downBps: down, bytes, conns: 1, geo: item.source_geo, userMap })
       }
     }
-    return [...map.values()].sort((a, b) => (b.upBps + b.downBps) - (a.upBps + a.downBps) || (b.bytes > a.bytes ? 1 : b.bytes < a.bytes ? -1 : b.conns - a.conns))
-  }, [live.active_items])
+    return [...map.values()]
+      .map(entry => ({
+        ip: entry.ip,
+        upBps: entry.upBps,
+        downBps: entry.downBps,
+        bytes: entry.bytes,
+        conns: entry.conns,
+        geo: entry.geo,
+        users: [...entry.userMap.values()],
+        userIds: [...entry.userMap.keys()],
+      }))
+      .sort((a, b) => (b.upBps + b.downBps) - (a.upBps + a.downBps) || (b.bytes > a.bytes ? 1 : b.bytes < a.bytes ? -1 : b.conns - a.conns))
+  }, [live.active_items, userNames])
 
   // Derive live Top Nodes directly from live.nodes.
   const liveNodeRows = useMemo(() => {
@@ -105,7 +123,7 @@ export function LiveRanksPanel({
     if (!q) return indexed
     return indexed.filter(({ row }) => {
       const geoLine = row.geo ? `${formatGeoLocation(row.geo)} ${formatGeoNetwork(row.geo, true)}` : ''
-      return `${row.ip} ${geoLine}`.toLowerCase().includes(q)
+      return `${row.ip} ${row.users.join(' ')} ${row.userIds.join(' ')} ${geoLine}`.toLowerCase().includes(q)
     })
   }, [liveSourceRows, sourceIpFilter])
   const visibleLiveSourceRows = showAllSourceIps ? filteredLiveSourceRows : filteredLiveSourceRows.slice(0, 30)
@@ -188,11 +206,16 @@ export function LiveRanksPanel({
                           className="group min-w-0 flex-1 py-2 text-left text-xs hover:text-primary"
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <div className="flex min-w-0 items-center gap-2">
-                              <span className={`min-w-5 shrink-0 text-[11px] tabular-nums ${rankNum <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <span className={`min-w-5 shrink-0 text-xs tabular-nums ${rankNum <= 3 ? 'font-semibold text-primary' : 'text-muted-foreground'}`}>
                                 {String(rankNum).padStart(2, '0')}
                               </span>
                               <code className="truncate font-mono font-medium text-foreground group-hover:text-primary">{row.ip}</code>
+                              {row.users.length > 0 && (
+                                <Tag color="blue" title={row.users.join('、')} className="!m-0 shrink-0 font-sans text-xs leading-4">
+                                  {row.users.length === 1 ? row.users[0] : `${row.users[0]} 等 ${row.users.length} 人`}
+                                </Tag>
+                              )}
                             </div>
                             <span className="shrink-0 font-semibold tabular-nums text-foreground">
                               {rate > 0 ? formatRate(rate) : formatBytes(row.bytes.toString())}

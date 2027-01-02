@@ -10,7 +10,7 @@ for (const width of [375, 1440]) test(`连接明细显示离线双栈 IP 归属�
     upload_bytes: '100', download_bytes: '200', started_at: started, closed_at: started,
   }
   const rows: Schema['TrafficConnection'][] = [{
-    ...base, connection_id: 'geo4', domain: 'ipv4.example.test', destination: '81.2.69.142:443', destination_ip: '81.2.69.142',
+    ...base, connection_id: 'geo4', user_id: 'usr_alice', user_name: '爱丽丝旗舰', domain: 'ipv4.example.test', destination: '81.2.69.142:443', destination_ip: '81.2.69.142',
     source: '[2600:1234::3]:53000', destination_geo: { source: 'maxmind', country: '英国', country_code: 'GB', city: '伦敦', accuracy_radius_km: 20 },
     source_geo: { source: 'ipip', country: '中国', country_code: 'CN', subdivision: '广东省', city: '深圳市', database_date: '2026-12-01' },
   }, {
@@ -31,9 +31,12 @@ for (const width of [375, 1440]) test(`连接明细显示离线双栈 IP 归属�
   await page.goto('http://127.0.0.1:14186/usage?traffic_view=connections')
   const report = page.getByRole('region', { name: '连接明细', exact: true })
   const v4 = report.getByRole('row').filter({ hasText: 'ipv4.example.test' })
+  await expect(v4).toContainText('爱丽丝旗舰')
   await expect(v4).toContainText('英国 · 伦敦')
   await v4.getByRole('button', { name: '连接详情' }).click()
   const drawer = page.getByRole('dialog')
+  await expect(drawer).toContainText('爱丽丝旗舰')
+  await expect(drawer).toContainText('usr_alice')
   await expect(drawer).toContainText('参考半径 20 km')
   await expect(drawer).toContainText('中国 · 广东省 · 深圳市')
   await page.keyboard.press('Escape')

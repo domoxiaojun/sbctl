@@ -14,6 +14,7 @@ type SankeyNode = {
   col: ColIndex
   rawKey: string
   label: string
+  hoverTitle?: string
   subLabel?: string
   value: number
   bytes: bigint
@@ -79,15 +80,23 @@ function truncateText(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text
 }
 
+export type SankeySourceUserInfo = {
+  label: string
+  fullLabel: string
+  count: number
+}
+
 export function TrafficFlowSankey({
   links,
   nodeNames,
   sourceGeoMap,
+  sourceUserMap,
   onFilter,
 }: {
   links: Schema['TrafficFlowLink'][]
   nodeNames: Map<string, string>
   sourceGeoMap?: Map<string, Schema['IPGeolocation']>
+  sourceUserMap?: ReadonlyMap<string, SankeySourceUserInfo>
   onFilter: (patch: TrafficFilters) => void
 }) {
   const gradPrefix = useId().replace(/:/g, '')
@@ -155,7 +164,7 @@ export function TrafficFlowSankey({
       .filter(l => l.stage === 'source_node')
       .reduce((acc, l) => acc + l.bytes, 0n)
 
-    const formatNodeDisplay = (col: ColIndex, rawKey: string): { label: string; subLabel?: string } => {
+    const formatNodeDisplay = (col: ColIndex, rawKey: string): { label: string; hoverTitle?: string; subLabel?: string } => {
       if (rawKey === OTHER_KEY) return { label: '其余项汇总' }
       if (rawKey === UNKNOWN_KEY) {
         return { label: col === 0 ? '未记录来源' : col === 3 ? '未记录目标' : '未记录' }
@@ -163,6 +172,14 @@ export function TrafficFlowSankey({
       if (col === 0) {
         const geo = sourceGeoMap?.get(rawKey)
         const geoShort = geo ? formatGeoLocation(geo) : undefined
+        const userInfo = sourceUserMap?.get(rawKey)
+        if (userInfo) {
+          return {
+            label: `${userInfo.label} · ${rawKey}`,
+            hoverTitle: `${rawKey} · 用户：${userInfo.fullLabel}`,
+            subLabel: geoShort || (userInfo.count > 1 ? userInfo.fullLabel : undefined),
+          }
+        }
         return { label: rawKey, subLabel: geoShort }
       }
       if (col === 1) {
@@ -220,6 +237,7 @@ export function TrafficFlowSankey({
           col,
           rawKey: n.rawKey,
           label: disp.label,
+          hoverTitle: disp.hoverTitle,
           subLabel: disp.subLabel,
           value: n.val,
           bytes: n.bytes,
@@ -311,8 +329,9 @@ export function TrafficFlowSankey({
       edges,
       nodeByUid,
       totalFlowBytes,
+      hasSourceUsers: Boolean(sourceUserMap && sourceUserMap.size > 0),
     }
-  }, [links, nodeNames, sourceGeoMap])
+  }, [links, nodeNames, sourceGeoMap, sourceUserMap])
 
   // Compute connected upstream + downstream subgraph for the hovered node or edge.
   const activeHighlight = useMemo(() => {
@@ -379,8 +398,9 @@ export function TrafficFlowSankey({
       const n = layout.nodeByUid.get(hoveredNodeUid)
       if (!n) return null
       const pct = layout.totalFlowBytes > 0n ? Math.min(100, Number((n.bytes * 1000n) / layout.totalFlowBytes) / 10) : 0
+      const baseTitle = n.hoverTitle || n.label
       return {
-        title: n.subLabel ? `${n.label}（${n.subLabel}）` : n.label,
+        title: n.subLabel ? `${baseTitle}（${n.subLabel}）` : baseTitle,
         bytes: n.bytes,
         connections: n.connections,
         pct,
@@ -468,6 +488,7 @@ export function TrafficFlowSankey({
           {/* Column headers */}
           {([0, 1, 2, 3] as ColIndex[]).map(col => {
             const rightAligned = col === 2 || col === 3
+            const headerLabel = col === 0 && layout.hasSourceUsers ? '发起来源（用户 / IP）' : colTitles[col]
             return (
               <text
                 key={`hdr-${col}`}
@@ -476,7 +497,7 @@ export function TrafficFlowSankey({
                 textAnchor={rightAligned ? 'end' : 'start'}
                 className="fill-muted-foreground text-[11px] font-medium"
               >
-                {colTitles[col]}
+                {headerLabel}
               </text>
             )
           })}
@@ -514,13 +535,13 @@ export function TrafficFlowSankey({
               const midY = node.y + node.height / 2
               const showLabel = node.height >= 13
               const showSub = Boolean(node.subLabel && node.height >= 26)
-              const maxChars = node.col === 0 || node.col === 3 ? 22 : 16
+              const maxChars = node.col === 0 ? 28 : node.col === 3 ? 22 : 16
               return (
                 <g
                   key={node.uid}
                   role={node.filterable ? 'button' : undefined}
                   tabIndex={node.filterable ? 0 : undefined}
-                  aria-label={node.filterable ? `按 ${node.label} 筛选连接` : undefined}
+                  aria-label={node.filterable ? `按 ${node.hoverTitle || node.label} 筛选连接` : undefined}
                   className={node.filterable ? 'cursor-pointer outline-none' : 'cursor-default'}
                   style={{ opacity: isLit ? 1 : 0.22, transition: 'opacity 180ms ease' }}
                   onMouseEnter={() => {
@@ -541,7 +562,7 @@ export function TrafficFlowSankey({
                   }}
                   onClick={() => handleClickNode(node)}
                 >
-                  <title>{`${node.label}${node.subLabel ? ` (${node.subLabel})` : ''} · ${formatBytes(node.bytes.toString())} · ${node.connections} 条连接`}</title>
+                  <title>{`${node.hoverTitle || node.label}${node.subLabel ? ` (${node.subLabel})` : ''} · ${formatBytes(node.bytes.toString())} · ${node.connections} 条连接`}</title>
                   <rect
                     x={node.x}
                     y={node.y}

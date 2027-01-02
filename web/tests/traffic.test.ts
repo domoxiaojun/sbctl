@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Schema } from '../src/api/types'
 import { formatRate } from '@/shared/lib/format'
-import { averageBytes, dimensions, formatDuration, formatGapReason, gapReasonLabels, sharePercent } from '@/shared/lib/connection-analysis'
+import { averageBytes, dimensions, formatDuration, formatGapReason, formatUserRefsCompact, formatUserRefsFull, gapReasonLabels, resolveUserDisplay, sharePercent } from '@/shared/lib/connection-analysis'
+import { CONN_COLUMNS, DEFAULT_CONN_COLUMN_PREFS, loadConnColumnPrefs } from '@/shared/lib/connection-columns'
 import {
   calendarDate,
   connectionRankingCsv,
@@ -261,5 +262,65 @@ describe('分钟翻页、来源 IP 深链与连接分析计算', () => {
     expect(formatGapReason('initial_offset')).toBe('首次接入偏移')
     expect(formatGapReason('legacy_unknown')).toBe('历史遗留标记')
     expect(formatGapReason(undefined)).toBe('采集缺口')
+  })
+
+  it('用户维度、列配置迁移与来源 IP 用户归属格式化保持一致', () => {
+    expect(dimensions.users).toEqual({ label: '用户', field: 'user_id', key: 'user_id' })
+    expect(CONN_COLUMNS.some(c => c.id === 'user' && c.defaultVisible)).toBe(true)
+    expect(DEFAULT_CONN_COLUMN_PREFS.visible).toContain('user')
+
+    const map = new Map([['usr_alice', '爱丽丝']])
+    expect(resolveUserDisplay('usr_alice', undefined, map)).toBe('爱丽丝')
+    expect(resolveUserDisplay('usr_alice', '后端别名', map)).toBe('后端别名')
+    expect(resolveUserDisplay('LocalUser', undefined, map)).toBe('LocalUser')
+    expect(formatUserRefsCompact([{ id: 'usr_alice', name: '爱丽丝' }], 1, map)).toBe('爱丽丝')
+    expect(formatUserRefsCompact([{ id: 'usr_alice', name: '爱丽丝' }, { id: 'usr_bob', name: '鲍勃' }], 3, map)).toBe('爱丽丝 等 3 人')
+    expect(formatUserRefsFull([{ id: 'usr_alice', name: '爱丽丝' }, { id: 'usr_bob', name: '鲍勃' }], 3, map)).toBe('爱丽丝、鲍勃 等共 3 人')
+
+    // Verify legacy v2 localStorage prefs automatically surface the new user column after source_ip.
+    const store = new Map<string, string>([
+      ['sbctl-conn-table-columns-v2', JSON.stringify({ order: ['started_at', 'source_ip', 'target'], visible: ['started_at', 'source_ip', 'target'] })],
+    ])
+    const prevStorage = globalThis.localStorage
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, v: string) => { store.set(k, v) },
+      },
+    })
+    try {
+      const migrated = loadConnColumnPrefs()
+      expect(migrated.visible).toContain('user')
+      expect(migrated.order.indexOf('user')).toBe(migrated.order.indexOf('source_ip') + 1)
+    } finally {
+      Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: prevStorage })
+    }
+
+    const report: Schema['TrafficConnectionReport'] = {
+      items: [],
+      total: 2,
+      page: 1,
+      page_size: 20,
+      retention_days: 14,
+      from: '2026-11-29T00:00:00Z',
+      to: '2026-11-29T06:44:00Z',
+      as_of: '2026-11-29T06:44:12Z',
+      history_gap: false,
+      summary: {
+        domains: [],
+        destinations: [],
+        outbounds: [],
+        rules: [],
+        source_ips: [{ name: '223.74.217.174', connections: 2, upload_bytes: '10', download_bytes: '90', users: [{ id: 'usr_alice', name: '爱丽丝' }], user_count: 1 }],
+        users: [{ name: 'usr_alice', label: '爱丽丝', connections: 2, upload_bytes: '10', download_bytes: '90' }],
+      },
+    }
+    const srcCsv = connectionRankingCsv(report, 'source_ips', 'bytes')
+    expect(srcCsv).toContain('排名,维度,值,对应用户,归属地,')
+    expect(srcCsv).toContain('223.74.217.174,爱丽丝,')
+    const userCsv = connectionRankingCsv(report, 'users', 'bytes')
+    expect(userCsv).toContain('排名,维度,用户名称,用户 ID,')
+    expect(userCsv).toContain('爱丽丝,usr_alice,')
   })
 })

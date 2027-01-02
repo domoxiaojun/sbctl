@@ -3488,6 +3488,7 @@ export interface components {
             download_bps?: number;
             source_ip?: string;
             user_id?: string;
+            user_name?: string;
             relay_node_id?: string;
             relay_node_name?: string;
         };
@@ -3516,6 +3517,7 @@ export interface components {
                 inbounds?: components["schemas"]["TrafficConnectionSummary"][];
                 networks?: components["schemas"]["TrafficConnectionSummary"][];
                 source_ips?: components["schemas"]["TrafficConnectionSummary"][];
+                users?: components["schemas"]["TrafficConnectionSummary"][];
                 outbound_types?: components["schemas"]["TrafficConnectionSummary"][];
                 ip_versions?: components["schemas"]["TrafficConnectionSummary"][];
                 source_countries?: components["schemas"]["TrafficConnectionSummary"][];
@@ -3583,6 +3585,8 @@ export interface components {
             connections: number;
             upload_bytes: string;
             download_bytes: string;
+            users?: components["schemas"]["TrafficConnectionUserRef"][];
+            user_count?: number;
         };
         TrafficSourceRegionCity: {
             label: string;
@@ -3631,6 +3635,10 @@ export interface components {
             bytes: string;
             connections: number;
         };
+        TrafficConnectionUserRef: {
+            id: string;
+            name?: string;
+        };
         TrafficConnectionSummary: {
             name: string;
             connections: number;
@@ -3640,6 +3648,8 @@ export interface components {
             label?: string;
             relay_node_id?: string;
             relay_node_name?: string;
+            users?: components["schemas"]["TrafficConnectionUserRef"][];
+            user_count?: number;
         };
         AgentRegistration: {
             node_id: string;
@@ -4759,6 +4769,7 @@ export interface components {
             unique_source_ips: number;
             unique_domains: number;
             unique_destination_ips: number;
+            unique_users?: number;
             tcp_connections: number;
             tcp_bytes: string;
             udp_connections: number;
@@ -7151,7 +7162,7 @@ export interface operations {
                 /** @description 当前主选排行维度返回条数上限（默认 20，最大 10000；用于查看全量来源 IP 等排行） */
                 rank_limit?: number;
                 trend_by?: "hour" | "day";
-                /** @description 全字段模糊关键字搜索（域名/IP/入站/出站/规则） */
+                /** @description 全字段模糊关键字搜索（用户/域名/IP/入站/出站/规则） */
                 q?: string;
                 /** @description 单连接最小总字节数门槛 */
                 min_bytes?: number;
@@ -9346,7 +9357,7 @@ export interface operations {
                 match?: "exact" | "contains";
                 sort?: "started_at" | "bytes" | "upload" | "download";
                 order?: "asc" | "desc";
-                /** @description 全字段模糊关键字搜索（域名/IP/入站/出站/规则） */
+                /** @description 全字段模糊关键字搜索（用户/域名/IP/入站/出站/规则） */
                 q?: string;
                 /** @description 单连接最小总字节数门槛 */
                 min_bytes?: number;

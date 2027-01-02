@@ -1,10 +1,10 @@
 import type { MouseEvent } from 'react'
 import { Tag } from 'antd'
-import { ChevronRight } from '@/shared/ui/icons'
+import { ChevronRight, User } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { exactBytes, formatBytes, formatTime } from '@/shared/lib/format'
 import type { TrafficFilters } from '@/shared/lib/traffic'
-import { formatDuration } from '@/shared/lib/connection-analysis'
+import { formatDuration, resolveUserDisplay } from '@/shared/lib/connection-analysis'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, normalizeIpLiteral, portServiceInfo } from '@/shared/lib/ip-geo'
 import { identifyService, serviceToneClass } from '@/shared/lib/service-intel'
 import { explainBlockedConnection } from '@/shared/lib/block-reason'
@@ -42,6 +42,7 @@ function DrillButton({ label, value, mono = false, onClick }: { label: string; v
 export function ConnectionRow({
   row,
   nodeNames,
+  userNames,
   auditPolicy,
   columns,
   visibleSet,
@@ -51,6 +52,7 @@ export function ConnectionRow({
 }: {
   row: Schema['TrafficConnection']
   nodeNames: Map<string, string>
+  userNames?: ReadonlyMap<string, string>
   auditPolicy?: Schema['TrafficAuditPolicy']
   columns: ConnColumnDef[]
   visibleSet: ReadonlySet<ConnColumnId>
@@ -60,6 +62,7 @@ export function ConnectionRow({
 }) {
   const duration = formatDuration(row.started_at, row.closed_at)
   const nodeName = nodeNames.get(row.node_id) ?? row.node_id
+  const userDisplay = resolveUserDisplay(row.user_id, row.user_name, userNames)
   const srcIp = row.source_ip || normalizeIpLiteral(row.source)
   const dstIp = row.destination_ip || normalizeIpLiteral(row.destination)
   const svc = portServiceInfo(row.destination_port)
@@ -72,6 +75,7 @@ export function ConnectionRow({
   const showInlineDuration = !visibleSet.has('duration')
   const showInlineDstGeo = !visibleSet.has('destination_geo')
   const showInlineSrcGeo = !visibleSet.has('source_geo')
+  const showInlineUser = !visibleSet.has('user') && Boolean(row.user_id)
   const showInlineInbound = !visibleSet.has('inbound')
   const showInlineProtocol = !visibleSet.has('protocol')
   const showInlineRule = !visibleSet.has('rule')
@@ -225,10 +229,51 @@ export function ConnectionRow({
                 <Tag color="geekblue" className="!m-0 shrink-0 text-[10px] leading-4">中转 · {row.relay_node_name}</Tag>
               )}
             </div>
-            {showInlineSrcGeo && srcGeoShort && (
-              <div className="mt-0.5 truncate text-[11px] text-muted-foreground" title={srcGeoShort}>
-                {srcGeoShort}
+            {(showInlineUser || (showInlineSrcGeo && srcGeoShort)) && (
+              <div className="mt-0.5 flex items-center gap-1.5 truncate text-[11px] text-muted-foreground">
+                {showInlineUser && row.user_id && (
+                  <button
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation()
+                      onFilter({ user_id: row.user_id })
+                    }}
+                    title={`点击按用户「${userDisplay}」筛选`}
+                    className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1 py-0 text-[10px] font-medium text-primary hover:bg-primary/20"
+                  >
+                    <User size={9} className="shrink-0" aria-hidden />
+                    <span className="truncate">{userDisplay}</span>
+                  </button>
+                )}
+                {showInlineSrcGeo && srcGeoShort && (
+                  <span className="truncate" title={srcGeoShort}>{srcGeoShort}</span>
+                )}
               </div>
+            )}
+          </td>
+        )
+      case 'user':
+        return (
+          <td key={col.id} className="max-w-40 px-3 py-2.5">
+            {row.user_id ? (
+              <>
+                <div className="flex items-center gap-1 text-xs font-medium text-foreground">
+                  <User size={11} className="shrink-0 text-primary/80" aria-hidden />
+                  <DrillButton label="用户" value={userDisplay} onClick={() => onFilter({ user_id: row.user_id })} />
+                </div>
+                {userDisplay !== row.user_id && (
+                  <div className="mt-0.5 truncate pl-3.5 font-mono text-[10.5px] text-muted-foreground" title={row.user_id}>
+                    {row.user_id}
+                  </div>
+                )}
+              </>
+            ) : (
+              <span
+                className="text-[11px] text-muted-foreground/80"
+                title={isL4Forward ? '端口转发（direct 入站）不携带用户凭据' : '匿名、共享密码连接或节点未上报用户标识'}
+              >
+                {isL4Forward ? '端口转发' : '未归属'}
+              </span>
             )}
           </td>
         )

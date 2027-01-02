@@ -11,6 +11,12 @@
   - 默认 `session_seconds` 由 8 小时提升至 90 天（`7776000` 秒，支持 5 分钟至 365 天，同步更新部署模板与 `bootstrap-controller.sh`）；
   - 认证中间件内置节流式滑动续期（90 天会话每 12 小时活跃访问自动顺延数据库过期时间并刷新浏览器 `HttpOnly` Cookie，热路径零写库开销，且不会复活已注销或被踢出的会话）；
   - 新增 `POST /api/v1/session/policy` 并在「系统与安全 → 账号安全」支持查看当前会话有效期及在线调整登录保持时长（即时生效并刷新 Cookie，老部署无需手动改 `server.toml` 重启）。
+- **连接记录与实时活跃连接全链路补齐用户归属展示与筛选**：
+  - 后端 `/api/v1/traffic/connections` 与 `/api/v1/traffic/live`（含 SSE）自动关联 `control.db` 补齐 `user_name`（兼容已归档用户）；`summary` 新增 `users` 排行维度，`source_ips` 与 `source_ip_regions.top_ips` 附带关联用户（`users` / `user_count`），`audit_insights` 新增 `unique_users`；模糊搜索 `q` 同步支持按用户名称/ID 检索，`user_id` 精确筛选兼容非托管本地用户名，CSV 导出同时提供「归属用户」与「用户 ID」两列；
+  - 前端连接明细表格默认展示「用户」列（支持从旧版列设置平滑迁移，隐藏列时自动回退内联于来源 IP 下方），分组模式新增「按用户分组」；顶部 KPI 卡片、热门排行维度、来源 IP 下拉/全量排行/地区/画像抽屉、桑基流量流向图、连接详情抽屉及实时活跃连接均统一展示用户名称并支持点击下钻筛选。
+
+### Fixed
+- 修复切换至「流量流向 / 时段热力 / 节点分时」重型图标签时，因 `summary_by=none&include_insights=true` 未计算独立维度基数而导致顶部 KPI 卡片将「来源 IP 独立数」「域名 / 目标 IP 数」覆盖显示为 `0` 的问题。
 
 ## [0.35.0] - 2027-01-02
 

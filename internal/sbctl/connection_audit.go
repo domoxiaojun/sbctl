@@ -25,7 +25,7 @@ const (
 )
 
 var alwaysExtraConnectionDims = []string{
-	"domains", "destination_ips", "source_ips",
+	"domains", "destination_ips", "source_ips", "users",
 	"outbound_types", "destination_ports",
 	"networks", "protocols", "ip_versions",
 	"source_countries", "destination_countries",
@@ -306,6 +306,7 @@ type auditInsightAccumulator struct {
 	sourceIPs   map[string]struct{}
 	domains     map[string]struct{}
 	destIPs     map[string]struct{}
+	users       map[string]struct{}
 	tcpCount    int64
 	tcpBytes    fastByteCounter
 	udpCount    int64
@@ -338,11 +339,15 @@ func newAuditInsightAccumulatorWithRelay(relayNodes map[string]relayNodeMeta) *a
 		sourceIPs:  map[string]struct{}{},
 		domains:    map[string]struct{}{},
 		destIPs:    map[string]struct{}{},
+		users:      map[string]struct{}{},
 		relayNodes: relayNodes,
 	}
 }
 
-func (a *auditInsightAccumulator) observe(inboundType, network, sourceIP, domain, destIP string, destPort int64, outboundType, outbound string, up, down int64, startedAt, closedAt string) {
+func (a *auditInsightAccumulator) observe(userID, inboundType, network, sourceIP, domain, destIP string, destPort int64, outboundType, outbound string, up, down int64, startedAt, closedAt string) {
+	if userID != "" {
+		a.users[userID] = struct{}{}
+	}
 	if strings.EqualFold(strings.TrimSpace(inboundType), "direct") {
 		a.directCnt++
 	}
@@ -482,19 +487,27 @@ func (a *auditInsightAccumulator) mergeCoreFrom(src *auditInsightAccumulator) {
 func (a *auditInsightAccumulator) resultWithDims(grouped map[string][]connectionGroup, relayNodes map[string]relayNodeMeta) M {
 	out := a.result()
 	if grouped != nil {
-		srcGroups := grouped["source_ips"]
-		out["unique_source_ips"] = len(srcGroups)
-		out["unique_domains"] = len(grouped["domains"])
-		out["unique_destination_ips"] = len(grouped["destination_ips"])
-		var relayCnt int64
-		if len(relayNodes) > 0 {
-			for _, g := range srcGroups {
-				if _, ok := relayNodes[g.name]; ok {
-					relayCnt += g.count
+		if srcGroups, ok := grouped["source_ips"]; ok {
+			out["unique_source_ips"] = len(srcGroups)
+			var relayCnt int64
+			if len(relayNodes) > 0 {
+				for _, g := range srcGroups {
+					if _, hit := relayNodes[g.name]; hit {
+						relayCnt += g.count
+					}
 				}
 			}
+			out["relay_connections"] = relayCnt
 		}
-		out["relay_connections"] = relayCnt
+		if domGroups, ok := grouped["domains"]; ok {
+			out["unique_domains"] = len(domGroups)
+		}
+		if dstGroups, ok := grouped["destination_ips"]; ok {
+			out["unique_destination_ips"] = len(dstGroups)
+		}
+		if userGroups, ok := grouped["users"]; ok {
+			out["unique_users"] = len(userGroups)
+		}
 	}
 	return out
 }
@@ -504,6 +517,7 @@ func (a *auditInsightAccumulator) result() M {
 		"unique_source_ips":          len(a.sourceIPs),
 		"unique_domains":             len(a.domains),
 		"unique_destination_ips":     len(a.destIPs),
+		"unique_users":               len(a.users),
 		"tcp_connections":            a.tcpCount,
 		"tcp_bytes":                  a.tcpBytes.String(),
 		"udp_connections":            a.udpCount,
@@ -578,6 +592,7 @@ func lightweightAuditInsightsFromGroups(grouped map[string][]connectionGroup, re
 		"unique_source_ips":          len(grouped["source_ips"]),
 		"unique_domains":             len(grouped["domains"]),
 		"unique_destination_ips":     len(grouped["destination_ips"]),
+		"unique_users":               len(grouped["users"]),
 		"tcp_connections":            tcpCount,
 		"tcp_bytes":                  tcpBytes.String(),
 		"udp_connections":            udpCount,
@@ -1203,15 +1218,15 @@ func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery, relayNodes
 		return acc.result(), flows.result(), matrix.heatmapResult(), matrix.nodeHourlyResult()
 	}
 	rows, err := d.Conn().QueryContext(context.Background(),
-		"SELECT node_id,inbound_type,network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
+		"SELECT node_id,user_id,inbound_type,network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
 		f.bounds(f.start, f.end)...)
 	check(err)
 	defer rows.Close()
 	for rows.Next() {
-		var nodeID, inboundType, network, sourceIP, domain, destIP, outboundType, outbound, startedAt, closedAt string
+		var nodeID, userID, inboundType, network, sourceIP, domain, destIP, outboundType, outbound, startedAt, closedAt string
 		var destPort, up, down int64
-		check(rows.Scan(&nodeID, &inboundType, &network, &sourceIP, &domain, &destIP, &destPort, &outboundType, &outbound, &up, &down, &startedAt, &closedAt))
-		acc.observe(inboundType, network, sourceIP, domain, destIP, destPort, outboundType, outbound, up, down, startedAt, closedAt)
+		check(rows.Scan(&nodeID, &userID, &inboundType, &network, &sourceIP, &domain, &destIP, &destPort, &outboundType, &outbound, &up, &down, &startedAt, &closedAt))
+		acc.observe(userID, inboundType, network, sourceIP, domain, destIP, destPort, outboundType, outbound, up, down, startedAt, closedAt)
 		flows.observe(sourceIP, nodeID, outbound, outboundType, domain, destIP, up, down)
 		matrix.observe(nodeID, startedAt, up, down)
 	}
@@ -1933,12 +1948,14 @@ func (r *scannedConnectionRow) dimText(dim string) string {
 		return r.destIP
 	case "source_ips":
 		return r.sourceIP
+	case "users":
+		return r.userID
 	default:
 		return ""
 	}
 }
 
-func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, relayNodes map[string]relayNodeMeta, result M, summary M) {
+func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, relayNodes map[string]relayNodeMeta, result M, summary M) []connectionGroup {
 	rows, err := d.Conn().QueryContext(context.Background(), "SELECT "+connectionSelectCols+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
 	check(err)
 	defer rows.Close()
@@ -1969,6 +1986,8 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	}
 
 	wantSummary := len(f.dimensions) > 0
+	wantInsights := (f.includeInsightsSet && f.includeInsights) || (!f.includeInsightsSet && wantSummary)
+	wantAuditAcc := wantSummary || wantInsights
 	primaryDims := make(map[string]bool, len(f.dimensions))
 	for _, dim := range f.dimensions {
 		primaryDims[dim] = true
@@ -1994,10 +2013,12 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	var acc *auditInsightAccumulator
 	var flows *flowLinkAccumulator
 	var matrix *temporalMatrixAccumulator
-	if wantSummary {
+	if wantAuditAcc {
 		acc = newAuditInsightAccumulatorWithRelay(relayNodes)
-		flows = newFlowLinkAccumulator()
-		matrix = newTemporalMatrixAccumulator(f.end)
+		if wantInsights {
+			flows = newFlowLinkAccumulator()
+			matrix = newTemporalMatrixAccumulator(f.end)
+		}
 	}
 	trendAcc := map[string]*fastConnGroup{}
 	dimAcc := make(map[string]map[string]*fastConnGroup, len(f.dimensions))
@@ -2006,6 +2027,7 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	}
 	countryLabels := map[string]string{}
 	asnLabels := map[string]string{}
+	srcIPUsersAcc := map[string]*fastConnGroup{}
 	var unattrib fastConnGroup
 	portStrCache := map[int64]string{}
 	var lastTrendPrefix, lastTrendKey string
@@ -2101,10 +2123,15 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		upTotal.addInt64(r.upload)
 		downTotal.addInt64(r.download)
 
-		if wantSummary {
-			acc.observe(r.inboundType, r.network, r.sourceIP, r.domain, r.destIP, r.destPort, r.outboundType, r.outbound, r.upload, r.download, r.startedAt, r.closedAt)
-			flows.observe(r.sourceIP, r.nodeID, r.outbound, r.outboundType, r.domain, r.destIP, r.upload, r.download)
-			matrix.observe(r.nodeID, r.startedAt, r.upload, r.download)
+		if wantAuditAcc {
+			acc.observe(r.userID, r.inboundType, r.network, r.sourceIP, r.domain, r.destIP, r.destPort, r.outboundType, r.outbound, r.upload, r.download, r.startedAt, r.closedAt)
+			if wantInsights {
+				flows.observe(r.sourceIP, r.nodeID, r.outbound, r.outboundType, r.domain, r.destIP, r.upload, r.download)
+				matrix.observe(r.nodeID, r.startedAt, r.upload, r.download)
+			}
+			if wantSummary && r.sourceIP != "" && r.userID != "" {
+				addGroup(srcIPUsersAcc, r.sourceIP+"\x00"+r.userID, r.upload, r.download)
+			}
 		}
 
 		if f.trend != "" && validMinSecSuffix(r.startedAt) {
@@ -2169,11 +2196,15 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 	result["total"] = total
 	result["upload_bytes"] = upTotal.String()
 	result["download_bytes"] = downTotal.String()
-	if wantSummary {
+	if wantAuditAcc {
 		result["audit_insights"] = acc.result()
+	}
+	if wantInsights {
 		result["flow_links"] = flows.result()
 		result["activity_heatmap"] = matrix.heatmapResult()
 		result["node_hourly"] = matrix.nodeHourlyResult()
+	}
+	if wantSummary {
 		srcGroups := make([]connectionGroup, 0, len(dimAcc["source_ips"]))
 		for _, g := range dimAcc["source_ips"] {
 			srcGroups = append(srcGroups, g.toConnectionGroup())
@@ -2231,6 +2262,14 @@ func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *
 		}
 	}
 	result["items"] = pageItems
+	if len(srcIPUsersAcc) == 0 {
+		return nil
+	}
+	srcUserGroups := make([]connectionGroup, 0, len(srcIPUsersAcc))
+	for _, g := range srcIPUsersAcc {
+		srcUserGroups = append(srcUserGroups, g.toConnectionGroup())
+	}
+	return srcUserGroups
 }
 
 func connectionRowToItem(r M) M {
@@ -2295,7 +2334,8 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	qCopy.Del("trend_by")
 
 	f := parseConnectionQuery(qCopy)
-	relayNodes := v.clusterNodeIPMap()
+	relayNodes, userNames, nodeNames := v.connectionControlMeta()
+	f.applyFuzzyQuery(userNames)
 	f.applySourceExclusions(relayNodes)
 	retentionDays := Traffic{Path: v.Settings.TrafficDB}.readConnectionRetentionDays(v.Settings.connectionRetentionDays())
 	if cutoff := connectionCutoff(retentionDays, time.Now()); f.start.Before(cutoff) {
@@ -2303,15 +2343,6 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 		if f.start.After(f.end) {
 			f.start = f.end
 		}
-	}
-
-	nodeNames := map[string]string{}
-	if exists(v.Settings.ControlDB) {
-		transaction(v.Settings.ControlDB, false, func(d *DB) {
-			for _, r := range d.Rows("SELECT id,name FROM nodes") {
-				nodeNames[str(r["id"])] = str(r["name"])
-			}
-		})
 	}
 
 	var rows []scannedConnectionRow
@@ -2403,7 +2434,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 	_, _ = w.Write([]byte("\xef\xbb\xbf"))
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
-		"建立时间", "结束时间", "持续秒数", "连接 ID", "归属用户", "节点", "节点 ID", "入站标签", "入站协议", "传输层",
+		"建立时间", "结束时间", "持续秒数", "连接 ID", "归属用户", "用户 ID", "节点", "节点 ID", "入站标签", "入站协议", "传输层",
 		"来源 IP", "来源归属地", "来源运营商/ASN", "目标域名", "目标 IP", "目标归属地", "目标运营商/ASN", "目标端口", "端口服务",
 		"出站标签", "出站类型", "路由规则", "上传字节", "下载字节", "合计字节",
 	})
@@ -2453,11 +2484,16 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 		if dur > 0 {
 			durStr = strconv.FormatInt(int64(dur), 10)
 		}
+		userDisplay := userNames[r.userID]
+		if userDisplay == "" {
+			userDisplay = r.userID
+		}
 		_ = cw.Write([]string{
 			csvSafeCell(r.startedAt),
 			csvSafeCell(r.closedAt),
 			durStr,
 			csvSafeCell(r.connectionID),
+			csvSafeCell(userDisplay),
 			csvSafeCell(r.userID),
 			csvSafeCell(nname),
 			csvSafeCell(r.nodeID),

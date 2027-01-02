@@ -8,6 +8,7 @@ export type ConnColumnId =
   | 'destination_geo'
   | 'requested_destination'
   | 'source_ip'
+  | 'user'
   | 'source_geo'
   | 'source'
   | 'node'
@@ -30,19 +31,20 @@ export type ConnColumnDef = {
   sortKey?: 'started_at' | 'upload' | 'download' | 'bytes'
 }
 
-// Golden 8-column default fits a single desktop viewport cleanly without horizontal scrolling;
+// Golden 9-column default fits a single desktop viewport cleanly without horizontal scrolling;
 // secondary details (duration, geo, inbound/protocol, rule) appear inline as compact subtitles
 // and in the click-to-open ConnectionDetailDrawer.
 export const CONN_COLUMNS: readonly ConnColumnDef[] = [
   { id: 'started_at', label: '建立时间', defaultVisible: true, sortKey: 'started_at' },
   { id: 'duration', label: '连接时长', defaultVisible: false },
   { id: 'closed_at', label: '结束时间', defaultVisible: false },
+  { id: 'source_ip', label: '来源 IP', defaultVisible: true },
+  { id: 'user', label: '用户', defaultVisible: true },
   { id: 'target', label: '目标 / 域名', defaultVisible: true },
   { id: 'destination_ip', label: '目标 IP', defaultVisible: false },
   { id: 'destination_port', label: '目标端口', defaultVisible: false },
   { id: 'destination_geo', label: '目标归属地', defaultVisible: false },
   { id: 'requested_destination', label: '原始请求', defaultVisible: false },
-  { id: 'source_ip', label: '来源 IP', defaultVisible: true },
   { id: 'source_geo', label: '来源归属地', defaultVisible: false },
   { id: 'source', label: '来源地址', defaultVisible: false },
   { id: 'node', label: '节点 / 入站', defaultVisible: true },
@@ -67,7 +69,8 @@ export type ConnColumnPrefs = {
   visible: ConnColumnId[]
 }
 
-const STORAGE_KEY = 'sbctl-conn-table-columns-v2'
+const STORAGE_KEY = 'sbctl-conn-table-columns-v3'
+const LEGACY_STORAGE_KEY = 'sbctl-conn-table-columns-v2'
 
 export const DEFAULT_CONN_COLUMN_PREFS: ConnColumnPrefs = {
   order: CONN_COLUMNS.map(c => c.id),
@@ -77,9 +80,10 @@ export const DEFAULT_CONN_COLUMN_PREFS: ConnColumnPrefs = {
 export const STANDARD_CONN_VISIBLE: ConnColumnId[] = [
   'started_at',
   'duration',
+  'source_ip',
+  'user',
   'target',
   'destination_geo',
-  'source_ip',
   'node',
   'inbound',
   'outbound',
@@ -91,8 +95,9 @@ export const STANDARD_CONN_VISIBLE: ConnColumnId[] = [
 
 export const COMPACT_CONN_VISIBLE: ConnColumnId[] = [
   'started_at',
-  'target',
   'source_ip',
+  'user',
+  'target',
   'outbound',
   'download',
   'total',
@@ -117,8 +122,16 @@ export function loadConnColumnPrefs(): ConnColumnPrefs {
   try {
     if (typeof localStorage === 'undefined') return DEFAULT_CONN_COLUMN_PREFS
     const saved = localStorage.getItem(STORAGE_KEY)
-    if (!saved) return DEFAULT_CONN_COLUMN_PREFS
-    return normalizeConnColumnPrefs(JSON.parse(saved) as Partial<ConnColumnPrefs>)
+    if (saved) return normalizeConnColumnPrefs(JSON.parse(saved) as Partial<ConnColumnPrefs>)
+    const legacy = localStorage.getItem(LEGACY_STORAGE_KEY)
+    if (!legacy) return DEFAULT_CONN_COLUMN_PREFS
+    const migrated = normalizeConnColumnPrefs(JSON.parse(legacy) as Partial<ConnColumnPrefs>)
+    const orderWithoutUser: ConnColumnId[] = migrated.order.filter(id => id !== 'user')
+    const srcIdx = orderWithoutUser.indexOf('source_ip')
+    const insertAt = srcIdx >= 0 ? srcIdx + 1 : Math.min(1, orderWithoutUser.length)
+    orderWithoutUser.splice(insertAt, 0, 'user')
+    const visible: ConnColumnId[] = migrated.visible.includes('user') ? migrated.visible : [...migrated.visible, 'user']
+    return { order: orderWithoutUser, visible }
   } catch {
     return DEFAULT_CONN_COLUMN_PREFS
   }

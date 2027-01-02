@@ -1,6 +1,6 @@
 import type { Schema } from '@/api/types'
-import { Info, MapPin, ShieldAlert } from '@/shared/ui/icons'
-import { averageBytes, TRAFFIC_DIRECTION_HINT, type Dimension } from '@/shared/lib/connection-analysis'
+import { Info, MapPin, ShieldAlert, User } from '@/shared/ui/icons'
+import { averageBytes, resolveUserDisplay, TRAFFIC_DIRECTION_HINT, type Dimension } from '@/shared/lib/connection-analysis'
 import { exactBytes, formatBytes } from '@/shared/lib/format'
 import type { TrafficFilters } from '@/shared/lib/traffic'
 import type { InsightTab } from './connection-insights-panel'
@@ -16,6 +16,10 @@ export function ConnectionKpiStrip({
   ipv6Pct,
   anomalyTotal,
   fallbackUniqueSourceIps,
+  userNames,
+  uniqueUsersCount,
+  singleAttributedUser,
+  onOpenUsersRank,
   onOpenRegions,
   onOpenFullSourceIps,
   onToggleUploadHeavy,
@@ -31,6 +35,10 @@ export function ConnectionKpiStrip({
   ipv6Pct: number
   anomalyTotal: number
   fallbackUniqueSourceIps: number
+  userNames: ReadonlyMap<string, string>
+  uniqueUsersCount: number
+  singleAttributedUser?: Schema['TrafficConnectionSummary']
+  onOpenUsersRank: () => void
   onOpenRegions: () => void
   onOpenFullSourceIps: () => void
   onToggleUploadHeavy: () => void
@@ -60,7 +68,31 @@ export function ConnectionKpiStrip({
       </div>
 
       <div className="kpi-tile px-3 py-2.5 sm:px-4 sm:py-3" data-accent="cyan">
-        <div className="text-xs text-muted-foreground">连接总数与均值</div>
+        <div className="flex items-center justify-between gap-1 text-xs text-muted-foreground">
+          <span className="truncate">连接总数与均值</span>
+          {singleAttributedUser ? (
+            <button
+              type="button"
+              onClick={() => onChange({ user_id: singleAttributedUser.name })}
+              title={`对应用户：${resolveUserDisplay(singleAttributedUser.name, singleAttributedUser.label, userNames)} (${singleAttributedUser.name})`}
+              className="inline-flex max-w-[140px] shrink-0 items-center gap-1 truncate rounded-full bg-primary/12 px-2 py-0 text-xs font-medium text-primary hover:bg-primary/20"
+            >
+              <User size={10} className="shrink-0" aria-hidden />
+              <span className="truncate">{resolveUserDisplay(singleAttributedUser.name, singleAttributedUser.label, userNames)}</span>
+            </button>
+          ) : uniqueUsersCount > 1 ? (
+            <button
+              type="button"
+              onClick={onOpenUsersRank}
+              className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-primary hover:underline tabular-nums"
+            >
+              <User size={10} aria-hidden />
+              <span>{uniqueUsersCount.toLocaleString()} 位用户</span>
+            </button>
+          ) : report.total > 0 ? (
+            <span className="shrink-0 text-xs text-muted-foreground/80">未归属用户</span>
+          ) : null}
+        </div>
         <div className="mt-1 text-xl font-bold tracking-tight text-foreground tabular-nums">
           {report.total.toLocaleString()}
           <span className="ml-1.5 text-xs font-normal text-muted-foreground">条</span>

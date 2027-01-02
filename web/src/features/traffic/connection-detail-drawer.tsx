@@ -1,13 +1,14 @@
 import { useEffect } from 'react'
+import { Link } from '@tanstack/react-router'
 import { Button as AntButton, Drawer, Tag } from 'antd'
 import {
   ArrowDownLeft, ArrowLeftRight, ArrowRight, ArrowUpRight,
-  ChevronLeft, ChevronRight, Clock, Copy, Filter, Globe, Info, MapPin, Network, Route, Server, ShieldBan,
+  ChevronLeft, ChevronRight, Clock, Copy, Filter, Globe, Info, MapPin, Network, Route, Server, ShieldBan, User,
 } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { copyText, exactBytes, formatBytes, formatRate, formatTime } from '@/shared/lib/format'
 import type { TrafficFilters } from '@/shared/lib/traffic'
-import { formatDuration, sharePercent, TRAFFIC_DIRECTION_HINT } from '@/shared/lib/connection-analysis'
+import { formatDuration, resolveUserDisplay, sharePercent, TRAFFIC_DIRECTION_HINT } from '@/shared/lib/connection-analysis'
 import { explainBlockedConnection } from '@/shared/lib/block-reason'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource, normalizeIpLiteral, portServiceInfo } from '@/shared/lib/ip-geo'
 import { identifyService, serviceToneClass } from '@/shared/lib/service-intel'
@@ -82,6 +83,7 @@ function GeoDetailBlock({ label, geo, ip }: { label: string; geo?: Schema['IPGeo
 export function ConnectionDetailDrawer({
   row,
   nodeNames,
+  userNames,
   auditPolicy,
   index,
   total,
@@ -92,6 +94,7 @@ export function ConnectionDetailDrawer({
 }: {
   row: Schema['TrafficConnection'] | null
   nodeNames: Map<string, string>
+  userNames?: ReadonlyMap<string, string>
   auditPolicy?: Schema['TrafficAuditPolicy']
   index: number
   total: number
@@ -122,6 +125,8 @@ export function ConnectionDetailDrawer({
   }
 
   const nodeName = nodeNames.get(row.node_id) ?? row.node_id
+  const userDisplay = resolveUserDisplay(row.user_id, row.user_name, userNames)
+  const isManagedUser = Boolean(row.user_id && (row.user_name || userNames?.has(row.user_id) || row.user_id.startsWith('usr_')))
   const srcIp = row.source_ip || normalizeIpLiteral(row.source)
   const dstIp = row.destination_ip || normalizeIpLiteral(row.destination)
   const svc = portServiceInfo(row.destination_port)
@@ -327,15 +332,37 @@ export function ConnectionDetailDrawer({
               <CopyMiniButton value={row.connection_id} label="连接 ID" />
             </div>
           </div>
-          {row.user_id && (
-            <div className="flex items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-1.5 text-xs">
-              <span className="text-muted-foreground shrink-0">归属用户</span>
-              <div className="flex min-w-0 items-center gap-2">
-                <code className="truncate font-mono text-[11px] font-medium text-foreground">{row.user_id}</code>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-muted/25 px-3 py-1.5 text-xs">
+            <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+              <User size={12} className="text-primary" aria-hidden />
+              归属用户
+            </span>
+            {row.user_id ? (
+              <div className="flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+                <span className="truncate font-medium text-foreground">{userDisplay}</span>
+                {userDisplay !== row.user_id && (
+                  <code className="truncate font-mono text-[11px] text-muted-foreground">{row.user_id}</code>
+                )}
                 <FilterChipButton label="筛选用户" onClick={() => applyFilter({ user_id: row.user_id })} />
+                {isManagedUser && (
+                  <Link
+                    to="/users/$userId"
+                    params={{ userId: row.user_id }}
+                    search={{}}
+                    onClick={onClose}
+                    className="inline-flex items-center gap-0.5 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    <span>详情</span>
+                    <ArrowUpRight size={11} />
+                  </Link>
+                )}
               </div>
-            </div>
-          )}
+            ) : (
+              <span className="text-[11px] text-muted-foreground">
+                {isL4Forward ? '未归属（端口转发不携带用户凭据）' : '未归属（匿名、共享密码或节点未上报用户）'}
+              </span>
+            )}
+          </div>
         </section>
 
         {/* Card 3: 通信端点与归属地（来源 -> 目标） */}

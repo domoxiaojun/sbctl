@@ -1,10 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Segmented, Tag } from 'antd'
 import {
-  ChevronDown, ChevronRight, Download, Filter, Globe, MapPin, Radar, Search, X,
+  ChevronDown, ChevronRight, Download, Filter, Globe, MapPin, Radar, Search, User, X,
 } from '@/shared/ui/icons'
 import { Input } from '@/shared/ui/input'
 import { formatBytes } from '@/shared/lib/format'
+import { formatUserRefsCompact, formatUserRefsFull, resolveUserDisplay } from '@/shared/lib/connection-analysis'
 import { downloadTrafficCsv, type TrafficFilters } from '@/shared/lib/traffic'
 import {
   aggregateRegionsByCountry,
@@ -21,6 +22,7 @@ export function TrafficSourceRegionsPanel({
   rangeFrom,
   rangeTo,
   activeSourceCountry,
+  userNames,
   onFilter,
   onInspectSourceIp,
 }: {
@@ -28,6 +30,7 @@ export function TrafficSourceRegionsPanel({
   rangeFrom?: string
   rangeTo?: string
   activeSourceCountry?: string
+  userNames?: ReadonlyMap<string, string>
   onFilter: (patch: TrafficFilters) => void
   onInspectSourceIp: (ip: string) => void
 }) {
@@ -71,7 +74,14 @@ export function TrafficSourceRegionsPanel({
         r.country_code.toLowerCase().includes(q) ||
         (r.subdivision ?? '').toLowerCase().includes(q) ||
         r.cities.some(c => c.label.toLowerCase().includes(q)) ||
-        r.top_ips.some(it => it.ip.toLowerCase().includes(q) || (it.location ?? '').toLowerCase().includes(q)),
+        r.top_ips.some(it => {
+          const uText = formatUserRefsFull(it.users, it.user_count, userNames)
+          const uIds = it.users?.map(u => u.id).join(' ') ?? ''
+          return it.ip.toLowerCase().includes(q) ||
+            (it.location ?? '').toLowerCase().includes(q) ||
+            uText.toLowerCase().includes(q) ||
+            uIds.toLowerCase().includes(q)
+        }),
       )
       : [...grouped]
 
@@ -90,7 +100,7 @@ export function TrafficSourceRegionsPanel({
       return b.connections - a.connections
     })
     return list
-  }, [grouped, keyword, sortMode])
+  }, [grouped, keyword, sortMode, userNames])
 
   const maxMetricValue = useMemo(() => {
     if (!visible.length) return 1
@@ -210,8 +220,8 @@ export function TrafficSourceRegionsPanel({
             <Search size={12} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground" aria-hidden />
             <Input
               className="h-9 w-full pl-7 pr-6 text-xs sm:h-7 sm:w-52"
-              aria-label="搜索来源地区或城市"
-              placeholder="搜省份 / 城市 / 国家 / IP…"
+              aria-label="搜索来源地区、城市或用户"
+              placeholder="搜省份 / 城市 / IP / 用户…"
               value={keyword}
               onChange={e => setKeyword(e.target.value)}
             />
@@ -382,26 +392,40 @@ export function TrafficSourceRegionsPanel({
                         <div className="divide-y divide-border/50 overflow-hidden rounded-lg border border-border/70 bg-background">
                           {reg.top_ips.map(entry => {
                             const eBytes = regionTotalBytes(entry)
+                            const uCompact = formatUserRefsCompact(entry.users, entry.user_count, userNames)
+                            const uFull = formatUserRefsFull(entry.users, entry.user_count, userNames)
+                            const firstUser = entry.users?.[0]
                             return (
                               <div key={entry.ip} className="flex items-center justify-between gap-2 px-2.5 py-1.5 hover:bg-muted/30">
-                                <button
-                                  type="button"
-                                  onClick={() => onFilter({ conn_source_ip: entry.ip })}
-                                  className="min-w-0 flex-1 text-left hover:text-primary"
-                                >
-                                  <div className="flex flex-wrap items-center gap-1.5">
+                                <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => onFilter({ conn_source_ip: entry.ip })}
+                                    className="inline-flex min-w-0 items-center gap-1.5 text-left hover:text-primary"
+                                  >
                                     <code className="font-mono text-xs font-medium text-foreground">{entry.ip}</code>
                                     <span className="rounded bg-muted px-1 py-0 text-[10px] uppercase text-muted-foreground">
                                       {entry.family}
                                     </span>
-                                    {entry.location && (
-                                      <span className="truncate text-[11px] text-muted-foreground">{entry.location}</span>
-                                    )}
-                                    {entry.network && (
-                                      <span className="truncate text-[11px] text-muted-foreground/80">· {entry.network}</span>
-                                    )}
-                                  </div>
-                                </button>
+                                  </button>
+                                  {uCompact && firstUser && (
+                                    <button
+                                      type="button"
+                                      title={`对应用户：${uFull}（点击按用户「${resolveUserDisplay(firstUser.id, firstUser.name, userNames)}」筛选）`}
+                                      onClick={() => onFilter({ user_id: firstUser.id })}
+                                      className="inline-flex max-w-36 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0 text-[10px] font-medium text-primary hover:bg-primary/20"
+                                    >
+                                      <User size={9} className="shrink-0" aria-hidden />
+                                      <span className="truncate">{uCompact}</span>
+                                    </button>
+                                  )}
+                                  {entry.location && (
+                                    <span className="truncate text-[11px] text-muted-foreground">{entry.location}</span>
+                                  )}
+                                  {entry.network && (
+                                    <span className="truncate text-[11px] text-muted-foreground/80">· {entry.network}</span>
+                                  )}
+                                </div>
                                 <div className="flex shrink-0 items-center gap-2 tabular-nums">
                                   <span className="text-xs font-medium text-foreground">{formatBytes(eBytes.toString())}</span>
                                   <span className="hidden text-[11px] text-muted-foreground sm:inline">{entry.connections.toLocaleString()} 条</span>

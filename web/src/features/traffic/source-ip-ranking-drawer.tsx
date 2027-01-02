@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import { Button as AntButton, Drawer, Input, Segmented, Table, Tag, Tooltip } from 'antd'
-import { Ban, Download, Filter, Maximize2, Radar, Search } from '@/shared/ui/icons'
+import { Ban, Download, Filter, Maximize2, Radar, Search, User } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { useIsMobile } from '@/shared/hooks/use-mobile'
 import { exactBytes, formatBytes } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork } from '@/shared/lib/ip-geo'
-import { metrics, metricValue, sharePercent, type Metric } from '@/shared/lib/connection-analysis'
+import { formatUserRefsFull, metrics, metricValue, resolveUserDisplay, sharePercent, type Metric } from '@/shared/lib/connection-analysis'
 import { connectionRankingCsv, downloadTrafficCsv } from '@/shared/lib/traffic'
 import { IPGeoBadge } from '@/shared/ui/ip-geo-badge'
 
@@ -27,11 +27,13 @@ export function SourceIpRankingDrawer({
   report,
   metric,
   totalCount,
+  userNames,
   loadingMore,
   canLoadMore,
   onLoadMax,
   onChangeMetric,
   onSelectIp,
+  onSelectUser,
   onInspectIp,
   onExcludeIp,
   onClose,
@@ -40,11 +42,13 @@ export function SourceIpRankingDrawer({
   report?: Schema['TrafficConnectionReport']
   metric: Metric
   totalCount: number
+  userNames?: ReadonlyMap<string, string>
   loadingMore?: boolean
   canLoadMore?: boolean
   onLoadMax?: () => void
   onChangeMetric: (m: Metric) => void
   onSelectIp: (ip: string) => void
+  onSelectUser?: (userId: string) => void
   onInspectIp: (ip: string) => void
   onExcludeIp?: (ip: string) => void
   onClose: () => void
@@ -72,6 +76,8 @@ export function SourceIpRankingDrawer({
       const down = BigInt(row.download_bytes || '0')
       const loc = row.geo ? formatGeoLocation(row.geo) : ''
       const net = row.geo ? formatGeoNetwork(row.geo, true) : ''
+      const userFull = formatUserRefsFull(row.users, row.user_count, userNames)
+      const userIdsText = row.users?.map(u => u.id).join(' ') ?? ''
       return {
         ...row,
         rank: idx + 1,
@@ -81,10 +87,10 @@ export function SourceIpRankingDrawer({
         isIpv6: row.name.includes(':'),
         geoLocation: loc,
         geoNetwork: net,
-        searchText: `${row.name} ${loc} ${net} ${row.geo?.asn ? `AS${row.geo.asn}` : ''}`.toLowerCase(),
+        searchText: `${row.name} ${userFull} ${userIdsText} ${loc} ${net} ${row.geo?.asn ? `AS${row.geo.asn}` : ''}`.toLowerCase(),
       }
     })
-  }, [rawRows])
+  }, [rawRows, userNames])
 
   const familyStats = useMemo(() => {
     let v4 = 0
@@ -162,7 +168,7 @@ export function SourceIpRankingDrawer({
               allowClear
               size="middle"
               prefix={<Search size={13} className="text-muted-foreground" />}
-              placeholder="搜索来源 IP、省份、城市、运营商或 ASN…"
+              placeholder="搜索来源 IP、用户、省份、城市、运营商或 ASN…"
               aria-label="搜索全量来源 IP"
               value={query}
               onChange={e => setQuery(e.target.value)}
@@ -255,6 +261,43 @@ export function SourceIpRankingDrawer({
                   </div>
                 </div>
               ),
+            },
+            {
+              title: '对应用户',
+              key: 'users',
+              width: 156,
+              render: (_, row) => {
+                const list = row.users ?? []
+                if (!list.length) {
+                  return <span className="text-[11px] text-muted-foreground">—</span>
+                }
+                const extra = Math.max(0, (row.user_count ?? list.length) - Math.min(2, list.length))
+                const fullText = formatUserRefsFull(list, row.user_count, userNames)
+                return (
+                  <div className="flex flex-wrap items-center gap-1" title={fullText}>
+                    {list.slice(0, 2).map(u => {
+                      const label = resolveUserDisplay(u.id, u.name, userNames)
+                      return (
+                        <button
+                          key={u.id}
+                          type="button"
+                          onClick={() => {
+                            onSelectUser?.(u.id)
+                            onClose()
+                          }}
+                          className="inline-flex max-w-32 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20"
+                        >
+                          <User size={10} className="shrink-0" aria-hidden />
+                          <span className="truncate">{label}</span>
+                        </button>
+                      )
+                    })}
+                    {extra > 0 && (
+                      <span className="text-[10.5px] text-muted-foreground tabular-nums">+{extra}</span>
+                    )}
+                  </div>
+                )
+              },
             },
             {
               title: `${metrics[metric]}与占比`,

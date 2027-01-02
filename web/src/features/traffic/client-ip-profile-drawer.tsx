@@ -3,14 +3,14 @@ import { useQuery } from '@tanstack/react-query'
 import { Button as AntButton, Drawer, Tag } from 'antd'
 import {
   Activity, ArrowDown, ArrowUp, Ban, Copy, Filter, Globe, Laptop,
-  MapPin, Server, ShieldAlert,
+  MapPin, Server, ShieldAlert, User,
 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
 import { copyText, extractDateTimeParts, formatAxisTime, formatBytes, formatSliceRange, totalBytes } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork, formatGeoSource } from '@/shared/lib/ip-geo'
 import { identifyService, serviceToneClass, type ServiceMatch } from '@/shared/lib/service-intel'
-import { sharePercent } from '@/shared/lib/connection-analysis'
+import { resolveUserDisplay, sharePercent } from '@/shared/lib/connection-analysis'
 import { useTimezone } from '@/shared/lib/timezone'
 import { toast } from '@/shared/lib/toast'
 import type { TrafficFilters } from '@/shared/lib/traffic'
@@ -64,7 +64,7 @@ export function ClientIPProfileDrawer({
           to,
           from_ts: fromTs,
           to_ts: toTs,
-          summary_by: 'domains,nodes',
+          summary_by: 'domains,nodes,users',
           rank_by: 'bytes',
           trend_by: 'hour',
           sort: 'bytes',
@@ -128,14 +128,32 @@ export function ClientIPProfileDrawer({
     }
     const rhythmMax = rhythm.reduce((m, v) => (v > m ? v : m), 0n)
     const topItems = items.slice(0, 10)
-    const userIds = [...new Set(items.map(i => i.user_id).filter((u): u is string => Boolean(u)))]
+    const userRows = (report.summary.users ?? []).map(u => ({
+      id: u.name,
+      label: resolveUserDisplay(u.name, u.label, userNameMap),
+      bytes: totalBytes(u),
+      connections: u.connections,
+    }))
+    if (userRows.length === 0) {
+      const seen = new Set<string>()
+      for (const item of items) {
+        if (!item.user_id || seen.has(item.user_id)) continue
+        seen.add(item.user_id)
+        userRows.push({
+          id: item.user_id,
+          label: resolveUserDisplay(item.user_id, item.user_name, userNameMap),
+          bytes: '0',
+          connections: 0,
+        })
+      }
+    }
     const nodeRows = (report.summary.nodes ?? []).slice(0, 6)
     const insights = report.audit_insights
     const anomalies = insights?.anomaly_connections
       ?? ((insights?.blocked_connections ?? 0) + (insights?.sensitive_port_connections ?? 0) + (insights?.upload_heavy_connections ?? 0))
 
-    return { geo, resolvedRelay, up, down, tot, upPct, downPct, apps, rhythm, rhythmMax: rhythmMax > 0n ? rhythmMax : 1n, userIds, nodeRows, insights, anomalies, topItems }
-  }, [report, ip, timeZone, relayNodeName])
+    return { geo, resolvedRelay, up, down, tot, upPct, downPct, apps, rhythm, rhythmMax: rhythmMax > 0n ? rhythmMax : 1n, userRows, nodeRows, insights, anomalies, topItems }
+  }, [report, ip, timeZone, relayNodeName, userNameMap])
 
   const isV6 = Boolean(ip && ip.includes(':'))
 
@@ -231,13 +249,28 @@ export function ClientIPProfileDrawer({
             ) : (
               <p className="text-xs text-muted-foreground">暂无该 IP 的离线归属地记录。</p>
             )}
-            {profile.userIds.length > 0 && (
+            {profile.userRows.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5 pt-1 text-xs">
-                <span className="text-muted-foreground">关联账号</span>
-                {profile.userIds.map(uid => (
-                  <Tag key={uid} color="blue" className="!m-0 text-[11px]">
-                    {userNameMap.get(uid) ?? uid}
-                  </Tag>
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <User size={11} className="text-primary" aria-hidden />
+                  关联账号
+                </span>
+                {profile.userRows.map(u => (
+                  <button
+                    key={u.id}
+                    type="button"
+                    title={u.connections > 0 ? `${u.label} (${u.id}) · ${formatBytes(u.bytes)} · ${u.connections} 条连接 · 点击按此用户筛选` : `${u.label} (${u.id}) · 点击按此用户筛选`}
+                    onClick={() => {
+                      onFilter({ user_id: u.id })
+                      onClose()
+                    }}
+                    className="inline-flex items-center gap-1 rounded-md border border-primary/30 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-primary/20"
+                  >
+                    <span>{u.label}</span>
+                    {u.connections > 0 && (
+                      <span className="text-[10px] opacity-80 tabular-nums">{formatBytes(u.bytes)}</span>
+                    )}
+                  </button>
                 ))}
               </div>
             )}

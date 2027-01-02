@@ -1,12 +1,12 @@
 import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { AutoComplete, Button as AntButton, Popover, Select } from 'antd'
-import { Clock, Laptop, Plus, RotateCcw, Search, SlidersHorizontal, X } from '@/shared/ui/icons'
+import { Clock, Laptop, Plus, RotateCcw, Search, SlidersHorizontal, User, X } from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
 import { Input } from '@/shared/ui/input'
 import { formatBytes, formatSliceRange, totalBytes } from '@/shared/lib/format'
 import { formatGeoLocation, formatGeoNetwork, normalizeIpLiteral } from '@/shared/lib/ip-geo'
 import type { TrafficFilters } from '@/shared/lib/traffic'
-import { filterDimensions, type FilterDimension, type PortGroup } from '@/shared/lib/connection-analysis'
+import { filterDimensions, formatUserRefsCompact, formatUserRefsFull, type FilterDimension, type PortGroup } from '@/shared/lib/connection-analysis'
 import type { NodeRef, UserRef } from './traffic-context'
 import { FilterSelect } from '@/shared/ui/common'
 
@@ -39,6 +39,7 @@ export function ConnectionFilterBar({
   search,
   activeFilters,
   users = [],
+  userNames,
   nodes = [],
   sourceIpOptions = [],
   dimensionCandidates,
@@ -49,6 +50,7 @@ export function ConnectionFilterBar({
   search: TrafficFilters
   activeFilters: (typeof filterDimensions)[FilterDimension][]
   users?: UserRef[]
+  userNames?: ReadonlyMap<string, string>
   nodes?: NodeRef[]
   sourceIpOptions?: Schema['TrafficConnectionSummary'][]
   dimensionCandidates?: Partial<Record<FilterDimension, DimensionCandidate[]>>
@@ -78,15 +80,26 @@ export function ConnectionFilterBar({
       const geoLoc = row.geo ? formatGeoLocation(row.geo) : ''
       const geoNet = row.geo ? formatGeoNetwork(row.geo, true) : ''
       const geoLine = [geoLoc, geoNet].filter(Boolean).join(' · ')
+      const userCompact = formatUserRefsCompact(row.users, row.user_count, userNames)
+      const userFull = formatUserRefsFull(row.users, row.user_count, userNames)
+      const userIdsText = row.users?.map(u => u.id).join(' ') ?? ''
       const bytesStr = formatBytes(totalBytes(row))
       opts.push({
         value: row.name,
-        searchText: `${row.name} ${geoLine}`.toLowerCase(),
-        shortLabel: row.name,
+        searchText: `${row.name} ${userFull} ${userIdsText} ${geoLine}`.toLowerCase(),
+        shortLabel: userCompact ? `${row.name} (${userCompact})` : row.name,
         label: (
           <div className="py-0.5 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <code className="truncate font-mono font-medium text-foreground">{row.name}</code>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
+                <code className="truncate font-mono font-medium text-foreground">{row.name}</code>
+                {userCompact && (
+                  <span className="inline-flex max-w-28 shrink-0 items-center gap-0.5 truncate rounded bg-primary/10 px-1.5 py-0 text-[10px] font-medium text-primary" title={userFull}>
+                    <User size={9} className="shrink-0" aria-hidden />
+                    <span className="truncate">{userCompact}</span>
+                  </span>
+                )}
+              </div>
               <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
                 {bytesStr} · {row.connections.toLocaleString()} 条
               </span>
@@ -122,9 +135,47 @@ export function ConnectionFilterBar({
       })
     }
     return opts
-  }, [sourceIpOptions, search.conn_source_ip, sourceSearch])
+  }, [sourceIpOptions, search.conn_source_ip, sourceSearch, userNames])
 
   const autoCompleteOptions = useMemo<Array<{ value: string; searchText: string; label: ReactNode }>>(() => {
+    if (addDimension === 'users') {
+      const seen = new Set<string>()
+      const out: Array<{ value: string; searchText: string; label: ReactNode }> = []
+      for (const c of dimensionCandidates?.users ?? []) {
+        seen.add(c.value)
+        const display = userNames?.get(c.value)
+        const title = display && display !== c.value ? display : c.label
+        out.push({
+          value: c.value,
+          searchText: `${c.value} ${title} ${c.label}`.toLowerCase(),
+          label: (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="min-w-0 truncate">
+                <span className="font-medium text-foreground">{title}</span>
+                {title !== c.value && <code className="ml-1.5 font-mono text-[10.5px] text-muted-foreground">{c.value}</code>}
+              </div>
+              {c.sub && <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">{c.sub}</span>}
+            </div>
+          ),
+        })
+      }
+      for (const u of users) {
+        if (seen.has(u.id)) continue
+        seen.add(u.id)
+        const title = u.display_name || u.id
+        out.push({
+          value: u.id,
+          searchText: `${u.id} ${title}`.toLowerCase(),
+          label: (
+            <div className="flex items-center justify-between gap-2 text-xs">
+              <span className="truncate font-medium text-foreground">{title}</span>
+              {title !== u.id && <code className="shrink-0 font-mono text-[10.5px] text-muted-foreground">{u.id}</code>}
+            </div>
+          ),
+        })
+      }
+      return out
+    }
     if (addDimension === 'nodes') {
       return nodes.map(n => ({
         value: n.id,
@@ -160,7 +211,7 @@ export function ConnectionFilterBar({
         </div>
       ),
     }))
-  }, [addDimension, nodes, dimensionCandidates])
+  }, [addDimension, nodes, users, userNames, dimensionCandidates])
 
   const commitDimensionValue = (raw: string) => {
     const value = raw.trim()
@@ -201,7 +252,7 @@ export function ConnectionFilterBar({
   }
 
   const activeUserName = search.user_id
-    ? (users.find(u => u.id === search.user_id)?.display_name || search.user_id)
+    ? (userNames?.get(search.user_id) || users.find(u => u.id === search.user_id)?.display_name || search.user_id)
     : undefined
   const nodeNameMap = useMemo(() => new Map(nodes.map(n => [n.id, n.name])), [nodes])
   const formatFilterValue = (d: (typeof filterDimensions)[FilterDimension], rawVal?: string) => {
@@ -209,10 +260,13 @@ export function ConnectionFilterBar({
     if (d.key === 'node') {
       return rawVal.split(',').map(id => id.trim()).filter(Boolean).map(id => nodeNameMap.get(id) ?? id).join('、')
     }
+    if (d.key === 'user_id') {
+      return activeUserName || rawVal
+    }
     return rawVal
   }
 
-  const localFilters = activeFilters.filter(d => d.key !== 'node')
+  const localFilters = activeFilters.filter(d => d.key !== 'node' && d.key !== 'user_id')
   const excludedSourceIps = useMemo(
     () => (search.conn_exclude_source_ips ?? '').split(',').map(s => s.trim()).filter(Boolean),
     [search.conn_exclude_source_ips],
@@ -332,7 +386,7 @@ export function ConnectionFilterBar({
             <Input
               className="h-8 pl-8 pr-7 text-xs"
               aria-label="连接关键词模糊搜索"
-              placeholder="搜索域名、目标 IP、规则、入站或出站，回车查询…"
+              placeholder="搜索用户、域名、目标 IP、规则、入站或出站，回车查询…"
               value={fuzzyDraft}
               maxLength={256}
               onChange={e => setFuzzyDraft(e.target.value)}
@@ -422,9 +476,6 @@ export function ConnectionFilterBar({
               </span>
               <X size={11} />
             </button>
-          )}
-          {search.user_id && (
-            <FilterToken label={`用户：${activeUserName}`} onRemove={() => onChange({ user_id: undefined })} />
           )}
           {search.conn_q && (
             <FilterToken label={`关键词：${search.conn_q}`} onRemove={() => onChange({ conn_q: undefined })} />
