@@ -7,268 +7,36 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sbctl/internal/billing"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 )
 
-var locationCache sync.Map
+type NodeBilling = billing.NodeBilling
 
-func cachedLocation(tz string) (*time.Location, error) {
-	if tz == "" || tz == "Asia/Singapore" {
-		return trafficZone, nil
-	}
-	if tz == "UTC" {
-		return time.UTC, nil
-	}
-	if v, ok := locationCache.Load(tz); ok {
-		return v.(*time.Location), nil
-	}
-	loc, err := time.LoadLocation(tz)
-	if err != nil {
-		return nil, err
-	}
-	locationCache.Store(tz, loc)
-	return loc, nil
-}
-
-type NodeBilling struct {
-	QuotaBytes       string  `json:"quota_bytes"`
-	ResetDay         int     `json:"reset_day"`
-	AccountingMode   string  `json:"accounting_mode"`
-	WarnPercent      int     `json:"warn_percent"`
-	Source           string  `json:"source,omitempty"`
-	CycleTimezone    string  `json:"cycle_timezone,omitempty"`
-	AutoDrainPercent int     `json:"auto_drain_percent,omitempty"`
-	MonthlyCost      float64 `json:"monthly_cost,omitempty"`
-	Currency         string  `json:"currency,omitempty"`
-	BillingCycle     string  `json:"billing_cycle,omitempty"`
-	RenewAt          string  `json:"renew_at,omitempty"`
-	AutoRenew        bool    `json:"auto_renew,omitempty"`
-	RenewRemindDays  int     `json:"renew_remind_days,omitempty"`
-	autoDrained      bool
-}
-
-func defaultNodeBilling() NodeBilling {
-	return NodeBilling{
-		QuotaBytes:       "0",
-		ResetDay:         1,
-		AccountingMode:   "both",
-		WarnPercent:      80,
-		Source:           "inbounds",
-		CycleTimezone:    "Asia/Singapore",
-		AutoDrainPercent: 0,
-		MonthlyCost:      0,
-		Currency:         "USD",
-		BillingCycle:     "monthly",
-		RenewAt:          "",
-		AutoRenew:        false,
-		RenewRemindDays:  7,
-	}
-}
-
-func (b *NodeBilling) NormalizeAndValidate() int64 {
-	if b.QuotaBytes == "" {
-		b.QuotaBytes = "0"
-	}
-	quota := counter(b.QuotaBytes)
-	if len(b.QuotaBytes) > 1 && b.QuotaBytes[0] == '0' {
-		fail("INVALID_REQUEST", "月度流量配额格式无效", 422)
-	}
-	if b.ResetDay == 0 {
-		b.ResetDay = 1
-	}
-	if b.ResetDay < 1 || b.ResetDay > 31 {
-		fail("INVALID_REQUEST", "账单重置日须在 1 到 31 之间", 422)
-	}
-	if b.AccountingMode == "" {
-		b.AccountingMode = "both"
-	}
-	if !contains([]string{"both", "download_only", "upload_only", "max_direction"}, b.AccountingMode) {
-		fail("INVALID_REQUEST", "计费方向模式无效", 422)
-	}
-	if b.WarnPercent == 0 {
-		b.WarnPercent = 80
-	}
-	if b.WarnPercent < 1 || b.WarnPercent > 100 {
-		fail("INVALID_REQUEST", "告警阈值百分比须在 1 到 100 之间", 422)
-	}
-	if b.Source == "" {
-		b.Source = "inbounds"
-	}
-	if !contains([]string{"inbounds", "host_interface"}, b.Source) {
-		fail("INVALID_REQUEST", "计费数据源仅支持 inbounds 或 host_interface", 422)
-	}
-	if b.CycleTimezone == "" {
-		b.CycleTimezone = "Asia/Singapore"
-	}
-	if _, err := time.LoadLocation(b.CycleTimezone); err != nil {
-		fail("INVALID_REQUEST", "结算周期时区无效", 422)
-	}
-	if b.AutoDrainPercent != 0 && (b.AutoDrainPercent < 50 || b.AutoDrainPercent > 100) {
-		fail("INVALID_REQUEST", "自动熔断阈值须为 0 或 50 到 100 之间", 422)
-	}
-	if math.IsNaN(b.MonthlyCost) || math.IsInf(b.MonthlyCost, 0) || b.MonthlyCost < 0 || b.MonthlyCost > 1000000 {
-		fail("INVALID_REQUEST", "节点费用金额须在 0 到 1000000 之间", 422)
-	}
-	b.MonthlyCost = math.Round(b.MonthlyCost*100) / 100
-	b.Currency = strings.ToUpper(strings.TrimSpace(b.Currency))
-	if b.Currency == "" {
-		b.Currency = "USD"
-	}
-	if !contains([]string{"USD", "CNY", "EUR", "HKD", "JPY", "GBP"}, b.Currency) {
-		fail("INVALID_REQUEST", "计费币种仅支持 USD、CNY、EUR、HKD、JPY 或 GBP", 422)
-	}
-	b.BillingCycle = strings.ToLower(strings.TrimSpace(b.BillingCycle))
-	if b.BillingCycle == "" {
-		b.BillingCycle = "monthly"
-	}
-	if !contains([]string{"monthly", "quarterly", "semiannual", "annual"}, b.BillingCycle) {
-		fail("INVALID_REQUEST", "付费周期仅支持 monthly、quarterly、semiannual 或 annual", 422)
-	}
-	b.RenewAt = strings.TrimSpace(b.RenewAt)
-	if b.RenewAt != "" {
-		if _, err := time.Parse(time.DateOnly, b.RenewAt); err != nil {
-			fail("INVALID_REQUEST", "下次续费日期格式须为 YYYY-MM-DD", 422)
-		}
-	}
-	if b.RenewRemindDays < 0 || b.RenewRemindDays > 60 {
-		fail("INVALID_REQUEST", "续费提前提醒天数须在 0 到 60 之间", 422)
-	}
-	return quota
-}
-
+func cachedLocation(tz string) (*time.Location, error) { return billing.CachedLocation(tz) }
+func defaultNodeBilling() NodeBilling                  { return billing.DefaultNodeBilling() }
 func monthlyEquivalentCost(cost float64, cycle string) float64 {
-	if cost <= 0 {
-		return 0
-	}
-	divisor := 1.0
-	switch cycle {
-	case "quarterly":
-		divisor = 3.0
-	case "semiannual":
-		divisor = 6.0
-	case "annual":
-		divisor = 12.0
-	}
-	return math.Round((cost/divisor)*100) / 100
+	return billing.MonthlyEquivalentCost(cost, cycle)
 }
-
 func daysUntilRenew(renewAt string, nowTime time.Time) (int, bool) {
-	return daysUntilRenewIn(renewAt, nowTime, trafficZone)
+	return billing.DaysUntilRenewIn(renewAt, nowTime, trafficZone)
 }
-
 func daysUntilRenewIn(renewAt string, nowTime time.Time, loc *time.Location) (int, bool) {
-	renewAt = strings.TrimSpace(renewAt)
-	if renewAt == "" {
-		return 0, false
-	}
-	if loc == nil {
-		loc = trafficZone
-	}
-	target, err := time.ParseInLocation(time.DateOnly, renewAt, loc)
-	if err != nil {
-		return 0, false
-	}
-	local := nowTime.In(loc)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	return int(target.Sub(today).Hours() / 24), true
+	return billing.DaysUntilRenewIn(renewAt, nowTime, loc)
 }
-
-func daysInMonth(year int, month time.Month) int {
-	return time.Date(year, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
-}
-
-func clampedDay(year int, month time.Month, day int) int {
-	last := daysInMonth(year, month)
-	if day > last {
-		return last
-	}
-	if day < 1 {
-		return 1
-	}
-	return day
-}
-
+func daysInMonth(year int, month time.Month) int               { return billing.DaysInMonth(year, month) }
+func clampedDay(year int, month time.Month, day int) int       { return billing.ClampedDay(year, month, day) }
 func billingCycleWindow(nowTime time.Time, resetDay int) (time.Time, time.Time) {
-	return billingCycleWindowIn(nowTime, resetDay, trafficZone)
+	return billing.CycleWindowIn(nowTime, resetDay, trafficZone)
 }
-
 func billingCycleWindowIn(nowTime time.Time, resetDay int, loc *time.Location) (time.Time, time.Time) {
-	if loc == nil {
-		loc = trafficZone
-	}
-	local := nowTime.In(loc)
-	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
-	thisReset := time.Date(today.Year(), today.Month(), clampedDay(today.Year(), today.Month(), resetDay), 0, 0, 0, 0, loc)
-	if !today.Before(thisReset) {
-		nextFirst := time.Date(today.Year(), today.Month()+1, 1, 0, 0, 0, 0, loc)
-		nextReset := time.Date(nextFirst.Year(), nextFirst.Month(), clampedDay(nextFirst.Year(), nextFirst.Month(), resetDay), 0, 0, 0, 0, loc)
-		return thisReset, nextReset
-	}
-	prevFirst := time.Date(today.Year(), today.Month()-1, 1, 0, 0, 0, 0, loc)
-	prevReset := time.Date(prevFirst.Year(), prevFirst.Month(), clampedDay(prevFirst.Year(), prevFirst.Month(), resetDay), 0, 0, 0, 0, loc)
-	return prevReset, thisReset
+	return billing.CycleWindowIn(nowTime, resetDay, loc)
 }
-
-func loadNodeBillingMap(d *DB) map[string]NodeBilling {
-	out := map[string]NodeBilling{}
-	for _, r := range d.Rows("SELECT node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,auto_drained,monthly_cost,currency,billing_cycle,renew_at,auto_renew,renew_remind_days FROM node_billing") {
-		out[str(r["node_id"])] = nodeBillingFromRow(r)
-	}
-	return out
-}
-
-func nodeBillingFromRow(r M) NodeBilling {
-	src := str(r["source"])
-	if src == "" {
-		src = "inbounds"
-	}
-	tz := str(r["cycle_timezone"])
-	if tz == "" {
-		tz = "Asia/Singapore"
-	}
-	cur := strings.ToUpper(strings.TrimSpace(str(r["currency"])))
-	if cur == "" {
-		cur = "USD"
-	}
-	cyc := strings.ToLower(strings.TrimSpace(str(r["billing_cycle"])))
-	if cyc == "" {
-		cyc = "monthly"
-	}
-	return NodeBilling{
-		QuotaBytes:       str(r["quota_bytes"]),
-		ResetDay:         int(integer(r["reset_day"])),
-		AccountingMode:   str(r["accounting_mode"]),
-		WarnPercent:      int(integer(r["warn_percent"])),
-		Source:           src,
-		CycleTimezone:    tz,
-		AutoDrainPercent: int(integer(r["auto_drain_percent"])),
-		MonthlyCost:      math.Round(floatVal(r["monthly_cost"])*100) / 100,
-		Currency:         cur,
-		BillingCycle:     cyc,
-		RenewAt:          strings.TrimSpace(str(r["renew_at"])),
-		AutoRenew:        integer(r["auto_renew"]) != 0,
-		RenewRemindDays:  int(integer(r["renew_remind_days"])),
-		autoDrained:      integer(r["auto_drained"]) != 0,
-	}
-}
-
-func saveNodeBilling(d *DB, nodeID string, b *NodeBilling) {
-	if b == nil {
-		return
-	}
-	quota := b.NormalizeAndValidate()
-	autoRenew := 0
-	if b.AutoRenew {
-		autoRenew = 1
-	}
-	d.Exec(`INSERT INTO node_billing(node_id,quota_bytes,reset_day,accounting_mode,warn_percent,source,cycle_timezone,auto_drain_percent,monthly_cost,currency,billing_cycle,renew_at,auto_renew,renew_remind_days,updated_at)
-VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET
-quota_bytes=excluded.quota_bytes,reset_day=excluded.reset_day,accounting_mode=excluded.accounting_mode,warn_percent=excluded.warn_percent,source=excluded.source,cycle_timezone=excluded.cycle_timezone,auto_drain_percent=excluded.auto_drain_percent,monthly_cost=excluded.monthly_cost,currency=excluded.currency,billing_cycle=excluded.billing_cycle,renew_at=excluded.renew_at,auto_renew=excluded.auto_renew,renew_remind_days=excluded.renew_remind_days,updated_at=excluded.updated_at`,
-		nodeID, quota, b.ResetDay, b.AccountingMode, b.WarnPercent, b.Source, b.CycleTimezone, b.AutoDrainPercent, b.MonthlyCost, b.Currency, b.BillingCycle, b.RenewAt, autoRenew, b.RenewRemindDays, now())
-}
+func loadNodeBillingMap(d *DB) map[string]NodeBilling { return billing.LoadMap(d) }
+func nodeBillingFromRow(r M) NodeBilling              { return billing.FromRow(r) }
+func saveNodeBilling(d *DB, nodeID string, b *NodeBilling) { billing.Save(d, nodeID, b) }
 
 func isTrafficDayMidnight(t time.Time) bool {
 	in := t.In(trafficZone)
@@ -280,31 +48,7 @@ func startOfTrafficDay(t time.Time) time.Time {
 	return time.Date(in.Year(), in.Month(), in.Day(), 0, 0, 0, 0, trafficZone)
 }
 
-type inboundCycleCacheKey struct {
-	snapshot   string
-	trafficDB  string
-	nodeID     string
-	cycleStart int64
-	cycleEnd   int64
-	todayKey   string
-	nowBucket  int64
-}
-
-type inboundCycleCacheVal struct {
-	historyGen   uint64
-	dirExists    bool
-	dirModNano   int64
-	upSum        *big.Int
-	downSum      *big.Int
-	boundaryUp   *big.Int
-	boundaryDown *big.Int
-	completeness string
-}
-
-var inboundCycleCache = struct {
-	sync.Mutex
-	entries map[inboundCycleCacheKey]inboundCycleCacheVal
-}{entries: map[inboundCycleCacheKey]inboundCycleCacheVal{}}
+var inboundCycleCache = billing.NewInboundCycleCache(512)
 
 func loadDirtyHistoryDays(trafficDB, nodeID, minDay, maxDay string) map[string]M {
 	if strings.TrimSpace(trafficDB) == "" || !exists(trafficDB) {
@@ -340,25 +84,18 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 	if nowTime.Before(cycleEnd) {
 		nowBucket = nowTime.Unix() / 15
 	}
-	ck := inboundCycleCacheKey{
-		snapshot:   s.TrafficSnapshot,
-		trafficDB:  s.TrafficDB,
-		nodeID:     nodeID,
-		cycleStart: cycleStart.UnixNano(),
-		cycleEnd:   cycleEnd.UnixNano(),
-		todayKey:   todayKey,
-		nowBucket:  nowBucket,
+	ck := billing.CycleCacheKey{
+		Snapshot:   s.TrafficSnapshot,
+		TrafficDB:  s.TrafficDB,
+		NodeID:     nodeID,
+		CycleStart: cycleStart.UnixNano(),
+		CycleEnd:   cycleEnd.UnixNano(),
+		TodayKey:   todayKey,
+		NowBucket:  nowBucket,
 	}
-	// Only cache historical/completed cycles or current cycles within a 5s freshness slice
-	// so coverage.status(nowTime) advances accurately when samples become stale.
-	inboundCycleCache.Lock()
-	if cv, ok := inboundCycleCache.entries[ck]; ok && cv.historyGen == histGen && cv.dirExists == dirExists && cv.dirModNano == dirModNano {
-		// Re-check staleness only when cycle is still open and we have a complete status;
-		// within the same historyGen, cache hits stay accurate as long as nowTime hasn't jumped past cycleEnd.
-		inboundCycleCache.Unlock()
-		return new(big.Int).Set(cv.upSum), new(big.Int).Set(cv.downSum), new(big.Int).Set(cv.boundaryUp), new(big.Int).Set(cv.boundaryDown), cv.completeness
+	if upHit, downHit, bUpHit, bDownHit, compHit, ok := inboundCycleCache.Lookup(ck, histGen, dirExists, dirModNano); ok {
+		return upHit, downHit, bUpHit, bDownHit, compHit
 	}
-	inboundCycleCache.Unlock()
 
 	upSum, downSum = new(big.Int), new(big.Int)
 	boundaryUp, boundaryDown = new(big.Int), new(big.Int)
@@ -472,21 +209,16 @@ func inboundCycleUsage(s Settings, nodeID string, cycleStart, cycleEnd, nowTime 
 	if splitWithoutHours && completeness == "complete" {
 		completeness = "partial"
 	}
-	inboundCycleCache.Lock()
-	if len(inboundCycleCache.entries) >= 512 {
-		inboundCycleCache.entries = map[inboundCycleCacheKey]inboundCycleCacheVal{}
-	}
-	inboundCycleCache.entries[ck] = inboundCycleCacheVal{
-		historyGen:   histGen,
-		dirExists:    dirExists,
-		dirModNano:   dirModNano,
-		upSum:        new(big.Int).Set(upSum),
-		downSum:      new(big.Int).Set(downSum),
-		boundaryUp:   new(big.Int).Set(boundaryUp),
-		boundaryDown: new(big.Int).Set(boundaryDown),
-		completeness: completeness,
-	}
-	inboundCycleCache.Unlock()
+	inboundCycleCache.Store(ck, billing.CycleCacheVal{
+		HistoryGen:   histGen,
+		DirExists:    dirExists,
+		DirModNano:   dirModNano,
+		UpSum:        upSum,
+		DownSum:      downSum,
+		BoundaryUp:   boundaryUp,
+		BoundaryDown: boundaryDown,
+		Completeness: completeness,
+	})
 	return upSum, downSum, boundaryUp, boundaryDown, completeness
 }
 
@@ -813,7 +545,7 @@ func computeCycleBillingViewWithBatch(s Settings, nodeID string, cfg NodeBilling
 		"source":                  cfg.Source,
 		"cycle_timezone":          cfg.CycleTimezone,
 		"auto_drain_percent":      cfg.AutoDrainPercent,
-		"auto_drained":            cfg.autoDrained,
+		"auto_drained":            cfg.AutoDrained,
 		"monthly_cost":            cfg.MonthlyCost,
 		"monthly_equivalent_cost": monthlyEq,
 		"currency":                currency,

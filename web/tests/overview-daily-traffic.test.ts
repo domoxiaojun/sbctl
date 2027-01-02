@@ -4,7 +4,7 @@ import {
   buildDailyTrafficBars,
   resolveDailyTotalBytes,
   shouldShowDailyTick,
-} from '../src/lib/daily-traffic'
+} from '@/shared/lib/daily-traffic'
 
 type DailyItem = Schema['OverviewDailyTrafficItem']
 

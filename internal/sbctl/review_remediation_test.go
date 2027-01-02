@@ -29,15 +29,17 @@ func TestReviewBootstrapInstallScriptAllowsEmptyManagementAddress(t *testing.T) 
 	if strings.Contains(content, "${management_address:?}") {
 		t.Fatalf("install.sh must not require non-empty management_address")
 	}
-	// Verify syntax via bash -n and test the parameter guard with empty management_address.
-	cmd := exec.Command("bash", "-n", filepath.Join("bootstrap", "install.sh"))
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("bash -n install.sh failed: %v\n%s", err, out)
-	}
-	probe := exec.Command("bash", "-ceu", `management_address=""; : "${management_address+x}"; printf ok`)
-	out, err := probe.CombinedOutput()
-	if err != nil || string(out) != "ok" {
-		t.Fatalf("empty management_address guard failed: %v (%q)", err, out)
+	// Verify syntax via bash -n and test the parameter guard with empty management_address when a working bash is installed.
+	if exec.Command("bash", "-c", "true").Run() == nil {
+		cmd := exec.Command("bash", "-n", filepath.Join("bootstrap", "install.sh"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("bash -n install.sh failed: %v\n%s", err, out)
+		}
+		probe := exec.Command("bash", "-ceu", `management_address=""; : "${management_address+x}"; printf ok`)
+		out, err := probe.CombinedOutput()
+		if err != nil || string(out) != "ok" {
+			t.Fatalf("empty management_address guard failed: %v (%q)", err, out)
+		}
 	}
 }
 
@@ -53,7 +55,7 @@ func TestReviewSanitizeExternalErrorAndSubscriptionMetrics(t *testing.T) {
 	}
 
 	c := testControl(t)
-	if err := os.MkdirAll(c.Public.accessDir(), 0700); err != nil {
+	if err := os.MkdirAll(c.Public.EffectiveAccessDir(), 0700); err != nil {
 		t.Fatalf("mkdir accessDir: %v", err)
 	}
 	metricsPayload, _ := json.Marshal(subscriptionMetrics{
@@ -62,7 +64,7 @@ func TestReviewSanitizeExternalErrorAndSubscriptionMetrics(t *testing.T) {
 			"portal\x00delivered": 3,
 		},
 	})
-	if err := os.WriteFile(filepath.Join(c.Public.accessDir(), ".metrics.json"), metricsPayload, 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(c.Public.EffectiveAccessDir(), ".metrics.json"), metricsPayload, 0600); err != nil {
 		t.Fatalf("write .metrics.json: %v", err)
 	}
 	sm, ok := readSubscriptionMetrics(c.Public)

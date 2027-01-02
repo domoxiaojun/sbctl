@@ -351,7 +351,7 @@ func (v Views) UserTrafficDetail(userID string, q url.Values) M {
 					g.add(up, down)
 				}
 
-				rows, qErr := d.conn.QueryContext(context.Background(),
+				rows, qErr := d.Conn().QueryContext(context.Background(),
 					"SELECT node_id,inbound_type,domain,destination_ip,rule,outbound,upload,download,started_at FROM connections "+where,
 					args...)
 				check(qErr)

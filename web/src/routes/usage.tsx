@@ -2,20 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, useSearch } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Button as AntButton, Dropdown, Segmented } from 'antd'
-import { MoreHorizontal, Trash2 } from 'lucide-react'
+import { MoreHorizontal, Trash2 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
-import { fetchAllNodes, fetchAllUsers } from '@/lib/grants'
-import { TrafficConnections } from '@/components/business/traffic-connections'
-import { TrafficNodeSelector, TrafficUserSelector } from '@/components/business/traffic-context'
-import { TrafficDatePicker } from '@/components/business/traffic-date-picker'
-import { TrafficLedger } from '@/components/business/traffic-explorer'
-import { TrafficHistoryPurgeModal } from '@/components/business/traffic-history-purge-modal'
-import { TrafficUserScopeView } from '@/components/business/traffic-user-scope'
-import { ManagedUserTraffic } from '@/components/business/traffic-managed-users'
-import { TrafficLivePanel } from '@/components/business/traffic-live'
-import { TrafficMinutes } from '@/components/business/traffic-minutes'
-import { WorkspaceTabs } from '@/components/business/workspace-tabs'
-import { useI18n } from '@/lib/i18n'
+import { fetchAllNodes, fetchAllUsers } from '@/shared/lib/grants'
+import { TrafficConnections } from '@/features/traffic'
+import { TrafficNodeSelector, TrafficUserSelector } from '@/features/traffic'
+import { TrafficDatePicker } from '@/features/traffic'
+import { TrafficLedger } from '@/features/traffic'
+import { TrafficHistoryPurgeModal } from '@/features/traffic'
+import { TrafficUserScopeView } from '@/features/traffic'
+import { ManagedUserTraffic } from '@/features/traffic'
+import { TrafficLivePanel } from '@/features/traffic'
+import { TrafficMinutes } from '@/features/traffic'
+import { WorkspaceTabs } from '@/shared/ui/workspace-tabs'
+import { useI18n } from '@/shared/lib/i18n'
 import {
   parseSelectedNodes,
   presetDates,
@@ -25,7 +25,7 @@ import {
   updateTrafficSearch,
   type TrafficFilters,
   type TrafficView,
-} from '@/lib/traffic'
+} from '@/shared/lib/traffic'
 
 type PrimaryTab = 'ledger' | 'realtime' | 'connections'
 

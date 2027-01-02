@@ -50,7 +50,7 @@ func TestOfflineConnectionGeoUsesActualDualStackReaders(t *testing.T) {
 	t.Parallel()
 	s := Settings{IPGeoWorldMMDB: testCityMMDB, IPGeoChinaIPv4: writeTestCityIPDB(t, 1, "广州"), IPGeoChinaIPv6: writeTestCityIPDB(t, 2, "深圳")}
 	g := loadConnectionGeo(s)
-	defer g.close()
+	defer g.Close()
 	items := []M{
 		{"source": "[2600:1234::3]:53000", "destination_ip": "11.0.0.3", "destination": "must-not-be-resolved.test:443"},
 		{"source": "100.64.1.2:1234", "destination_ip": "81.2.69.142"},          // official synthetic GB record
@@ -63,7 +63,7 @@ func TestOfflineConnectionGeoUsesActualDualStackReaders(t *testing.T) {
 		"destination_ips": []M{{"name": "81.2.69.142"}, {"name": "2001:218::1"}},
 	}
 	report := M{"items": items, "summary": summary, "total": 5, "upload_bytes": "12"}
-	g.annotate(report)
+	g.Annotate(report)
 	status := mapping(report["ip_geolocation"])
 	if status["world"] != "ready" || status["china_ipv4"] != "ready" || status["china_ipv6"] != "ready" {
 		t.Fatalf("unexpected database status %v", status)
@@ -102,17 +102,17 @@ func TestOfflineConnectionGeoFailSoftAndCombinedIPDB(t *testing.T) {
 	}
 	onlyV4 := writeTestCityIPDB(t, 1, "广州")
 	f := loadConnectionGeo(Settings{IPGeoWorldMMDB: filepath.Join(t.TempDir(), "missing"), IPGeoChinaIPv6: onlyV4})
-	defer f.close()
+	defer f.Close()
 	output := M{"items": []M{{"destination_ip": "2600:1234::3"}}}
-	f.annotate(output)
+	f.Annotate(output)
 	st := mapping(output["ip_geolocation"])
 	if st["world"] != "unavailable" || st["china_ipv6"] != "unsupported" || output["items"].([]M)[0]["destination_geo"] != nil {
 		t.Fatalf("wrong degraded state: %v", output)
 	}
 	both := writeTestCityIPDB(t, 3, "广州")
 	d := loadConnectionGeo(Settings{IPGeoChinaIPv4: both, IPGeoChinaIPv6: both})
-	defer d.close()
-	if d.china4 == nil || d.china4 != d.china6 {
+	defer d.Close()
+	if d.China4Reader() == nil || d.China4Reader() != d.China6Reader() {
 		t.Fatal("combined file should serve both families with one load")
 	}
 }
@@ -123,26 +123,26 @@ func TestOfflineConnectionGeoSkipsNonPublicAndRespectsConfirmedCountry(t *testin
 		"203.0.113.1", "[fe80::1%eth0]:443", "fd7a:115c:a1e0::1", "2001:db8::1", "ff02::1", "3fff::1", "example.test", "::ffff:127.0.0.1"} {
 		got := chooseIPLocation(connectionIP(input), func(netip.Addr) ipLocation { t.Fatal("non-public global lookup:", input); return ipLocation{} },
 			func(netip.Addr) ipLocation { t.Fatal("non-public domestic lookup:", input); return ipLocation{} })
-		if got.countryCode != "" {
+		if got.CountryCode != "" {
 			t.Fatal(input, got)
 		}
 	}
 	public := netip.MustParseAddr("11.0.0.3")
-	foreign := chooseIPLocation(public, func(netip.Addr) ipLocation { return ipLocation{countryCode: "HK"} },
+	foreign := chooseIPLocation(public, func(netip.Addr) ipLocation { return ipLocation{CountryCode: "HK"} },
 		func(netip.Addr) ipLocation {
 			t.Fatal("confirmed non-mainland address cannot enter IPIP")
 			return ipLocation{}
 		})
-	if foreign.countryCode != "HK" {
+	if foreign.CountryCode != "HK" {
 		t.Fatal(foreign)
 	}
 	coarse := chooseIPLocation(public, func(netip.Addr) ipLocation {
-		return ipLocation{countryCode: "CN", city: "测试市", provider: "maxmind"}
+		return ipLocation{CountryCode: "CN", City: "测试市", Provider: "maxmind"}
 	},
 		func(netip.Addr) ipLocation {
-			return ipLocation{countryCode: "CN", subdivision: "测试省", provider: "ipip"}
+			return ipLocation{CountryCode: "CN", Subdivision: "测试省", Provider: "ipip"}
 		})
-	if coarse.provider != "maxmind" || coarse.subdivision != "" {
+	if coarse.Provider != "maxmind" || coarse.Subdivision != "" {
 		t.Fatalf("do not fabricate a cross-provider address: %+v", coarse)
 	}
 }
@@ -153,7 +153,7 @@ func TestOfflineConnectionGeoOnlyOnAuthorizedReport(t *testing.T) {
 	c.Settings.IPGeoWorldMMDB = testCityMMDB
 	c.Settings.IPGeoChinaIPv6 = writeTestCityIPDB(t, 2, "深圳")
 	c.connectionGeo = loadConnectionGeo(c.Settings)
-	defer c.connectionGeo.close()
+	defer c.connectionGeo.Close()
 
 	tr := Traffic{c.Settings.TrafficDB, c.Settings.TrafficSnapshot}
 	tr.Initialize()
@@ -215,8 +215,8 @@ func TestMMDBAnycastFallbackCountryTypesAndMunicipalityDedup(t *testing.T) {
 	anycastReg.City.Names.SimplifiedChinese = "不应该出现的城市"
 	anycastReg.Location.AccuracyRadius = 20
 	got := mmdbCityToLocation(anycastReg, "2026-12-25")
-	if got.countryCode != "AU" || got.country != "澳大利亚" || got.subdivision != "" || got.city != "" {
-		t.Fatalf("RegisteredCountry fallback must resolve country without city: %+v", got)
+	if got.CountryCode != "AU" || got.Country != "澳大利亚" || got.Subdivision != "" || got.City != "" {
+		t.Fatalf("RegisteredCountry fallback must resolve country without City: %+v", got)
 	}
 
 	// 2. RepresentedCountry fallback when Country and RegisteredCountry are both empty
@@ -224,7 +224,7 @@ func TestMMDBAnycastFallbackCountryTypesAndMunicipalityDedup(t *testing.T) {
 	rep.RepresentedCountry.ISOCode = "US"
 	rep.RepresentedCountry.Names.SimplifiedChinese = "美国"
 	got = mmdbCityToLocation(rep, "2026-12-25")
-	if got.countryCode != "US" || got.country != "美国" || got.city != "" {
+	if got.CountryCode != "US" || got.Country != "美国" || got.City != "" {
 		t.Fatalf("RepresentedCountry fallback failed: %+v", got)
 	}
 
@@ -237,20 +237,20 @@ func TestMMDBAnycastFallbackCountryTypesAndMunicipalityDedup(t *testing.T) {
 	anycastFlag.Location.AccuracyRadius = 10
 	anycastFlag.Traits.IsAnycast = true
 	got = mmdbCityToLocation(anycastFlag, "2026-12-25")
-	if got.countryCode != "US" || got.subdivision != "" || got.city != "" {
+	if got.CountryCode != "US" || got.Subdivision != "" || got.City != "" {
 		t.Fatalf("Anycast record must never expose subdivision/city: %+v", got)
 	}
 
 	// 4. Community MMDB pseudo-codes: ignore PRIVATE/LAN, preserve service tags like CLOUDFLARE
 	priv := &geoip2.City{}
 	priv.Country.ISOCode = "PRIVATE"
-	if got = mmdbCityToLocation(priv, "2026-12-25"); got.countryCode != "" {
+	if got = mmdbCityToLocation(priv, "2026-12-25"); got.CountryCode != "" {
 		t.Fatalf("PRIVATE pseudo-code must be ignored: %+v", got)
 	}
 	cf := &geoip2.City{}
 	cf.Country.ISOCode = "CLOUDFLARE"
 	got = mmdbCityToLocation(cf, "2026-12-25")
-	if got.countryCode != "CLOUDFLARE" || got.response()["country"] != "CLOUDFLARE" {
+	if got.CountryCode != "CLOUDFLARE" || got.Response()["country"] != "CLOUDFLARE" {
 		t.Fatalf("community service code handling failed: %+v", got)
 	}
 
@@ -277,27 +277,27 @@ func TestMMDBAnycastFallbackCountryTypesAndMunicipalityDedup(t *testing.T) {
 		wantCity  any
 	}{
 		{
-			ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "上海", city: "上海市"},
+			ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "上海", City: "上海市"},
 			"中国 · 上海", "上海", nil,
 		},
 		{
-			ipLocation{provider: "maxmind", countryCode: "HK", country: "香港", subdivision: "香港特别行政区"},
+			ipLocation{Provider: "maxmind", CountryCode: "HK", Country: "香港", Subdivision: "香港特别行政区"},
 			"香港", nil, nil,
 		},
 		{
-			ipLocation{provider: "maxmind", countryCode: "SG", country: "新加坡", city: "新加坡"},
+			ipLocation{Provider: "maxmind", CountryCode: "SG", Country: "新加坡", City: "新加坡"},
 			"新加坡", nil, nil,
 		},
 		{
-			ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "吉林省", city: "吉林市"},
+			ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "吉林省", City: "吉林市"},
 			"中国 · 吉林省 · 吉林市", "吉林省", "吉林市",
 		},
 	}
 	for _, tc := range cases {
-		if gotLabel := tc.loc.label(); gotLabel != tc.wantLabel {
+		if gotLabel := tc.loc.Label(); gotLabel != tc.wantLabel {
 			t.Errorf("label(%+v) = %q, want %q", tc.loc, gotLabel, tc.wantLabel)
 		}
-		resp := tc.loc.response()
+		resp := tc.loc.Response()
 		if resp["subdivision"] != tc.wantSub || resp["city"] != tc.wantCity {
 			t.Errorf("response(%+v) = %v, want sub=%v city=%v", tc.loc, resp, tc.wantSub, tc.wantCity)
 		}
@@ -340,12 +340,12 @@ func TestHighPrecisionDBIPEnterpriseIPinfoAndASNFusion(t *testing.T) {
 	dbipRow.City.Names.English = "London"
 	dbipRow.Location.AccuracyRadius = 0
 	gotDBIP := mmdbCityToLocationWithOptions(dbipRow, "dbip", true, "2026-12-01")
-	if gotDBIP.provider != "dbip" || gotDBIP.city != "London" || gotDBIP.subdivision != "England" {
+	if gotDBIP.Provider != "dbip" || gotDBIP.City != "London" || gotDBIP.Subdivision != "England" {
 		t.Fatalf("DB-IP City must keep city when radius=0: %+v", gotDBIP)
 	}
 	// Whereas MaxMind City with radius=0 must suppress city
 	gotMM := mmdbCityToLocationWithOptions(dbipRow, "maxmind", false, "2026-12-01")
-	if gotMM.city != "" {
+	if gotMM.City != "" {
 		t.Fatalf("MaxMind City must suppress city when radius=0: %+v", gotMM)
 	}
 
@@ -360,7 +360,7 @@ func TestHighPrecisionDBIPEnterpriseIPinfoAndASNFusion(t *testing.T) {
 	ent.Traits.AutonomousSystemOrganization = "Hetzner Online GmbH"
 	ent.Traits.ISP = "Hetzner"
 	gotEnt := mmdbEnterpriseToLocation(ent, "maxmind", false, "2026-12-25")
-	if gotEnt.city != "Falkenstein" || gotEnt.asn != 24940 || gotEnt.asOrg != "Hetzner Online GmbH" || gotEnt.isp != "Hetzner" {
+	if gotEnt.City != "Falkenstein" || gotEnt.ASN != 24940 || gotEnt.ASOrg != "Hetzner Online GmbH" || gotEnt.ISP != "Hetzner" {
 		t.Fatalf("Enterprise lookup missing fields: %+v", gotEnt)
 	}
 
@@ -369,33 +369,33 @@ func TestHighPrecisionDBIPEnterpriseIPinfoAndASNFusion(t *testing.T) {
 		CountryCode: "US", Country: "United States", Region: "California", City: "Fremont",
 		ASN: "AS63949", ASName: "Akamai Connected Cloud", Anycast: false,
 	}, "2026-12-25")
-	if gotInfo.provider != "ipinfo" || gotInfo.city != "Fremont" || gotInfo.asn != 63949 || gotInfo.asOrg != "Akamai Connected Cloud" {
+	if gotInfo.Provider != "ipinfo" || gotInfo.City != "Fremont" || gotInfo.ASN != 63949 || gotInfo.ASOrg != "Akamai Connected Cloud" {
 		t.Fatalf("IPinfo lookup failed: %+v", gotInfo)
 	}
 	gotInfoAnycast := ipinfoToLocation(ipinfoRecord{
 		CountryCode: "US", Country: "United States", Region: "California", City: "San Jose",
 		ASN: "AS13335", ASName: "Cloudflare, Inc.", Anycast: true,
 	}, "2026-12-25")
-	if !gotInfoAnycast.isAnycast || gotInfoAnycast.city != "" || gotInfoAnycast.subdivision != "" || gotInfoAnycast.asn != 13335 {
+	if !gotInfoAnycast.IsAnycast || gotInfoAnycast.City != "" || gotInfoAnycast.Subdivision != "" || gotInfoAnycast.ASN != 13335 {
 		t.Fatalf("IPinfo Anycast must drop city/region while keeping ASN: %+v", gotInfoAnycast)
 	}
 
 	// 4. Rich China IPDB (district + ISP) fused with ASN reader
 	richPath := writeRichTestCityIPDB(t, 3, "广东", "深圳", "南山区", "电信")
 	g := loadConnectionGeo(Settings{IPGeoChinaIPv4: richPath, IPGeoChinaIPv6: richPath})
-	defer g.close()
+	defer g.Close()
 	loc := chooseIPLocationWithASN(netip.MustParseAddr("113.108.81.189"),
-		func(netip.Addr) ipLocation { return ipLocation{provider: "maxmind", countryCode: "CN", country: "中国"} },
-		func(a netip.Addr) ipLocation { return readChinaLocation(g.china4, a) },
+		func(netip.Addr) ipLocation { return ipLocation{Provider: "maxmind", CountryCode: "CN", Country: "中国"} },
+		func(a netip.Addr) ipLocation { return readChinaLocation(g.China4Reader(), a) },
 		func(netip.Addr) (uint, string, string) { return 4134, "Chinanet", "" },
 	)
-	if loc.district != "南山区" || loc.isp != "电信" || loc.asn != 4134 || loc.asOrg != "Chinanet" {
+	if loc.District != "南山区" || loc.ISP != "电信" || loc.ASN != 4134 || loc.ASOrg != "Chinanet" {
 		t.Fatalf("rich China IPDB + ASN fusion failed: %+v", loc)
 	}
-	if lbl := loc.label(); lbl != "中国 · 广东 · 深圳 · 南山区" {
+	if lbl := loc.Label(); lbl != "中国 · 广东 · 深圳 · 南山区" {
 		t.Fatalf("unexpected label: %q", lbl)
 	}
-	if netLbl := loc.networkLabel(); netLbl != "电信 · AS4134 Chinanet" {
+	if netLbl := loc.NetworkLabel(); netLbl != "电信 · AS4134 Chinanet" {
 		t.Fatalf("unexpected networkLabel: %q", netLbl)
 	}
 }
@@ -505,7 +505,7 @@ func TestV25HighPrecisionIPGeoUpdaterAndAPI(t *testing.T) {
 	if str(mapping(lkGB["geo"])["country_code"]) != "GB" {
 		t.Fatalf("corrupted download must NOT wipe existing valid DB: %v", lkGB)
 	}
-	defer c.geo().close()
+	defer c.geo().Close()
 
 	// 5. Scheduled auto-update cadence check
 	if c.shouldRunScheduledIPGeoUpdate(time.Now()) {
@@ -577,15 +577,15 @@ func TestChinaDivisionResolutionAndIPv6XDBAndDefaultV6Targets(t *testing.T) {
 	// 2. Synthetic ip2region v3 IPv6 XDB reader resolves city & ISP cleanly and rejects IPv4 slot
 	xdbPath := writeTestIPv6XDB(t, "2409:8a55:4000::", "2409:8a55:40ff:ffff:ffff:ffff:ffff:ffff", "中国|广东省|汕头市|移动|CN")
 	g := loadConnectionGeo(Settings{IPGeoChinaIPv6: xdbPath})
-	defer g.close()
-	if g.china6Status != "ready" || g.china6Type != "ip2region-XDB-IPv6" {
-		t.Fatalf("expected ip2region-XDB-IPv6 ready, got status=%q type=%q", g.china6Status, g.china6Type)
+	defer g.Close()
+	if g.China6Status != "ready" || g.China6Type != "ip2region-XDB-IPv6" {
+		t.Fatalf("expected ip2region-XDB-IPv6 ready, got status=%q type=%q", g.China6Status, g.China6Type)
 	}
-	loc := g.lookupLocation("2409:8a55:40a0:b760:188a:82a9:b2be:6265")
-	if loc.provider != "ip2region" || loc.countryCode != "CN" || loc.subdivision != "广东省" || loc.city != "汕头市" || loc.isp != "移动" {
+	loc := g.LookupLocation("2409:8a55:40a0:b760:188a:82a9:b2be:6265")
+	if loc.Provider != "ip2region" || loc.CountryCode != "CN" || loc.Subdivision != "广东省" || loc.City != "汕头市" || loc.ISP != "移动" {
 		t.Fatalf("unexpected IPv6 XDB lookup result: %+v", loc)
 	}
-	if lbl := loc.label(); lbl != "中国 · 广东省 · 汕头市" {
+	if lbl := loc.Label(); lbl != "中国 · 广东省 · 汕头市" {
 		t.Fatalf("unexpected label: %q", lbl)
 	}
 
@@ -611,9 +611,9 @@ func TestChinaDivisionResolutionAndIPv6XDBAndDefaultV6Targets(t *testing.T) {
 
 	if realPath := os.Getenv("SBCTL_REAL_GEOCN_PATH"); realPath != "" {
 		rg := loadConnectionGeo(Settings{IPGeoChinaIPv6: realPath})
-		defer rg.close()
-		if rg.china6Status != "ready" || rg.china6Type != "GeoCN-MMDB" {
-			t.Fatalf("real GeoCN load failed: status=%q type=%q", rg.china6Status, rg.china6Type)
+		defer rg.Close()
+		if rg.China6Status != "ready" || rg.China6Type != "GeoCN-MMDB" {
+			t.Fatalf("real GeoCN load failed: status=%q type=%q", rg.China6Status, rg.China6Type)
 		}
 		for _, ip := range []string{
 			"2409:8a55:40a0:b760:188a:82a9:b2be:6265",
@@ -622,11 +622,11 @@ func TestChinaDivisionResolutionAndIPv6XDBAndDefaultV6Targets(t *testing.T) {
 			"240e:476::1",
 			"2408:8459:100::1",
 		} {
-			got := rg.lookupLocation(ip)
-			if got.provider != "geocn" || got.countryCode != "CN" || (got.city == "" && got.district == "") {
+			got := rg.LookupLocation(ip)
+			if got.Provider != "geocn" || got.CountryCode != "CN" || (got.City == "" && got.District == "") {
 				t.Fatalf("real GeoCN failed for %s: %+v", ip, got)
 			}
-			t.Logf("REAL GeoCN %s => %s [%s]", ip, got.label(), got.networkLabel())
+			t.Logf("REAL GeoCN %s => %s [%s]", ip, got.Label(), got.NetworkLabel())
 		}
 	}
 }
@@ -644,24 +644,24 @@ func TestGeoCNMunicipalityDistrictChongqingAndRegionInference(t *testing.T) {
 	loc := chooseIPLocationWithASN(
 		netip.MustParseAddr("2409:8a1e::1"),
 		func(netip.Addr) ipLocation {
-			return ipLocation{provider: "maxmind", countryCode: "CN", country: "中国", subdivision: "上海"}
+			return ipLocation{Provider: "maxmind", CountryCode: "CN", Country: "中国", Subdivision: "上海"}
 		},
 		func(netip.Addr) ipLocation {
-			return ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "上海市", district: "青浦区", isp: "移动"}
+			return ipLocation{Provider: "geocn", CountryCode: "CN", Country: "中国", Subdivision: "上海市", District: "青浦区", ISP: "移动"}
 		},
 		func(netip.Addr) (uint, string, string) { return 9808, "China Mobile", "" },
 	)
-	if loc.provider != "geocn" || loc.district != "青浦区" || loc.isp != "移动" {
+	if loc.Provider != "geocn" || loc.District != "青浦区" || loc.ISP != "移动" {
 		t.Fatalf("municipality district from GeoCN must not be overridden by World MMDB: %+v", loc)
 	}
 
 	// 3. ip2region v2 2-letter ISP abbreviation (e.g. CT) must be preserved, while v3 trailing ISO code is stripped from ISP.
 	v2 := parseXDBChinaRegion("中国|0|广东省|深圳市|CT", "2026-01-01", false)
-	if v2.isp != "CT" || v2.city != "深圳市" {
+	if v2.ISP != "CT" || v2.City != "深圳市" {
 		t.Fatalf("v2 2-letter ISP must not be discarded: %+v", v2)
 	}
 	v3 := parseXDBChinaRegion("中国|广东省|深圳市|电信|CN", "2026-01-01", true)
-	if v3.isp != "电信" || v3.countryCode != "CN" || v3.city != "深圳市" {
+	if v3.ISP != "电信" || v3.CountryCode != "CN" || v3.City != "深圳市" {
 		t.Fatalf("v3 region parse mismatch: %+v", v3)
 	}
 
@@ -703,44 +703,44 @@ func TestHighPrecisionMultiSourceChinaFusionAndRadius(t *testing.T) {
 
 	// 2. GeoCN district + QQWry cloud owner fusion (e.g. 上海杨浦 + 腾讯云)
 	fusedCloud := mergeChinaLocations(
-		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "上海", city: "上海", isp: "联通 · 腾讯云"},
-		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "上海市", district: "杨浦区", isp: "联通 · 数据中心"},
+		ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "上海", City: "上海", ISP: "联通 · 腾讯云"},
+		ipLocation{Provider: "geocn", CountryCode: "CN", Country: "中国", Subdivision: "上海市", District: "杨浦区", ISP: "联通 · 数据中心"},
 	)
-	if fusedCloud.subdivision != "上海市" || fusedCloud.district != "杨浦区" || fusedCloud.isp != "联通 · 数据中心 · 腾讯云" {
+	if fusedCloud.Subdivision != "上海市" || fusedCloud.District != "杨浦区" || fusedCloud.ISP != "联通 · 数据中心 · 腾讯云" {
 		t.Fatalf("GeoCN + QQWry cloud fusion failed: %+v", fusedCloud)
 	}
 
 	// 3. QQWry district supplements GeoCN municipality-only record while adopting canonical GeoCN province name
 	fusedDist := mergeChinaLocations(
-		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "北京", city: "北京", district: "海淀区", isp: "联通"},
-		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "北京市", isp: "联通 · 宽带"},
+		ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "北京", City: "北京", District: "海淀区", ISP: "联通"},
+		ipLocation{Provider: "geocn", CountryCode: "CN", Country: "中国", Subdivision: "北京市", ISP: "联通 · 宽带"},
 	)
-	if fusedDist.subdivision != "北京市" || fusedDist.district != "海淀区" || fusedDist.isp != "联通 · 宽带" {
+	if fusedDist.Subdivision != "北京市" || fusedDist.District != "海淀区" || fusedDist.ISP != "联通 · 宽带" {
 		t.Fatalf("QQWry district + GeoCN canonical name fusion failed: %+v", fusedDist)
 	}
 
 	// 4. Tie in city precision prefers GeoCN canonical GB/T 2260 names + enriches owner from QQWry
 	fusedTie := mergeChinaLocations(
-		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "广东", city: "深圳", isp: "电信 · 腾讯云"},
-		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "广东省", city: "深圳市", isp: "电信"},
+		ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "广东", City: "深圳", ISP: "电信 · 腾讯云"},
+		ipLocation{Provider: "geocn", CountryCode: "CN", Country: "中国", Subdivision: "广东省", City: "深圳市", ISP: "电信"},
 	)
-	if fusedTie.subdivision != "广东省" || fusedTie.city != "深圳市" || fusedTie.isp != "电信 · 腾讯云" {
+	if fusedTie.Subdivision != "广东省" || fusedTie.City != "深圳市" || fusedTie.ISP != "电信 · 腾讯云" {
 		t.Fatalf("tie fusion failed: %+v", fusedTie)
 	}
 
 	// 5. Conflicting cities across DBs must NOT stitch district from a different city
 	conflict := mergeChinaLocations(
-		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "广东", city: "广州", district: "天河区", isp: "电信"},
-		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "广东省", city: "深圳市", isp: "电信"},
+		ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "广东", City: "广州", District: "天河区", ISP: "电信"},
+		ipLocation{Provider: "geocn", CountryCode: "CN", Country: "中国", Subdivision: "广东省", City: "深圳市", ISP: "电信"},
 	)
-	if conflict.city != "广州" || conflict.district != "天河区" {
+	if conflict.City != "广州" || conflict.District != "天河区" {
 		t.Fatalf("expected finer record intact on conflict: %+v", conflict)
 	}
 	conflict2 := mergeChinaLocations(
-		ipLocation{provider: "ipip", countryCode: "CN", country: "中国", subdivision: "广东", city: "深圳", district: "南山区", isp: "电信"},
-		ipLocation{provider: "geocn", countryCode: "CN", country: "中国", subdivision: "广东省", city: "广州市", district: "越秀区", isp: "电信"},
+		ipLocation{Provider: "ipip", CountryCode: "CN", Country: "中国", Subdivision: "广东", City: "深圳", District: "南山区", ISP: "电信"},
+		ipLocation{Provider: "geocn", CountryCode: "CN", Country: "中国", Subdivision: "广东省", City: "广州市", District: "越秀区", ISP: "电信"},
 	)
-	if conflict2.city != "广州市" || conflict2.district != "越秀区" {
+	if conflict2.City != "广州市" || conflict2.District != "越秀区" {
 		t.Fatalf("expected GeoCN intact on equal-score city conflict: %+v", conflict2)
 	}
 
@@ -750,18 +750,18 @@ func TestHighPrecisionMultiSourceChinaFusionAndRadius(t *testing.T) {
 	metro.Country.Names.SimplifiedChinese = "日本"
 	metro.City.Names.SimplifiedChinese = "东京"
 	metro.Location.AccuracyRadius = 200
-	if got := mmdbCityToLocation(metro, "2026-12-31"); got.city != "东京" {
-		t.Fatalf("radius=200 must keep city: %+v", got)
+	if got := mmdbCityToLocation(metro, "2026-12-31"); got.City != "东京" {
+		t.Fatalf("radius=200 must keep City: %+v", got)
 	}
 	metro.Location.AccuracyRadius = 500
-	if got := mmdbCityToLocation(metro, "2026-12-31"); got.city != "" {
-		t.Fatalf("radius=500 must suppress country-centroid city: %+v", got)
+	if got := mmdbCityToLocation(metro, "2026-12-31"); got.City != "" {
+		t.Fatalf("radius=500 must suppress country-centroid City: %+v", got)
 	}
 
 	// 7. Optional real GeoCN + QQWry end-to-end fusion probe when local test fixtures are provided via env
 	if qqwryPath, geocnPath := os.Getenv("SBCTL_REAL_QQWRY_PATH"), os.Getenv("SBCTL_REAL_GEOCN_PATH"); qqwryPath != "" && geocnPath != "" {
 		rg := loadConnectionGeo(Settings{IPGeoChinaIPv4: qqwryPath, IPGeoChinaIPv6: geocnPath})
-		defer rg.close()
+		defer rg.Close()
 		for _, tc := range []struct {
 			ip       string
 			wantPart string
@@ -775,8 +775,8 @@ func TestHighPrecisionMultiSourceChinaFusionAndRadius(t *testing.T) {
 			{"2409:8a55:40a0:b760:188a:82a9:b2be:6265", "金平区"},
 			{"240e:476::1", "锦江区"},
 		} {
-			got := rg.lookupLocation(tc.ip)
-			full := got.label() + " | " + got.networkLabel()
+			got := rg.LookupLocation(tc.ip)
+			full := got.Label() + " | " + got.NetworkLabel()
 			if !strings.Contains(full, tc.wantPart) {
 				t.Errorf("real fusion %s => %s, missing %q", tc.ip, full, tc.wantPart)
 			} else {

@@ -48,6 +48,7 @@ func makeTestPurgeSnapshot(nodeID, ledgerID string, seq int64, startedAt, sample
 func TestTrafficHistorySummaryAndPurge(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	tr := Traffic{
 		Path:   filepath.Join(dir, "traffic.db"),
 		Export: filepath.Join(dir, "telemetry.json"),
@@ -124,6 +125,7 @@ func TestTrafficHistorySummaryAndPurge(t *testing.T) {
 func TestTrafficHistoryPurgeCumulativeResetPreservesSyncAndQuotas(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	settings := Settings{
 		ControlDB:       filepath.Join(dir, "control.db"),
 		TrafficDB:       filepath.Join(dir, "traffic.db"),
@@ -236,6 +238,7 @@ func TestTrafficHistoryPurgeCumulativeResetPreservesSyncAndQuotas(t *testing.T) 
 func TestMultiNodeAndSingleUserTrafficFiltering(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	settings := Settings{
 		ControlDB:       filepath.Join(dir, "control.db"),
 		TrafficDB:       filepath.Join(dir, "traffic.db"),

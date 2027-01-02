@@ -35,6 +35,7 @@ func TestStatisticsSeriesLifecycleAndUpgrade(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	l := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
+	t.Cleanup(func() { invalidatePooledDB(l.Path) })
 	l.Create()
 	rt := testRuntime()
 	l.Ingest(rt, rt, []M{}, false)
@@ -43,7 +44,7 @@ func TestStatisticsSeriesLifecycleAndUpgrade(t *testing.T) {
 	var decoded Snapshot
 	decode(canonical(old), &decoded)
 	decoded.Verify()
-	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{"ss-in", "shadowsocks", 443, ""}, {"idle", "direct", 444, ""}}, LocalUsers: []string{"本地用户"}, TotalInbounds: 2}
+	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{Tag: "ss-in", Protocol: "shadowsocks", Port: 443}, {Tag: "idle", Protocol: "direct", Port: 444}}, LocalUsers: []string{"本地用户"}, TotalInbounds: 2}
 	raw := func(up, down string) []M {
 		return []M{{"name": "inbound>>>ss-in>>>traffic>>>uplink", "value": up}, {"name": "inbound>>>ss-in>>>traffic>>>downlink", "value": down}, {"name": "user>>>本地用户>>>traffic>>>uplink", "value": up}, {"name": "user>>>本地用户>>>traffic>>>downlink", "value": down}, {"name": "inbound>>>idle>>>traffic>>>uplink", "value": up}, {"name": "inbound>>>idle>>>traffic>>>downlink", "value": down}}
 	}
@@ -71,6 +72,7 @@ func TestStatisticsSeriesLifecycleAndUpgrade(t *testing.T) {
 		t.Fatal("restart continuity")
 	}
 	traffic := Traffic{filepath.Join(root, "traffic.db"), filepath.Join(root, "traffic.json")}
+	t.Cleanup(func() { invalidatePooledDB(traffic.Path) })
 	traffic.Initialize()
 	traffic.Ingest("node_hk", old)
 	traffic.Ingest("node_hk", s)
@@ -92,12 +94,13 @@ func TestStatisticsSeriesPortChangeKeepsAccumulating(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	l := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
+	t.Cleanup(func() { invalidatePooledDB(l.Path) })
 	l.Create()
 	rt := testRuntime()
-	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{"relay", "direct", 443, ""}}, LocalUsers: []string{}, TotalInbounds: 1}
+	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{Tag: "relay", Protocol: "direct", Port: 443}}, LocalUsers: []string{}, TotalInbounds: 1}
 	first := []M{{"name": "inbound>>>relay>>>traffic>>>uplink", "value": "100"}, {"name": "inbound>>>relay>>>traffic>>>downlink", "value": "200"}}
 	l.Ingest(rt, rt, first, false)
-	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{"relay", "direct", 5443, ""}}, LocalUsers: []string{}, TotalInbounds: 1}
+	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{Tag: "relay", Protocol: "direct", Port: 5443}}, LocalUsers: []string{}, TotalInbounds: 1}
 	second := []M{{"name": "inbound>>>relay>>>traffic>>>uplink", "value": "140"}, {"name": "inbound>>>relay>>>traffic>>>downlink", "value": "260"}}
 	if err := Attempt(func() { l.Ingest(rt, rt, second, false) }); err != nil {
 		t.Fatalf("port edit must not freeze the ledger: %v", err)
@@ -111,9 +114,11 @@ func TestStatisticsSeriesPortChangeKeepsAccumulating(t *testing.T) {
 func TestInboundHistorySurvivesRenameAndSeparatesSameTagRecreation(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(root) })
 	ledger := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
 	ledger.Create()
 	traffic := Traffic{filepath.Join(root, "traffic.db"), filepath.Join(root, "traffic.json")}
+	t.Cleanup(func() { invalidatePooledDB(traffic.Path) })
 	traffic.Initialize()
 	runtime := testRuntime()
 	sample := func(tag, id, epoch, bytes string) Snapshot {
@@ -157,6 +162,7 @@ func TestReplacementLedgerRequiresRegistrationAndPreservesArchive(t *testing.T) 
 	t.Parallel()
 	root := t.TempDir()
 	traffic := Traffic{filepath.Join(root, "traffic.db"), filepath.Join(root, "traffic.json")}
+	t.Cleanup(func() { invalidatePooledDB(traffic.Path) })
 	traffic.Initialize()
 	at := "2026-01-01T00:00:30Z"
 	old := historySnapshot(16, at, "100", "200")
@@ -197,9 +203,10 @@ func TestStatisticsProtoZeroValues(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	l := Ledger{filepath.Join(root, "ledger.db"), filepath.Join(root, "export.json"), "node_hk"}
+	t.Cleanup(func() { invalidatePooledDB(l.Path) })
 	l.Create()
 	rt := testRuntime()
-	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{"relay", "direct", 443, ""}}, LocalUsers: []string{"local"}, TotalInbounds: 1}
+	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{Tag: "relay", Protocol: "direct", Port: 443}}, LocalUsers: []string{"local"}, TotalInbounds: 1}
 	raw := []M{}
 	raw = append(raw, M{"name": "inbound>>>relay>>>traffic>>>uplink"}, M{"name": "inbound>>>relay>>>traffic>>>downlink"}, M{"name": "user>>>local>>>traffic>>>uplink"}, M{"name": "user>>>local>>>traffic>>>downlink"})
 	for _, row := range raw {

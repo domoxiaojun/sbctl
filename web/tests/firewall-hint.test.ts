@@ -8,7 +8,7 @@ import {
   isIPv4Literal,
   isIPv6Literal,
   suggestTlsDomainFromNode,
-} from '../src/lib/firewall-hint'
+} from '@/shared/lib/firewall-hint'
 
 it('准确识别 IPv4 与含十六进制字母的 IPv6 字面量', () => {
   expect(isIPv4Literal('198.51.100.29')).toBe(true)

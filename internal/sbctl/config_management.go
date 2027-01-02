@@ -1,15 +1,15 @@
 package sbctl
 
 import (
-	"path/filepath"
+	"path"
 	"strings"
 )
 
-func validateConfigDir(path string) {
-	if path != "/etc/sing-box" && path != "/opt/sing-box" && !strings.HasPrefix(path, "/opt/sbctl/managed/") {
+func validateConfigDir(dir string) {
+	if dir != "/etc/sing-box" && dir != "/opt/sing-box" && !strings.HasPrefix(dir, "/opt/sbctl/managed/") {
 		fail("CONFIG_PATH", "配置目录须为 /etc/sing-box、/opt/sing-box 或 /opt/sbctl/managed 下的目录", 422)
 	}
-	if filepath.Clean(path) != path || strings.ContainsAny(path, "\r\n\x00") {
+	if strings.Contains(dir, `\`) || path.Clean(dir) != dir || strings.ContainsAny(dir, "\r\n\x00") {
 		fail("CONFIG_PATH", "配置路径无效", 422)
 	}
 }

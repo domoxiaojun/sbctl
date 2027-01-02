@@ -265,7 +265,7 @@ func storeTrafficConnections(d *DB, node string, connections []TrafficConnection
 	cutoff := connectionCutoff(days, nowRef)
 	futureLimit := nowRef.Add(5 * time.Minute)
 	seen := make(map[string]struct{}, len(connections))
-	stmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO connections(node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,source_ip,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
+	stmt, err := d.Conn().PrepareContext(context.Background(), `INSERT INTO connections(node_id,connection_id,user_id,inbound_id,inbound_tag,inbound_type,network,domain,destination,destination_ip,destination_port,requested_destination,domain_source,source,source_ip,outbound,outbound_type,chain_json,rule,upload,download,started_at,closed_at,observed_at)
 VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id,connection_id) DO UPDATE SET user_id=coalesce(nullif(excluded.user_id,''),connections.user_id),inbound_id=excluded.inbound_id,inbound_tag=excluded.inbound_tag,inbound_type=excluded.inbound_type,network=excluded.network,domain=excluded.domain,destination=excluded.destination,destination_ip=excluded.destination_ip,destination_port=excluded.destination_port,requested_destination=coalesce(nullif(excluded.requested_destination,''),connections.requested_destination),domain_source=coalesce(nullif(excluded.domain_source,''),connections.domain_source),source=coalesce(nullif(excluded.source,''),connections.source),source_ip=CASE WHEN excluded.source='' THEN connections.source_ip ELSE excluded.source_ip END,outbound=excluded.outbound,outbound_type=excluded.outbound_type,chain_json=excluded.chain_json,rule=excluded.rule,upload=max(connections.upload,excluded.upload),download=max(connections.download,excluded.download),started_at=excluded.started_at,closed_at=coalesce(nullif(excluded.closed_at,''),connections.closed_at),observed_at=excluded.observed_at`)
 	check(err)
 	defer stmt.Close()
@@ -531,13 +531,7 @@ func (t Traffic) WriteExport() {
 	if info, err := os.Stat(t.Export); err == nil {
 		decodedNodes := decodeTelemetryNodesFromDB(t.Path)
 		// Warm file-based telemetryCache so Views.Telemetry avoids re-reading & re-parsing traffic.json after WriteExport.
-		telemetryCache.Lock()
-		telemetryCache.path = t.Export
-		telemetryCache.size = info.Size()
-		telemetryCache.modNano = info.ModTime().UnixNano()
-		telemetryCache.ino = inode(info)
-		telemetryCache.nodes = decodedNodes
-		telemetryCache.Unlock()
+		telemetryCache.Prime(t.Export, info, decodedNodes)
 		trafficTelemetryMem.Lock()
 		e := trafficTelemetryMem.entries[t.Path]
 		if e == nil {

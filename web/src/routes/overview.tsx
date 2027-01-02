@@ -1,29 +1,26 @@
-import { useMemo, useRef, useState, type MouseEvent } from 'react'
+import { Suspense, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Button } from 'antd'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
-import { Maximize2 } from 'lucide-react'
+import { IconAlerts, IconArrowDown, IconArrowRight, IconArrowUp, IconArrowUpRight, IconClock, IconCoins, IconGlobe, IconRefresh, Maximize2 } from '@/shared/ui/icons'
 import { api } from '@/api/client'
 import type { Schema } from '@/api/types'
-import { DataState, StaleErrorBanner } from '@/components/business/common'
-import { AtlasView } from '@/components/atlas/atlas-view'
-import { buildLiveGlobeArcs } from '@/components/atlas/globe-arcs'
-import { RegionOverview } from '@/components/atlas/region-overview'
-import { NocWallboard } from '@/components/business/noc-wallboard'
-import { OverviewDailyTraffic } from '@/components/business/overview-daily-traffic'
-import { OverviewTasks } from '@/components/business/overview-tasks'
-import { StatusBadge } from '@/components/business/status'
-import type { DailyTrafficWindow } from '@/lib/daily-traffic'
-import { fetchAllNodes } from '@/lib/grants'
-import {
-  IconAlerts, IconArrowDown, IconArrowRight, IconArrowUp, IconArrowUpRight,
-  IconClock, IconCoins, IconGlobe, IconRefresh,
-} from '@/components/ui/icons'
+import { DataState, StaleErrorBanner } from '@/shared/ui/common'
+import { AtlasView } from '@/features/overview'
+import { buildLiveGlobeArcs } from '@/features/overview'
+import { RegionOverview } from '@/features/overview'
+import { LazyNocWallboard } from '@/features/traffic'
+import { OverviewDailyTraffic } from '@/features/overview'
+import { OverviewTasks } from '@/features/overview'
+import { StatusBadge } from '@/shared/ui/status'
+import type { DailyTrafficWindow } from '@/shared/lib/daily-traffic'
+import { fetchAllNodes } from '@/shared/lib/grants'
+
 import '@/styles/atlas.css'
-import { formatRate, formatTime, operationNames } from '@/lib/format'
-import { restorePoint } from '@/lib/operations-attention'
-import { useI18n } from '@/lib/i18n'
-import { useTimezone } from '@/lib/timezone'
+import { formatRate, formatTime, operationNames } from '@/shared/lib/format'
+import { restorePoint } from '@/shared/lib/operations-attention'
+import { useI18n } from '@/shared/lib/i18n'
+import { useTimezone } from '@/shared/lib/timezone'
 
 const partialSearch = { status: 'partial' } as const
 const partialPage = { ...partialSearch, page: 1, page_size: 8 }
@@ -456,14 +453,14 @@ export default function Overview() {
           </Link>
         </li>)}</ol> : <p>暂无操作记录。</p>}
       </section>
-      <NocWallboard
+      {wallboardOpen && <Suspense fallback={null}><LazyNocWallboard
         open={wallboardOpen}
         onClose={() => setWallboardOpen(false)}
         regions={data.regions}
         nodeRegions={nodeRegions}
         nodeNames={nodeNames}
         initialLive={liveFeed.data}
-      />
+      /></Suspense>}
     </>}
   </div>
 }

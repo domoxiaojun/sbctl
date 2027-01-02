@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sbctl/internal/sqlitepool"
 	"sort"
 	"strings"
 	"sync"
@@ -33,6 +34,8 @@ type Control struct {
 	Vault                 *Vault
 	Public                PublicStore
 	Hub                   *AgentHub
+	Pool                  *sqlitepool.Pool
+	Metrics               *metricsRegistry
 	allowPrivateTLSDial   bool
 	alertWebhookTransport http.RoundTripper
 	connectionGeo         *connectionGeo
@@ -47,8 +50,30 @@ func NewControl(s Settings) *Control {
 		Vault:       NewVault(s.KeyFile),
 		Public:      s.publicStore(),
 		Hub:         h,
+		Pool:        defaultDBPool,
+		Metrics:     globalMetrics,
 		opsNotifyWG: &sync.WaitGroup{},
 	}
+}
+
+func (c *Control) Close() {
+	if c == nil {
+		return
+	}
+	if c.opsNotifyWG != nil {
+		c.opsNotifyWG.Wait()
+	}
+	if c.connectionGeo != nil {
+		c.connectionGeo.Close()
+	}
+	unregisterHub(c.Settings.ControlDB, c.Hub)
+	publicAccessWriter.flushOnce()
+	pool := c.Pool
+	if pool == nil {
+		pool = defaultDBPool
+	}
+	pool.Invalidate(c.Settings.ControlDB)
+	pool.Invalidate(c.Settings.TrafficDB)
 }
 
 func (c *Control) withIdempotencyLock(actor, path, key string, fn func()) {
@@ -690,7 +715,7 @@ func (c *Control) EnableUser(actor, key, user string, req EnableUser) M {
 }
 func alert(d *DB, key, title, description, severity string, node any) {
 	d.Exec("INSERT INTO alerts(id,dedupe_key,title,description,severity,state,node_id,created_at) VALUES (?,?,?,?,?,'open',?,?) ON CONFLICT(dedupe_key) DO UPDATE SET title=excluded.title,description=excluded.description,severity=excluded.severity,state=CASE WHEN alerts.state='resolved' OR alerts.severity<>excluded.severity THEN 'open' ELSE alerts.state END", identifier("alert"), key, title, description, severity, node, now())
-	notifyAlertWebhook(d.path, false)
+	notifyAlertWebhook(d.Path(), false)
 }
 func (c *Control) SubscriptionLink(actor, key, user string) M {
 	var result M

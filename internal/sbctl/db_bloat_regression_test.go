@@ -156,7 +156,7 @@ func TestDatabaseCompactIncrementalVacuumAndPruneLimits(t *testing.T) {
 	// Simulate a legacy DB stuck on auto_vacuum=0 with a large freelist, then verify compactDB reclaims it.
 	invalidatePooledDB(c.Settings.TrafficDB)
 	rawDB, rawConn := connectMode(c.Settings.TrafficDB, "rw")
-	rawD := &DB{conn: rawConn}
+	rawD := newConnDB(rawConn)
 	rawD.Exec("PRAGMA auto_vacuum=NONE")
 	rawD.Exec("VACUUM")
 	rawConn.Close()

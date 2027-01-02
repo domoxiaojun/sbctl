@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../src/api/client'
-import { fetchAllNodes } from '../src/lib/grants'
-import { buildScratchInboundSnippet } from '../src/lib/protocol-snippet'
+import { fetchAllNodes } from '@/shared/lib/grants'
+import { buildScratchInboundSnippet } from '@/shared/lib/protocol-snippet'
 
 describe('fetchAllNodes summary vs full view', () => {
   afterEach(() => {

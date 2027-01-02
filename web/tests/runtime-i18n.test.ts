@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { toTraditionalChinese, translateRuntimeText } from '@/locales/runtime-i18n'
+import { toTraditionalChinese, translateRuntimeText } from '@/shared/locales/runtime-i18n'
 
 describe('runtime-i18n trilingual engine', () => {
   it('keeps zh-CN strings byte-identical', () => {

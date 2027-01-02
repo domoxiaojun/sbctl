@@ -163,7 +163,7 @@ VALUES (?,?,?,?,?,?,'{}','[]',?,?,1,1,?,1)`,
 	})
 
 	transaction(s.TrafficDB, true, func(d *DB) {
-		stmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO connections(node_id,connection_id,user_id,domain,source_ip,destination_ip,destination_port,upload,download,started_at,observed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
+		stmt, err := d.Conn().PrepareContext(context.Background(), `INSERT INTO connections(node_id,connection_id,user_id,domain,source_ip,destination_ip,destination_port,upload,download,started_at,observed_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`)
 		check(err)
 		defer stmt.Close()
 		for i := range 4000 {

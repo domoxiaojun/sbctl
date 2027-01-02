@@ -3,6 +3,7 @@ package sbctl
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -50,7 +51,7 @@ func TestBackupVerificationRecordsOnlyMatchingRecoveredSnapshot(t *testing.T) {
 	}
 	info, err := os.Stat(filepath.Join(parent, backupVerificationFile))
 	check(err)
-	if info.Mode().Perm() != 0600 || recordBackupVerification(parent, filepath.Base(after), proof, 0, c.Vault) {
+	if (runtime.GOOS != "windows" && info.Mode().Perm() != 0600) || recordBackupVerification(parent, filepath.Base(after), proof, 0, c.Vault) {
 		t.Fatal("receipt must remain private and idempotent")
 	}
 	olderProof := verifyControllerBackup(before, filepath.Join(t.TempDir(), "older-isolated"), s.KeyFile)

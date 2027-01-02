@@ -196,10 +196,10 @@ func (w *Worker) reconcilePublicSubscriptions(quotaViews map[string]UserQuotaVie
 		usersToPublish = d.Rows("SELECT u.*,s.* FROM users u JOIN subscriptions s ON s.user_id=u.id WHERE u.status<>'disabled'")
 		// Older versions could mark a disable complete before switching
 		// the public index. Repair leftover links without duplicating history.
-		if indexErr == nil && len(batch.idx) > 0 {
+		if indexErr == nil && batch.Len() > 0 {
 			for _, row := range d.Rows("SELECT s.user_id,s.token_hash FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE u.status='disabled' AND s.state='revoked'") {
 				key := str(row["token_hash"])
-				if batch.idx[key] != nil {
+				if batch.Has(key) {
 					batch.StageRevoke(key)
 					staleRevocations = append(staleRevocations, str(row["user_id"]))
 				}

@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { gibToQuotaBytes, quotaBytesToGib } from '../src/lib/quota'
+import { gibToQuotaBytes, quotaBytesToGib } from '@/shared/lib/quota'
 
 it('GiB 输入只在最后一步按字节取整，空值与 0 保持不限语义', () => {
   expect(gibToQuotaBytes('')).toBe('0')

@@ -6,23 +6,23 @@ import {
   IconAlerts, IconBrandMark, IconChevronRight, IconDesktop, IconGlobe, IconLogout,
   IconMenu, IconMoon, IconNodes, IconOperations, IconOverview, IconSearch,
   IconSettings, IconSun, IconTraffic, IconUsers,
-} from '@/components/ui/icons'
+} from '@/shared/ui/icons'
 import { api, ApiError, clearEtagCache, setSessionRefreshedListener } from '@/api/client'
-import { useLiveStateEvents } from '@/lib/live-events'
+import { useLiveStateEvents } from '@/shared/lib/live-events'
 import type { Node, Operation, Schema, User } from '@/api/types'
-import { DataState } from '@/components/business/data-state'
-import { PendingRequestNotice } from '@/components/business/pending-request-notice'
-import { SlidingPillTrack } from '@/components/ui/sliding-pill-track'
-import { LOCALE_OPTIONS, useI18n } from '@/lib/i18n'
-import { useTheme } from '@/lib/theme'
-import { clearPendingBackup } from '@/lib/backup-request'
-import { clearPendingRequest } from '@/lib/pending-request'
-import { clearAllNodeJobs } from '@/lib/node-jobs'
-import { useTimezone } from '@/lib/timezone'
-import { toast } from '@/lib/toast'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { DataState } from '@/shared/ui/data-state'
+import { PendingRequestNotice } from '@/shared/ui/pending-request-notice'
+import { SlidingPillTrack } from '@/shared/ui/sliding-pill-track'
+import { LOCALE_OPTIONS, useI18n } from '@/shared/lib/i18n'
+import { useTheme } from '@/shared/lib/theme'
+import { clearPendingBackup } from '@/shared/lib/backup-request'
+import { clearPendingRequest } from '@/shared/lib/pending-request'
+import { clearAllNodeJobs } from '@/shared/lib/node-jobs'
+import { useTimezone } from '@/shared/lib/timezone'
+import { toast } from '@/shared/lib/toast'
+import { useIsMobile } from '@/shared/hooks/use-mobile'
 
-const CommandPalette = lazy(() => import('@/components/business/command-palette'))
+const CommandPalette = lazy(() => import('@/shared/ui/command-palette'))
 
 function clearSessionWorkspaceState() {
   clearEtagCache()
@@ -200,6 +200,7 @@ function MobileDrawerNav({ pathname, onNavigate, account, openAlertCount }: {
               <item.icon size={17} weight={selected ? 'duotone' : 'regular'} />
               <span className="flex-1">{m.nav[item.key]}</span>
               {item.key === 'alerts' && openAlertCount > 0 && (
+                /* lint-exempt: numeric counter badge without CJK glyphs */
                 <span className="rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-semibold leading-none text-white tabular-nums">
                   {openAlertCount > 99 ? '99+' : openAlertCount}
                 </span>
@@ -308,6 +309,7 @@ function ConsoleLayout(account: AccountProps) {
                   <item.icon size={15} weight={selected ? 'duotone' : 'regular'} />
                   <span>{m.nav[item.key]}</span>
                   {item.key === 'alerts' && openAlertCount > 0 && (
+                    /* lint-exempt: numeric counter badge without CJK glyphs */
                     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-semibold leading-none text-white tabular-nums">
                       {openAlertCount > 99 ? '99+' : openAlertCount}
                     </span>
@@ -328,6 +330,7 @@ function ConsoleLayout(account: AccountProps) {
           >
             <IconSearch size={14} />
             <span className="hide-small">{m.app.search}</span>
+            {/* lint-exempt: ASCII shortcut keycap without CJK glyphs */}
             <kbd className="hide-small rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">⌘K</kbd>
           </button>
           <Dropdown
@@ -480,6 +483,7 @@ function ConsoleLayout(account: AccountProps) {
             <span className="relative inline-flex">
               <IconMenu size={20} />
               {openAlertCount > 0 && (
+                /* lint-exempt: mobile bottom-bar numeric dot without CJK glyphs */
                 <span className="absolute -right-2 -top-1 inline-flex h-3.5 min-w-3.5 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold leading-none text-white tabular-nums">
                   {openAlertCount > 99 ? '99+' : openAlertCount}
                 </span>

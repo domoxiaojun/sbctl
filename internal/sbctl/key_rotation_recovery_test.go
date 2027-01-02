@@ -19,7 +19,7 @@ func TestRotationJobAndCrashRecovery(t *testing.T) {
 	old := read(key)
 	next := filepath.Join(t.TempDir(), "new-key")
 	CreateKey(next)
-	journal := keyRotationJournal{OldHash: hash(c.Vault.key), NewKey: string(read(next)), Backup: key + ".bak"}
+	journal := keyRotationJournal{OldHash: c.Vault.Fingerprint(), NewKey: string(read(next)), Backup: key + ".bak"}
 	atomicWrite(path, canonical(journal), 0600)
 	expectFault(t, "KEY_ROTATION_PENDING", func() { RotateMasterKey(c.Settings, "", true) })
 	if boolean(recoverMasterKey(c.Settings)["rotated"]) || string(read(key)) != string(old) {

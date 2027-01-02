@@ -145,37 +145,39 @@ func TestProductionMultiProtocolBootstrapAndMountDir(t *testing.T) {
 		t.Fatalf("expected /etc/letsencrypt directory mount in compose_yaml:\n%s", composeStr)
 	}
 
-	// 运行 install_command 的 prepare_files 阶段检查实际落盘的 compose.yaml 与 config.json
-	source := str(enrolled["install_command"])
-	source = strings.Replace(source, "project_dir=/opt/sbctl/node-deployment\nstate_dir=/var/lib/sing-box/sbctl", "project_dir=$TEST_PROJECT\nstate_dir=$TEST_STATE", 1)
-	source = strings.ReplaceAll(source, "/etc/sing-box", cfg)
-	source = strings.Replace(source, "\nrun_bootstrap\nSBCTL_NODE_INSTALL\n", "\nprepare_files\nSBCTL_NODE_INSTALL\n", 1)
-	cmd := exec.Command("sh")
-	cmd.Stdin = strings.NewReader(source)
-	cmd.Env = append(os.Environ(), "TEST_PROJECT="+project, "TEST_STATE="+state)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("prepare_files failed: %v\n%s", err, string(out))
-	}
+	if _, shErr := exec.LookPath("sh"); shErr == nil {
+		// 运行 install_command 的 prepare_files 阶段检查实际落盘的 compose.yaml 与 config.json
+		source := str(enrolled["install_command"])
+		source = strings.Replace(source, "project_dir=/opt/sbctl/node-deployment\nstate_dir=/var/lib/sing-box/sbctl", "project_dir=$TEST_PROJECT\nstate_dir=$TEST_STATE", 1)
+		source = strings.ReplaceAll(source, "/etc/sing-box", filepath.ToSlash(cfg))
+		source = strings.Replace(source, "\nrun_bootstrap\nSBCTL_NODE_INSTALL\n", "\nprepare_files\nSBCTL_NODE_INSTALL\n", 1)
+		cmd := exec.Command("sh")
+		cmd.Stdin = strings.NewReader(source)
+		cmd.Env = append(os.Environ(), "TEST_PROJECT="+filepath.ToSlash(project), "TEST_STATE="+filepath.ToSlash(state))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("prepare_files failed: %v\n%s", err, string(out))
+		}
 
-	rawCfg, err := os.ReadFile(filepath.Join(cfg, "config.json"))
-	check(err)
-	parsedCfg := object(rawCfg)
-	inbounds := array(parsedCfg["inbounds"])
-	if len(inbounds) != 3 {
-		t.Fatalf("expected 3 preset inbounds (Port=0 AnyTLS omitted), got %d: %s", len(inbounds), string(rawCfg))
-	}
-	if !strings.Contains(string(rawCfg), "\n  \"inbounds\": [\n") {
-		t.Fatalf("expected pretty-printed multiline config.json, got:\n%s", string(rawCfg))
-	}
-	foundTypes := map[string]bool{}
-	for _, rawIn := range inbounds {
-		foundTypes[str(mapping(rawIn)["type"])] = true
-	}
-	if !foundTypes["vless"] || !foundTypes["shadowsocks"] || !foundTypes["tuic"] {
-		t.Fatalf("missing expected preset inbound types in config.json: %s", string(rawCfg))
-	}
-	if !strings.Contains(string(rawCfg), `/etc/letsencrypt/live/multi.example.test/fullchain.pem`) {
-		t.Fatalf("expected letsencrypt symlink target preserved in TUIC TLS config: %s", string(rawCfg))
+		rawCfg, err := os.ReadFile(filepath.Join(cfg, "config.json"))
+		check(err)
+		parsedCfg := object(rawCfg)
+		inbounds := array(parsedCfg["inbounds"])
+		if len(inbounds) != 3 {
+			t.Fatalf("expected 3 preset inbounds (Port=0 AnyTLS omitted), got %d: %s", len(inbounds), string(rawCfg))
+		}
+		if !strings.Contains(string(rawCfg), "\n  \"inbounds\": [\n") {
+			t.Fatalf("expected pretty-printed multiline config.json, got:\n%s", string(rawCfg))
+		}
+		foundTypes := map[string]bool{}
+		for _, rawIn := range inbounds {
+			foundTypes[str(mapping(rawIn)["type"])] = true
+		}
+		if !foundTypes["vless"] || !foundTypes["shadowsocks"] || !foundTypes["tuic"] {
+			t.Fatalf("missing expected preset inbound types in config.json: %s", string(rawCfg))
+		}
+		if !strings.Contains(string(rawCfg), `/etc/letsencrypt/live/multi.example.test/fullchain.pem`) {
+			t.Fatalf("expected letsencrypt symlink target preserved in TUIC TLS config: %s", string(rawCfg))
+		}
 	}
 
 	// NodeConfig 对敏感预设密钥脱敏，且续期注册码保持预设一致
@@ -638,7 +640,9 @@ func TestProductionReadinessHealthBackupAndOpenAPIContracts(t *testing.T) {
 		httpCall(handler, "POST", "/api/v1/system/backup", nil, "", "", "https://admin.test", csrf, "e2e-contract-backup1", ck))
 	backupDir := str(backupRes["directory"])
 	restoredSettings := restoreController(backupDir, filepath.Join(t.TempDir(), "restored"), c.Settings.KeyFile)
-	doc := NewControl(restoredSettings).Doctor()
+	restoredCtrl := NewControl(restoredSettings)
+	t.Cleanup(restoredCtrl.Close)
+	doc := restoredCtrl.Doctor()
 	if str(doc["language"]) != "go" {
 		t.Fatalf("unexpected doctor after restore: %v", doc)
 	}

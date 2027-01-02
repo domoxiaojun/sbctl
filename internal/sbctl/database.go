@@ -4,17 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"embed"
-	"errors"
-	"fmt"
-	"net/url"
 	"os"
 	"path/filepath"
+	"sbctl/internal/sqlitepool"
 	"strings"
-	"sync"
-	"sync/atomic"
 	"time"
-
-	_ "modernc.org/sqlite"
 )
 
 //go:embed schema/control.sql schema/traffic.sql
@@ -23,390 +17,59 @@ var schemas embed.FS
 var extraSchemas = map[string][]byte{}
 
 const schemaVersion = "3"
+const maxPooledDatabases = sqlitepool.DefaultMaxPooledDatabases
 
-type DB struct {
-	conn *sql.Conn
-	path string
-}
+type DB = sqlitepool.DB
+type dbTxTiming = sqlitepool.TxTiming
+type dbWALStatus = sqlitepool.WALStatus
 
-func (d *DB) Exec(query string, args ...any) int64 {
-	r, e := d.conn.ExecContext(context.Background(), query, args...)
-	check(e)
-	n, e := r.RowsAffected()
-	check(e)
-	return n
-}
-func (d *DB) Rows(query string, args ...any) []M {
-	rows, e := d.conn.QueryContext(context.Background(), query, args...)
-	check(e)
-	defer rows.Close()
-	cols, e := rows.Columns()
-	check(e)
-	n := len(cols)
-	vals := make([]any, n)
-	ptrs := make([]any, n)
-	for i := range vals {
-		ptrs[i] = &vals[i]
-	}
-	out := []M{}
-	for rows.Next() {
-		check(rows.Scan(ptrs...))
-		m := make(M, n)
-		for i, k := range cols {
-			m[k] = vals[i]
-			vals[i] = nil
-		}
-		out = append(out, m)
-	}
-	check(rows.Err())
-	return out
-}
-func (d *DB) One(query string, args ...any) M {
-	rows, e := d.conn.QueryContext(context.Background(), query, args...)
-	check(e)
-	defer rows.Close()
-	if !rows.Next() {
-		check(rows.Err())
-		return nil
-	}
-	cols, e := rows.Columns()
-	check(e)
-	n := len(cols)
-	vals := make([]any, n)
-	ptrs := make([]any, n)
-	for i := range vals {
-		ptrs[i] = &vals[i]
-	}
-	check(rows.Scan(ptrs...))
-	m := make(M, n)
-	for i, k := range cols {
-		m[k] = vals[i]
-	}
-	return m
-}
-func (d *DB) Value(query string, args ...any) any {
-	var val any
-	err := d.conn.QueryRowContext(context.Background(), query, args...).Scan(&val)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	check(err)
-	return val
+var defaultDBPool = newControllerPool()
+
+func pooledDB(path string, write bool) (*sqlitepool.Handle, *sql.Conn, func()) {
+	return defaultDBPool.Borrow(path, write)
 }
 
-type pooledHandle struct {
-	path     string
-	inode    uint64
-	verified atomic.Bool
-	lastUsed time.Time
-	active   int
-	closed   bool
-	writeDB  *sql.DB
-	readDB   *sql.DB
+func newControllerPool() *sqlitepool.Pool {
+	p := sqlitepool.NewPool(schemaVersion, sqlitepool.DefaultMaxPooledDatabases, globalMetrics)
+	p.OnInvalidate(invalidateSessionCacheForDB)
+	p.OnInvalidate(invalidateTrafficTelemetryMem)
+	return p
 }
 
-func (h *pooledHandle) close() {
-	if h.writeDB != nil {
-		_ = h.writeDB.Close()
+func newConnDB(conn *sql.Conn, path ...string) *DB {
+	p := ""
+	if len(path) > 0 {
+		p = path[0]
 	}
-	if h.readDB != nil {
-		_ = h.readDB.Close()
-	}
+	return sqlitepool.NewDB(conn, p)
 }
-
-const maxPooledDatabases = 32
-
-var dbPool = struct {
-	sync.Mutex
-	entries map[string]*pooledHandle
-}{entries: map[string]*pooledHandle{}}
 
 func openPoolDB(path, mode string, maxConns int, extraPragmas ...string) *sql.DB {
-	u := url.URL{Scheme: "file", Path: path}
-	cachePragma := "cache_size(-16384)"
-	if maxConns > 1 {
-		cachePragma = "cache_size(-8192)"
-	}
-	pragmas := make([]string, 0, 4+len(extraPragmas))
-	pragmas = append(pragmas, "foreign_keys(1)", "busy_timeout(10000)", cachePragma, "temp_store(MEMORY)")
-	pragmas = append(pragmas, extraPragmas...)
-	q := url.Values{"mode": {mode}, "_pragma": pragmas}
-	u.RawQuery = q.Encode()
-	db, e := sql.Open("sqlite", u.String())
-	check(e)
-	db.SetMaxOpenConns(maxConns)
-	db.SetMaxIdleConns(min(maxConns, 8))
-	if maxConns > 1 {
-		db.SetConnMaxIdleTime(2 * time.Minute)
-	}
-	return db
-}
-
-func writePragmas() []string {
-	// An agent may discard its local batch as soon as a cursor is acknowledged.
-	// WAL/NORMAL can lose that commit (or a revocation) on host power loss.
-	return []string{"synchronous(FULL)", "wal_autocheckpoint(1000)"}
+	return sqlitepool.OpenPoolDB(path, mode, maxConns, extraPragmas...)
 }
 
 func openRawDB(path, mode string, maxConns int) *sql.DB {
-	if mode == "ro" {
-		return openPoolDB(path, mode, maxConns, "query_only(1)", "mmap_size(67108864)")
-	}
-	return openPoolDB(path, mode, maxConns, writePragmas()...)
-}
-
-func pooledDB(path string, write bool) (*pooledHandle, *sql.Conn, func()) {
-	h, conn, release, err := pooledDBContext(context.Background(), path, write)
-	check(err)
-	return h, conn, release
-}
-
-func pooledDBContext(ctx context.Context, path string, write bool) (*pooledHandle, *sql.Conn, func(), error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	ino := inode(info)
-	nowTime := time.Now()
-
-	var toClose []*pooledHandle
-	h, db := func() (*pooledHandle, *sql.DB) {
-		dbPool.Lock()
-		defer dbPool.Unlock()
-		h, ok := dbPool.entries[path]
-		if ok && h.inode != ino {
-			delete(dbPool.entries, path)
-			h.closed = true
-			if h.active == 0 {
-				toClose = append(toClose, h)
-			}
-			ok = false
-		}
-		if !ok {
-			for len(dbPool.entries) >= maxPooledDatabases {
-				var oldestIdleKey, oldestKey string
-				var oldestIdleTime, oldestTime time.Time
-				for k, cand := range dbPool.entries {
-					if cand.active == 0 && (oldestIdleKey == "" || cand.lastUsed.Before(oldestIdleTime)) {
-						oldestIdleKey, oldestIdleTime = k, cand.lastUsed
-					}
-					if oldestKey == "" || cand.lastUsed.Before(oldestTime) {
-						oldestKey, oldestTime = k, cand.lastUsed
-					}
-				}
-				evictKey := oldestIdleKey
-				if evictKey == "" {
-					evictKey = oldestKey
-				}
-				if evictKey == "" {
-					break
-				}
-				evicted := dbPool.entries[evictKey]
-				delete(dbPool.entries, evictKey)
-				evicted.closed = true
-				if evicted.active == 0 {
-					toClose = append(toClose, evicted)
-				}
-			}
-			h = &pooledHandle{
-				path:     path,
-				inode:    ino,
-				lastUsed: nowTime,
-			}
-			dbPool.entries[path] = h
-		} else {
-			h.lastUsed = nowTime
-		}
-		var chosen *sql.DB
-		if write {
-			if h.writeDB == nil {
-				h.writeDB = openPoolDB(path, "rw", 1, writePragmas()...)
-			}
-			chosen = h.writeDB
-		} else {
-			if h.readDB == nil {
-				readMode := "rw"
-				if f, err := os.OpenFile(path, os.O_RDWR, 0); err != nil {
-					readMode = "ro"
-				} else {
-					_ = f.Close()
-				}
-				h.readDB = openPoolDB(path, readMode, 8, "query_only(1)", "mmap_size(67108864)")
-			}
-			chosen = h.readDB
-		}
-		h.active++
-		return h, chosen
-	}()
-
-	for _, old := range toClose {
-		old.close()
-	}
-
-	var once sync.Once
-	release := func() {
-		once.Do(func() {
-			var closeNow *pooledHandle
-			dbPool.Lock()
-			h.active--
-			if h.closed && h.active == 0 {
-				closeNow = h
-			}
-			dbPool.Unlock()
-			if closeNow != nil {
-				closeNow.close()
-			}
-		})
-	}
-
-	conn, e := db.Conn(ctx)
-	if e != nil {
-		release()
-		return nil, nil, nil, e
-	}
-	return h, conn, release, nil
-}
-
-func invalidatePooledDB(path string) {
-	invalidateSessionCacheForDB(path)
-	invalidateTrafficTelemetryMem(path)
-	var closeNow *pooledHandle
-	dbPool.Lock()
-	if h, ok := dbPool.entries[path]; ok {
-		delete(dbPool.entries, path)
-		h.closed = true
-		if h.active == 0 {
-			closeNow = h
-		}
-	}
-	dbPool.Unlock()
-	if closeNow != nil {
-		closeNow.close()
-	}
+	return sqlitepool.OpenRawDB(path, mode, maxConns)
 }
 
 func connectMode(path, mode string) (*sql.DB, *sql.Conn) {
-	db := openRawDB(path, mode, 1)
-	conn, e := db.Conn(context.Background())
-	if e != nil {
-		db.Close()
-		check(e)
-	}
-	return db, conn
+	return sqlitepool.ConnectMode(path, mode)
 }
 
-const walTruncateThresholdBytes = 16 << 20
-const dbOptimizeInterval = 6 * time.Hour
-
-var dbOptimizeState = struct {
-	sync.Mutex
-	last map[string]time.Time
-}{last: map[string]time.Time{}}
-
-func shouldRunPeriodicOptimize(path string, nowTime time.Time) bool {
-	dbOptimizeState.Lock()
-	defer dbOptimizeState.Unlock()
-	if prev, ok := dbOptimizeState.last[path]; ok && nowTime.Sub(prev) < dbOptimizeInterval {
-		return false
-	}
-	dbOptimizeState.last[path] = nowTime
-	return true
+func invalidatePooledDB(path string) {
+	defaultDBPool.Invalidate(path)
 }
 
 func incrementalVacuum(path string, pages int) {
-	if pages <= 0 || strings.TrimSpace(path) == "" || !exists(path) {
-		return
-	}
-	_ = Attempt(func() {
-		var autoVacuum, freelist int64
-		transaction(path, false, func(d *DB) {
-			autoVacuum = integer(d.Value("PRAGMA auto_vacuum"))
-			freelist = integer(d.Value("PRAGMA freelist_count"))
-		})
-		needVacuum := autoVacuum == 2 && freelist > 0
-		needCheckpoint := false
-		if st, err := os.Stat(path + "-wal"); err == nil && st.Size() >= walTruncateThresholdBytes {
-			needCheckpoint = true
-		}
-		needOptimize := shouldRunPeriodicOptimize(path, time.Now())
-		if !needVacuum && !needCheckpoint && !needOptimize {
-			return
-		}
-		_, conn, release := pooledDB(path, true)
-		defer func() {
-			_ = conn.Close()
-			release()
-		}()
-		if needVacuum {
-			_, _ = conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA incremental_vacuum(%d)", pages))
-		}
-		if needOptimize {
-			_, _ = conn.ExecContext(context.Background(), "PRAGMA optimize")
-		}
-		if needCheckpoint {
-			var busy, logFrames, checkpointed int64
-			if err := conn.QueryRowContext(context.Background(), "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed); err == nil && logFrames >= 0 {
-				globalMetrics.observeWALCheckpoint(path, busy, logFrames, checkpointed)
-			}
-		}
-	})
-}
-
-type dbTxTiming struct {
-	Total    time.Duration
-	ConnWait time.Duration
-	LockWait time.Duration
-	Exec     time.Duration
-	Commit   time.Duration
-}
-
-type dbWALStatus struct {
-	WALBytes          int64
-	CheckpointBusy    int64
-	CheckpointLog     int64
-	CheckpointFlushed int64
-	CheckpointValid   bool
+	defaultDBPool.IncrementalVacuum(path, pages)
 }
 
 func walFileSizeBytes(path string) int64 {
-	if strings.TrimSpace(path) == "" {
-		return 0
-	}
-	if st, err := os.Stat(path + "-wal"); err == nil && st.Mode().IsRegular() {
-		return st.Size()
-	}
-	return 0
+	return sqlitepool.WALFileSizeBytes(path)
 }
 
-// probeWALCheckpointPassive samples the WAL byte size and issues a non-blocking
-// PRAGMA wal_checkpoint(PASSIVE) with a tight 50ms pool acquisition timeout so
-// scraping /metrics never queues behind active writers.
 func probeWALCheckpointPassive(path string) dbWALStatus {
-	out := dbWALStatus{WALBytes: walFileSizeBytes(path)}
-	st, err := os.Stat(path)
-	if err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
-		return out
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
-	defer cancel()
-	_, conn, release, err := pooledDBContext(ctx, path, true)
-	if err != nil {
-		return out
-	}
-	defer func() {
-		_ = conn.Close()
-		release()
-	}()
-	var busy, logFrames, checkpointed int64
-	if err := conn.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &logFrames, &checkpointed); err == nil && logFrames >= 0 {
-		out.CheckpointBusy = busy
-		out.CheckpointLog = logFrames
-		out.CheckpointFlushed = checkpointed
-		out.CheckpointValid = true
-		out.WALBytes = walFileSizeBytes(path)
-		globalMetrics.observeWALCheckpoint(path, busy, logFrames, checkpointed)
-	}
-	return out
+	return defaultDBPool.ProbeWALCheckpointPassive(path)
 }
 
 func compactDB(path, kind string) M {
@@ -423,7 +86,7 @@ func compactDB(path, kind string) M {
 		_ = db.Close()
 		invalidatePooledDB(path)
 	}()
-	d := &DB{conn: conn, path: path}
+	d := newConnDB(conn, path)
 	requireControllerDB(d, kind)
 	autoBefore := integer(d.Value("PRAGMA auto_vacuum"))
 	freeBefore := integer(d.Value("PRAGMA freelist_count"))
@@ -452,52 +115,7 @@ func compactDB(path, kind string) M {
 }
 
 func transaction(path string, write bool, fn func(*DB)) {
-	txStart := time.Now()
-	committed := false
-	var timing dbTxTiming
-	var execStart time.Time
-	defer func() {
-		if !execStart.IsZero() && timing.Exec == 0 {
-			timing.Exec = time.Since(execStart)
-		}
-		timing.Total = time.Since(txStart)
-		globalMetrics.observeDBPhases(path, write, committed, timing)
-	}()
-	h, conn, release := pooledDB(path, write)
-	timing.ConnWait = time.Since(txStart)
-	defer func() {
-		_ = conn.Close()
-		release()
-	}()
-	d := &DB{conn: conn, path: path}
-
-	if !h.verified.Load() {
-		if str(d.Value("SELECT value FROM meta WHERE key='schema_version'")) != schemaVersion {
-			invalidatePooledDB(path)
-			fail("SCHEMA_MISMATCH", "数据库版本不兼容", 503)
-		}
-		h.verified.Store(true)
-	}
-
-	beginStart := time.Now()
-	if write {
-		d.Exec("BEGIN IMMEDIATE")
-	} else {
-		d.Exec("BEGIN")
-	}
-	timing.LockWait = time.Since(beginStart)
-	defer func() {
-		if !committed {
-			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
-		}
-	}()
-	execStart = time.Now()
-	fn(d)
-	timing.Exec = time.Since(execStart)
-	commitStart := time.Now()
-	d.Exec("COMMIT")
-	timing.Commit = time.Since(commitStart)
-	committed = true
+	defaultDBPool.Transaction(path, write, fn)
 }
 
 type schemaMigration struct {
@@ -884,7 +502,7 @@ func preflightControllerDB(path, kind string) {
 	db, conn := connectMode(path, "ro")
 	defer db.Close()
 	defer conn.Close()
-	requireControllerDB(&DB{conn: conn}, kind)
+	requireControllerDB(newConnDB(conn), kind)
 }
 
 func initialize(path, kind string) {
@@ -905,7 +523,7 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 	db, conn := connectMode(path, modeStr)
 	defer db.Close()
 	defer conn.Close()
-	d := &DB{conn: conn, path: path}
+	d := newConnDB(conn, path)
 	if !create {
 		requireControllerDB(d, kind)
 	}
@@ -937,7 +555,7 @@ func initializeDB(path, kind string, create bool, controlVault *Vault) {
 	// Pin the key with the first schema commit, not only after rotation.
 	// Never infer a binding from an unverified key on an older deployment.
 	if empty && kind == "control" && controlVault != nil {
-		putMeta(d, masterKeyFingerprint, hash(controlVault.key))
+		putMeta(d, masterKeyFingerprint, controlVault.Fingerprint())
 	}
 	if kind == "control" {
 		migrateLegacySubscriptionRoutes(d)

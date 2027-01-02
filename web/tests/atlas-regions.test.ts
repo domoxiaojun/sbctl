@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { formatRegionName, isUnknownRegionCode, regionView } from '../src/components/atlas/regions'
+import { formatRegionName, isUnknownRegionCode, regionView } from '@/shared/lib/regions'
 
 describe('atlas regions coordinates and labels', () => {
   it('provides coordinates for common VPS datacenter regions', () => {

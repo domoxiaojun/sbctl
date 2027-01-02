@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"sbctl/internal/geoip"
 )
 
 const (
@@ -444,44 +446,7 @@ func extractGeoPayload(body io.Reader, wantExt, dstPath string) (int64, error) {
 }
 
 func validateDownloadedGeoFile(slot, path string) (dbType, dbDate, precision string, size int64, err error) {
-	switch slot {
-	case "world":
-		r, status := openGeoWorld(path)
-		if status != "ready" || r == nil {
-			return "", "", "", 0, fmt.Errorf("全球库校验失败（状态：%s，需双栈 MMDB）", status)
-		}
-		defer r.close()
-		return r.dbType, r.dbDate, r.precision, r.fileSize, nil
-	case "asn":
-		r, status := openGeoASN(path)
-		if status != "ready" || r == nil {
-			return "", "", "", 0, fmt.Errorf("ASN/ISP 库校验失败（状态：%s，需双栈 ASN/ISP MMDB）", status)
-		}
-		defer r.close()
-		return r.dbType, r.dbDate, "asn", r.fileSize, nil
-	case "china_ipv4":
-		db, readErr := openGeoChina(path, maxGeoDBBytes)
-		if readErr != nil || db == nil {
-			return "", "", "", 0, fmt.Errorf("国内 IPv4 库校验失败: %v", readErr)
-		}
-		defer db.close()
-		if !db.isIPv4() {
-			return "", "", "", 0, fmt.Errorf("该数据库不包含 IPv4 地址段")
-		}
-		return db.dbType, db.dbDate, "high", db.size, nil
-	case "china_ipv6":
-		db, readErr := openGeoChina(path, maxGeoDBBytes)
-		if readErr != nil || db == nil {
-			return "", "", "", 0, fmt.Errorf("国内 IPv6 库校验失败: %v", readErr)
-		}
-		defer db.close()
-		if !db.isIPv6() {
-			return "", "", "", 0, fmt.Errorf("该数据库不包含 IPv6 地址段")
-		}
-		return db.dbType, db.dbDate, "high", db.size, nil
-	default:
-		return "", "", "", 0, fmt.Errorf("未知库槽位: %s", slot)
-	}
+	return geoip.ValidateSlotFile(slot, path)
 }
 
 func (c *Control) downloadAndInstallGeoTarget(ctx context.Context, client *http.Client, target geoDownloadTarget) M {

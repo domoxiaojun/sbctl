@@ -12,6 +12,7 @@ import (
 func TestUserTrafficDetailHourlyDailyAndProtocolDomainBreakdown(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	settings := Settings{
 		ControlDB: filepath.Join(dir, "control.db"),
 		TrafficDB: filepath.Join(dir, "traffic.db"),
@@ -100,6 +101,7 @@ func TestUserTrafficDetailHourlyDailyAndProtocolDomainBreakdown(t *testing.T) {
 func TestExcludeDirectL4ForwardConnections(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	settings := Settings{
 		ControlDB: filepath.Join(dir, "control.db"),
 		TrafficDB: filepath.Join(dir, "traffic.db"),

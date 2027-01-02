@@ -149,7 +149,7 @@ func TestV26TelegramBotCommandsAndPolling(t *testing.T) {
 	c := testControl(t)
 	c.Settings.IPGeoWorldMMDB = testCityMMDB
 	c.connectionGeo = loadConnectionGeo(c.Settings)
-	defer c.connectionGeo.close()
+	defer c.connectionGeo.Close()
 
 	// Seed an open alert so /alerts & /ackall have real data
 	transaction(c.Settings.ControlDB, true, func(d *DB) {

@@ -4,7 +4,7 @@ import {
   aggregateLiveSourceIpRegions,
   aggregateRegionsByCountry,
   sourceIpRegionsCsv,
-} from '../src/lib/source-ip-regions'
+} from '@/shared/lib/source-ip-regions'
 
 describe('source-ip-regions helpers', () => {
   const sampleRegions: Schema['TrafficSourceRegionStat'][] = [

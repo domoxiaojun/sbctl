@@ -1,13 +1,11 @@
 package sbctl
 
 import (
-	"math"
 	"os"
 	"path/filepath"
+	"sbctl/internal/kernel"
 	"strconv"
 	"time"
-
-	"golang.org/x/sys/unix"
 )
 
 type queueHealth struct {
@@ -54,20 +52,7 @@ type operationalHealth struct {
 // Use the actual configured file or directory so separately mounted databases
 // and backup volumes don't accidentally report the root partition's capacity.
 func availableDiskBytes(path string, directory bool) *uint64 {
-	info, err := os.Stat(path)
-	if err != nil || (directory && !info.IsDir()) || (!directory && !info.Mode().IsRegular()) {
-		return nil
-	}
-	var stat unix.Statfs_t
-	if err := unix.Statfs(path, &stat); err != nil || stat.Bsize <= 0 {
-		return nil
-	}
-	blockSize, freeBlocks := uint64(stat.Bsize), uint64(stat.Bavail)
-	if freeBlocks > math.MaxUint64/blockSize {
-		return nil
-	}
-	free := freeBlocks * blockSize
-	return &free
+	return kernel.AvailableDiskBytes(path, directory)
 }
 
 func (c *Control) publicationStoreHealth(published M) subscriptionStoreHealth {
@@ -87,7 +72,7 @@ func (c *Control) publicationStoreHealth(published M) subscriptionStoreHealth {
 		return out
 	}
 	if err := Attempt(func() {
-		idx := c.Public.cachedCurrent()
+		idx := c.Public.CachedCurrent()
 		if published == nil && len(idx) == 0 {
 			out.State = "empty"
 			return

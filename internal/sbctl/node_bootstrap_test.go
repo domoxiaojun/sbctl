@@ -19,6 +19,9 @@ func TestBootstrapFilesProtectExistingState(t *testing.T) {
 	tls := &BootstrapAnyTLS{Port: 8443, CertificatePath: "/etc/ssl/certificate $X.pem", KeyPath: "/etc/private/it's-a-key.pem"}
 	// Exercise the rendered command's actual file-preparation phase in a temp
 	// volume. Starting Compose and checking the host are separate Linux steps.
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available on host")
+	}
 	prepare := func(code string) error {
 		source := nodeInstallCommand("https://controller.example.test", code, draft, NodeBootstrapOptions{AnyTLS: tls}, bootstrapImage)
 		source = strings.Replace(source, "project_dir=/opt/sbctl/node-deployment\nstate_dir=/var/lib/sing-box/sbctl", "project_dir=$TEST_PROJECT\nstate_dir=$TEST_STATE", 1)

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/netip"
+	"sbctl/internal/agent"
 	"slices"
 	"sort"
 	"strings"
@@ -97,12 +97,7 @@ type pollSession struct {
 	cancel context.CancelFunc
 }
 
-type agentAllowlistSnapshot struct {
-	allowAnyIP     bool
-	autoAllowNodes bool
-	extraPrefixes  []netip.Prefix
-	nodeIPs        map[netip.Addr]bool
-}
+type agentAllowlistSnapshot = agent.AllowlistSnapshot
 
 type stateEvent struct {
 	Version uint64   `json:"version"`
@@ -1158,6 +1153,17 @@ func registerHub(controlDB string, hub *AgentHub) {
 	}
 	hubRegistry.Lock()
 	hubRegistry.byDB[controlDB] = hub
+	hubRegistry.Unlock()
+}
+
+func unregisterHub(controlDB string, hub *AgentHub) {
+	if controlDB == "" {
+		return
+	}
+	hubRegistry.Lock()
+	if cur, ok := hubRegistry.byDB[controlDB]; ok && (hub == nil || cur == hub) {
+		delete(hubRegistry.byDB, controlDB)
+	}
 	hubRegistry.Unlock()
 }
 

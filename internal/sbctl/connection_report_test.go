@@ -157,6 +157,7 @@ func TestConnectionRetentionCoversInactiveNodesCachedResultsAndReplay(t *testing
 func TestConnectionProjectionKeepsReplayDigestWithoutArchivedDetail(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	tr := Traffic{Path: filepath.Join(dir, "traffic.db"), Export: filepath.Join(dir, "traffic.json")}
 	tr.Initialize()
 	s := historySnapshot(1, now(), "123", "456")

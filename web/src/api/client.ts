@@ -1,5 +1,5 @@
 import type { Filters, Schema } from './types'
-import type { TrafficFilters } from '@/lib/traffic'
+import type { TrafficFilters } from '@/shared/lib/traffic'
 
 export class ApiError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message) }

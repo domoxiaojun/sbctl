@@ -5,7 +5,7 @@ import {
   isForwardProtocol,
   protocolInboundTier,
   type SortableProtocolInbound,
-} from '../src/lib/protocol-sort'
+} from '@/shared/lib/protocol-sort'
 
 describe('protocol-sort 协议入口排序', () => {
   it('按三层顺序排列：已启用代理(A-Z，同协议可授权优先) → 端口转发(DIRECT) → 已停用/下线中，同协议内按标签自然序', () => {

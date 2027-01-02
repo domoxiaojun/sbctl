@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sbctl/internal/kernel"
 	"sort"
 	"strings"
 	"time"
@@ -47,7 +48,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 	point := ""
 	transaction(s.ControlDB, true, func(_ *DB) {
 		for _, conn := range []*sql.Conn{controlConn, trafficConn} {
-			src := &DB{conn: conn}
+			src := newConnDB(conn)
 			src.Exec("BEGIN")
 			if str(src.Value("SELECT value FROM meta WHERE key='schema_version'")) != schemaVersion {
 				fail("SCHEMA_MISMATCH", "备份数据库版本不兼容")
@@ -55,7 +56,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 		}
 		point = now()
 	})
-	control := &DB{conn: controlConn}
+	control := newConnDB(controlConn)
 	checkMasterKey(control, v)
 	auditSeq := integer(control.Value("SELECT COALESCE(MAX(id),0) FROM audit"))
 	sources := []struct {
@@ -64,7 +65,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 	}{{"control.db", controlConn}, {"traffic.db", trafficConn}}
 	for _, source := range sources {
 		dst := filepath.Join(dir, source.name)
-		uri := (&url.URL{Scheme: "file", Path: dst}).String()
+		uri := (&url.URL{Scheme: "file", Path: kernel.FileURIPath(dst)}).String()
 		check(source.conn.Raw(func(raw any) error {
 			op, err := raw.(interface {
 				NewBackup(string) (*sqlite.Backup, error)
@@ -85,7 +86,7 @@ func controllerBackup(s Settings, parent string, keep int) string {
 			}
 			return op.Finish()
 		}))
-		(&DB{conn: source.conn}).Exec("ROLLBACK")
+		newConnDB(source.conn).Exec("ROLLBACK")
 		check(os.Chmod(dst, 0600))
 	}
 	// Check the completed copies after releasing both WAL snapshots. A
@@ -188,14 +189,14 @@ func pruneControllerBackups(parent, current string, keep int, vault *Vault) {
 // Only for finalized, standalone SQLite copies. Opening an ordinary WAL
 // database read-only can still create -wal/-shm files in the backup directory.
 func validateBackupDB(path, name string, v *Vault) {
-	u := url.URL{Scheme: "file", Path: path, RawQuery: "mode=ro&immutable=1"}
+	u := url.URL{Scheme: "file", Path: kernel.FileURIPath(path), RawQuery: "mode=ro&immutable=1"}
 	db, err := sql.Open("sqlite", u.String())
 	check(err)
 	defer db.Close()
 	conn, err := db.Conn(context.Background())
 	check(err)
 	defer conn.Close()
-	d := &DB{conn: conn}
+	d := newConnDB(conn)
 	if !matchesControllerDB(d, name) || str(d.Value("PRAGMA quick_check(1)")) != "ok" || d.Value("SELECT 1 FROM pragma_foreign_key_check LIMIT 1") != nil {
 		fail("BACKUP_INVALID", "数据库完整性检查失败")
 	}
@@ -455,10 +456,7 @@ func lastVerifiedRecoveryPoint(parent string, vault *Vault) (receipt backupVerif
 }
 
 func syncBackupDir(path string) {
-	d, err := os.Open(path)
-	check(err)
-	defer d.Close()
-	check(d.Sync())
+	syncDir(path)
 }
 
 func backupDigest(path string, out io.Writer) string {

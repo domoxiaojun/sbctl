@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -395,7 +396,7 @@ func TestProdReadyPublicIndexBatchAndAsyncAccessDedupe(t *testing.T) {
 	}
 
 	// 验证异步批写终会落盘到 .jsonl
-	accessPath := filepath.Join(c.Public.accessDir(), keyA+".jsonl")
+	accessPath := filepath.Join(c.Public.EffectiveAccessDir(), keyA+".jsonl")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) && !exists(accessPath) {
 		time.Sleep(15 * time.Millisecond)
@@ -646,15 +647,17 @@ func TestProdReadyRotateMasterKeyEndToEndAndFailSafe(t *testing.T) {
 	origKeyBytes := read(c.Settings.KeyFile)
 
 	// 1. 失败安全性：主密钥所在目录不可写，必须前置报错 KEY_NOT_WRITABLE 且不损坏原密钥和数据
-	keyDir := filepath.Dir(c.Settings.KeyFile)
-	check(os.Chmod(keyDir, 0500))
-	t.Cleanup(func() { _ = os.Chmod(keyDir, 0700) })
-	expectFault(t, "KEY_NOT_WRITABLE", func() {
-		RotateMasterKey(c.Settings, "", true)
-	})
-	check(os.Chmod(keyDir, 0700))
-	if string(read(c.Settings.KeyFile)) != string(origKeyBytes) {
-		t.Fatal("failed key rotation modified original key file")
+	if runtime.GOOS != "windows" {
+		keyDir := filepath.Dir(c.Settings.KeyFile)
+		check(os.Chmod(keyDir, 0500))
+		t.Cleanup(func() { _ = os.Chmod(keyDir, 0700) })
+		expectFault(t, "KEY_NOT_WRITABLE", func() {
+			RotateMasterKey(c.Settings, "", true)
+		})
+		check(os.Chmod(keyDir, 0700))
+		if string(read(c.Settings.KeyFile)) != string(origKeyBytes) {
+			t.Fatal("failed key rotation modified original key file")
+		}
 	}
 
 	// 2. 正常密钥轮换（--generate 原地原子切换并备份旧密钥）
@@ -830,6 +833,7 @@ func TestProdReadyBackupPaginatedExportAndRestorePathRewrite(t *testing.T) {
 	}
 
 	restoredCtrl := NewControl(restored)
+	t.Cleanup(restoredCtrl.Close)
 	if str(restoredCtrl.Doctor()["language"]) != "go" {
 		t.Fatalf("unexpected restored Doctor output: %#v", restoredCtrl.Doctor())
 	}

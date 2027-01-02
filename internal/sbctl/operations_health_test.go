@@ -109,7 +109,7 @@ func TestOperationalHealthSamplingAndUnavailableMetrics(t *testing.T) {
 	if live.Code != 200 || object(live.Body.Bytes())["status"] != "ok" || strings.Contains(live.Body.String(), "subscription_store") {
 		t.Fatal("public liveness changed with data availability or exposed diagnostics")
 	}
-	if string(read(index)) != before || exists(c.Public.accessDir()) {
+	if string(read(index)) != before || exists(c.Public.EffectiveAccessDir()) {
 		t.Fatal("public liveness wrote to the index or audit path")
 	}
 	if metrics := renderPrometheus(c); strings.Contains(metrics, tok) || strings.Contains(metrics, content) || strings.Contains(metrics, c.Public.Root) || !strings.Contains(metrics, `sbctl_subscription_store_status{state="unavailable"} 1`) || !strings.Contains(metrics, `sbctl_queue_pending{queue="publication"} 0`) {

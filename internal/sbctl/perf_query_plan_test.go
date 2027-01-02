@@ -22,6 +22,7 @@ func explainPlanLines(d *DB, sqlStmt string, args ...any) []string {
 func TestTrafficQueryPlansAndUserTrafficDetailSinglePass(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	trafficDB := filepath.Join(dir, "traffic.db")
 	controlDB := filepath.Join(dir, "control.db")
 	initialize(controlDB, "control")

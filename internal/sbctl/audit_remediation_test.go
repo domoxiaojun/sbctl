@@ -591,9 +591,7 @@ func TestPublicStorePeriodicAccessPrune(t *testing.T) {
 	if err := os.WriteFile(orphan2, []byte("{}\n"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	accessPruneMu.Lock()
-	accessPruneAt[store.accessDir()] = time.Now().Add(-11 * time.Minute)
-	accessPruneMu.Unlock()
+	store.ForceAccessPruneDue()
 
 	store.RecordAccess(tok, "2.2.2.2", "ua", "sing-box.json", "ok")
 	if exists(orphan2) {
@@ -604,6 +602,7 @@ func TestPublicStorePeriodicAccessPrune(t *testing.T) {
 func TestPooledDBConcurrentEvictionSafety(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	n := maxPooledDatabases + 4
 	paths := make([]string, n)
 	for i := range paths {

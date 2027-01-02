@@ -31,19 +31,6 @@ func recordPublication(d *DB, user string, revision int64, generation any, kind 
 	d.Exec(`INSERT INTO subscription_publications(user_id,revision,generation,kind,published_at,entries_json) VALUES(?,?,?,?,?,?)`, user, revision, generation, kind, at, string(canonical(entries)))
 }
 
-func (p PublicStore) livePublication(key string) (revision any, known bool) {
-	err := Attempt(func() {
-		if entry := p.cachedCurrent()[key]; entry != nil {
-			rev := integer(mapping(entry)["revision"])
-			if rev < 1 {
-				fail("PUBLICATION_INVALID", "订阅索引版本无效", 503)
-			}
-			revision = rev
-		}
-	})
-	return revision, err == nil
-}
-
 func (c *Control) withdrawPublicationWithBatch(d *DB, user string, sub M, live M, batch *PublicIndexBatch) {
 	key := str(sub["token_hash"])
 	rev := integer(sub["publish_revision"])
@@ -196,7 +183,7 @@ func (c *Control) SubscriptionPublications(user string, revision int64) M {
 		if sub == nil {
 			fail("NOT_FOUND", "用户订阅不存在", 404)
 		}
-		liveRevision, indexKnown := c.Public.livePublication(str(sub["token_hash"]))
+		liveRevision, indexKnown := c.Public.LivePublication(str(sub["token_hash"]))
 		latest := integer(sub["publish_revision"])
 		selected := revision
 		if selected == 0 {

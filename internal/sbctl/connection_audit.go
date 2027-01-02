@@ -1181,7 +1181,7 @@ func scanNodeHourlyWindow(d *DB, f connectionQuery, start, end time.Time, target
 	if !start.Before(end) || target == nil {
 		return
 	}
-	rows, err := d.conn.QueryContext(context.Background(),
+	rows, err := d.Conn().QueryContext(context.Background(),
 		"SELECT node_id,started_at,upload,download"+connectionRange+f.conditions,
 		f.bounds(start, end)...)
 	check(err)
@@ -1202,7 +1202,7 @@ func computeConnectionAuditInsightsAndFlows(d *DB, f connectionQuery, relayNodes
 	if !f.start.Before(f.end) {
 		return acc.result(), flows.result(), matrix.heatmapResult(), matrix.nodeHourlyResult()
 	}
-	rows, err := d.conn.QueryContext(context.Background(),
+	rows, err := d.Conn().QueryContext(context.Background(),
 		"SELECT node_id,inbound_type,network,source_ip,domain,destination_ip,destination_port,outbound_type,outbound,upload,download,started_at,closed_at"+connectionRange+f.conditions,
 		f.bounds(f.start, f.end)...)
 	check(err)
@@ -1237,18 +1237,18 @@ func countryBucketForIPWithCache(geo *connectionGeo, cache *geoLookupCache, raw 
 	}
 	var loc ipLocation
 	if cache != nil {
-		loc = cache.lookupAddr(addr)
+		loc = cache.LookupAddr(addr)
 	} else {
-		loc = geo.lookupAddr(addr)
+		loc = geo.LookupAddr(addr)
 	}
-	if loc.countryCode == "" {
+	if loc.CountryCode == "" {
 		return "", ""
 	}
-	lbl := loc.country
+	lbl := loc.Country
 	if lbl == "" {
-		lbl = loc.countryCode
+		lbl = loc.CountryCode
 	}
-	return loc.countryCode, lbl
+	return loc.CountryCode, lbl
 }
 
 func topConnectionGroups(groups []connectionGroup, rank string, limit int) []connectionGroup {
@@ -1352,19 +1352,19 @@ func asnBucketForIPWithCache(geo *connectionGeo, cache *geoLookupCache, raw stri
 	}
 	var loc ipLocation
 	if cache != nil {
-		loc = cache.lookupAddr(addr)
+		loc = cache.LookupAddr(addr)
 	} else {
-		loc = geo.lookupAddr(addr)
+		loc = geo.LookupAddr(addr)
 	}
-	if loc.asn == 0 {
+	if loc.ASN == 0 {
 		return "", ""
 	}
-	code = fmt.Sprintf("AS%d", loc.asn)
-	if loc.asOrg != "" {
-		return code, code + " " + loc.asOrg
+	code = fmt.Sprintf("AS%d", loc.ASN)
+	if loc.ASOrg != "" {
+		return code, code + " " + loc.ASOrg
 	}
-	if loc.isp != "" {
-		return code, code + " " + loc.isp
+	if loc.ISP != "" {
+		return code, code + " " + loc.ISP
 	}
 	return code, code
 }
@@ -1578,19 +1578,19 @@ func foldSourceIPsByRegionWithCache(geo *connectionGeo, cache *geoLookupCache, i
 		} else {
 			var loc ipLocation
 			if cache != nil {
-				loc = cache.lookupAddr(addr)
+				loc = cache.LookupAddr(addr)
 			} else if geo != nil {
-				loc = geo.lookupAddr(addr)
+				loc = geo.LookupAddr(addr)
 			}
-			if loc.countryCode == "" {
+			if loc.CountryCode == "" {
 				key = "UNKNOWN"
 				countryCode = "UNKNOWN"
 				country = "未识别地区"
 				label = country
-			} else if loc.countryCode == "CN" {
+			} else if loc.CountryCode == "CN" {
 				countryCode = "CN"
 				country = "中国"
-				prov := canonicalCNProvince(loc.subdivision)
+				prov := canonicalCNProvince(loc.Subdivision)
 				if prov != "" {
 					key = "CN:" + prov
 					subdivision = prov
@@ -1600,36 +1600,36 @@ func foldSourceIPsByRegionWithCache(geo *connectionGeo, cache *geoLookupCache, i
 					label = "中国 · 未知省份"
 				}
 				if isCNMunicipality(prov) {
-					if loc.district != "" {
-						cityKey, cityLabel = canonicalCityBucketKey("CN", loc.district)
-						districtName = loc.district
+					if loc.District != "" {
+						cityKey, cityLabel = canonicalCityBucketKey("CN", loc.District)
+						districtName = loc.District
 					}
-				} else if loc.city != "" && !sameAdminDivision(loc.city, prov) {
-					cityKey, cityLabel = canonicalCityBucketKey("CN", loc.city)
-					cityName = loc.city
-				} else if loc.district != "" && !sameAdminDivision(loc.district, prov) {
-					cityKey, cityLabel = canonicalCityBucketKey("CN", loc.district)
-					districtName = loc.district
+				} else if loc.City != "" && !sameAdminDivision(loc.City, prov) {
+					cityKey, cityLabel = canonicalCityBucketKey("CN", loc.City)
+					cityName = loc.City
+				} else if loc.District != "" && !sameAdminDivision(loc.District, prov) {
+					cityKey, cityLabel = canonicalCityBucketKey("CN", loc.District)
+					districtName = loc.District
 				}
-				fullLoc = loc.label()
-				netLbl = loc.networkLabel()
+				fullLoc = loc.Label()
+				netLbl = loc.NetworkLabel()
 			} else {
-				countryCode = loc.countryCode
-				country = loc.country
+				countryCode = loc.CountryCode
+				country = loc.Country
 				if country == "" {
 					country = countryCode
 				}
 				key = countryCode
 				label = country
-				if loc.city != "" && !sameAdminDivision(loc.city, country) {
-					cityKey, cityLabel = canonicalCityBucketKey(countryCode, loc.city)
-					cityName = loc.city
-				} else if loc.subdivision != "" && !sameAdminDivision(loc.subdivision, country) {
-					cityKey, cityLabel = canonicalCityBucketKey(countryCode, loc.subdivision)
-					cityName = loc.subdivision
+				if loc.City != "" && !sameAdminDivision(loc.City, country) {
+					cityKey, cityLabel = canonicalCityBucketKey(countryCode, loc.City)
+					cityName = loc.City
+				} else if loc.Subdivision != "" && !sameAdminDivision(loc.Subdivision, country) {
+					cityKey, cityLabel = canonicalCityBucketKey(countryCode, loc.Subdivision)
+					cityName = loc.Subdivision
 				}
-				fullLoc = loc.label()
-				netLbl = loc.networkLabel()
+				fullLoc = loc.Label()
+				netLbl = loc.NetworkLabel()
 			}
 		}
 
@@ -1939,7 +1939,7 @@ func (r *scannedConnectionRow) dimText(dim string) string {
 }
 
 func (v Views) trafficConnectionsCountryFiltered(d *DB, f connectionQuery, geo *connectionGeo, relayNodes map[string]relayNodeMeta, result M, summary M) {
-	rows, err := d.conn.QueryContext(context.Background(), "SELECT "+connectionSelectCols+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
+	rows, err := d.Conn().QueryContext(context.Background(), "SELECT "+connectionSelectCols+connectionRange+f.conditions+" ORDER BY "+f.orderBy, f.bounds(f.start, f.end)...)
 	check(err)
 	defer rows.Close()
 
@@ -2281,7 +2281,7 @@ func formatGeoLabelForCSV(geo *connectionGeo, raw string) string {
 	if geo == nil {
 		return ""
 	}
-	return geo.lookupLabel(addr.String())
+	return geo.LookupLabel(addr.String())
 }
 
 func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, geo *connectionGeo) {
@@ -2327,7 +2327,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 				querySQL = "SELECT " + connectionSelectCols + connectionRange + f.conditions + " ORDER BY " + f.orderBy + " LIMIT ?"
 				queryArgs = append(f.bounds(f.start, f.end), maxConnectionCSVRows+1)
 			}
-			dbRows, err := d.conn.QueryContext(context.Background(), querySQL, queryArgs...)
+			dbRows, err := d.Conn().QueryContext(context.Background(), querySQL, queryArgs...)
 			check(err)
 			defer dbRows.Close()
 
@@ -2427,7 +2427,7 @@ func (v Views) WriteTrafficConnectionsCSV(w http.ResponseWriter, q url.Values, g
 		if v, ok := geoNetCache[raw]; ok {
 			return v
 		}
-		v := geo.lookupNetworkLabel(raw)
+		v := geo.LookupNetworkLabel(raw)
 		geoNetCache[raw] = v
 		return v
 	}

@@ -4,17 +4,17 @@ import { skipToken, useQuery } from '@tanstack/react-query'
 import { Link, useNavigate, useSearch } from '@tanstack/react-router'
 import {
   IconArrowUpRight, IconDesktop, IconMoon, IconSun,
-} from '@/components/ui/icons'
+} from '@/shared/ui/icons'
 import type { Schema } from '@/api/types'
-import { AlertsCenter } from '@/components/business/alerts-center'
-import { FilterSelect, KeyValue, PageHeader } from '@/components/business/common'
-import { NotificationSettingsPanel } from '@/components/business/settings-notifications'
-import { SecuritySettings } from '@/components/business/settings-security'
-import { SettingsHeader, SystemMaintenance } from '@/components/business/settings-system'
-import { WorkspaceTabs } from '@/components/business/workspace-tabs'
-import { LOCALE_OPTIONS, useI18n, type Locale } from '@/lib/i18n'
-import { useTheme } from '@/lib/theme'
-import { TIMEZONE_OPTIONS, useTimezone } from '@/lib/timezone'
+import { AlertsCenter } from '@/features/operations'
+import { FilterSelect, KeyValue, PageHeader } from '@/shared/ui/common'
+import { NotificationSettingsPanel } from '@/features/operations'
+import { SecuritySettings } from '@/features/operations'
+import { SettingsHeader, SystemMaintenance } from '@/features/operations'
+import { WorkspaceTabs } from '@/shared/ui/workspace-tabs'
+import { LOCALE_OPTIONS, useI18n, type Locale } from '@/shared/lib/i18n'
+import { useTheme } from '@/shared/lib/theme'
+import { TIMEZONE_OPTIONS, useTimezone } from '@/shared/lib/timezone'
 
 export function AlertsPage() {
   return <AlertsCenter />

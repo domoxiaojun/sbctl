@@ -2,16 +2,14 @@ package sbctl
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"runtime/debug"
+	"sbctl/internal/ops"
 	"sort"
 	"strings"
 	"sync"
@@ -20,82 +18,20 @@ import (
 )
 
 var (
-	loggerOnce      sync.Once
-	appLogger       *slog.Logger
-	bearerRE        = regexp.MustCompile(`(?i)(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}`)
-	tokenQP         = regexp.MustCompile(`(?i)([?&](?:token|key|secret|password|code|auth|obfs-password)=)[^&\s]+`)
-	telegramBotPath = regexp.MustCompile(`(/bot)[0-9]{5,}:[A-Za-z0-9_-]{20,}(/)`)
-	urlUserInfoRE   = regexp.MustCompile(`(https?://)[^/\s@]+@`)
+	loggerOnce sync.Once
+	appLogger  *slog.Logger
 )
 
 func getLogger() *slog.Logger {
 	loggerOnce.Do(func() {
-		appLogger = buildLogger()
+		appLogger = ops.BuildLogger()
 	})
 	return appLogger
 }
 
-func buildLogger() *slog.Logger {
-	level := slog.LevelInfo
-	switch strings.ToLower(strings.TrimSpace(os.Getenv("SBCTL_LOG_LEVEL"))) {
-	case "debug":
-		level = slog.LevelDebug
-	case "warn", "warning":
-		level = slog.LevelWarn
-	case "error":
-		level = slog.LevelError
-	}
-	opts := &slog.HandlerOptions{Level: level}
-	format := strings.ToLower(strings.TrimSpace(os.Getenv("SBCTL_LOG_FORMAT")))
-	if format == "text" {
-		return slog.New(slog.NewTextHandler(os.Stderr, opts))
-	}
-	return slog.New(slog.NewJSONHandler(os.Stderr, opts))
-}
-
-func sanitizeLogPath(rawPath string) string {
-	if rawPath == "/s" || strings.HasPrefix(rawPath, "/s/") {
-		rest := strings.TrimPrefix(rawPath, "/s")
-		rest = strings.TrimPrefix(rest, "/")
-		if rest == "" {
-			return "/s/[redacted]"
-		}
-		if idx := strings.IndexByte(rest, '/'); idx >= 0 {
-			suffix := rest[idx+1:]
-			if len(suffix) > 64 {
-				suffix = suffix[:64]
-			}
-			return "/s/[redacted]/" + suffix
-		}
-		return "/s/[redacted]"
-	}
-	if len(rawPath) > 256 {
-		return rawPath[:256]
-	}
-	return rawPath
-}
-
-func sanitizeErrorMessage(raw string) string {
-	s := bearerRE.ReplaceAllString(raw, "${1}[redacted]")
-	s = tokenQP.ReplaceAllString(s, "${1}[redacted]")
-	s = telegramBotPath.ReplaceAllString(s, "${1}[redacted]${2}")
-	s = urlUserInfoRE.ReplaceAllString(s, "${1}[redacted]@")
-	if len(s) > 1024 {
-		s = s[:1024]
-	}
-	return s
-}
-
-func sanitizeExternalError(err error) string {
-	if err == nil {
-		return ""
-	}
-	var ue *url.Error
-	if errors.As(err, &ue) && ue.Err != nil {
-		return sanitizeErrorMessage(ue.Op + " 失败: " + ue.Err.Error())
-	}
-	return sanitizeErrorMessage(err.Error())
-}
+func sanitizeLogPath(rawPath string) string     { return ops.SanitizeLogPath(rawPath) }
+func sanitizeErrorMessage(raw string) string    { return ops.SanitizeErrorMessage(raw) }
+func sanitizeExternalError(err error) string    { return ops.SanitizeExternalError(err) }
 
 func logInternalError(component string, err error, attrs ...any) {
 	if err == nil {
@@ -121,89 +57,8 @@ func recoverRuntimePanic(component string) {
 	}
 }
 
-const dbLatencyWindowSize = 1024
-
-type dbLatencyBucket struct {
-	count      uint64
-	connWaitUs uint64
-	lockWaitUs uint64
-	execUs     uint64
-	commitUs   uint64
-	totalRing  []uint64
-	waitRing   []uint64
-	ringIdx    int
-}
-
-func (b *dbLatencyBucket) record(t dbTxTiming) {
-	totalUs := uint64(max(int64(0), t.Total.Microseconds()))
-	connUs := uint64(max(int64(0), t.ConnWait.Microseconds()))
-	lockUs := uint64(max(int64(0), t.LockWait.Microseconds()))
-	execUs := uint64(max(int64(0), t.Exec.Microseconds()))
-	commitUs := uint64(max(int64(0), t.Commit.Microseconds()))
-	waitUs := connUs + lockUs
-
-	b.count++
-	b.connWaitUs += connUs
-	b.lockWaitUs += lockUs
-	b.execUs += execUs
-	b.commitUs += commitUs
-
-	if len(b.totalRing) < dbLatencyWindowSize {
-		b.totalRing = append(b.totalRing, totalUs)
-		b.waitRing = append(b.waitRing, waitUs)
-	} else {
-		b.totalRing[b.ringIdx] = totalUs
-		b.waitRing[b.ringIdx] = waitUs
-		b.ringIdx = (b.ringIdx + 1) % dbLatencyWindowSize
-	}
-}
-
-type dbLatencySummary struct {
-	Count      uint64
-	ConnWaitUs uint64
-	LockWaitUs uint64
-	ExecUs     uint64
-	CommitUs   uint64
-	TotalP50Us uint64
-	TotalP95Us uint64
-	TotalP99Us uint64
-	WaitP50Us  uint64
-	WaitP95Us  uint64
-	WaitP99Us  uint64
-}
-
-func quantileUint64(samples []uint64, q float64) uint64 {
-	if len(samples) == 0 {
-		return 0
-	}
-	cp := make([]uint64, len(samples))
-	copy(cp, samples)
-	sort.Slice(cp, func(i, j int) bool { return cp[i] < cp[j] })
-	idx := int(float64(len(cp)-1) * q)
-	if idx < 0 {
-		idx = 0
-	}
-	if idx >= len(cp) {
-		idx = len(cp) - 1
-	}
-	return cp[idx]
-}
-
-func (b *dbLatencyBucket) summary() dbLatencySummary {
-	return dbLatencySummary{
-		Count:      b.count,
-		ConnWaitUs: b.connWaitUs,
-		LockWaitUs: b.lockWaitUs,
-		ExecUs:     b.execUs,
-		CommitUs:   b.commitUs,
-		TotalP50Us: quantileUint64(b.totalRing, 0.50),
-		TotalP95Us: quantileUint64(b.totalRing, 0.95),
-		TotalP99Us: quantileUint64(b.totalRing, 0.99),
-		WaitP50Us:  quantileUint64(b.waitRing, 0.50),
-		WaitP95Us:  quantileUint64(b.waitRing, 0.95),
-		WaitP99Us:  quantileUint64(b.waitRing, 0.99),
-	}
-}
+type dbLatencyBucket = ops.DBLatencyBucket
+type dbLatencySummary = ops.DBLatencySummary
 
 type dbCheckpointSnapshot struct {
 	Busy         int64
@@ -399,7 +254,7 @@ func (m *metricsRegistry) observeDBPhases(path string, write bool, ok bool, timi
 		bucket = &dbLatencyBucket{}
 		m.dbLatency[key] = bucket
 	}
-	bucket.record(timing)
+	bucket.Record(timing)
 	m.mu.Unlock()
 }
 
@@ -418,12 +273,20 @@ func (m *metricsRegistry) observeWALCheckpoint(path string, busy, logFrames, che
 	m.mu.Unlock()
 }
 
+func (m *metricsRegistry) ObserveDBPhases(path string, write bool, ok bool, timing dbTxTiming) {
+	m.observeDBPhases(path, write, ok, timing)
+}
+
+func (m *metricsRegistry) ObserveWALCheckpoint(path string, busy, logFrames, checkpointed int64) {
+	m.observeWALCheckpoint(path, busy, logFrames, checkpointed)
+}
+
 func (m *metricsRegistry) snapshotDBLatency() map[string]dbLatencySummary {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	out := make(map[string]dbLatencySummary, len(m.dbLatency))
 	for k, b := range m.dbLatency {
-		out[k] = b.summary()
+		out[k] = b.Summary()
 	}
 	return out
 }
@@ -473,7 +336,7 @@ func (m *metricsRegistry) writeSubscriptionMetrics(store PublicStore) {
 		snapshot.Requests[key] = count
 	}
 	m.mu.Unlock()
-	atomicWrite(filepath.Join(store.accessDir(), ".metrics.json"), canonical(snapshot), 0644)
+	atomicWrite(filepath.Join(store.EffectiveAccessDir(), ".metrics.json"), canonical(snapshot), 0644)
 }
 
 func exportSubscriptionMetrics(ctx context.Context, store PublicStore) {
@@ -492,7 +355,7 @@ func exportSubscriptionMetrics(ctx context.Context, store PublicStore) {
 			if sig == lastPayload && !lastWrite.IsZero() && time.Since(lastWrite) < 10*time.Second {
 				return
 			}
-			atomicWrite(filepath.Join(store.accessDir(), ".metrics.json"), canonical(snapshot), 0644)
+			atomicWrite(filepath.Join(store.EffectiveAccessDir(), ".metrics.json"), canonical(snapshot), 0644)
 			lastPayload = sig
 			lastWrite = time.Now()
 		}); err != nil {
@@ -507,7 +370,7 @@ func exportSubscriptionMetrics(ctx context.Context, store PublicStore) {
 func readSubscriptionMetrics(store PublicStore) (subscriptionMetrics, bool) {
 	var snapshot subscriptionMetrics
 	err := Attempt(func() {
-		decode(readLimited(filepath.Join(store.accessDir(), ".metrics.json"), 16384), &snapshot)
+		decode(readLimited(filepath.Join(store.EffectiveAccessDir(), ".metrics.json"), 16384), &snapshot)
 	})
 	age := time.Now().Unix() - snapshot.At
 	if err != nil || age < 0 || age > 20 || snapshot.Requests == nil {
@@ -678,7 +541,7 @@ func renderPrometheus(c *Control) string {
 	}
 	dbLatencySnap := make(map[string]dbLatencySummary, len(globalMetrics.dbLatency))
 	for k, v := range globalMetrics.dbLatency {
-		dbLatencySnap[k] = v.summary()
+		dbLatencySnap[k] = v.Summary()
 	}
 	subSnap := sub.Requests
 	bgSnap := make(map[string]uint64, len(globalMetrics.bgErrors))

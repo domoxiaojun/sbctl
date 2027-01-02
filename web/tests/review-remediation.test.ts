@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { csvSafeCell, generateIdempotencyKey } from '../src/lib/format'
+import { csvSafeCell, generateIdempotencyKey } from '@/shared/lib/format'
 
 describe('全面审查回归测试（前端）', () => {
   it('generateIdempotencyKey 在无 crypto.randomUUID 时仍生成合法幂等键', () => {

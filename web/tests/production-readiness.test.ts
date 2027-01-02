@@ -8,15 +8,15 @@ import {
   formatTime,
   totalBytes,
   usageChartScale,
-} from '../src/lib/format'
-import { clearPendingRequest, submitUserRequest } from '../src/lib/pending-request'
+} from '@/shared/lib/format'
+import { clearPendingRequest, submitUserRequest } from '@/shared/lib/pending-request'
 import {
   DEFAULT_TIMEZONE,
   formatDateTimeLocalInput,
   getActiveTimeZone,
   parseDateTimeLocalInput,
   setTimeZonePreference,
-} from '../src/lib/timezone'
+} from '@/shared/lib/timezone'
 
 describe('统一时区配置与 DST 往返转换', () => {
   const originalWindow = globalThis.window

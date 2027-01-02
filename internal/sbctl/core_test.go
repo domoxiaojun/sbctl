@@ -247,10 +247,11 @@ func counters(up, down string) []M {
 func TestLedgerAndTrafficMonotonicity(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	l := Ledger{filepath.Join(dir, "ledger.db"), filepath.Join(dir, "export.json"), "node_hk"}
 	l.Create()
 	rt := testRuntime()
-	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{"relay", "direct", 443, ""}}, TotalInbounds: 1}
+	rt.Statistics = &StatisticsManifest{Inbounds: []InboundIdentity{{Tag: "relay", Protocol: "direct", Port: 443}}, TotalInbounds: 1}
 	l.Ingest(rt, rt, counters("100", "200"), false)
 	s := l.Snapshot()
 	if s.Inbounds[0].Upload != "0" {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../src/api/client'
-import { canRetryBackup, clearPendingBackup, submitBackup } from '../src/lib/backup-request'
+import { canRetryBackup, clearPendingBackup, submitBackup } from '@/shared/lib/backup-request'
 
 const session = { admin_id: 'admin-a', display_name: '管理员', csrf_token: 'private-csrf' }
 const reply = (body: unknown, status = 200) => Response.json(body, { status })

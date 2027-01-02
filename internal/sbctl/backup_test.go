@@ -52,6 +52,10 @@ func TestBackupRestoresSubscriptionsRevocationsAndTrafficInIsolation(t *testing.
 	}
 	dest := filepath.Join(t.TempDir(), "isolated")
 	restored := restoreController(dir, dest, c.Settings.KeyFile)
+	t.Cleanup(func() {
+		invalidatePooledDB(restored.ControlDB)
+		invalidatePooledDB(restored.TrafficDB)
+	})
 	if restored.AlertWebhookURL != "" || integer(object(read(filepath.Join(dest, "recovery.json")))["audit_sequence"]) < 1 {
 		t.Fatal("recovery point or webhook isolation failed")
 	}
@@ -156,7 +160,7 @@ func TestUnrestorableSourceCannotReplaceLastBackup(t *testing.T) {
 	// Simulate an inconsistent offline import. A byte-for-byte copy can
 	// match its own digest and still fail the restore foreign-key check.
 	db, conn := connectMode(c.Settings.ControlDB, "rw")
-	d := &DB{conn: conn}
+	d := newConnDB(conn)
 	d.Exec("PRAGMA foreign_keys=OFF")
 	d.Exec("INSERT INTO group_nodes VALUES ('grp_hk','missing_node')")
 	check(conn.Close())

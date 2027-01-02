@@ -25,6 +25,7 @@ func TestConnectionFeedPagesAndResumes(t *testing.T) {
 	t.Parallel()
 	c := testControl(t)
 	root := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(root) })
 	ledger := Ledger{filepath.Join(root, "node.db"), filepath.Join(root, "snapshot.json"), "node_hk"}
 	ledger.Create()
 	runtime := testRuntime()

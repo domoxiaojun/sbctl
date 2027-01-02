@@ -45,6 +45,9 @@ pnpm e2e                  # Playwright（先 build 且安装 chromium；自启 1
 
 详细拓扑与数据流见 `docs/ARCHITECTURE.md`。
 
+- **模块化单体与架构守卫（Modular Monolith & Fitness Functions）**：
+  - Go 后端拆分为严格无环的分层包（`internal/kernel` → `sqlitepool`/`vault`/`qr` → 协议防腐层 `singbox`/`subrender`/`geoip` 与零特权公开订阅面 `publicstore` → 互不横调的领域与 CQRS 包 `query`/`traffic`/`node`/`routing`/`billing`/`user`/`agent`/`ops` → 顶层事务编排与传输层 `internal/sbctl`），由 `internal/sbctl/arch_fitness_test.go` 在单测中强制校验依赖闭包（确保 `publicstore` 编译期零依赖 `vault` 与 `sqlitepool`）。
+  - 前端按三层特性切片组织（`web/src/routes/` → `web/src/features/<slice>/index.ts` 唯一出口 → `web/src/shared/`），统一收敛至 `antd` v6 + Phosphor Duotone（`shared/ui/icons.tsx`），由 `web/eslint.config.js`、`web/scripts/check-style-guardrails.mjs` 与 `web/tests/architecture-fitness.test.ts` 拦截循环依赖与跨切片深层私调。
 - **主控双容器（`ops/controller/compose.yaml`）**：
   - `api`（`sbctl serve`）：管理 API、前端静态资源、内嵌后台 `Worker`、`AgentHub` 内存唤醒与 SSE 实时流（`/readyz`、`/api/v1/system/{health,backup}`、`/metrics`）。
   - `subscriptions`（`sbctl subscriptions`）：只读公开订阅分发，不接触控制库与主密钥（`/healthz`）。

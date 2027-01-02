@@ -14,7 +14,9 @@ import (
 
 func TestSourceAttributionMigratesAndCombinesNormalizedPeers(t *testing.T) {
 	t.Parallel()
-	tr := Traffic{Path: filepath.Join(t.TempDir(), "traffic.db")}
+	dir := t.TempDir()
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
+	tr := Traffic{Path: filepath.Join(dir, "traffic.db")}
 	tr.Initialize()
 	recent := time.Now().Add(-time.Minute)
 	insert := func(node, id, source, tag string, up int) {

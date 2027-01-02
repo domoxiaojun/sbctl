@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildLiveChartSeries, formatCompactAxisRate } from '../src/lib/live-chart'
+import { buildLiveChartSeries, formatCompactAxisRate } from '@/shared/lib/live-chart'
 
 describe('buildLiveChartSeries', () => {
   it('keeps line continuous when rate_nodes fluctuates slightly across buckets', () => {

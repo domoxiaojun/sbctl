@@ -4,11 +4,15 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
 
 func TestIndexFailureKeepsPublicationAndRevocationRetryable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX read-only directory mode test")
+	}
 	t.Parallel()
 	c := testControl(t)
 	w := NewWorker(c, &fakeTransport{})
@@ -64,7 +68,7 @@ func TestPublicIndexAtMaxUsers(t *testing.T) {
 		batch.StageSet(hash([]byte(fmt.Sprint(i))), 1, files, "upload=0; download=0; total=1024; expire=1893456000")
 	}
 	batch.Commit()
-	if len(p.Current()) != 5000 || len(p.cachedCurrent()) != 5000 {
+	if len(p.Current()) != 5000 || len(p.CachedCurrent()) != 5000 {
 		t.Fatal("incomplete index")
 	}
 	expectFault(t, "INPUT_TOO_LARGE", func() { read(filepath.Join(p.Root, "index.json")) })
@@ -84,7 +88,7 @@ func TestSubscriptionMetricsFromSharedVolume(t *testing.T) {
 		}
 	}
 	stale := subscriptionMetrics{At: 1, Requests: map[string]uint64{}, Dropped: 3}
-	atomicWrite(filepath.Join(c.Public.accessDir(), ".metrics.json"), canonical(stale), 0644)
+	atomicWrite(filepath.Join(c.Public.EffectiveAccessDir(), ".metrics.json"), canonical(stale), 0644)
 	body = renderPrometheus(c)
 	if !strings.Contains(body, "sbctl_subscription_metrics_up 0") || strings.Contains(body, "sbctl_subscription_access_dropped_total") {
 		t.Fatal("stale public counters reported as live")
@@ -92,16 +96,16 @@ func TestSubscriptionMetricsFromSharedVolume(t *testing.T) {
 }
 
 func TestAuditQueueDropCounters(t *testing.T) {
-	w := &asyncAccessWriter{started: true, pending: map[string][]string{}, meta: map[string]PublicStore{}}
+	w := newStoppedAccessWriter()
 	store := PublicStore{Root: t.TempDir()}
 	before := globalMetrics.accessDrops.Load()
 	for i := 0; i < 51; i++ {
-		w.enqueue(store, "user", "", "delivered", "record")
+		w.Enqueue(store, "user", "", "delivered", "record")
 	}
 	for i := 0; i < 463; i++ {
-		w.enqueue(store, fmt.Sprint(i), "", "delivered", "record")
+		w.Enqueue(store, fmt.Sprint(i), "", "delivered", "record")
 	}
-	if w.totalPending != 512 || globalMetrics.accessDrops.Load()-before != 2 {
+	if w.TotalPending() != 512 || globalMetrics.accessDrops.Load()-before != 2 {
 		t.Fatal("per-token and global queue drops must both be counted")
 	}
 }

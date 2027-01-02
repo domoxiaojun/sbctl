@@ -500,8 +500,8 @@ func (c *Control) SimulateNodeRoute(nodeID string, input RouteSimulateInput) M {
 		"warnings":       warnings,
 	}
 	if hasIP {
-		if loc := c.geo().lookupLocation(addr.String()); loc.countryCode != "" {
-			res["ip_geo"] = loc.response()
+		if loc := c.geo().LookupLocation(addr.String()); loc.CountryCode != "" {
+			res["ip_geo"] = loc.Response()
 		}
 	}
 	return res
@@ -865,7 +865,7 @@ func matchOfflineBuiltinRuleSets(tags []string, domain string, addr netip.Addr, 
 		if tag == "geoip-cn" {
 			knownAny = true
 			if hasIP && !isPrivateOrLocalAddr(addr) && geo != nil {
-				if loc := geo.lookupLocation(addr.String()); strings.EqualFold(loc.countryCode, "CN") {
+				if loc := geo.LookupLocation(addr.String()); strings.EqualFold(loc.CountryCode, "CN") {
 					return rawTag, true
 				}
 			}

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 )
 
@@ -51,13 +50,6 @@ type historyEntry struct {
 
 const historyCacheBytes = 32 << 20
 
-func inode(info os.FileInfo) uint64 {
-	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return uint64(st.Ino)
-	}
-	return 0
-}
-
 func historyDocument(path string) M {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -66,10 +58,11 @@ func historyDocument(path string) M {
 		}
 		check(err)
 	}
+	ino := fileInode(path, info)
 	historyCache.Lock()
 	entry, ok := historyCache.entries[path]
 	historyCache.Unlock()
-	if ok && entry.size == info.Size() && entry.inode == inode(info) && entry.modified.Equal(info.ModTime()) {
+	if ok && entry.size == info.Size() && entry.inode == ino && entry.modified.Equal(info.ModTime()) {
 		return entry.document
 	}
 	document := objectTrusted(read(path))
@@ -86,7 +79,7 @@ func historyDocument(path string) M {
 		historyCache.bytes -= old.size
 		delete(historyCache.entries, key)
 	}
-	historyCache.entries[path] = historyEntry{info.ModTime(), info.Size(), inode(info), document}
+	historyCache.entries[path] = historyEntry{info.ModTime(), info.Size(), ino, document}
 	historyCache.bytes += info.Size()
 	return document
 }

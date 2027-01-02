@@ -1,15 +1,11 @@
 package sbctl
 
 import (
-	"crypto/ecdh"
 	"crypto/rand"
-	"encoding/base64"
-	"encoding/hex"
 	"fmt"
+	"sbctl/internal/singbox"
 	"sort"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 const protocolTemplatesMetaKey = "protocol-templates-custom"
@@ -51,53 +47,7 @@ func randomBytes(n int) []byte {
 // - wireguard: base64.StdEncoding X25519 keypair
 // - ss2022_128 / ss2022_256: 16-byte / 32-byte base64.StdEncoding PSK
 func (c *Control) GenerateProtocolKeypair(in ProtocolKeygenInput) M {
-	kind := strings.ToLower(strings.TrimSpace(in.Kind))
-	if kind == "" {
-		kind = "reality"
-	}
-	switch kind {
-	case "reality":
-		priv, err := ecdh.X25519().GenerateKey(rand.Reader)
-		check(err)
-		return M{
-			"kind":        "reality",
-			"private_key": base64.RawURLEncoding.EncodeToString(priv.Bytes()),
-			"public_key":  base64.RawURLEncoding.EncodeToString(priv.PublicKey().Bytes()),
-			"short_id":    hex.EncodeToString(randomBytes(8)),
-			"uuid":        uuid.NewString(),
-		}
-	case "wireguard":
-		priv, err := ecdh.X25519().GenerateKey(rand.Reader)
-		check(err)
-		return M{
-			"kind":        "wireguard",
-			"private_key": base64.StdEncoding.EncodeToString(priv.Bytes()),
-			"public_key":  base64.StdEncoding.EncodeToString(priv.PublicKey().Bytes()),
-		}
-	case "ss2022_128":
-		return M{
-			"kind":     "ss2022_128",
-			"password": base64.StdEncoding.EncodeToString(randomBytes(16)),
-		}
-	case "ss2022_256":
-		return M{
-			"kind":     "ss2022_256",
-			"password": base64.StdEncoding.EncodeToString(randomBytes(32)),
-		}
-	case "uuid":
-		return M{
-			"kind": "uuid",
-			"uuid": uuid.NewString(),
-		}
-	case "password":
-		return M{
-			"kind":     "password",
-			"password": base64.RawURLEncoding.EncodeToString(randomBytes(18)),
-		}
-	default:
-		fail("INVALID_REQUEST", "密钥类型仅支持 reality、wireguard、ss2022_128、ss2022_256、uuid 或 password", 422)
-		return nil
-	}
+	return singbox.GenerateKeypair(in.Kind)
 }
 
 func builtInProtocolTemplates() []ProtocolTemplate {

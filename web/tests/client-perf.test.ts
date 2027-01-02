@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api, clearEtagCache } from '@/api/client'
-import { fetchAllUsers } from '@/lib/grants'
+import { fetchAllUsers } from '@/shared/lib/grants'
 
 describe('api client ETag 304 conditional GET cache & pagination', () => {
   beforeEach(() => {

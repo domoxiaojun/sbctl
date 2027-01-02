@@ -94,9 +94,10 @@ func TestProtocolMatrixSevenProtocolsAndPureNodelist(t *testing.T) {
 		NodeID: "node_matrix", StateDir: filepath.Join(dir, "state"), SafetyDir: filepath.Join(dir, "safety"),
 		ConfigDir: filepath.Join(dir, "config"), TemplateFile: template, ProbeFile: filepath.Join(dir, "missing-probes.json"),
 		TemplateHash: hash(read(template)), Image: "ghcr.io/owner/image@sha256:" + strings.Repeat("a", 64),
-		EngineBuildID: strings.Repeat("a", 64), Container: "sbctl-test", UID: os.Getuid(), GID: os.Getgid(),
+		EngineBuildID: strings.Repeat("a", 64), Container: "sbctl-test", UID: max(1, os.Getuid()), GID: max(1, os.Getgid()),
 		RevokeFailure: "stop", Endpoints: registeredEps, ProbePort: 31840, ProbeUDPPort: 53190,
 	}
+	t.Cleanup(func() { defaultDBPool.InvalidatePrefix(dir) })
 	agent := NewAgent(ns, &fakeEngine{s: ns, binding: M{"config_hash": "old", "node_revision": 0, "users": []string{}}})
 	agent.Initialize()
 	creds := make([]Credential, 0, 7)

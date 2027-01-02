@@ -4,23 +4,28 @@ import { fileURLToPath } from 'node:url'
 
 const webDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-const GOVERNED_CSS_FILES = [
-  'src/styles/globals.css',
-  'src/styles/atlas.css',
-]
-
-const GOVERNED_TSX_FILES = [
-  'src/components/ui/console-theme.tsx',
-  'src/routes/overview.tsx',
-  'src/routes/nodes.tsx',
-  'src/routes/users.tsx',
-  'src/components/business/traffic-explorer.tsx',
-]
+async function walkFiles(dir, predicate) {
+  const entries = await fs.readdir(dir, { withFileTypes: true })
+  const out = []
+  for (const e of entries) {
+    const full = path.join(dir, e.name)
+    if (e.isDirectory()) {
+      if (e.name === 'generated' || e.name === 'fonts') continue
+      out.push(...(await walkFiles(full, predicate)))
+    } else if (predicate(full, e.name)) {
+      out.push(full)
+    }
+  }
+  return out
+}
 
 const EXEMPT_RE = /(?:\/\*|\/\/)\s*lint-exempt:/
 const ARBITRARY_TEXT_PX_RE = /!?text-\[(\d+(?:\.\d+)?)px\]/g
 const ARBITRARY_TEXT_REM_RE = /!?text-\[(\d+(?:\.\d+)?)rem\]/g
 const CSS_FONT_PX_RE = /font-size\s*:\s*(\d+(?:\.\d+)?)px/g
+const BANNED_IMPORT_RE = /from\s+['"](?:lucide-react|class-variance-authority|@\/components\/|@\/lib\/|@\/hooks\/|@\/locales\/|@\/features\/[^/'"]+\/[^'"]+)['"]/
+
+const CJK_FLOOR_GLOB_RE = /^src\/(?:routes\/|shared\/ui\/(?:console-theme|common|data-table|status|workspace-tabs)\.tsx$|features\/traffic\/traffic-explorer\.tsx$)/
 
 const violations = []
 
@@ -40,9 +45,14 @@ if (!Number.isFinite(metaPx) || metaPx < 12) {
   violations.push(`src/styles/palette.json: scale.textMeta must be >= 12px (found ${palette?.scale?.textMeta})`)
 }
 
-// 2. Check governed CSS files for unexempted !important and <12px font-size
-for (const rel of GOVERNED_CSS_FILES) {
-  const content = await fs.readFile(path.join(webDir, rel), 'utf8')
+// 2. Glob all governed CSS files under src/styles/
+const cssFiles = await walkFiles(
+  path.join(webDir, 'src/styles'),
+  (_, name) => name.endsWith('.css') && name !== 'palette.generated.css',
+)
+for (const abs of cssFiles) {
+  const rel = path.relative(webDir, abs).replace(/\\/g, '/')
+  const content = await fs.readFile(abs, 'utf8')
   const lines = content.split(/\r?\n/)
   let inBlockComment = false
   for (let i = 0; i < lines.length; i++) {
@@ -75,34 +85,47 @@ for (const rel of GOVERNED_CSS_FILES) {
   }
 }
 
-// 3. Check governed TSX files for <12px arbitrary font sizes and raw !important CSS
-for (const rel of GOVERNED_TSX_FILES) {
-  const content = await fs.readFile(path.join(webDir, rel), 'utf8')
+// 3. Glob ALL TypeScript / TSX files under src/
+const tsFiles = await walkFiles(
+  path.join(webDir, 'src'),
+  (_, name) => /\.(ts|tsx)$/.test(name),
+)
+for (const abs of tsFiles) {
+  const rel = path.relative(webDir, abs).replace(/\\/g, '/')
+  const content = await fs.readFile(abs, 'utf8')
   const lines = content.split(/\r?\n/)
+  const checkFloor = CJK_FLOOR_GLOB_RE.test(rel)
+
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
-    for (const match of line.matchAll(ARBITRARY_TEXT_PX_RE)) {
-      const px = Number.parseFloat(match[1])
-      if (px < 12 && !isExempt(lines, i)) {
-        violations.push(`${rel}:${i + 1}: arbitrary font size "${match[0]}" violates >=12px CJK floor`)
-      }
-    }
-    for (const match of line.matchAll(ARBITRARY_TEXT_REM_RE)) {
-      const px = Number.parseFloat(match[1]) * 16
-      if (px < 12 && !isExempt(lines, i)) {
-        violations.push(`${rel}:${i + 1}: arbitrary font size "${match[0]}" (${px}px) violates >=12px CJK floor`)
-      }
-    }
     if (line.includes('!important') && !isExempt(lines, i)) {
       violations.push(`${rel}:${i + 1}: unexempted !important`)
+    }
+    if (BANNED_IMPORT_RE.test(line)) {
+      violations.push(`${rel}:${i + 1}: prohibited legacy or cross-slice deep import -> ${line.trim()}`)
+    }
+    if (checkFloor) {
+      for (const match of line.matchAll(ARBITRARY_TEXT_PX_RE)) {
+        const px = Number.parseFloat(match[1])
+        if (px < 12 && !isExempt(lines, i)) {
+          violations.push(`${rel}:${i + 1}: arbitrary font size "${match[0]}" violates >=12px CJK floor`)
+        }
+      }
+      for (const match of line.matchAll(ARBITRARY_TEXT_REM_RE)) {
+        const px = Number.parseFloat(match[1]) * 16
+        if (px < 12 && !isExempt(lines, i)) {
+          violations.push(`${rel}:${i + 1}: arbitrary font size "${match[0]}" (${px}px) violates >=12px CJK floor`)
+        }
+      }
     }
   }
 }
 
 if (violations.length > 0) {
-  console.error('Style guardrail check failed:')
-  for (const v of violations) console.error(`  - ${v}`)
-  process.exitCode = 1
-} else {
-  console.log(`Style guardrails passed (${GOVERNED_CSS_FILES.length} CSS + ${GOVERNED_TSX_FILES.length} TSX files checked).`)
+  console.error(`Style & Architecture Guardrails failed (${violations.length} violations):`)
+  for (const v of violations) {
+    console.error(`  - ${v}`)
+  }
+  process.exit(1)
 }
+console.log(`Style & Architecture Guardrails passed (${cssFiles.length} CSS files, ${tsFiles.length} TS/TSX files).`)

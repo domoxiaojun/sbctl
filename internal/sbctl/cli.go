@@ -401,7 +401,7 @@ func ControllerMain(args []string) int {
 				t.setConnectionRetention(effectiveRetention)
 				_ = c.Doctor()
 				c.connectionGeo = loadConnectionGeo(s)
-				defer c.connectionGeo.close()
+				defer c.connectionGeo.Close()
 				serveCtx, serveCancel := context.WithCancel(ctx)
 				var workerWG sync.WaitGroup
 				defer workerWG.Wait()

@@ -1,164 +1,47 @@
 package sbctl
 
 import (
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
 	"crypto/sha256"
-	"crypto/subtle"
-	"encoding/base64"
 	"encoding/hex"
-	"fmt"
-	"golang.org/x/crypto/argon2"
 	"net/netip"
-	"os"
-	"path/filepath"
-	"strconv"
+	"sbctl/internal/vault"
 	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 )
 
-func token(n int) string { return base64.RawURLEncoding.EncodeToString(random(n)) }
+func token(n int) string { return vault.Token(n) }
 
-type Vault struct {
-	key  []byte
-	aead cipher.AEAD
-}
+type Vault = vault.Vault
 
-func CreateKey(path string) {
-	check(os.MkdirAll(filepath.Dir(path), 0700))
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if os.IsExist(e) {
-		fail("KEY_EXISTS", "加密密钥已存在，拒绝覆盖")
-	}
-	check(e)
-	defer f.Close()
-	_, e = f.Write([]byte(base64.RawURLEncoding.EncodeToString(random(32)) + "\n"))
-	check(e)
-	check(f.Sync())
-}
-func NewVault(path string) *Vault {
-	k, e := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(read(path))))
-	if e != nil || len(k) != 32 {
-		fail("KEY_INVALID", "主密钥格式无效", 503)
-	}
-	b, e := aes.NewCipher(k)
-	check(e)
-	a, e := cipher.NewGCM(b)
-	check(e)
-	return &Vault{k, a}
-}
-func (v *Vault) Encrypt(value any) string {
-	nonce := random(v.aead.NonceSize())
-	data := v.aead.Seal(nonce, nonce, canonical(value), []byte("sbctl:v2"))
-	return "v2:" + base64.RawURLEncoding.EncodeToString(data)
-}
-func (v *Vault) Decrypt(value string) any {
-	if !strings.HasPrefix(value, "v2:") {
-		fail("KEY_MISMATCH", "加密数据版本不匹配", 503)
-	}
-	data, e := base64.RawURLEncoding.DecodeString(value[3:])
-	n := v.aead.NonceSize()
-	if e != nil || len(data) < n {
-		fail("KEY_MISMATCH", "密钥与数据不匹配", 503)
-	}
-	plain, e := v.aead.Open(nil, data[:n], data[n:], []byte("sbctl:v2"))
-	if e != nil {
-		fail("KEY_MISMATCH", "密钥与数据不匹配", 503)
-	}
-	var r any
-	decodeTrusted(plain, &r)
-	return r
-}
-func (v *Vault) CSRF(t string) string {
-	h := hmac.New(sha256.New, v.key)
-	_, _ = h.Write([]byte("csrf:" + t))
-	return fmt.Sprintf("%x", h.Sum(nil))
-}
+func CreateKey(path string)     { vault.CreateKey(path) }
+func NewVault(path string) *Vault { return vault.NewVault(path) }
+
 const (
-	productionArgon2Time    uint32 = 3
-	productionArgon2Memory  uint32 = 64 * 1024
-	productionArgon2Threads uint8  = 4
+	productionArgon2Time    = vault.ProductionArgon2Time
+	productionArgon2Memory  = vault.ProductionArgon2Memory
+	productionArgon2Threads = vault.ProductionArgon2Threads
 )
 
-type argon2Params struct {
-	time    uint32
-	memory  uint32
-	threads uint8
-}
+type argon2Params = vault.Argon2Params
 
-func (p argon2Params) format() string {
-	return fmt.Sprintf("m=%d,t=%d,p=%d", p.memory, p.time, p.threads)
-}
-
-var activeArgon2Params = argon2Params{
-	time:    productionArgon2Time,
-	memory:  productionArgon2Memory,
-	threads: productionArgon2Threads,
-}
+var activeArgon2Params = vault.DefaultArgon2Params()
 
 func passwordHashWithParams(password string, params argon2Params) string {
-	salt := random(16)
-	key := argon2.IDKey([]byte(password), salt, params.time, params.memory, params.threads, 32)
-	return "$argon2id$v=19$" + params.format() + "$" + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
+	return vault.PasswordHash(password, params)
 }
+
 func passwordValidWithParams(encoded, password string, params argon2Params) bool {
-	p := strings.Split(encoded, "$")
-	if len(p) != 6 || p[1] != "argon2id" || p[2] != "v=19" || p[3] != params.format() {
-		return false
-	}
-	s, e := base64.RawStdEncoding.DecodeString(p[4])
-	if e != nil || len(s) != 16 {
-		return false
-	}
-	k, e := base64.RawStdEncoding.DecodeString(p[5])
-	if e != nil || len(k) != 32 {
-		return false
-	}
-	actual := argon2.IDKey([]byte(password), s, params.time, params.memory, params.threads, 32)
-	return subtle.ConstantTimeCompare(k, actual) == 1
+	return vault.PasswordValidWithParams(encoded, password, params)
 }
+
 func passwordHash(password string) string {
-	return passwordHashWithParams(password, activeArgon2Params)
+	return vault.PasswordHash(password, activeArgon2Params)
 }
-func parseArgon2Params(raw string) (argon2Params, bool) {
-	var m, t uint32
-	var p uint8
-	var mVal, tVal, pVal uint64
-	parts := strings.Split(raw, ",")
-	if len(parts) != 3 {
-		return argon2Params{}, false
-	}
-	var err error
-	if !strings.HasPrefix(parts[0], "m=") || !strings.HasPrefix(parts[1], "t=") || !strings.HasPrefix(parts[2], "p=") {
-		return argon2Params{}, false
-	}
-	if mVal, err = strconv.ParseUint(parts[0][2:], 10, 32); err != nil {
-		return argon2Params{}, false
-	}
-	if tVal, err = strconv.ParseUint(parts[1][2:], 10, 32); err != nil {
-		return argon2Params{}, false
-	}
-	if pVal, err = strconv.ParseUint(parts[2][2:], 10, 8); err != nil {
-		return argon2Params{}, false
-	}
-	m, t, p = uint32(mVal), uint32(tVal), uint8(pVal)
-	minMem := min(uint32(8192), activeArgon2Params.memory)
-	if m < minMem || m > 512*1024 || t < 1 || t > 10 || p < 1 || p > 16 {
-		return argon2Params{}, false
-	}
-	return argon2Params{time: t, memory: m, threads: p}, true
-}
+
 func passwordValid(encoded, password string) bool {
-	p := strings.Split(encoded, "$")
-	if len(p) == 6 && p[1] == "argon2id" && p[2] == "v=19" {
-		if parsed, ok := parseArgon2Params(p[3]); ok {
-			return passwordValidWithParams(encoded, password, parsed)
-		}
-	}
-	return passwordValidWithParams(encoded, password, activeArgon2Params)
+	return vault.PasswordValid(encoded, password, activeArgon2Params)
 }
 
 // Argon2id uses substantial memory. Limit concurrent hashes independently of

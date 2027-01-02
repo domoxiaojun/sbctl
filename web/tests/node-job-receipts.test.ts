@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { ApiError } from '../src/api/client'
 import type { Schema } from '../src/api/types'
-import { acceptedNodeJob, matchesFailedJob, nodeRetryKey, uncertainNodeWrite } from '../src/lib/node-job-receipts'
+import { acceptedNodeJob, matchesFailedJob, nodeRetryKey, uncertainNodeWrite } from '@/shared/lib/node-job-receipts'
 
 const job: Schema['NodeJob'] = {
   id: 'njob_one', node_id: 'sg-01', kind: 'restart', state: 'failed', result: null, message: null, error_code: null,

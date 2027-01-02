@@ -115,8 +115,8 @@ func TestTrafficPerfMigrationIndexesAndExplainPlan(t *testing.T) {
 	s.TrafficDB = dbPath
 	s.TrafficSnapshot = snapPath
 	views := Views{s}
-	fromDay := nowTS.Add(-24 * time.Hour).Format("2006-01-02")
-	toDay := nowTS.Add(24 * time.Hour).Format("2006-01-02")
+	fromDay := nowTS.Add(-24 * time.Hour).In(trafficZone).Format("2006-01-02")
+	toDay := time.Now().In(trafficZone).Format("2006-01-02")
 	for _, sortCol := range []string{"started_at", "bytes", "download", "upload"} {
 		rep := views.TrafficConnections(url.Values{
 			"from": {fromDay}, "to": {toDay}, "sort": {sortCol}, "order": {"desc"},
@@ -162,8 +162,8 @@ func TestTrafficConnectionsIncludeInsightsMode(t *testing.T) {
 	s.TrafficDB = dbPath
 	s.TrafficSnapshot = snapPath
 	views := Views{s}
-	fromDay := base.Add(-24 * time.Hour).Format("2006-01-02")
-	toDay := base.Add(24 * time.Hour).Format("2006-01-02")
+	fromDay := base.Add(-24 * time.Hour).In(trafficZone).Format("2006-01-02")
+	toDay := time.Now().In(trafficZone).Format("2006-01-02")
 
 	// Mode 1: include_insights=false -> lightweight hero KPIs populated, heavy arrays empty.
 	light := views.TrafficConnections(url.Values{
@@ -418,7 +418,7 @@ func TestThirtyDayAgingChurnAndVacuumStability(t *testing.T) {
 	for dayIdx := 0; dayIdx < 30; dayIdx++ {
 		day := startDay.AddDate(0, 0, dayIdx)
 		transaction(dbPath, true, func(d *DB) {
-			stmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO connections(
+			stmt, err := d.Conn().PrepareContext(context.Background(), `INSERT INTO connections(
 				node_id,connection_id,user_id,inbound_tag,inbound_type,network,domain,
 				destination,source,source_ip,destination_ip,destination_port,
 				outbound,outbound_type,rule,upload,download,started_at,closed_at,observed_at

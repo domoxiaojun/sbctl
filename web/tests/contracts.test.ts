@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { byteParts, totalBytes, usageChartScale } from '../src/lib/format'
+import { byteParts, totalBytes, usageChartScale } from '@/shared/lib/format'
 
 describe('整数累计与图表刻度', () => {
   it('小于 1 MiB 的真实流量在图表中不能被截断成零', () => {

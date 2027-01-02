@@ -1,9 +1,9 @@
 import { createRootRoute, createRoute, createRouter, lazyRouteComponent } from '@tanstack/react-router'
 import Shell from './routes/shell'
-import { DataState } from './components/business/data-state'
+import { DataState } from '@/shared/ui/data-state'
 import type { Filters } from './api/types'
-import { trafficSearch, type TrafficFilters } from './lib/traffic'
-import { searchText } from './lib/connection-analysis'
+import { trafficSearch, type TrafficFilters } from '@/shared/lib/traffic'
+import { searchText } from '@/shared/lib/connection-analysis'
 const NODE_VIEWS = ['status', 'config', 'tasks'] as const
 const NODES_LIST_VIEWS = ['directory', 'matrix', 'routing', 'outbounds'] as const
 const USER_VIEWS = ['overview', 'traffic', 'access', 'audit'] as const
@@ -55,8 +55,8 @@ const root = createRootRoute({
 const overview = createRoute({ getParentRoute: () => root, path: '/', component: lazyRouteComponent(() => import('./routes/overview')) })
 const nodes = createRoute({ getParentRoute: () => root, path: '/nodes', component: lazyRouteComponent(() => import('./routes/nodes'), 'NodesPage') })
 const node = createRoute({ getParentRoute: () => root, path: '/nodes/$nodeId', component: lazyRouteComponent(() => import('./routes/nodes'), 'NodeDetail') })
-const newNode = createRoute({ getParentRoute: () => root, path: '/nodes/new', component: lazyRouteComponent(() => import('./components/business/node-management'), 'NodeSetupPage') })
-const setupNode = createRoute({ getParentRoute: () => root, path: '/nodes/$nodeId/setup', component: lazyRouteComponent(() => import('./components/business/node-management'), 'NodeSetupPage') })
+const newNode = createRoute({ getParentRoute: () => root, path: '/nodes/new', component: lazyRouteComponent(() => import('@/features/nodes'), 'NodeSetupPage') })
+const setupNode = createRoute({ getParentRoute: () => root, path: '/nodes/$nodeId/setup', component: lazyRouteComponent(() => import('@/features/nodes'), 'NodeSetupPage') })
 const users = createRoute({ getParentRoute: () => root, path: '/users', component: lazyRouteComponent(() => import('./routes/users'), 'UsersPage') })
 const user = createRoute({ getParentRoute: () => root, path: '/users/$userId', component: lazyRouteComponent(() => import('./routes/users'), 'UserDetail') })
 const usage = createRoute({ getParentRoute: () => root, path: '/usage', component: lazyRouteComponent(() => import('./routes/usage')) })

@@ -66,13 +66,13 @@ func (rt *apiRouter) registerNodeRoutes() {
 		}
 		page := Paginate(v.Nodes(), f)
 		if items, ok := page["items"].([]M); ok {
-			c.geo().annotateNodes(items)
+			c.geo().AnnotateNodes(items)
 		}
 		jsonResponse(w, 200, page)
 	})
 	rt.auth("GET /api/v1/nodes/{id}", func(w http.ResponseWriter, r *http.Request, a M) {
 		node := v.Node(r.PathValue("id"))
-		c.geo().annotateNode(node)
+		c.geo().AnnotateNode(node)
 		jsonResponse(w, 200, node)
 	})
 	rt.auth("GET /api/v1/nodes/{id}/jobs", func(w http.ResponseWriter, r *http.Request, a M) { jsonResponse(w, 200, c.NodeJobs(r.PathValue("id"))) })

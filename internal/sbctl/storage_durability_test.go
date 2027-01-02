@@ -3,6 +3,7 @@ package sbctl
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -42,7 +43,7 @@ func TestPasswordFileFailureLeavesAdministratorUnchanged(t *testing.T) {
 	if ControllerMain([]string{"reset-password", "--password-file", out}) != 0 {
 		t.Fatal("could not retry with a new file")
 	}
-	if st, err := os.Stat(out); err != nil || st.Mode().Perm() != 0600 {
+	if st, err := os.Stat(out); err != nil || (runtime.GOOS != "windows" && st.Mode().Perm() != 0600) {
 		t.Fatal("generated password must be private")
 	}
 	expectFault(t, "UNAUTHENTICATED", func() { Authenticate(s, session) })
@@ -82,7 +83,7 @@ func TestControllerWritersSyncBeforeAcknowledgement(t *testing.T) {
 				}
 			}
 			db, conn := connectMode(path, "rw")
-			checkWriter(&DB{conn: conn})
+			checkWriter(newConnDB(conn))
 			check(conn.Close())
 			check(db.Close())
 			for range 2 {

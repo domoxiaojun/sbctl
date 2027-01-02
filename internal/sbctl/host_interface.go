@@ -1,138 +1,26 @@
 package sbctl
 
 import (
-	"encoding/json"
-	"math/big"
 	"net/url"
-	"regexp"
-	"strconv"
-	"strings"
+	"sbctl/internal/traffic"
 	"time"
 )
 
-const maxHostInterfaceInterval = 3 * time.Minute
+const maxHostInterfaceInterval = traffic.MaxHostInterfaceInterval
 
-var interfaceNameRE = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}$`)
-var interfaceBootRE = regexp.MustCompile(`(?i)^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+type hostInterfaceSample = traffic.HostInterfaceSample
+type interfaceDelta = traffic.InterfaceDelta
 
-type hostInterfaceSample struct {
-	Name   string    `json:"name"`
-	BootID string    `json:"boot_id"`
-	Index  uint32    `json:"ifindex"`
-	At     time.Time `json:"sampled_at"`
-	RX     string    `json:"rx_bytes"`
-	TX     string    `json:"tx_bytes"`
-}
-
-func validInterfaceName(name string) bool {
-	return interfaceNameRE.MatchString(name)
-}
-func interfaceCounter(value string) (uint64, bool) {
-	n, e := strconv.ParseUint(value, 10, 64)
-	return n, e == nil && strconv.FormatUint(n, 10) == value
-}
-func addInterfaceBytes(before any, delta uint64) string {
-	return new(big.Int).Add(bytesInt(before), new(big.Int).SetUint64(delta)).String()
-}
-func interfaceStamp(ns any) any {
-	n := integer(ns)
-	if n == 0 {
-		return nil
-	}
-	return time.Unix(0, n).UTC().Format(time.RFC3339Nano)
-}
-
-type interfaceDelta struct {
-	rx, tx   uint64
-	interval time.Duration
-	crossDay bool
-}
-
-// Record only continuous counter differences. Day-boundary intervals are held separately so a change
-// of billing reset day can never assign bytes to a cycle which only covers part of that interval.
-func updateInterfaceDay(d *DB, node, name, day string, delta interfaceDelta, samples, gaps int) {
-	old := d.One("SELECT * FROM host_interface_days WHERE node_id=? AND name=? AND day=?", node, name, day)
-	var regular, boundary interfaceDelta
-	if delta.crossDay {
-		boundary = delta
-	} else {
-		regular = delta
-	}
-	d.Exec(`INSERT INTO host_interface_days(node_id,name,day,rx,tx,covered_ns,boundary_rx,boundary_tx,boundary_ns,samples,gaps) VALUES(?,?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(node_id,name,day) DO UPDATE SET rx=excluded.rx,tx=excluded.tx,covered_ns=covered_ns+excluded.covered_ns,boundary_rx=excluded.boundary_rx,boundary_tx=excluded.boundary_tx,boundary_ns=boundary_ns+excluded.boundary_ns,samples=samples+excluded.samples,gaps=gaps+excluded.gaps`, node, name, day, addInterfaceBytes(old["rx"], regular.rx), addInterfaceBytes(old["tx"], regular.tx), regular.interval.Nanoseconds(), addInterfaceBytes(old["boundary_rx"], boundary.rx), addInterfaceBytes(old["boundary_tx"], boundary.tx), boundary.interval.Nanoseconds(), samples, gaps)
-}
-
+func validInterfaceName(name string) bool                   { return traffic.ValidInterfaceName(name) }
+func interfaceCounter(value string) (uint64, bool)          { return traffic.InterfaceCounter(value) }
+func addInterfaceBytes(before any, delta uint64) string     { return traffic.AddInterfaceBytes(before, delta) }
+func interfaceStamp(ns any) any                             { return traffic.InterfaceStamp(ns) }
 func parseHostInterfaceSample(raw any, received time.Time) (hostInterfaceSample, uint64, uint64, bool) {
-	var s hostInterfaceSample
-	if json.Unmarshal(canonical(raw), &s) != nil || !validInterfaceName(s.Name) || !interfaceBootRE.MatchString(s.BootID) || s.Index == 0 || s.At.IsZero() || s.At.After(received.Add(5*time.Second)) || s.At.UnixNano() <= 0 || !time.Unix(0, s.At.UnixNano()).Equal(s.At) {
-		return s, 0, 0, false
-	}
-	s.BootID = strings.ToLower(s.BootID)
-	rx, rxOK := interfaceCounter(s.RX)
-	tx, txOK := interfaceCounter(s.TX)
-	if !rxOK || !txOK {
-		return s, 0, 0, false
-	}
-	return s, rx, tx, true
+	return traffic.ParseHostInterfaceSample(raw, received)
 }
 
 func receiveHostInterfaceTx(d *DB, node string, s hostInterfaceSample, rx, tx uint64, received time.Time) string {
-	previous := d.One("SELECT * FROM host_interfaces WHERE node_id=? ORDER BY sampled_ns DESC LIMIT 1", node)
-	ns := s.At.UnixNano()
-	if previous != nil && ns <= integer(previous["sampled_ns"]) {
-		return "ignored"
-	}
-	old := previous
-	if previous != nil && previous["name"] != s.Name {
-		old = d.One("SELECT * FROM host_interfaces WHERE node_id=? AND name=?", node, s.Name)
-	}
-	day := s.At.In(trafficZone).Format(time.DateOnly)
-	var delta interfaceDelta
-	var rateRX, rateTX any
-	reason := ""
-	if previous != nil {
-		last := time.Unix(0, integer(previous["sampled_ns"]))
-		elapsed := s.At.Sub(last)
-		oldRX, okRX := interfaceCounter(str(previous["raw_rx"]))
-		oldTX, okTX := interfaceCounter(str(previous["raw_tx"]))
-		switch {
-		case previous["name"] != s.Name:
-			reason = "interface_changed"
-			prevName := str(previous["name"])
-			d.Exec("UPDATE host_interfaces SET gaps=gaps+1,last_gap_ns=?,last_gap_reason=? WHERE node_id=? AND name=?", ns, reason, node, prevName)
-			updateInterfaceDay(d, node, prevName, day, interfaceDelta{}, 0, 1)
-		case previous["boot_id"] != s.BootID:
-			reason = "boot_changed"
-		case integer(previous["ifindex"]) != int64(s.Index):
-			reason = "interface_replaced"
-		case !okRX || !okTX || rx < oldRX || tx < oldTX:
-			reason = "counter_reset"
-		case elapsed > maxHostInterfaceInterval:
-			reason = "sample_gap"
-		default:
-			delta = interfaceDelta{rx: rx - oldRX, tx: tx - oldTX, interval: elapsed, crossDay: last.In(trafficZone).Format(time.DateOnly) != day}
-			rateRX = float64(delta.rx) / elapsed.Seconds()
-			rateTX = float64(delta.tx) / elapsed.Seconds()
-		}
-	}
-	first := integer(old["first_ns"])
-	if first == 0 {
-		first = ns
-	}
-	lastGap := integer(old["last_gap_ns"])
-	lastReason := str(old["last_gap_reason"])
-	gap := 0
-	if reason != "" {
-		lastGap, lastReason, gap = ns, reason, 1
-	}
-	intervals := integer(old["intervals"])
-	if delta.interval > 0 {
-		intervals++
-	}
-	d.Exec(`INSERT INTO host_interfaces(node_id,name,boot_id,ifindex,first_ns,sampled_ns,received_ns,raw_rx,raw_tx,observed_rx,observed_tx,intervals,samples,gaps,last_gap_ns,last_gap_reason,rate_rx,rate_tx) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-   ON CONFLICT(node_id,name) DO UPDATE SET boot_id=excluded.boot_id,ifindex=excluded.ifindex,sampled_ns=excluded.sampled_ns,received_ns=excluded.received_ns,raw_rx=excluded.raw_rx,raw_tx=excluded.raw_tx,observed_rx=excluded.observed_rx,observed_tx=excluded.observed_tx,intervals=excluded.intervals,samples=samples+1,gaps=gaps+excluded.gaps,last_gap_ns=excluded.last_gap_ns,last_gap_reason=excluded.last_gap_reason,rate_rx=excluded.rate_rx,rate_tx=excluded.rate_tx`, node, s.Name, s.BootID, s.Index, first, ns, received.UnixNano(), s.RX, s.TX, addInterfaceBytes(old["observed_rx"], delta.rx), addInterfaceBytes(old["observed_tx"], delta.tx), intervals, 1, gap, lastGap, lastReason, rateRX, rateTX)
-	updateInterfaceDay(d, node, s.Name, day, delta, 1, gap)
-	return "recorded"
+	return traffic.ReceiveHostInterfaceTx(d, node, s, rx, tx, received)
 }
 
 func (t Traffic) receiveHostInterface(node string, raw any, received time.Time) string {
@@ -143,7 +31,7 @@ func (t Traffic) receiveHostInterface(node string, raw any, received time.Time) 
 	status := "recorded"
 	if err := Attempt(func() {
 		transaction(t.Path, true, func(d *DB) {
-			status = receiveHostInterfaceTx(d, node, s, rx, tx, received)
+			status = traffic.ReceiveHostInterfaceTx(d, node, s, rx, tx, received)
 		})
 	}); err != nil {
 		return "storage_error"

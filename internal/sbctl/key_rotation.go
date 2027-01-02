@@ -2,27 +2,17 @@ package sbctl
 
 import (
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/hmac"
 	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sbctl/internal/vault"
 	"strings"
 	"time"
 )
 
 func vaultFromKeyBytes(raw []byte) *Vault {
-	k, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(string(raw)))
-	if err != nil || len(k) != 32 {
-		fail("KEY_INVALID", "主密钥格式无效", 503)
-	}
-	b, err := aes.NewCipher(k)
-	check(err)
-	a, err := cipher.NewGCM(b)
-	check(err)
-	return &Vault{key: k, aead: a}
+	return vault.FromKeyBytes(raw)
 }
 
 const masterKeyFingerprint = "master-key-sha256"
@@ -36,7 +26,7 @@ type keyRotationJournal struct {
 }
 
 func checkMasterKey(d *DB, v *Vault) {
-	if expected := str(d.Value("SELECT value FROM meta WHERE key=?", masterKeyFingerprint)); expected != "" && expected != hash(v.key) {
+	if expected := str(d.Value("SELECT value FROM meta WHERE key=?", masterKeyFingerprint)); expected != "" && expected != v.Fingerprint() {
 		fail("KEY_MISMATCH", "主密钥与控制库不匹配，轮换中断时请离线执行 rotate-key --recover", 503)
 	}
 }
@@ -51,12 +41,12 @@ func recoverMasterKey(s Settings) M {
 	var journal keyRotationJournal
 	decode(read(path), &journal)
 	next := vaultFromKeyBytes([]byte(journal.NewKey))
-	current := hash(NewVault(s.KeyFile).key)
+	current := NewVault(s.KeyFile).Fingerprint()
 	var expected string
 	transaction(s.ControlDB, false, func(d *DB) {
 		expected = str(d.Value("SELECT value FROM meta WHERE key=?", masterKeyFingerprint))
 	})
-	committed := expected == hash(next.key)
+	committed := expected == next.Fingerprint()
 	if committed && (current == journal.OldHash || current == expected) {
 		if current != expected {
 			atomicWrite(s.KeyFile, []byte(journal.NewKey), 0600)
@@ -75,7 +65,7 @@ func rotationTransaction(path string, fn func(*DB)) {
 	db, conn := connectMode(path, "rw")
 	defer db.Close()
 	defer conn.Close()
-	d := &DB{conn: conn}
+	d := newConnDB(conn)
 	d.Exec("PRAGMA synchronous=FULL")
 	d.Exec("BEGIN IMMEDIATE")
 	defer func() {
@@ -129,7 +119,7 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 		newRaw = []byte(trimmed + "\n")
 	}
 	newVault := vaultFromKeyBytes(newRaw)
-	if hmac.Equal(oldVault.key, newVault.key) {
+	if oldVault.SameKey(newVault) {
 		fail("KEY_UNCHANGED", "新主密钥与当前主密钥相同，无需轮换")
 	}
 
@@ -157,7 +147,7 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 
 	backupPath := s.KeyFile + ".bak." + time.Now().UTC().Format("20060102T150405Z") + "." + identifier("bak")[4:12]
 	atomicWrite(backupPath, oldRaw, 0600)
-	journal := keyRotationJournal{OldHash: hash(oldVault.key), NewKey: string(newRaw), Backup: backupPath}
+	journal := keyRotationJournal{OldHash: oldVault.Fingerprint(), NewKey: string(newRaw), Backup: backupPath}
 	atomicWrite(journalPath, canonical(journal), 0600)
 
 	counts := M{}
@@ -311,7 +301,7 @@ func RotateMasterKey(s Settings, newKeyPath string, generate bool) M {
 		}
 		counts["node_config_history"] = n
 
-		putMeta(d, masterKeyFingerprint, hash(newVault.key))
+		putMeta(d, masterKeyFingerprint, newVault.Fingerprint())
 		d.Exec("DELETE FROM sessions")
 		audit(d, "maintenance", "rotate_master_key", "master_key",
 			fmt.Sprintf("离线轮换主密钥并重加密全部敏感字段 (credentials=%v, subscriptions=%v, totp=%v)",

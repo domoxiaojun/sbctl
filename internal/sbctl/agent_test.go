@@ -39,7 +39,15 @@ func testAgent(t *testing.T) (*Agent, *fakeEngine) {
 	dir := t.TempDir()
 	template := filepath.Join(dir, "template.json")
 	atomicWrite(template, canonical(M{"inbounds": []M{{"type": "anytls", "tag": "anytls-in", "users": []M{}}, {"type": "tuic", "tag": "tuic-in", "users": []M{}}, {"type": "direct", "tag": "legacy", "listen_port": 8080}}}), 0600)
-	s := NodeSettings{NodeID: "node_hk", StateDir: filepath.Join(dir, "state"), SafetyDir: filepath.Join(dir, "safety"), ConfigDir: filepath.Join(dir, "config"), TemplateFile: template, ProbeFile: filepath.Join(dir, "missing-probes.json"), TemplateHash: hash(read(template)), Image: "ghcr.io/owner/image@sha256:" + strings.Repeat("a", 64), EngineBuildID: strings.Repeat("a", 64), Container: "sbctl-test", UID: os.Getuid(), GID: os.Getgid(), RevokeFailure: "stop", Endpoints: []Endpoint{{Protocol: "anytls", Tag: "anytls-in", Server: "example.test", Port: 443, SNI: "example.test"}, {Protocol: "tuic", Tag: "tuic-in", Server: "example.test", Port: 443, SNI: "example.test", ALPN: []string{"h3"}}}, ProbePort: 31840, ProbeUDPPort: 53190}
+	uid, gid := os.Getuid(), os.Getgid()
+	if uid < 1 {
+		uid = 1000
+	}
+	if gid < 1 {
+		gid = 1000
+	}
+	s := NodeSettings{NodeID: "node_hk", StateDir: filepath.Join(dir, "state"), SafetyDir: filepath.Join(dir, "safety"), ConfigDir: filepath.Join(dir, "config"), TemplateFile: template, ProbeFile: filepath.Join(dir, "missing-probes.json"), TemplateHash: hash(read(template)), Image: "ghcr.io/owner/image@sha256:" + strings.Repeat("a", 64), EngineBuildID: strings.Repeat("a", 64), Container: "sbctl-test", UID: uid, GID: gid, RevokeFailure: "stop", Endpoints: []Endpoint{{Protocol: "anytls", Tag: "anytls-in", Server: "example.test", Port: 443, SNI: "example.test"}, {Protocol: "tuic", Tag: "tuic-in", Server: "example.test", Port: 443, SNI: "example.test", ALPN: []string{"h3"}}}, ProbePort: 31840, ProbeUDPPort: 53190}
+	t.Cleanup(func() { invalidatePooledDB(filepath.Join(s.StateDir, "node.db")) })
 	f := &fakeEngine{s: s, binding: M{"config_hash": "old", "node_revision": 0, "users": []string{}}}
 	a := NewAgent(s, f)
 	a.Initialize()
@@ -191,6 +199,7 @@ func TestNodeRejectsLostState(t *testing.T) {
 	t.Parallel()
 	a, _ := testAgent(t)
 	a.Guard(false, "", 0)
+	invalidatePooledDB(a.DBPath)
 	check(os.Remove(a.DBPath))
 	expectFault(t, "NODE_STATE_LOST", a.Initialize)
 }

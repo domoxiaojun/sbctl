@@ -1,9 +1,9 @@
 import fs from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { buildScratchInboundSnippet, SCRATCH_PROTOCOL_OPTIONS } from '../src/lib/protocol-snippet'
-import { asRecord, defaultBilling, emptyDraft, suggestedID, text } from '../src/lib/node-draft'
-import { formatTime } from '../src/lib/format'
-import { getTimeZonePreference, setTimeZonePreference } from '../src/lib/timezone'
+import { buildScratchInboundSnippet, SCRATCH_PROTOCOL_OPTIONS } from '@/shared/lib/protocol-snippet'
+import { asRecord, defaultBilling, emptyDraft, suggestedID, text } from '@/shared/lib/node-draft'
+import { formatTime } from '@/shared/lib/format'
+import { getTimeZonePreference, setTimeZonePreference } from '@/shared/lib/timezone'
 
 describe('protocol-snippet & node-draft 工具行为', () => {
   it('全部 7 种从零生成协议产出合法 JSON、正确端口边界与密钥规范', () => {

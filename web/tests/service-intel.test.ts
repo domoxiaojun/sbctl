@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { identifyService, serviceToneClass } from '../src/lib/service-intel'
-import { analysisSearch } from '../src/lib/connection-analysis'
-import { buildLiveGlobeArcs, resolveGeoCoord } from '../src/components/atlas/globe-arcs'
-import { formatAxisTime, formatSliceRange, parseTimeInTimeZone } from '../src/lib/format'
-import { buildLiveChartSeries } from '../src/lib/live-chart'
+import { identifyService, serviceToneClass } from '@/shared/lib/service-intel'
+import { analysisSearch } from '@/shared/lib/connection-analysis'
+import { buildLiveGlobeArcs, resolveGeoCoord } from '@/features/overview'
+import { formatAxisTime, formatSliceRange, parseTimeInTimeZone } from '@/shared/lib/format'
+import { buildLiveChartSeries } from '@/shared/lib/live-chart'
 import type { Schema } from '../src/api/types'
 
 describe('应用/服务智能识别引擎 (service-intel)', () => {

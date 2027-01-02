@@ -37,7 +37,7 @@ func (rt *apiRouter) registerTrafficRoutes() {
 	rt.auth("GET /api/v1/traffic/connections", func(w http.ResponseWriter, r *http.Request, a M) {
 		g := c.geo()
 		report := v.TrafficConnectionsWithGeo(r.URL.Query(), g)
-		g.annotate(report)
+		g.Annotate(report)
 		jsonResponse(w, 200, report)
 	})
 	rt.auth("GET /api/v1/traffic/connections/export.csv", func(w http.ResponseWriter, r *http.Request, a M) {
@@ -58,7 +58,7 @@ func (rt *apiRouter) registerTrafficRoutes() {
 			validIdentity(uid)
 		}
 		snap := c.hub().LiveSnapshotForUser(v.liveNodeIDsFor(filterNodes), uid)
-		c.geo().annotateLive(snap)
+		annotateLiveGeo(c.geo(), snap)
 		jsonResponse(w, 200, snap)
 	})
 	rt.auth("GET /api/v1/traffic/live/stream", func(w http.ResponseWriter, r *http.Request, a M) {
@@ -92,7 +92,7 @@ func (rt *apiRouter) registerTrafficRoutes() {
 			if err := Attempt(func() {
 				_ = rc.SetWriteDeadline(time.Now().Add(15 * time.Second))
 				payload = c.hub().LiveFrameForUserWithAnnotator(nodeIDs, uid, func(snap M) {
-					c.geo().annotateLive(snap)
+					annotateLiveGeo(c.geo(), snap)
 				})
 			}); err != nil {
 				return false

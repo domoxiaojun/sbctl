@@ -5,7 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"path/filepath"
+	"path"
 	"strconv"
 	"strings"
 
@@ -80,8 +80,8 @@ func (b *BootstrapAnyTLS) validate(draft NodeDraft, allowZeroPort ...bool) {
 	if draft.PublicHost == "" || !match(`^([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z][A-Za-z0-9-]{0,61}[A-Za-z0-9]$`, host) || len(host) > 253 || !portValid || b.CertificatePath == b.KeyPath {
 		fail("INVALID_REQUEST", "TLS 入口需要公网地址、有效证书域名、端口和独立的 PEM 证书与私钥路径", 422)
 	}
-	for _, path := range []string{b.CertificatePath, b.KeyPath} {
-		if !filepath.IsAbs(path) || filepath.Clean(path) != path || path == "/" || len(path) > 1024 || strings.IndexFunc(path, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
+	for _, p := range []string{b.CertificatePath, b.KeyPath} {
+		if strings.Contains(p, `\`) || !path.IsAbs(p) || path.Clean(p) != p || p == "/" || len(p) > 1024 || strings.IndexFunc(p, func(r rune) bool { return r < 32 || r == 127 }) >= 0 {
 			fail("INVALID_REQUEST", "请填写 VPS 上证书与私钥文件的绝对路径", 422)
 		}
 	}
@@ -94,15 +94,15 @@ func (b *BootstrapAnyTLS) containerCertPaths() (string, string) {
 	if !b.MountDir {
 		return "/run/sbctl-tls/cert.pem", "/run/sbctl-tls/key.pem"
 	}
-	cert := filepath.Clean(b.CertificatePath)
-	key := filepath.Clean(b.KeyPath)
+	cert := path.Clean(b.CertificatePath)
+	key := path.Clean(b.KeyPath)
 	if strings.HasPrefix(cert, "/etc/letsencrypt/") && strings.HasPrefix(key, "/etc/letsencrypt/") {
 		return cert, key
 	}
-	if filepath.Dir(cert) == filepath.Dir(key) {
-		return "/run/sbctl-tls/" + filepath.Base(cert), "/run/sbctl-tls/" + filepath.Base(key)
+	if path.Dir(cert) == path.Dir(key) {
+		return "/run/sbctl-tls/" + path.Base(cert), "/run/sbctl-tls/" + path.Base(key)
 	}
-	return "/run/sbctl-tls/certdir/" + filepath.Base(cert), "/run/sbctl-tls/keydir/" + filepath.Base(key)
+	return "/run/sbctl-tls/certdir/" + path.Base(cert), "/run/sbctl-tls/keydir/" + path.Base(key)
 }
 
 func (b *BootstrapAnyTLS) buildTLSConfig(host string, alpn []string) M {
@@ -141,18 +141,18 @@ func (b *BootstrapAnyTLS) mounts() string {
 		emit(b.KeyPath, "/run/sbctl-tls/key.pem")
 		return mounts.String()
 	}
-	cert := filepath.Clean(b.CertificatePath)
-	key := filepath.Clean(b.KeyPath)
+	cert := path.Clean(b.CertificatePath)
+	key := path.Clean(b.KeyPath)
 	if strings.HasPrefix(cert, "/etc/letsencrypt/") && strings.HasPrefix(key, "/etc/letsencrypt/") {
 		emit("/etc/letsencrypt", "/etc/letsencrypt")
 		return mounts.String()
 	}
-	if filepath.Dir(cert) == filepath.Dir(key) {
-		emit(filepath.Dir(cert), "/run/sbctl-tls")
+	if path.Dir(cert) == path.Dir(key) {
+		emit(path.Dir(cert), "/run/sbctl-tls")
 		return mounts.String()
 	}
-	emit(filepath.Dir(cert), "/run/sbctl-tls/certdir")
-	emit(filepath.Dir(key), "/run/sbctl-tls/keydir")
+	emit(path.Dir(cert), "/run/sbctl-tls/certdir")
+	emit(path.Dir(key), "/run/sbctl-tls/keydir")
 	return mounts.String()
 }
 

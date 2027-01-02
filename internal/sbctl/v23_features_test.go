@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -245,8 +246,8 @@ func TestV23RemoteBackupTelegramWebDAVAndS3SigV4(t *testing.T) {
 		"webdav_password": "davpass",
 		"keep_remote":     1,
 	}, "v23-remote-dav-save-001"))
-	b1Name := b1[strings.LastIndex(b1, "/")+1:]
-	b2Name := b2[strings.LastIndex(b2, "/")+1:]
+	b1Name := filepath.Base(b1)
+	b2Name := filepath.Base(b2)
 	validateOpenAPI("/api/v1/system/backup/remote/sync", "post", callAPI("POST", "/api/v1/system/backup/remote/sync", M{"snapshot": b1Name}, "v23-remote-dav-sync-001"))
 	validateOpenAPI("/api/v1/system/backup/remote/sync", "post", callAPI("POST", "/api/v1/system/backup/remote/sync", M{"snapshot": b2Name}, "v23-remote-dav-sync-002"))
 	mu.Lock()

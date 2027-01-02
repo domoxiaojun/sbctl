@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Schema } from '../src/api/types'
-import { formatRate } from '../src/lib/format'
-import { averageBytes, dimensions, formatDuration, formatGapReason, gapReasonLabels, sharePercent } from '../src/lib/connection-analysis'
+import { formatRate } from '@/shared/lib/format'
+import { averageBytes, dimensions, formatDuration, formatGapReason, gapReasonLabels, sharePercent } from '@/shared/lib/connection-analysis'
 import {
   calendarDate,
   connectionRankingCsv,
@@ -20,7 +20,7 @@ import {
   trafficTotals,
   trafficViewDateError,
   updateTrafficSearch,
-} from '../src/lib/traffic'
+} from '@/shared/lib/traffic'
 
 function makeNode(id: string, name: string, overrides: Partial<Schema['Node']> = {}): Schema['Node'] {
   return {

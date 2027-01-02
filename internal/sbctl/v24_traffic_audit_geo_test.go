@@ -19,7 +19,7 @@ func TestV24FullSiteIPGeolocationAndHotReload(t *testing.T) {
 	c.connectionGeo = loadConnectionGeo(c.Settings)
 	defer func() {
 		if g := c.geo(); g != nil {
-			g.close()
+			g.Close()
 		}
 	}()
 
@@ -160,7 +160,7 @@ func TestV24DeepMultiDimTrafficAuditAndCSVExport(t *testing.T) {
 	c.connectionGeo = loadConnectionGeo(c.Settings)
 	defer func() {
 		if g := c.geo(); g != nil {
-			g.close()
+			g.Close()
 		}
 	}()
 
@@ -344,7 +344,7 @@ func TestSourceIPRegionAggregationMultiCityDualStackAndOpenAPI(t *testing.T) {
 	c.connectionGeo = loadConnectionGeo(c.Settings)
 	defer func() {
 		if g := c.geo(); g != nil {
-			g.close()
+			g.Close()
 		}
 	}()
 

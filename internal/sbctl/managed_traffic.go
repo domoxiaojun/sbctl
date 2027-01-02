@@ -19,13 +19,13 @@ var managedUsageHourPrune = struct {
 }{lastCutoff: map[string]string{}}
 
 func pruneManagedUsageHoursIfDue(d *DB, hourCutoff string) {
-	if d.path != "" {
+	if d.Path() != "" {
 		managedUsageHourPrune.Lock()
-		if prev := managedUsageHourPrune.lastCutoff[d.path]; prev >= hourCutoff {
+		if prev := managedUsageHourPrune.lastCutoff[d.Path()]; prev >= hourCutoff {
 			managedUsageHourPrune.Unlock()
 			return
 		}
-		managedUsageHourPrune.lastCutoff[d.path] = hourCutoff
+		managedUsageHourPrune.lastCutoff[d.Path()] = hourCutoff
 		managedUsageHourPrune.Unlock()
 	}
 	d.Exec("DELETE FROM managed_usage_hours WHERE hour<?", hourCutoff)
@@ -135,7 +135,7 @@ func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snap
 		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_spans WHERE day_from=? AND day_to=? AND node_id=?", dayFrom, dayTo, node) {
 			existing[str(row["user_id"])] = [2]string{str(row["upload"]), str(row["download"])}
 		}
-		stmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES (?,?,?,?,?,?)
+		stmt, err := d.Conn().PrepareContext(context.Background(), `INSERT INTO managed_usage_spans(day_from,day_to,node_id,user_id,upload,download) VALUES (?,?,?,?,?,?)
       ON CONFLICT(day_from,day_to,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`)
 		check(err)
 		defer stmt.Close()
@@ -154,11 +154,11 @@ func recordManagedTraffic(d *DB, node string, prev M, prevSnap *Snapshot, s Snap
 		for _, row := range d.Rows("SELECT user_id,upload,download FROM managed_usage_hours WHERE hour=? AND node_id=?", hourKey, node) {
 			hourExisting[str(row["user_id"])] = [2]string{str(row["upload"]), str(row["download"])}
 		}
-		dayStmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO managed_usage_days(day,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
+		dayStmt, err := d.Conn().PrepareContext(context.Background(), `INSERT INTO managed_usage_days(day,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
       ON CONFLICT(day,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`)
 		check(err)
 		defer dayStmt.Close()
-		hourStmt, err := d.conn.PrepareContext(context.Background(), `INSERT INTO managed_usage_hours(hour,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
+		hourStmt, err := d.Conn().PrepareContext(context.Background(), `INSERT INTO managed_usage_hours(hour,node_id,user_id,upload,download) VALUES (?,?,?,?,?)
       ON CONFLICT(hour,node_id,user_id) DO UPDATE SET upload=excluded.upload,download=excluded.download`)
 		check(err)
 		defer hourStmt.Close()
@@ -203,7 +203,7 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 		}
 		cur := perUserNode[uid][nid]
 		if cur.Upload == nil {
-			cur = rawManagedTraffic{new(big.Int), new(big.Int)}
+			cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
 		}
 		cur.Upload.Add(cur.Upload, up)
 		cur.Download.Add(cur.Download, down)
@@ -301,7 +301,7 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 						}
 						cur := totals[uid]
 						if cur.Upload == nil {
-							cur = rawManagedTraffic{new(big.Int), new(big.Int)}
+							cur = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
 						}
 						cur.Upload.Add(cur.Upload, nonNegativeBigInt(amt.Upload))
 						cur.Download.Add(cur.Download, nonNegativeBigInt(amt.Download))
@@ -357,7 +357,7 @@ func (v Views) ManagedUserTraffic(q url.Values) M {
 			up, down := bytesInt(row["upload"]), bytesInt(row["download"])
 			item := totals[uid]
 			if item.Upload == nil {
-				item = rawManagedTraffic{new(big.Int), new(big.Int)}
+				item = rawManagedTraffic{Upload: new(big.Int), Download: new(big.Int)}
 			}
 			item.Upload.Add(item.Upload, up)
 			item.Download.Add(item.Download, down)

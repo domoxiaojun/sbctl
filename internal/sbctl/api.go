@@ -14,6 +14,8 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sbctl/internal/publicstore"
+	"sbctl/internal/subrender"
 	"strconv"
 	"strings"
 	"sync"
@@ -713,61 +715,8 @@ func AgentAPI(c *Control) http.Handler {
 	return protectWithSettings(mux, &c.Settings)
 }
 
-func isCrawlerUA(ua string) bool {
-	low := strings.ToLower(ua)
-	for _, bot := range []string{
-		"telegrambot", "whatsapp", "twitterbot", "facebookexternalhit",
-		"discordbot", "slackbot", "linkedinbot", "googlebot",
-		"bingbot", "baiduspider", "yandexbot", "petalbot",
-		"bytespider", "semrushbot", "ahrefsbot",
-	} {
-		if strings.Contains(low, bot) {
-			return true
-		}
-	}
-	return false
-}
-
-func negotiateSubscriptionFile(r *http.Request) string {
-	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
-	case "":
-	case "surge", "surge.conf":
-		return "surge.conf"
-	case "surge-profile", "surge-profile.conf":
-		return "surge-profile.conf"
-	case "mihomo", "mihomo.yaml":
-		return "mihomo.yaml"
-	case "clash", "clash.yaml", "full":
-		return "clash.yaml"
-	case "proxies", "proxies.yaml", "substore":
-		return "proxies.yaml"
-	case "sing-box", "singbox", "sing-box.json":
-		return "sing-box.json"
-	case "singbox-profile", "sing-box-profile", "sing-box-profile.json":
-		return "sing-box-profile.json"
-	case "v2ray", "shadowrocket", "base64", "v2ray.txt":
-		return "v2ray.txt"
-	default:
-		fail("INVALID_REQUEST", "不支持的订阅格式参数", 422)
-	}
-	ua := strings.ToLower(r.UserAgent())
-	switch {
-	case strings.Contains(ua, "surge"):
-		return "surge.conf"
-	case strings.Contains(ua, "clash"), strings.Contains(ua, "mihomo"), strings.Contains(ua, "stash"),
-		strings.Contains(ua, "flclash"), strings.Contains(ua, "nyanpasu"), strings.Contains(ua, "verge"):
-		return "clash.yaml"
-	case strings.Contains(ua, "sing-box"), strings.Contains(ua, "singbox"), strings.Contains(ua, "sfa"),
-		strings.Contains(ua, "sfi"), strings.Contains(ua, "sfm"), strings.Contains(ua, "hiddify"),
-		strings.Contains(ua, "nekobox"), strings.Contains(ua, "nekoray"):
-		return "sing-box-profile.json"
-	case strings.Contains(ua, "shadowrocket"), strings.Contains(ua, "quantumult"), strings.Contains(ua, "v2ray"),
-		strings.Contains(ua, "loon"), strings.Contains(ua, "karing"), strings.Contains(ua, "streisand"):
-		return "v2ray.txt"
-	default:
-		return "clash.yaml"
-	}
-}
+func isCrawlerUA(ua string) bool                     { return publicstore.IsCrawlerUA(ua) }
+func negotiateSubscriptionFile(r *http.Request) string { return subrender.NegotiateFile(r) }
 
 func publicClientIP(r *http.Request, trustedProxies []string) string {
 	if len(trustedProxies) > 0 {
@@ -788,113 +737,14 @@ func PublicAPI(root string) http.Handler {
 }
 
 func PublicAPIWithOptions(store PublicStore, trustedProxies []string) http.Handler {
-	limiter := newPublicRateLimiter(30, 60)
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		jsonResponse(w, 200, M{"status": "ok", "version": Version, "language": "go"})
+	return publicstore.NewHandler(store, publicstore.HandlerOptions{
+		Version:        Version,
+		TrustedProxies: trustedProxies,
+		ClientIP:       publicClientIP,
+		Wrap: func(next http.Handler, trusted []string) http.Handler {
+			return protectWithSettings(next, &Settings{TrustedProxies: trusted})
+		},
 	})
-	recordAccessSafe := func(tok, ip, ua, format, status string) {
-		globalMetrics.observeSub(format, status)
-		if err := Attempt(func() { store.RecordAccessAsync(tok, ip, ua, format, status) }); err != nil {
-			logInternalError("subscription_access", err)
-		}
-	}
-	checkPublicLimit := func(w http.ResponseWriter, ip string) bool {
-		if !limiter.allow(loginSource(ip)) {
-			w.Header().Set("Retry-After", "5")
-			http.Error(w, "429 Too Many Requests", http.StatusTooManyRequests)
-			return false
-		}
-		return true
-	}
-	serveSub := func(w http.ResponseWriter, r *http.Request, tok, requested string) {
-		ua := r.UserAgent()
-		ip := publicClientIP(r, trustedProxies)
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		if !checkPublicLimit(w, ip) {
-			return
-		}
-		if isCrawlerUA(ua) {
-			logFormat := "adaptive"
-			if requested != "" {
-				if contains(subscriptionFiles, requested) {
-					logFormat = requested
-				} else {
-					logFormat = "invalid"
-				}
-			}
-			recordAccessSafe(tok, ip, ua, logFormat, "blocked_bot")
-			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
-			return
-		}
-		name := requested
-		if name == "" {
-			name = negotiateSubscriptionFile(r)
-		}
-		b, meta := store.ReadWithMeta(tok, name)
-		if filter := parseSubscriptionFilter(r.URL.Query()); filter.Active() {
-			b, _, _ = filterSubscriptionContent(name, b, store.ReadInternalMeta(tok), filter)
-		}
-		recordAccessSafe(tok, ip, ua, name, "delivered")
-		contentType := "text/plain; charset=utf-8"
-		switch {
-		case strings.HasSuffix(name, ".json"):
-			contentType = "application/json; charset=utf-8"
-		case strings.HasSuffix(name, ".yaml"):
-			contentType = "text/yaml; charset=utf-8"
-		}
-		w.Header().Set("Content-Type", contentType)
-		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
-		w.Header().Set("Profile-Update-Interval", "24")
-		if ui := str(meta["userinfo"]); ui != "" {
-			w.Header().Set("Subscription-Userinfo", ui)
-		}
-		_, _ = w.Write(b)
-	}
-	mux.HandleFunc("GET /s/{token}", func(w http.ResponseWriter, r *http.Request) {
-		serveSub(w, r, r.PathValue("token"), "")
-	})
-	mux.HandleFunc("GET /s/{token}/portal", func(w http.ResponseWriter, r *http.Request) {
-		tok := r.PathValue("token")
-		ua := r.UserAgent()
-		ip := publicClientIP(r, trustedProxies)
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		if !checkPublicLimit(w, ip) {
-			return
-		}
-		if isCrawlerUA(ua) {
-			recordAccessSafe(tok, ip, ua, "portal", "blocked_bot")
-			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
-			return
-		}
-		meta, entries := store.ReadPortalInfo(tok)
-		recordAccessSafe(tok, ip, ua, "portal", "delivered")
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
-		_, _ = w.Write(renderSubscriptionPortalHTML(r, tok, meta, entries, trustedProxies...))
-	})
-	mux.HandleFunc("GET /s/{token}/qr.svg", func(w http.ResponseWriter, r *http.Request) {
-		tok := r.PathValue("token")
-		ua := r.UserAgent()
-		ip := publicClientIP(r, trustedProxies)
-		w.Header().Set("X-Robots-Tag", "noindex, nofollow")
-		if !checkPublicLimit(w, ip) {
-			return
-		}
-		if isCrawlerUA(ua) {
-			http.Error(w, "403 Forbidden: crawler access is blocked", http.StatusForbidden)
-			return
-		}
-		svg := renderPortalQRSVG(r, tok, store, trustedProxies...)
-		w.Header().Set("Content-Type", "image/svg+xml; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(svg)
-	})
-	mux.HandleFunc("GET /s/{token}/{filename}", func(w http.ResponseWriter, r *http.Request) {
-		serveSub(w, r, r.PathValue("token"), r.PathValue("filename"))
-	})
-	pubSettings := &Settings{TrustedProxies: trustedProxies}
-	return protectWithSettings(mux, pubSettings)
 }
 
 type immutableAssetWriter struct {

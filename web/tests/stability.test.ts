@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { api, ApiError } from '../src/api/client'
-import { submitUserRequest } from '../src/lib/pending-request'
-import { trafficSearch } from '../src/lib/traffic'
-import { analysisSearch, searchText } from '../src/lib/connection-analysis'
+import { submitUserRequest } from '@/shared/lib/pending-request'
+import { trafficSearch } from '@/shared/lib/traffic'
+import { analysisSearch, searchText } from '@/shared/lib/connection-analysis'
 
 describe('URL search 参数兼容性与越界保护', () => {
   it('把无引号数字和布尔参数规整为受控长度字符串', () => {

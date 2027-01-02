@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest'
 import type { Node, Operation, Schema } from '../src/api/types'
-import { pendingRevocations, restorePoint, syncConcern } from '../src/lib/operations-attention'
+import { pendingRevocations, restorePoint, syncConcern } from '@/shared/lib/operations-attention'
 
 const stamp = Date.parse('2026-12-16T11:00:00Z')
 const ago = (seconds: number) => new Date(stamp - 1000 * seconds).toISOString()

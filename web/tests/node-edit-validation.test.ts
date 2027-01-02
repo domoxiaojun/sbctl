@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { defaultBilling, emptyDraft } from '@/lib/node-draft'
+import { defaultBilling, emptyDraft } from '@/shared/lib/node-draft'
 import {
   billingToFormInputs,
   computeNodeEditImpact,
@@ -8,7 +8,7 @@ import {
   tabErrorCounts,
   validateBillingInputs,
   validateNodeDraft,
-} from '@/lib/node-edit-validation'
+} from '@/shared/lib/node-edit-validation'
 
 describe('node-edit-validation (aligned with Go backend)', () => {
   it('validates unicast IPv4/IPv6 management addresses and rejects loopback/multicast/hostnames', () => {

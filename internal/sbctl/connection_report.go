@@ -7,6 +7,7 @@ import (
 	"math/big"
 	"net/netip"
 	"net/url"
+	"sbctl/internal/query"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,30 +51,10 @@ type connectionQuery struct {
 	includeInsights      bool
 }
 
-type relayNodeMeta struct {
-	ID   string
-	Name string
-}
+type relayNodeMeta = query.RelayNodeMeta
 
 func parseRelayIPCandidate(raw string) (string, bool) {
-	s := strings.TrimSpace(raw)
-	if s == "" {
-		return "", false
-	}
-	if addr, err := netip.ParseAddr(s); err == nil {
-		if addr.IsUnspecified() {
-			return "", false
-		}
-		return addr.WithZone("").Unmap().String(), true
-	}
-	if ap, err := netip.ParseAddrPort(s); err == nil {
-		addr := ap.Addr()
-		if addr.IsUnspecified() {
-			return "", false
-		}
-		return addr.WithZone("").Unmap().String(), true
-	}
-	return "", false
+	return query.ParseRelayIPCandidate(raw)
 }
 
 func (v Views) clusterNodeIPMap() map[string]relayNodeMeta {
@@ -773,7 +754,7 @@ func (f connectionQuery) scanRangeMultiDimWithAudit(d *DB, dims []string, start,
 		aStarted = addCol("started_at")
 		aClosed = addCol("closed_at")
 	}
-	rows, err := d.conn.QueryContext(context.Background(), "SELECT "+strings.Join(cols, ",")+connectionRange+f.conditions, f.bounds(start, end)...)
+	rows, err := d.Conn().QueryContext(context.Background(), "SELECT "+strings.Join(cols, ",")+connectionRange+f.conditions, f.bounds(start, end)...)
 	check(err)
 	defer rows.Close()
 

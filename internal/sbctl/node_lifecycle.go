@@ -448,7 +448,7 @@ func billingWindowCurrent(view M, cfg NodeBilling) bool {
 func autoDrainNode(c *Control, id, reason string) {
 	var cfg NodeBilling
 	transaction(c.Settings.ControlDB, false, func(d *DB) { cfg = drainConfig(d, id) })
-	if cfg.AutoDrainPercent < 50 || cfg.autoDrained {
+	if cfg.AutoDrainPercent < 50 || cfg.AutoDrained {
 		return
 	}
 	view := computeNodeBillingView(c.Settings, id, cfg, time.Now())
@@ -483,7 +483,7 @@ func autoDrainNode(c *Control, id, reason string) {
 func autoResumeDrainedNode(c *Control, id, reason string) {
 	var cfg NodeBilling
 	transaction(c.Settings.ControlDB, false, func(d *DB) { cfg = drainConfig(d, id) })
-	if !cfg.autoDrained {
+	if !cfg.AutoDrained {
 		return
 	}
 	// Read telemetry outside the control write transaction; bind the decision
